@@ -259,6 +259,13 @@ impl PrepareContext<'_> {
                 kind: crate::RuleKind::StreamedAxisPlace,
             });
         }
+        // Streaming is not extended to the size legend (#798, rule 8).
+        if config.size_legend.is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedSizeLegend,
+            });
+        }
         // A fill between two series needs index-aligned chunks of two streams,
         // which nonresident streaming cannot guarantee, and a stepped line's
         // arc prefix is not part of the streamed canonical scan. Both are
@@ -325,6 +332,14 @@ impl PrepareContext<'_> {
             return Err(FiggyError::InvalidSeriesConfig {
                 series_id: series.series_id.clone(),
                 kind: crate::RuleKind::StreamedRangeLinks,
+            });
+        }
+        // Nor to ribbons (#649, rule 8): a link reads every column it names
+        // by its pool lane.
+        if series.render_type.ribbon().is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedRibbon,
             });
         }
         // Nor to 3D charts: a surface and its floor read their grid from the

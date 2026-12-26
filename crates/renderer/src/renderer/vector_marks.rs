@@ -168,7 +168,10 @@ impl EmitEntry {
             BarLayerKind::BoxPoints => Self::BoxPoints,
             // A tile matrix has no emit entry (#648): `check_marks_panel`
             // refuses its panel.
-            BarLayerKind::Histogram | BarLayerKind::RangeLinks | BarLayerKind::TileMatrix => {
+            BarLayerKind::Histogram
+            | BarLayerKind::RangeLinks
+            | BarLayerKind::TileMatrix
+            | BarLayerKind::Ribbons => {
                 return None;
             }
         })
@@ -185,7 +188,9 @@ impl EmitEntry {
             BarLayerKind::RangeBars => Self::RangeBarSelection,
             BarLayerKind::BoxPlot => Self::BoxPlotSelection,
             BarLayerKind::Violins => Self::ViolinSelection,
-            BarLayerKind::RangeLinks | BarLayerKind::TileMatrix => return None,
+            BarLayerKind::RangeLinks | BarLayerKind::TileMatrix | BarLayerKind::Ribbons => {
+                return None;
+            }
         })
     }
 
@@ -1024,7 +1029,9 @@ impl<'a> EmitSource<'a> {
                 (EmitEntry::BoxPlotSelection, BOX_HIGHLIGHT_RECORDS)
             }
             data_render::BarLayerKind::Violins => (EmitEntry::ViolinSelection, VIOLIN_RECORDS),
-            data_render::BarLayerKind::RangeLinks | data_render::BarLayerKind::TileMatrix => {
+            data_render::BarLayerKind::RangeLinks
+            | data_render::BarLayerKind::TileMatrix
+            | data_render::BarLayerKind::Ribbons => {
                 return None;
             }
         };
@@ -1380,9 +1387,12 @@ impl Renderer {
                 || !s.picked_molecule.is_empty()
                 || s.cartoon.is_some()
                 || !s.picked_cartoon.is_empty()
-                || s.selected_bars
-                    .iter()
-                    .any(|l| l.kind == data_render::BarLayerKind::RangeLinks)
+                || s.selected_bars.iter().any(|l| {
+                    matches!(
+                        l.kind,
+                        data_render::BarLayerKind::RangeLinks | data_render::BarLayerKind::Ribbons
+                    )
+                })
                 || !s.selected_fields.is_empty()
                 || s.scatter
                     .as_ref()

@@ -7,6 +7,7 @@ mod add;
 mod batch_upsert;
 mod composite;
 mod guards;
+mod order_tables;
 mod promotion;
 mod remove;
 mod staging;
@@ -14,6 +15,7 @@ mod tallies;
 mod upsert;
 
 pub use guards::*;
+pub(crate) use order_tables::OrderTableSlot;
 pub(crate) use staging::*;
 use tallies::*;
 #[cfg(test)]

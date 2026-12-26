@@ -2201,6 +2201,7 @@ impl crate::config::Config {
                         fill: None,
                         border: line.clone(),
                         below: false,
+                        area: crate::annotation::ShapeArea::Plot,
                     },
                 },
             },

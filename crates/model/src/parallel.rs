@@ -799,7 +799,7 @@ mod tests {
         // The whole chrome draws them there too, and the axis line and
         // ticks stay at the bottom.
         let mut whole = Parts::default();
-        crate::chrome::emit_chart_chrome(&above, &Chars, &mut whole, 1.0);
+        crate::chrome::emit_chart_chrome(&above, &[], &Chars, &mut whole, 1.0);
         for name in &names {
             assert!(whole.texts.contains(name), "{name:?}");
         }

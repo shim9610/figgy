@@ -561,6 +561,8 @@ export interface FiggyConfig {
     grid: FiggyGridOptions;
     legend: FiggyLegend;
     colorbar?: FiggyColorBarOptions | null;
+    /** The marker size legend (#798); omitted when there is none. */
+    size_legend?: FiggySizeLegend | null;
     draw_style?: FiggyDrawStyle;
     overlays?: FiggyOverlayLayer[];
     subplots?: FiggySubplot[];
@@ -892,6 +894,33 @@ export interface FiggyLegend {
     border_color: FiggyColor;
 }
 
+/**
+ * The marker size legend (#798): sample markers drawn with the radius series
+ * `series_id`'s `point_size_map` gives their values. Hit test ids
+ * `size_legend` and `size_legend_title`.
+ */
+export interface FiggySizeLegend {
+    series_id: string;
+    visible?: boolean;
+    title?: FiggyRichText;
+    /** The values drawn; omitted: `count` round values inside the map's domain. */
+    values?: number[] | null;
+    /** 2 to 5 (default 3). */
+    count?: number;
+    direction?: "Vertical" | "Horizontal";
+    corner?: FiggyLegendCorner;
+    offset_x?: number;
+    offset_y?: number;
+    title_offset_x?: number;
+    title_offset_y?: number;
+    padding?: number;
+    bg_color?: FiggyColor;
+    border_color?: FiggyColor;
+    /** Omitted: the series' point colour. */
+    color?: FiggyColor | null;
+    label_style?: FiggyLabelStyle;
+}
+
 export interface FiggyLineOffsets {
     series: string[];
     step_y: number;
@@ -947,6 +976,7 @@ export type FiggyDataRenderType =
     | { BoxPlot: FiggyBoxSeries }
     | { RangeBars: FiggyRangeBarSeries }
     | { RangeLinks: FiggyRangeLinkSeries }
+    | { Ribbon: FiggyRibbonSeries }
     | { Radar: FiggyRadarPolygonSeries }
     | { Ternary: FiggyTernarySeries }
     | { Streamlines: FiggyStreamlineSeries }
@@ -1680,6 +1710,44 @@ export interface FiggyRangeLinkSeries {
     links?: FiggyRangeLink[];
 }
 
+/** Ribbons or arcs between two intervals per row (#649). */
+export interface FiggyRibbonSeries {
+    source: FiggyRibbonEnd;
+    target: FiggyRibbonEnd;
+    along?: FiggyRibbonAxis;
+    mode: FiggyRibbonMode;
+    color: FiggyColor;
+    width?: number;
+    line_style?: FiggyLineStylePreset;
+    outline?: FiggyRibbonOutline | null;
+    curvature?: number | null;
+    arc_side?: FiggyArcSide;
+    weight?: string | null;
+    color_map?: FiggyPointColorMap | null;
+    size_map?: FiggyPointSizeMap | null;
+}
+
+/** One end of a ribbon: an interval's column ids and its lane. */
+export interface FiggyRibbonEnd {
+    start: string;
+    end?: string | null;
+    segment?: string | null;
+    lane: FiggyRibbonLane;
+}
+
+export type FiggyRibbonLane = { Fixed: number } | { Column: string };
+
+export type FiggyRibbonAxis = "X" | "Y";
+
+export type FiggyRibbonMode = "Band" | "Stroke";
+
+export type FiggyArcSide = "Positive" | "Negative";
+
+export interface FiggyRibbonOutline {
+    color: FiggyColor;
+    width: number;
+}
+
 export interface FiggyRgbImageSeries {
     red: FiggyMatrixRef;
     green: FiggyMatrixRef;
@@ -1882,7 +1950,11 @@ export interface FiggyShapeStyle {
     fill?: FiggyColor | null;
     border: FiggyAnnotationLineStyle;
     below: boolean;
+    /** The area the shape is clipped to (#799); omitted while "Plot". */
+    area?: FiggyShapeArea;
 }
+
+export type FiggyShapeArea = "Plot" | "Panel";
 
 export interface FiggyMathNode {
     id: number;

@@ -521,6 +521,18 @@ pub enum DataRenderType {
     /// residue's secondary structure. See [`crate::cartoon`] and
     /// `Config::validate_cartoon_series`.
     Cartoon(crate::cartoon::CartoonSeries),
+    /// Links between pairs of intervals (#649): per row, a band from a
+    /// source interval to a target interval, or a stroke between their
+    /// midpoints, each end an interval along one axis at a lane across it.
+    /// The columns are named in the series ([`RibbonSeries`]); `x_column`
+    /// and `y_column` stay empty. The renderer places the ends and draws the
+    /// curve between them on every draw; it computes no total, order or
+    /// layout. The columns must be GPU resident; a streamed source is
+    /// rejected with an error. See [`crate::ribbon`] and
+    /// `Config::validate_ribbon_series`.
+    ///
+    /// [`RibbonSeries`]: crate::ribbon::RibbonSeries
+    Ribbon(crate::ribbon::RibbonSeries),
     /// The edges of a tree or a dendrogram (#646): a tree column of parent
     /// rows in pre-order (`Renderer::upsert_tree`), named in the leaf-axis
     /// column slot, and a distance column of one value per node, its
@@ -618,6 +630,14 @@ impl SeriesConfig {
         if self.is_dataless() || self.render_type.range_links().is_some() {
             return;
         }
+        // A ribbon series names its columns in its ends (#649); its x and y
+        // columns stay empty.
+        if let Some(ribbon) = self.render_type.ribbon() {
+            for column in ribbon.columns() {
+                visit(column);
+            }
+            return;
+        }
         // A tree reads its distance column; its tree column is a composite
         // (#646), visited by `visit_composite_columns`.
         if let DataRenderType::Tree(tree) = &self.render_type {
@@ -704,6 +724,8 @@ impl SeriesConfig {
             | DataRenderType::CategoryBars(_)
             | DataRenderType::Radar(_)
             | DataRenderType::RangeLinks(_)
+            // Visited above from its ends (#649).
+            | DataRenderType::Ribbon(_) => {}
             // Returned above (#646).
             | DataRenderType::Tree(_) => {}
             // Visited above (#648).

@@ -415,6 +415,74 @@ impl PrepareContext<'_> {
         Ok(())
     }
 
+    /// A ribbon's link (#649): the picked link again from the same group 3
+    /// as the draw, ringed (a band) or widened (a stroke) by the
+    /// selection's outline width in its colour.
+    #[cfg(feature = "ribbon")]
+    pub(super) fn ribbon_selection<'a>(
+        &'a self,
+        s: &SelectionInputs<'a, '_>,
+        selection_cfg: &crate::config::DataSelectionsConfig,
+        bin_index: &usize,
+        selected_bars: &mut Vec<ColumnBarSelectionLayer<'a>>,
+    ) -> Result<()> {
+        let SelectionInputs {
+            view,
+            chart_config,
+            series,
+            pipelines,
+            columns,
+            column_buffer,
+            cfg,
+            rt,
+            ..
+        } = *s;
+        let Some(category) = columns.category.clone() else {
+            return Ok(());
+        };
+        let Some(ribbon) = rt.ribbon() else {
+            return Ok(());
+        };
+        let Ok(row) = u32::try_from(*bin_index) else {
+            return Ok(());
+        };
+        let genomic = crate::renderer::device::ribbon_on_genomic_axis(cfg);
+        let (_, vertices) = crate::renderer::series::ribbon_tessellation(
+            chart_config,
+            ribbon,
+            series.style.display_scale,
+        );
+        let mut highlight = PrimitiveStyle::from_color(selection_cfg.highlight_color);
+        highlight.line_width_px = selection_cfg.outline_width_px;
+        let buffer = data_render::create_style_uniform_buffer(&self.device, &highlight);
+        let style_bg = data_render::create_style_bind_group(&self.device, &self.style_bgl, &buffer);
+        let kind = crate::renderer::device::RibbonPipeline::of(true, genomic);
+        selected_bars.push(ColumnBarSelectionLayer {
+            kind: data_render::BarLayerKind::Ribbons,
+            pipeline: pipelines.ribbon[kind as usize]
+                .as_ref()
+                .ok_or(FiggyError::internal(
+                    "prepare ensured ribbon selection pipeline",
+                ))?,
+            transform_bg: if genomic {
+                crate::renderer::prepare::genomic_group0(view, chart_config)?
+            } else {
+                &view.transform_bg
+            },
+            style_bg,
+            style_map_bg: None,
+            pool_buffer: column_buffer,
+            edges: columns.x,
+            values: columns.y,
+            instance: row,
+            instances: 1,
+            category: Some(category),
+            emit_styles: None,
+            vertices,
+        });
+        Ok(())
+    }
+
     /// A category bar.
     pub(super) fn category_bar_selection<'a>(
         &'a self,

@@ -75,7 +75,7 @@ serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 
 [features]
-default = ["helpers", "bundled-fonts", "feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "hierarchy", "tile_matrix", "tracks", "polygon"]
+default = ["helpers", "bundled-fonts", "feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "hierarchy", "tile_matrix", "tracks", "polygon", "ribbon"]
 # Series kinds (#620), on by default. A build without one compiles none
 # of its drawing, picking or shaders and refuses its series by name
 # (`RuleKind::FeatureDisabled`); documents naming it still parse.
@@ -109,6 +109,9 @@ ternary = ["model/ternary"]
 # Genomic coordinate axes (#645): the start table and the genomic
 # entries of the scatter, line and range bar modules.
 genomic = ["model/genomic"]
+# Ribbons and arcs between intervals (#649): bands and strokes on
+# rectangular, polar and genomic axes, drawn through the bar data layout.
+ribbon = ["model/ribbon", "bar"]
 # Trees and dendrograms (#646): the tree column, its layout record and
 # the tree module.
 hierarchy = ["model/hierarchy"]

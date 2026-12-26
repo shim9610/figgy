@@ -192,7 +192,8 @@ pub use ::model::{
 };
 pub use ::model::{
     bounded_sources, box_plot, boxplot, categorical, color, colormap, config, coordinates,
-    data_config, drag, format, layout, legend, line, preset, resize, select, text, tick, validate,
+    data_config, drag, format, layout, legend, line, preset, resize, select, size_legend, text,
+    tick, validate,
 };
 // The sink types, at the root for the renderer's own modules and tests; hidden
 // like `sink` itself.
@@ -408,6 +409,13 @@ pub use model::energy_levels::{
 // Triangle mesh fields (#210): the `DataRenderType::TriMesh` series, its
 // value location and look.
 pub use model::tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
+// Ribbons and arcs between intervals (#649): the `DataRenderType::Ribbon`
+// series, its ends and look; with the `ribbon` feature.
+#[cfg(feature = "ribbon")]
+pub use model::ribbon::{
+    ArcSide, MAX_RIBBON_STROKE_WIDTH, RibbonAxis, RibbonEnd, RibbonLane, RibbonMode, RibbonOutline,
+    RibbonSeries,
+};
 // Polygon series (#650): many filled polygons from a ragged vertex column.
 pub use model::polygon::{PolygonCategory, PolygonColor, PolygonOutline, PolygonSeries};
 // Molecules on a 3D chart (#560): the `DataRenderType::Molecule` series,
@@ -448,7 +456,7 @@ pub use model::{
     Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationElement, AnnotationHandle,
     AnnotationKind, AnnotationLayer, AnnotationLineStyle, AnnotationSpace, ArrowStyle, AxisMap,
     AxisSpace, BoxStyle, CellRef, DockSide, InsetAnchor, InsetMarker, LayerRef, NoteAlign,
-    OverlayLayer, PixelSpace, ShapeStyle, Subplot, SubplotTextScale, TrackDock,
+    OverlayLayer, PixelSpace, ShapeArea, ShapeStyle, Subplot, SubplotTextScale, TrackDock,
 };
 pub mod decoration;
 

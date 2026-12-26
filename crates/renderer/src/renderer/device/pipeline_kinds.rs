@@ -249,6 +249,125 @@ impl GenomicPipeline {
     }
 }
 
+/// The ribbon pipelines (`TargetPipelines::ribbon`, #649).
+pub(in crate::renderer) const RIBBON_PIPELINES: usize = 4;
+
+/// One of a ribbon series' pipelines (`TargetPipelines::ribbon`, #649):
+/// its links and the picked link's highlight, from the ribbon module, and
+/// the same two from the genomic ribbon module for a series whose
+/// intervals run along a genomic axis (the start table beside the
+/// transform in group 0). Each binds the category bar data layout as group
+/// 3 and has no vertex buffers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::renderer) enum RibbonPipeline {
+    Draw = 0,
+    Selection = 1,
+    GenomicDraw = 2,
+    GenomicSelection = 3,
+}
+
+// `TargetPipelines::ribbon` is indexed by `kind as usize` (#152).
+const _: () = assert!(RibbonPipeline::GenomicSelection as usize + 1 == RIBBON_PIPELINES);
+
+impl RibbonPipeline {
+    pub(in crate::renderer) const ALL: [Self; RIBBON_PIPELINES] = [
+        Self::Draw,
+        Self::Selection,
+        Self::GenomicDraw,
+        Self::GenomicSelection,
+    ];
+
+    /// The draw or highlight of a series on a genomic axis or not.
+    #[cfg_attr(not(feature = "ribbon"), allow(dead_code))]
+    pub(in crate::renderer) fn of(selection: bool, genomic: bool) -> Self {
+        match (selection, genomic) {
+            (false, false) => Self::Draw,
+            (true, false) => Self::Selection,
+            (false, true) => Self::GenomicDraw,
+            (true, true) => Self::GenomicSelection,
+        }
+    }
+
+    /// The label of the pipeline [`create_ribbon_pipeline`] builds, which
+    /// the browser's background compile is keyed by (#299).
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Draw => "figgy ribbon pipeline",
+            Self::Selection => "figgy selected ribbon pipeline",
+            Self::GenomicDraw => "figgy ribbon genomic pipeline",
+            Self::GenomicSelection => "figgy selected ribbon genomic pipeline",
+        }
+    }
+
+    #[cfg(feature = "ribbon")]
+    fn genomic(self) -> bool {
+        matches!(self, Self::GenomicDraw | Self::GenomicSelection)
+    }
+}
+
+/// The ribbon pipeline `kind` over `[transform, style, style map, category
+/// bar data]`, group 0 widened with the start table for a genomic kind.
+#[cfg(feature = "ribbon")]
+pub(super) fn create_ribbon_pipeline(
+    kind: RibbonPipeline,
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    shaders: &mut data_render::ShaderModules,
+    [
+        transform_bgl,
+        style_bgl,
+        style_map_bgl,
+        category_bar_data_bgl,
+    ]: [&wgpu::BindGroupLayout; 4],
+    surface_format: wgpu::TextureFormat,
+    sample_count: u32,
+) -> Option<wgpu::RenderPipeline> {
+    let entries = match kind {
+        RibbonPipeline::Draw | RibbonPipeline::GenomicDraw => ("vs_ribbon", "fs_ribbon"),
+        RibbonPipeline::Selection | RibbonPipeline::GenomicSelection => {
+            ("vs_ribbon_selection", "fs_ribbon_selection")
+        }
+    };
+    if kind.genomic() {
+        #[cfg(feature = "genomic")]
+        {
+            // The layout the panels' genomic bind groups were made with
+            // (see `create_genomic_pipeline`).
+            let genomic_bgl = data_render::create_genomic_transform_bind_group_layout(device);
+            return Some(data_render::create_category_axis_pipeline(
+                device,
+                cache,
+                shaders.ribbon_genomic(),
+                [
+                    &genomic_bgl,
+                    style_bgl,
+                    style_map_bgl,
+                    category_bar_data_bgl,
+                ],
+                surface_format,
+                sample_count,
+                (entries.0, entries.1, kind.label()),
+            ));
+        }
+        #[cfg(not(feature = "genomic"))]
+        return None;
+    }
+    Some(data_render::create_category_axis_pipeline(
+        device,
+        cache,
+        shaders.ribbon(),
+        [
+            transform_bgl,
+            style_bgl,
+            style_map_bgl,
+            category_bar_data_bgl,
+        ],
+        surface_format,
+        sample_count,
+        (entries.0, entries.1, kind.label()),
+    ))
+}
+
 /// The genomic pipeline `kind` over the layouts `[transform, style, style
 /// map, value map, category bar data]` (the plain markers read the first
 /// two, the range bars all but the value map), group 0 widened with the
@@ -1108,6 +1227,17 @@ impl PreciseLayouts<'_> {
             self.style_bgl,
             self.per_point_style_map_bgl,
             self.point_value_map_bgl,
+            self.category_bar_data_bgl,
+        ]
+    }
+
+    /// The four layouts of a ribbon pipeline ([`create_ribbon_pipeline`]).
+    #[cfg(feature = "ribbon")]
+    pub(super) fn ribbon(&self) -> [&wgpu::BindGroupLayout; 4] {
+        [
+            self.transform_bgl,
+            self.style_bgl,
+            self.per_point_style_map_bgl,
             self.category_bar_data_bgl,
         ]
     }

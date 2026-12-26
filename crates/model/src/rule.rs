@@ -229,7 +229,7 @@ rule_kinds! {
         TileMatrixBackground => "a tile matrix background needs categorical x and y axes, or the dense layout",
         TileMatrixColorMap => "a colour-mapped tile matrix needs the chart's colorbar",
         CategoryOrderLength => "a category order names every category of its axis exactly once",
-        CategoryOrderSeries => "only tile matrix series are drawn on an axis with a category order",
+        CategoryOrderSeries => "only tile matrix, category bar and tree series are drawn on an axis with a category order (a tree's on its leaf axis)",
         CategoryOrderGroups => "an axis with a category order has no category groups",
         StreamedTileMatrix => "tile matrix series require GPU-resident columns; streamed sources are not supported",
         AxisUnitTimestamp => "an axis with timestamp labels cannot have a unit",
@@ -277,6 +277,18 @@ rule_kinds! {
         TriMeshTernary => "a triangle mesh is not drawn on a ternary chart",
         TriMeshParallel => "a triangle mesh is not drawn on a parallel chart",
         TriMeshWithoutZColumn => "a triangle mesh on a 3D chart names its vertex height column (z_column)",
+        RibbonStartColumns => "a ribbon series' source and target each name their start column",
+        RibbonBandEnds => "a ribbon band names both ends' end columns: a band joins two intervals",
+        RibbonStyle => "a ribbon's width and outline width are 0..=64 pixels, its curvature 0..=1, its colour channels in 0..=1, a fixed lane finite and a lane column named",
+        RibbonOutlineStroke => "a ribbon outline is drawn around a band, not a stroke",
+        RibbonSizeMapBand => "a ribbon size map sets stroke widths: it needs RibbonMode::Stroke",
+        RibbonSegments => "a ribbon's source and target both name a segment column or neither does",
+        RibbonColumns => "a ribbon series reads the columns its ends name (x_column and y_column empty)",
+        RibbonChartKind => "ribbons are drawn on rectangular and polar charts, not on 3D, ternary or parallel charts",
+        PolarRibbonAlongY => "a ribbon on polar axes runs along the angle axis (RibbonAxis::X)",
+        RibbonAxisBreaks => "ribbons are not drawn on an axis with breaks: a curve across a cut has no defined shape",
+        RibbonColorbar => "a ribbon colour map needs Config.colorbar",
+        RibbonGenomicLane => "a ribbon's lanes are not on a genomic axis: only the axis its intervals run along may be genomic",
         PolygonFillOpacity => "a polygon series' fill_opacity is in 0..=1",
         PolygonOutlineWidth => "a polygon outline's width_px is finite and positive",
         PolygonOutlineOpacity => "a polygon outline's opacity is in 0..=1",
@@ -338,6 +350,10 @@ rule_kinds! {
         ExtraTickValue => "an extra tick needs a finite value",
         ExtraTickText => "an extra tick's text is out of the rich text limits",
         StreamedExtraTicks => "extra ticks are not drawn on a streamed chart; streamed sources are not supported",
+        SizeLegendCount => "a size legend chooses 2 to 5 values",
+        SizeLegendValues => "a size legend's values must be finite and not empty",
+        SizeLegendGeometry => "a size legend's padding must be finite and not negative, its offsets finite and its label size positive",
+        StreamedSizeLegend => "a size legend is not drawn on a streamed chart; streamed sources are not supported",
         StreamedAxisPlace => "ticks, labels and titles on a moved axis line are not drawn on a streamed chart; streamed sources are not supported",
         BreakCategorical => "a categorical axis cannot be broken",
         BreakCount => "an axis can cut out at most three ranges",
@@ -694,6 +710,7 @@ rule_kinds! {
         StreamedStem => "stem series require GPU-resident columns; streamed sources are not supported",
         StreamedEnergyLevels => "energy-level series are DataLess (SSOT only); streamed displays do not draw them",
         StreamedFeynman => "Feynman series are DataLess (SSOT only); streamed displays do not draw them",
+        StreamedRibbon => "ribbon series require GPU-resident columns; streamed sources are not supported",
     }
     fielded {
         /// A packed lane of a streamed view pick could not be read.
@@ -844,6 +861,9 @@ rule_kinds! {
         TreeNodesOverflow { max: u64, count: u64 },
         /// A collapsed row names no node of the series' tree (#646).
         TreeCollapsedRow { row: u64, nodes: u64 },
+        /// A tree's leaf axis has a category order, and the tree has not
+        /// one leaf per category of that axis (#647).
+        TreeCategoryOrderLeaves { leaves: u64, categories: u64 },
         /// A record id is not a box plot record.
         NotBoxPlotRecord { id: String },
         /// A box plot record does not hold one row per category.
@@ -1108,6 +1128,10 @@ impl RuleKind {
             Self::TreeCollapsedRow { row, nodes } => write!(
                 f,
                 "collapsed row {row} names no node of a tree with {nodes} nodes"
+            ),
+            Self::TreeCategoryOrderLeaves { leaves, categories } => write!(
+                f,
+                "a tree on an axis with a category order has one leaf per category: {leaves} leaves for {categories} categories"
             ),
             Self::TriangleIndicesOverflow { max, count } => write!(
                 f,
@@ -1805,7 +1829,7 @@ mod tests {
             ),
             (
                 RuleKind::CategoryOrderSeries,
-                "only tile matrix series are drawn on an axis with a category order",
+                "only tile matrix, category bar and tree series are drawn on an axis with a category order (a tree's on its leaf axis)",
             ),
             (
                 RuleKind::CategoryOrderGroups,
@@ -2146,6 +2170,22 @@ mod tests {
             (
                 RuleKind::StreamedExtraTicks,
                 "extra ticks are not drawn on a streamed chart; streamed sources are not supported",
+            ),
+            (
+                RuleKind::SizeLegendCount,
+                "a size legend chooses 2 to 5 values",
+            ),
+            (
+                RuleKind::SizeLegendValues,
+                "a size legend's values must be finite and not empty",
+            ),
+            (
+                RuleKind::SizeLegendGeometry,
+                "a size legend's padding must be finite and not negative, its offsets finite and its label size positive",
+            ),
+            (
+                RuleKind::StreamedSizeLegend,
+                "a size legend is not drawn on a streamed chart; streamed sources are not supported",
             ),
             (
                 RuleKind::StreamedAxisPlace,
@@ -3481,6 +3521,58 @@ mod tests {
                 RuleKind::StreamedFeynman,
                 "Feynman series are DataLess (SSOT only); streamed displays do not draw them",
             ),
+            (
+                RuleKind::RibbonStartColumns,
+                "a ribbon series' source and target each name their start column",
+            ),
+            (
+                RuleKind::RibbonBandEnds,
+                "a ribbon band names both ends' end columns: a band joins two intervals",
+            ),
+            (
+                RuleKind::RibbonStyle,
+                "a ribbon's width and outline width are 0..=64 pixels, its curvature 0..=1, its colour channels in 0..=1, a fixed lane finite and a lane column named",
+            ),
+            (
+                RuleKind::RibbonOutlineStroke,
+                "a ribbon outline is drawn around a band, not a stroke",
+            ),
+            (
+                RuleKind::RibbonSizeMapBand,
+                "a ribbon size map sets stroke widths: it needs RibbonMode::Stroke",
+            ),
+            (
+                RuleKind::RibbonSegments,
+                "a ribbon's source and target both name a segment column or neither does",
+            ),
+            (
+                RuleKind::RibbonColumns,
+                "a ribbon series reads the columns its ends name (x_column and y_column empty)",
+            ),
+            (
+                RuleKind::RibbonChartKind,
+                "ribbons are drawn on rectangular and polar charts, not on 3D, ternary or parallel charts",
+            ),
+            (
+                RuleKind::PolarRibbonAlongY,
+                "a ribbon on polar axes runs along the angle axis (RibbonAxis::X)",
+            ),
+            (
+                RuleKind::RibbonAxisBreaks,
+                "ribbons are not drawn on an axis with breaks: a curve across a cut has no defined shape",
+            ),
+            (
+                RuleKind::RibbonColorbar,
+                "a ribbon colour map needs Config.colorbar",
+            ),
+            (
+                RuleKind::RibbonGenomicLane,
+                "a ribbon's lanes are not on a genomic axis: only the axis its intervals run along may be genomic",
+            ),
+            (
+                RuleKind::StreamedRibbon,
+                "ribbon series require GPU-resident columns; streamed sources are not supported",
+            ),
         ];
         for (kind, sentence) in pinned {
             assert_eq!(kind.to_string(), *sentence, "{}", kind.code());
@@ -3788,6 +3880,13 @@ mod tests {
             (
                 RuleKind::TreeCollapsedRow { row: 12, nodes: 5 },
                 "collapsed row 12 names no node of a tree with 5 nodes",
+            ),
+            (
+                RuleKind::TreeCategoryOrderLeaves {
+                    leaves: 6,
+                    categories: 8,
+                },
+                "a tree on an axis with a category order has one leaf per category: 6 leaves for 8 categories",
             ),
             (
                 RuleKind::TriangleIndexCount { count: 3795 },

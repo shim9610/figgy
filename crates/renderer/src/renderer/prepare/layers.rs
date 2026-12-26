@@ -376,6 +376,13 @@ impl PrepareContext<'_> {
                 )?);
                 continue;
             }
+            // A ribbon names no x or y column (#649): its columns are its
+            // ends', read by its own group 3; the generic handles are its
+            // source start's.
+            let (x_id, y_id) = match rt.ribbon() {
+                Some(ribbon) => (&ribbon.source.start, &ribbon.source.start),
+                None => (&columns.x_column, &columns.y_column),
+            };
             // A dense tile matrix names no index column (#648): its layer
             // reads its own columns, so the generic handles are its first
             // value column's.
@@ -388,7 +395,7 @@ impl PrepareContext<'_> {
                         .chain(tiles.extra_columns())
                         .find(|id| !id.is_empty())
                 });
-            let x_h = match lookup(tile_column.unwrap_or(&columns.x_column)) {
+            let x_h = match lookup(tile_column.unwrap_or(x_id)) {
                 // A monotonic series before its group's first full call has
                 // no envelope columns: it draws nothing (#271).
                 Err(FiggyError::UnknownColumn { .. }) if cfg.monotonic().is_some() => {
@@ -419,7 +426,7 @@ impl PrepareContext<'_> {
             {
                 x_h
             } else {
-                lookup(&columns.y_column)?
+                lookup(y_id)?
             };
             // A radar polygon has one vertex per category: its columns are
             // data, so their lengths are checked here against the pool.

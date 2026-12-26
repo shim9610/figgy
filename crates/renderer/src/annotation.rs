@@ -331,6 +331,9 @@ pub enum LayerHit {
     Annotation { index: usize, id: HitId },
     /// An element of the chart's own hit map.
     Element(HitId),
+    /// A part of the size legend (#798), which reads its series and so is
+    /// not an element of the config's hit map.
+    SizeLegend(model::size_legend::SizeLegendRef),
 }
 
 impl AnnotationMap {

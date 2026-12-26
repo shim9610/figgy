@@ -1631,20 +1631,18 @@ mod tests {
 
     fn edge_cover(e: [f32; 4], px: [f32; 2]) -> f32 {
         let [x0, y0, x1, y1] = e;
-        if y0 == y1 {
-            return 0.0;
-        }
         let lo = y0.min(y1).max(px[1]);
         let hi = y0.max(y1).min(px[1] + 1.0);
-        if hi <= lo {
+        if !(hi > lo) {
             return 0.0;
         }
-        let slope = (x1 - x0) / (y1 - y0);
-        let xa = x0 + (lo - y0) * slope;
-        let xb = x0 + (hi - y0) * slope;
-        let dy = (hi - lo) * (y1 - y0).signum();
+        let span = y1 - y0;
+        let mix = |t: f32| x0 + (x1 - x0) * t;
+        let xa = mix((lo - y0) / span);
+        let xb = mix((hi - y0) / span);
         let a = px[0] + 1.0 - xa;
         let b = px[0] + 1.0 - xb;
+        let (near, far) = (a.min(b), a.max(b));
         let f = |u: f32| {
             if u <= 0.0 {
                 0.0
@@ -1654,12 +1652,17 @@ mod tests {
                 u - 0.5
             }
         };
-        let right = if (b - a).abs() < 1e-4 {
+        let right = if near >= 1.0 {
+            1.0
+        } else if far <= 0.0 {
+            0.0
+        } else if far - near < 1e-4 {
             (0.5 * (a + b)).clamp(0.0, 1.0)
         } else {
-            (f(b) - f(a)) / (b - a)
+            (f(far) - f(near)) / (far - near)
         };
-        dy * right
+        let dir = if span > 0.0 { 1.0 } else { -1.0 };
+        dir * (hi - lo) * right
     }
 
     fn alpha_image(scene: &MarkScene) -> Vec<f32> {

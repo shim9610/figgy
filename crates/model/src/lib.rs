@@ -24,7 +24,7 @@ pub mod layer;
 pub use annotation::{
     Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationElement, AnnotationHandle,
     AnnotationKind, AnnotationLineStyle, AnnotationSpace, ArrowStyle, AxisMap, AxisSpace, BoxStyle,
-    MeasuredText, NoteAlign, PixelSpace, ShapeStyle,
+    MeasuredText, NoteAlign, PixelSpace, ShapeArea, ShapeStyle,
 };
 pub use layer::{
     AnnotationLayer, CellRef, DockSide, InsetAnchor, InsetMarker, LayerRef, OverlayLayer, Subplot,
@@ -49,6 +49,7 @@ pub mod radial;
 pub mod resize;
 pub mod rule;
 pub mod select;
+pub mod size_legend;
 pub mod text;
 pub mod tick;
 pub use rule::RuleKind;
@@ -131,6 +132,7 @@ pub mod molecule;
 pub mod parallel;
 pub mod polar;
 pub mod polygon;
+pub mod ribbon;
 pub mod ternary;
 pub mod tri_mesh;
 pub mod view3d;
@@ -155,6 +157,10 @@ pub use polar::{
     PolarOptions,
 };
 pub use polygon::{PolygonCategory, PolygonColor, PolygonOutline, PolygonSeries};
+pub use ribbon::{
+    ArcSide, MAX_RIBBON_STROKE_WIDTH, RibbonAxis, RibbonEnd, RibbonLane, RibbonMode, RibbonOutline,
+    RibbonSeries,
+};
 pub use tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
 pub mod radar;
 pub use radar::{MIN_RADAR_CATEGORIES, RadarChart};

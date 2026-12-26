@@ -1313,3 +1313,558 @@ fn a_dot_plot_key_draws_each_fraction_as_the_plot_does() {
         );
     }
 }
+
+/// An oncoprint's frequency bars and an UpSet plot's set-size bars (#660)
+/// dock beside a reordered matrix as a track of category bars (#647): each
+/// gene's bar keeps its gene index and the shared order places it on the
+/// row its cells are drawn in, is as long as its value says, grows away from the
+/// plot (to the right, or to the left on an inverted axis) at 1x and 2x,
+/// and its pick reports the gene's bar.
+#[cfg(feature = "tracks")]
+#[test]
+fn marginal_bars_dock_beside_the_reordered_rows() {
+    use renderer::data_config::{BarGroups, CategoryBarDirection, CategoryBarMode};
+    use renderer::{CellRef, DockSide, LayerRef, Subplot, TrackDock};
+    const GENES: usize = 4;
+    // Slot -> gene, bottom slot first.
+    const ORDER: [u32; GENES] = [2, 0, 3, 1];
+    let mut r = renderer();
+    // One full red cell per gene, in sample 0.
+    r.add_column("mcol", &vec![0u32; GENES]).unwrap();
+    r.add_column("mrow", &(0..GENES as u32).collect::<Vec<_>>())
+        .unwrap();
+    let mut slot = [0f32; GENES];
+    for (s, &g) in ORDER.iter().enumerate() {
+        slot[g as usize] = s as f32;
+    }
+    r.add_column("gene", &(0..GENES).map(|g| g as f32).collect::<Vec<_>>())
+        .unwrap();
+    // Gene g's value is g + 1 of 4.
+    r.add_column("value", &(1..=GENES).map(|v| v as f32).collect::<Vec<_>>())
+        .unwrap();
+    let cells = SeriesConfig::new(
+        "cells",
+        "mcol",
+        "mrow",
+        DataRenderType::TileMatrix(TileMatrixSeries::new(vec![TileGlyph::new("cell", RED)])),
+    );
+    let bars = SeriesConfig::new(
+        "bars",
+        "value",
+        "gene",
+        DataRenderType::CategoryBars(
+            renderer::CategoryBarSeries::new(BLUE).with_style(harness::flat_style()),
+        ),
+    );
+    let series = [cells, bars];
+    for (side, inverted) in [(DockSide::Right, false), (DockSide::Left, true)] {
+        let mut config = chart(1, GENES).config().clone();
+        config.left_y.category_order = Some(ORDER.to_vec().into());
+        config.left_y.out_margin = 90.0;
+        config.right_y.out_margin = 90.0;
+        let mut track = renderer::default::default_config();
+        track.legend.visible = false;
+        track.chart_title.visible = false;
+        track.bottom_x.min = 0.0;
+        track.bottom_x.max = 4.0;
+        track.bottom_x.inverted = inverted;
+        track.set_bar_groups(Some(
+            BarGroups::new()
+                .with_mode(CategoryBarMode::Grouped)
+                .with_direction(CategoryBarDirection::Horizontal)
+                .with_group_width(0.5),
+        ));
+        config.subplots.push(
+            Subplot::docked(track, CellRef::Parent, side, 60.0)
+                .with_dock(Some(
+                    TrackDock::new(CellRef::Parent, side, 60.0).with_gap(4.0),
+                ))
+                .with_series(vec!["bars".into()]),
+        );
+        let document = Chart::new(config);
+        let mut placed = document.config().clone();
+        placed.place_docked_tracks();
+        let origin = placed.document_area();
+        let da = placed.data_area().unwrap().0;
+        let ta = placed.subplot_config(0).unwrap().data_area().unwrap().0;
+        for scale in [1.0f32, 2.0] {
+            let img = r
+                .export_rgba(
+                    renderer::ExportSource::chart(&document, &series),
+                    renderer::ExportOptions::document(scale),
+                )
+                .block_on()
+                .unwrap();
+            harness::save(&format!("tile_marginal_bars_{side:?}_{scale}x"), &img);
+            let s = |v: i64| (v as f32 * scale).round() as u32;
+            let (tx0, tx1) = (
+                s(i64::from(ta.x) - i64::from(origin.x)),
+                s(i64::from(ta.x + ta.width) - i64::from(origin.x)),
+            );
+            let (px0, px1) = (
+                s(i64::from(da.x) - i64::from(origin.x)),
+                s(i64::from(da.x + da.width) - i64::from(origin.x)),
+            );
+            for gene in 0..GENES {
+                let row = slot[gene] as f64;
+                // The gene's cell, found where its slot is drawn.
+                let (_, cy) = to_px(&document, 0.0, row, scale);
+                let cy = cy as u32 - s(i64::from(origin.y));
+                let red = bbox(&img, (px0, cy - s(3), px1, cy + s(3)), is_red);
+                assert!(red.is_some(), "{side:?} {scale}x gene {gene} cell");
+                let bar = bbox(&img, (tx0, cy - s(3), tx1, cy + s(3)), is_blue)
+                    .unwrap_or_else(|| panic!("{side:?} {scale}x gene {gene} bar"));
+                let want = (gene as f32 + 1.0) / 4.0 * (tx1 - tx0) as f32;
+                let got = (bar.2 + 1 - bar.0) as f32;
+                assert!(
+                    (got - want).abs() <= 2.0 * scale,
+                    "{side:?} {scale}x gene {gene}: {got} vs {want}"
+                );
+                // The bar starts at the plot side of the track.
+                let base = if inverted {
+                    tx1 - 1 - bar.2
+                } else {
+                    bar.0 - tx0
+                };
+                assert!(
+                    base <= 2 * scale as u32,
+                    "{side:?} {scale}x gene {gene} base {bar:?}"
+                );
+            }
+        }
+        // The pick of the top slot's bar reports its gene.
+        r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
+        let id = r
+            .register_chart(document.config().clone(), series.to_vec())
+            .unwrap();
+        r.chart_mut(id)
+            .unwrap()
+            .set_active_layer(LayerRef::Subplot(0))
+            .unwrap();
+        let stored = r.chart(id).unwrap().config().clone();
+        let ta = stored.subplot_config(0).unwrap().data_area().unwrap().0;
+        let row_h = ta.height as f32 / GENES as f32;
+        let x = if inverted {
+            (ta.x + ta.width) as f32 - 3.0
+        } else {
+            ta.x as f32 + 3.0
+        };
+        let request = renderer::GpuPickRequest::new(
+            [x, ta.y as f32 + row_h * 0.5],
+            stored.document_area(),
+            1.0,
+            0.0,
+        );
+        harness::show_for_pick(&mut r, id, &request);
+        let picked = test_gpu::block_on(
+            r.chart_mut(id)
+                .unwrap()
+                .pick_data(request)
+                .unwrap()
+                .resolve(),
+        )
+        .unwrap();
+        match picked {
+            Some(renderer::PickedData::HistogramBin {
+                series_id,
+                bin_index,
+                ..
+            }) => {
+                assert_eq!(series_id, "bars");
+                assert_eq!(bin_index, ORDER[GENES - 1] as usize, "{side:?}");
+            }
+            other => panic!("{side:?}: expected the top bar, got {other:?}"),
+        }
+        r.chart_mut(id).unwrap().remove().unwrap();
+    }
+}
+
+/// A clustered heatmap (#659): a dense matrix whose rows and columns the
+/// host's clusterings order, a dendrogram docked to the left whose leaf `r`
+/// sits in row slot `r`, and a sample strip docked on top that follows the
+/// column order. Every cell picks its own entry from the ordered slot it
+/// is drawn in, each leaf's edge meets the middle of its row and not the
+/// boundary between rows, and each strip cell's colour is its sample's, at
+/// 1x and 2x.
+#[cfg(all(feature = "tracks", feature = "hierarchy"))]
+#[test]
+fn a_clustered_heatmap_aligns_its_dendrogram_and_strip_with_the_order() {
+    use renderer::hierarchy::{TreeAxis, TreeSeries};
+    use renderer::{CellRef, DockSide, Subplot, TREE_ROOT, TrackDock};
+    const GENES: usize = 4;
+    const SAMPLES: usize = 3;
+    // Slot -> gene (bottom row first) and slot -> sample: the leaves of
+    // the host's trees in order.
+    const ROWS: [u32; GENES] = [3, 1, 0, 2];
+    const COLS: [u32; SAMPLES] = [2, 0, 1];
+    let mut r = renderer();
+    let values: Vec<f32> = (0..GENES * SAMPLES).map(|i| i as f32).collect();
+    r.add_column("z", &values).unwrap();
+    // Root (0); A (1) over leaves 2, 3; B (4) over leaves 5, 6.
+    let parent = vec![TREE_ROOT, 0, 1, 1, 0, 4, 4];
+    r.upsert_tree("tree", &renderer::TreeSource { parent: &parent })
+        .unwrap();
+    r.add_column("height", &vec![2.0f32, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0])
+        .unwrap();
+    r.add_column("strip.sample", &(0..SAMPLES as u32).collect::<Vec<_>>())
+        .unwrap();
+    r.add_column("strip.row", &vec![0u32; SAMPLES]).unwrap();
+    // Sample 0 red, 1 blue, 2 yellow.
+    r.add_column("strip.glyph", &vec![0u32, 1, 2]).unwrap();
+    let series = [
+        SeriesConfig::new(
+            "heat",
+            "",
+            "",
+            DataRenderType::TileMatrix(
+                TileMatrixSeries::new(vec![TileGlyph::new("value", GREY)])
+                    .with_dense_columns(Some(SAMPLES as u32))
+                    .with_color_map(Some(renderer::data_config::PointColorMap::new("z"))),
+            ),
+        ),
+        SeriesConfig::new(
+            "tree",
+            "height",
+            "tree",
+            DataRenderType::Tree(
+                TreeSeries::new(
+                    renderer::data_config::DataLineStyleConfig::new()
+                        .with_line_style(renderer::line::LineStylePreset::Solid)
+                        .with_line_color(GREEN)
+                        .with_line_width(3.0)
+                        .with_fill(None),
+                )
+                .with_depth_axis(TreeAxis::X),
+            ),
+        ),
+        SeriesConfig::new(
+            "strip",
+            "strip.sample",
+            "strip.row",
+            DataRenderType::TileMatrix(
+                TileMatrixSeries::new(vec![
+                    TileGlyph::new("s0", RED),
+                    TileGlyph::new("s1", BLUE),
+                    TileGlyph::new("s2", YELLOW),
+                ])
+                .with_glyph_column(Some("strip.glyph".into())),
+            ),
+        ),
+    ];
+    let bare = |max: f64, categories: Option<Arc<[Category]>>| {
+        let mut track = renderer::default::default_config();
+        track.legend.visible = false;
+        track.chart_title.visible = false;
+        for axis in [
+            &mut track.bottom_x,
+            &mut track.top_x,
+            &mut track.left_y,
+            &mut track.right_y,
+        ] {
+            axis.out_margin = 0.0;
+            axis.label_style.visible = false;
+            axis.line_visible = false;
+            axis.tick = renderer::config::TickVisibility::None;
+        }
+        track.grid.show_major_x = false;
+        track.grid.show_major_y = false;
+        track.grid.show_minor_x = false;
+        track.grid.show_minor_y = false;
+        track.bottom_x.min = 0.0;
+        track.bottom_x.max = max;
+        track.left_y.categories = categories;
+        track
+    };
+    let mut config = chart(SAMPLES, GENES).config().clone();
+    config.bottom_x.category_order = Some(COLS.to_vec().into());
+    config.left_y.category_order = Some(ROWS.to_vec().into());
+    config.left_y.out_margin = 110.0;
+    config.top_x.out_margin = 50.0;
+    config.colorbar = Some(colorbar());
+    config.colorbar.as_mut().unwrap().axis.max = (GENES * SAMPLES - 1) as f64;
+    config.colorbar.as_mut().unwrap().visible = false;
+    config.subplots.push(
+        Subplot::docked(bare(2.0, None), CellRef::Parent, DockSide::Left, 80.0)
+            .with_dock(Some(
+                TrackDock::new(CellRef::Parent, DockSide::Left, 80.0).with_gap(4.0),
+            ))
+            .with_series(vec!["tree".into()]),
+    );
+    config.subplots.push(
+        Subplot::docked(
+            bare(1.0, Some(names("strip", 1))),
+            CellRef::Parent,
+            DockSide::Top,
+            20.0,
+        )
+        .with_dock(Some(
+            TrackDock::new(CellRef::Parent, DockSide::Top, 20.0).with_gap(4.0),
+        ))
+        .with_series(vec!["strip".into()]),
+    );
+    let document = Chart::new(config);
+    let mut placed = document.config().clone();
+    placed.place_docked_tracks();
+    assert_eq!(placed.document_area(), document.config().document_area());
+    let da = placed.data_area().unwrap().0;
+    let tree = placed.subplot_config(0).unwrap().data_area().unwrap().0;
+    let strip = placed.subplot_config(1).unwrap().data_area().unwrap().0;
+    for scale in [1.0f32, 2.0] {
+        let img = r
+            .export_rgba(
+                renderer::ExportSource::chart(&document, &series),
+                renderer::ExportOptions::document(scale),
+            )
+            .block_on()
+            .unwrap();
+        harness::save(&format!("tile_clustered_heatmap_{scale}x"), &img);
+        let s = |v: f32| (v * scale) as u32;
+        let row_h = da.height as f32 / GENES as f32;
+        // Halfway along each leaf's edge (height 0.5 of 2).
+        let edge_x = s(tree.x as f32 + tree.width as f32 * 0.25);
+        for slot in 0..GENES {
+            let mid = da.y as f32 + row_h * (GENES - 1 - slot) as f32 + row_h * 0.5;
+            let leaf = bbox(
+                &img,
+                (edge_x - 1, s(mid - 4.0), edge_x + 2, s(mid + 4.0)),
+                is_green,
+            );
+            assert!(leaf.is_some(), "{scale}x leaf in slot {slot}");
+            if slot > 0 {
+                let between = da.y as f32 + row_h * (GENES - slot) as f32;
+                assert!(
+                    bbox(
+                        &img,
+                        (edge_x - 1, s(between - 2.0), edge_x + 2, s(between + 2.0)),
+                        is_green
+                    )
+                    .is_none(),
+                    "{scale}x no leaf between slots {} and {slot}",
+                    slot - 1
+                );
+            }
+        }
+        let col_w = da.width as f32 / SAMPLES as f32;
+        let strip_y = s(strip.y as f32 + strip.height as f32 * 0.5);
+        for (slot, &sample) in COLS.iter().enumerate() {
+            let x = s(da.x as f32 + col_w * (slot as f32 + 0.5));
+            let p = pixel(&img, x, strip_y);
+            let ok = [is_red, is_blue, is_yellow][sample as usize](p);
+            assert!(ok, "{scale}x strip slot {slot}: {p:?}");
+        }
+    }
+    // Each ordered slot picks its gene's and sample's entry.
+    for (sy, &gene) in ROWS.iter().enumerate() {
+        for (sx, &sample) in COLS.iter().enumerate() {
+            assert_eq!(
+                pick(
+                    &mut r,
+                    &document,
+                    &series,
+                    1.0,
+                    at(&document, sx as f64, sy as f64, 1.0)
+                ),
+                Some(("heat".into(), gene as usize * SAMPLES + sample as usize)),
+                "slot ({sx}, {sy})"
+            );
+        }
+    }
+}
+
+/// A substitution spectrum (#673): one category bar series whose bars take
+/// their class' colour through per-bar overrides, under a class band drawn
+/// as a one-row tile matrix in a track docked on top. Each context's bar
+/// has the colour of the band cell over it, at 1x and 2x, and a bar picks
+/// its context.
+#[cfg(feature = "tracks")]
+#[test]
+fn a_spectrum_colours_each_bar_as_the_band_over_it() {
+    use renderer::data_config::{CategoryBarOverride, CategoryBarTarget};
+    use renderer::{CellRef, DockSide, LayerRef, Subplot, TrackDock};
+    const CONTEXTS: usize = 12;
+    const PER_CLASS: usize = 4;
+    let classes = [RED, BLUE, GREEN];
+    let mut r = renderer();
+    r.add_column(
+        "context",
+        &(0..CONTEXTS).map(|i| i as f32).collect::<Vec<_>>(),
+    )
+    .unwrap();
+    r.add_column("share", &vec![3.0f32; CONTEXTS]).unwrap();
+    r.add_column("band.context", &(0..CONTEXTS as u32).collect::<Vec<_>>())
+        .unwrap();
+    r.add_column("band.row", &vec![0u32; CONTEXTS]).unwrap();
+    r.add_column(
+        "band.class",
+        &(0..CONTEXTS as u32)
+            .map(|i| i / PER_CLASS as u32)
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let overrides = (PER_CLASS..CONTEXTS)
+        .map(|i| {
+            CategoryBarOverride::new(CategoryBarTarget::new(format!("s{i}"), "spectrum"))
+                .with_color(Some(classes[i / PER_CLASS]))
+        })
+        .collect();
+    let series = [
+        SeriesConfig::new(
+            "spectrum",
+            "context",
+            "share",
+            DataRenderType::CategoryBars(
+                renderer::CategoryBarSeries::new(classes[0])
+                    .with_style(harness::flat_style())
+                    .with_overrides(Some(overrides)),
+            ),
+        ),
+        SeriesConfig::new(
+            "band",
+            "band.context",
+            "band.row",
+            DataRenderType::TileMatrix(
+                TileMatrixSeries::new(
+                    classes
+                        .iter()
+                        .enumerate()
+                        .map(|(k, &c)| TileGlyph::new(format!("class {k}"), c))
+                        .collect::<Vec<_>>(),
+                )
+                .with_glyph_column(Some("band.class".into())),
+            ),
+        ),
+    ];
+    let mut config = chart(CONTEXTS, 0).config().clone();
+    config.left_y.categories = None;
+    config.left_y.min = 0.0;
+    config.left_y.max = 4.0;
+    config.top_x.out_margin = 40.0;
+    let mut band = renderer::default::default_config();
+    band.legend.visible = false;
+    band.chart_title.visible = false;
+    for axis in [
+        &mut band.bottom_x,
+        &mut band.top_x,
+        &mut band.left_y,
+        &mut band.right_y,
+    ] {
+        axis.out_margin = 0.0;
+        axis.label_style.visible = false;
+        axis.line_visible = false;
+        axis.tick = renderer::config::TickVisibility::None;
+    }
+    band.left_y.categories = Some(names("band", 1));
+    config.subplots.push(
+        Subplot::docked(band, CellRef::Parent, DockSide::Top, 16.0)
+            .with_dock(Some(
+                TrackDock::new(CellRef::Parent, DockSide::Top, 16.0).with_gap(4.0),
+            ))
+            .with_series(vec!["band".into()]),
+    );
+    let document = Chart::new(config);
+    let placed = document.config().clone();
+    let da = placed.data_area().unwrap().0;
+    let strip = placed.subplot_config(0).unwrap().data_area().unwrap().0;
+    let preds = [is_red, is_blue, is_green];
+    for scale in [1.0f32, 2.0] {
+        let img = r
+            .export_rgba(
+                renderer::ExportSource::chart(&document, &series),
+                renderer::ExportOptions::document(scale),
+            )
+            .block_on()
+            .unwrap();
+        harness::save(&format!("tile_spectrum_{scale}x"), &img);
+        let s = |v: f32| (v * scale) as u32;
+        let band_y = s(strip.y as f32 + strip.height as f32 * 0.5);
+        for i in 0..CONTEXTS {
+            let (x, bar_y) = at(&document, i as f64, 1.5, scale);
+            let want = preds[i / PER_CLASS];
+            assert!(want(pixel(&img, x, bar_y)), "{scale}x bar {i}");
+            assert!(want(pixel(&img, x, band_y)), "{scale}x band over bar {i}");
+        }
+        assert!(s(strip.y as f32 + strip.height as f32) <= s(da.y as f32));
+    }
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
+    let id = r
+        .register_chart(document.config().clone(), series.to_vec())
+        .unwrap();
+    r.chart_mut(id)
+        .unwrap()
+        .set_active_layer(LayerRef::Base)
+        .unwrap();
+    let (x, y) = at(&document, 6.0, 1.5, 1.0);
+    let request = renderer::GpuPickRequest::new(
+        [x as f32, y as f32],
+        document.config().document_area(),
+        1.0,
+        0.0,
+    );
+    harness::show_for_pick(&mut r, id, &request);
+    let picked = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
+    match picked {
+        Some(renderer::PickedData::HistogramBin {
+            series_id,
+            bin_index,
+            ..
+        }) => assert_eq!((series_id.as_str(), bin_index), ("spectrum", 6)),
+        other => panic!("expected bar 6, got {other:?}"),
+    }
+}
+
+/// A sequence alignment (#672): a dense tile matrix whose glyph column is
+/// the residue code. Each cell draws its residue's glyph, a gap (a code
+/// past the glyph table) leaves the background cell and picks nothing,
+/// and a residue picks its entry, at 1x and 2x.
+#[test]
+fn an_alignment_draws_residues_by_code_and_leaves_gaps_empty() {
+    const COLUMNS: usize = 3;
+    // Two sequences: R B gap / gap R B, codes 0 red, 1 blue, 2 past the table.
+    let codes = vec![0u32, 1, 2, 2, 0, 1];
+    let mut r = renderer();
+    r.add_column("residue", &codes).unwrap();
+    let series = SeriesConfig::new(
+        "msa",
+        "",
+        "",
+        DataRenderType::TileMatrix(
+            TileMatrixSeries::new(vec![TileGlyph::new("R", RED), TileGlyph::new("B", BLUE)])
+                .with_glyph_column(Some("residue".into()))
+                .with_dense_columns(Some(COLUMNS as u32))
+                .with_background(Some(GREY)),
+        ),
+    );
+    let chart = chart(COLUMNS, 2);
+    let preds: [fn(&[u8]) -> bool; 3] = [is_red, is_blue, is_grey];
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, std::slice::from_ref(&series), scale);
+        harness::save(&format!("tile_alignment_{scale}x"), &img);
+        for (i, &code) in codes.iter().enumerate() {
+            let (x, y) = ((i % COLUMNS) as f64, (i / COLUMNS) as f64);
+            let (px, py) = at(&chart, x, y, scale);
+            assert!(
+                preds[code as usize](pixel(&img, px, py)),
+                "{scale}x entry {i}: {:?}",
+                pixel(&img, px, py)
+            );
+            let hit = pick(
+                &mut r,
+                &chart,
+                std::slice::from_ref(&series),
+                scale,
+                (px, py),
+            );
+            let want = (code < 2).then(|| ("msa".to_string(), i));
+            assert_eq!(hit, want, "{scale}x pick of entry {i}");
+        }
+    }
+}

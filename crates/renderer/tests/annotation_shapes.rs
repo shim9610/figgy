@@ -23,7 +23,7 @@ use renderer::resize::ResizeHandle;
 use renderer::{
     Anchor, Annotation, AnnotationKind, AnnotationLineStyle, AnnotationSkip, Chart, Color,
     DataLineStyleConfig, DataRenderType, DrawnPart, LayerRef, RasterImage, RenderWarning, Renderer,
-    RendererDevice, SeriesConfig, ShapeStyle, layout::NudgeResult,
+    RendererDevice, SeriesConfig, ShapeArea, ShapeStyle, layout::NudgeResult,
 };
 use test_gpu::shared_device;
 
@@ -269,6 +269,167 @@ fn a_shape_is_clipped_to_the_plot() {
         "{:?}",
         map.warnings()
     );
+}
+
+/// #799: a shape with `ShapeArea::Panel` reaches into the margin, at 1x
+/// and 2x, above and below the data; the same shape with the default
+/// `Plot` is cut at the plot's edge. The margin part is hit and dragged
+/// through the chart view's annotation map, and the vector export writes it.
+#[test]
+fn a_panel_shape_reaches_into_the_margin() {
+    let mut r = renderer();
+    // From inside the plot to past its right edge, and a frame below the
+    // plot over the bottom axis' labels.
+    let items = |area: ShapeArea, below: bool| {
+        vec![
+            rect(
+                (0.8, 0.2),
+                (1.3, 0.4),
+                filled(RED).with_area(area).with_below(below),
+            ),
+            rect(
+                (0.3, 1.04),
+                (0.6, 1.12),
+                filled(BLUE).with_area(area).with_below(below),
+            ),
+        ]
+    };
+    for below in [false, true] {
+        let plotted = chart(items(ShapeArea::Plot, below));
+        let paneled = chart(items(ShapeArea::Panel, below));
+        for scale in [1.0f32, 2.0] {
+            let p = plot(&paneled, scale);
+            let margin_right = (p.x + p.width + 6.0 * scale, at(&paneled, scale, 0.0, 0.3).1);
+            let under = at(&paneled, scale, 0.45, 1.08);
+            let img = export(&mut r, &paneled, &[], scale);
+            save(&format!("shapes-panel-{below}-{scale}x"), &img);
+            assert!(
+                is_red(pixel(&img, at(&paneled, scale, 0.95, 0.3))),
+                "{scale}x inside"
+            );
+            assert!(
+                is_red(pixel(&img, margin_right)),
+                "{scale}x below={below}: right margin"
+            );
+            assert!(
+                is_blue(pixel(&img, under)),
+                "{scale}x below={below}: under the plot"
+            );
+            let img = export(&mut r, &plotted, &[], scale);
+            assert!(
+                is_red(pixel(&img, at(&plotted, scale, 0.95, 0.3))),
+                "{scale}x plot inside"
+            );
+            assert!(
+                !is_red(pixel(&img, margin_right)),
+                "{scale}x plot: cut at the edge"
+            );
+            assert!(
+                !is_blue(pixel(&img, under)),
+                "{scale}x plot: nothing under the plot"
+            );
+        }
+    }
+    // Hit and drag in the margin.
+    let paneled = chart(items(ShapeArea::Panel, false));
+    let area = paneled.config().chart_area.0;
+    let view = r
+        .create_chart_view(&paneled, area, renderer::ViewOptions::new())
+        .unwrap();
+    let map = view.annotation_map();
+    assert!(map.warnings().is_empty(), "{:?}", map.warnings());
+    let (ux, uy) = at(&paneled, 1.0, 0.45, 1.08);
+    let hit = map
+        .hit_test([ux, uy])
+        .and_then(|id| map.element(id))
+        .map(|e| e.index);
+    assert_eq!(hit, Some(1), "the frame under the plot is hit");
+    let frame = map.find(1).unwrap();
+    let mut layer = paneled.config().annotations.clone();
+    assert_eq!(
+        map.drag_by(&mut layer, frame, 6.0, 4.0),
+        Some(NudgeResult::Moved)
+    );
+    let svg = r
+        .export_svg(
+            renderer::ExportSource::chart(&paneled, &[]),
+            renderer::ExportOptions::document(1.0),
+        )
+        .block_on()
+        .unwrap();
+    // The frame under the plot is a filled rectangle below the plot's
+    // bottom edge in the vector export too.
+    let bottom = plot(&paneled, 1.0);
+    let bottom = bottom.y + bottom.height;
+    let file = svg_parts::read(&svg);
+    assert!(
+        file.parts.iter().any(|p| matches!(
+            p,
+            svg_parts::ReadPart::Part(DrawnPart::Rect(rect), None) if rect.y > bottom
+        )),
+        "the frame under the plot is in the SVG"
+    );
+}
+
+/// #799: the 6..160 px limit of an annotation text is on paper. A 9 px
+/// text shown at a display scale of 0.3 and exported at 0.3x is drawn
+/// without an error or a warning.
+#[test]
+fn a_small_text_draws_at_a_small_display_scale() {
+    let mut r = renderer();
+    let chart = chart(vec![Annotation::new(AnnotationKind::Text {
+        anchor: Anchor::Ratio { x: 0.4, y: 0.4 },
+        text: renderer::text::RichText::plain("note", Color::BLACK, 9.0, ""),
+        box_style: None,
+        align: Default::default(),
+    })]);
+    let bare = chart_without_items(&chart);
+    for scale in [0.3f32, 0.5] {
+        let with = export(&mut r, &chart, &[], scale);
+        let without = export(&mut r, &bare, &[], scale);
+        let inked = with
+            .rgba
+            .chunks_exact(4)
+            .zip(without.rgba.chunks_exact(4))
+            .filter(|(a, b)| a.iter().zip(*b).any(|(x, y)| x.abs_diff(*y) > 24))
+            .count();
+        assert!(inked > 0, "{scale}x: the text draws");
+    }
+    let id = r
+        .register_chart(chart.config().clone(), Vec::new())
+        .unwrap();
+    r.chart_mut(id)
+        .unwrap()
+        .set_display(Some((
+            (WIDTH as f32 * 0.3) as u32,
+            (HEIGHT as f32 * 0.3) as u32,
+        )))
+        .unwrap();
+    let (config, rect, scale) = r.chart(id).unwrap().display_config();
+    assert!(scale < 0.31, "{scale}");
+    let shown = Chart::new(config.into_owned());
+    let view = r
+        .create_chart_view(
+            &shown,
+            rect,
+            renderer::ViewOptions::new().with_display_scale(scale),
+        )
+        .unwrap();
+    assert!(
+        view.annotation_map().find(0).is_some(),
+        "the text is placed"
+    );
+    assert!(
+        view.annotation_map().warnings().is_empty(),
+        "{:?}",
+        view.annotation_map().warnings()
+    );
+}
+
+fn chart_without_items(chart: &Chart) -> Chart {
+    let mut config = chart.config().clone();
+    config.annotations.items.clear();
+    Chart::new(config)
 }
 
 /// A shape with `below` sits under the data, one without over it.

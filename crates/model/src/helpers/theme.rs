@@ -2998,7 +2998,9 @@ impl Theme {
             | DataRenderType::Tree(_)
             // A tile matrix's colours are its glyph table's (#648).
             | DataRenderType::TileMatrix(_)
-            | DataRenderType::RangeLinks(_) => {}
+            | DataRenderType::RangeLinks(_)
+            // A ribbon keeps its own colour and width (#649).
+            | DataRenderType::Ribbon(_) => {}
         }
         if let DataRenderType::RangeBars(RangeBarSeries {
             whiskers,

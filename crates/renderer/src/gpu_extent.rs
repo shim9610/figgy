@@ -188,7 +188,9 @@ impl GpuSeriesFitMode {
             | DataRenderType::CategoryBars(_)
             | DataRenderType::BoxPlot(_)
             | DataRenderType::RangeBars(_)
-            | DataRenderType::RangeLinks(_) => {
+            | DataRenderType::RangeLinks(_)
+            // Ribbons fit from their end columns' statistics (#649).
+            | DataRenderType::Ribbon(_) => {
                 return None;
             }
             // A radar series and streamlines fit as the line they draw (the
@@ -301,6 +303,7 @@ impl GpuSeriesExtentMode {
             | DataRenderType::BoxPlot(_)
             | DataRenderType::RangeBars(_)
             | DataRenderType::RangeLinks(_)
+            | DataRenderType::Ribbon(_)
             // A ternary chart's axes are the triangle, not a data extent.
             | DataRenderType::Ternary(_)
             // A parallel chart's are the categorical positions and the
