@@ -315,6 +315,29 @@ impl PrepareContext<'_> {
                 });
                 continue;
             }
+            // A tree reads its tree column and distance column through its
+            // own group 3 (#646): no generic handle is looked up, and it
+            // draws nothing but its own layer. Resident and precise only.
+            if let Some(tree) = tree_series(rt) {
+                let layer = if primitives.tree && phase.is_none() {
+                    self.tree_layer(
+                        view,
+                        chart_config,
+                        pipelines,
+                        column_buffer,
+                        *series,
+                        tree,
+                        &mut lookup,
+                    )?
+                } else {
+                    None
+                };
+                out.push(data_render::SeriesLayers {
+                    tree: layer,
+                    ..data_render::SeriesLayers::empty()
+                });
+                continue;
+            }
             // Range links read no column (#357): they route from their
             // bars' group 3, so the generic handles are the bars' own. Bars
             // left out of this pass (their pipelines still compiling, #299)
@@ -477,6 +500,7 @@ impl PrepareContext<'_> {
                 stem,
                 line,
                 parallel,
+                tree: None,
                 line_extra,
                 scatter,
                 line_3d,

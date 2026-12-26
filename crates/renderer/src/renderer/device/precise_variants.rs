@@ -174,6 +174,12 @@ impl PreciseNeeds {
                 // a point is picked (#141).
                 needs.add(K::LineParallel, primitives.parallel);
                 needs.add(K::LineParallelSelection, primitives.parallel && typed_point);
+                // A tree's edges, markers and wedges, and the picked
+                // subtree's redraw (#646).
+                needs.add(K::Tree, primitives.tree);
+                needs.add(K::TreeDot, primitives.tree);
+                needs.add(K::TreeWedge, primitives.tree);
+                needs.add(K::TreeSelection, primitives.tree && typed_point);
                 needs.add(K::Scatter, primitives.scatter && planar_series);
                 needs.add(K::Bar, primitives.bar);
                 needs.add(K::CategoryBar, primitives.category_bars);

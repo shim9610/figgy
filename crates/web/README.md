@@ -201,7 +201,7 @@ to reach through `element.kernel`: the annotation layer
 (`annotations`, `addAnnotation`, `setAnnotation`, `removeAnnotation`,
 `dragAnnotation`, `hitAnnotation`, ...), `setCategoricalDocument`,
 `setBoxplotDocument` and `setRadarDocument`, `registerRecord`,
-`registerRagged` and `registerTriangles`, `decorationBounds`,
+`registerRagged`, `registerTriangles` and `registerTree`, `decorationBounds`,
 `autoFitSubplot`, `zoomView`, `pressFeynman`, `pressRangeLink` and
 `pressEnergyLabel`, all through its busy gate. It holds the snap modifier
 itself while Alt (Option) is down on a pointer event; `setSnapModifier(true)`

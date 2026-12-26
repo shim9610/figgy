@@ -100,6 +100,7 @@ impl<'a> SelectionLayers<'a> {
             stem: None,
             line: None,
             parallel: None,
+            tree: None,
             line_extra: None,
             scatter: None,
             line_3d: None,

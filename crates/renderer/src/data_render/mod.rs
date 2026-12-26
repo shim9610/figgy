@@ -30,6 +30,8 @@ mod selection;
 pub(crate) use selection::*;
 mod line;
 pub use line::*;
+mod tree;
+pub use tree::*;
 mod stylized;
 pub use stylized::*;
 mod scatter;
@@ -71,14 +73,16 @@ pub mod vector;
 pub use column_pool::{
     AllocError, BOX_PLOT_RECORD, BatchSource, ColumnHandle, ColumnId, ColumnPool, DefragPolicy,
     GpuAllocCtx, GrowthPolicy, MAX_RECORD_FIELDS, RaggedSource, RecordSchema, RecordSource,
-    TriangleSource,
+    TREE_ROOT, TreeSource, TriangleSource,
 };
 #[cfg(feature = "test-internals")]
 pub use column_pool::{
-    ColumnSlot, FreeRegion, RaggedRef, RaggedStats, RecordRef, RecordStats, TriangleRef,
-    TriangleStats,
+    ColumnSlot, FreeRegion, RaggedRef, RaggedStats, RecordRef, RecordStats, TreeRef, TreeStats,
+    TriangleRef, TriangleStats,
 };
-pub(crate) use column_pool::{ColumnStaging, ColumnStagingError, RaggedId, RecordId, TriangleId};
+pub(crate) use column_pool::{
+    ColumnStaging, ColumnStagingError, RaggedId, RecordId, TreeId, TriangleId,
+};
 
 // Instance, adapter, surface, and device setup.
 

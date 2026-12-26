@@ -23,6 +23,8 @@ impl DataRenderType {
             | DataRenderType::Molecule(_)
             // Its residues (#562).
             | DataRenderType::Cartoon(_)
+            // Its nodes, in pre-order: the row order (#646).
+            | DataRenderType::Tree(_) => true,
             // Its entries, in entry order (#648).
             | DataRenderType::TileMatrix(_) => true,
             DataRenderType::Vector(VectorSeries { components, .. }) => {
@@ -156,9 +158,19 @@ impl crate::config::Config {
                 let Some(next) = points().nth(shift(index, dy, points().count())) else {
                     return Ok(None);
                 };
-                let mut count = match next.render_type.box_plot().and_then(|b| b.points.as_ref()) {
-                    Some(points) => len(&points.positions).min(len(&points.values)),
-                    None => len(&next.x_column).min(len(&next.y_column)),
+                let mut count = match (
+                    next.render_type.box_plot().and_then(|b| b.points.as_ref()),
+                    &next.render_type,
+                ) {
+                    (Some(points), _) => len(&points.positions).min(len(&points.values)),
+                    // A tree's nodes: its tree column's rows, and its
+                    // distance column's when it names one (#646).
+                    (None, DataRenderType::Tree(tree)) => {
+                        let nodes = len(tree.tree_column(next));
+                        tree.distance_column(next)
+                            .map_or(nodes, |column| nodes.min(len(column)))
+                    }
+                    (None, _) => len(&next.x_column).min(len(&next.y_column)),
                 };
                 // A dense tile matrix names no index column: its entries
                 // are the rows of its glyph, colour and size columns (#648).
