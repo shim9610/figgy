@@ -1066,14 +1066,8 @@ fn page_of_charts() {
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
-    });
-    let readback = r.device().create_buffer(&wgpu::BufferDescriptor {
-        label: Some("page readback"),
-        size: (WIDTH * 4 * HEIGHT) as u64,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
     });
     let mut charts = Vec::new();
     for name in &names {
@@ -1114,18 +1108,6 @@ fn page_of_charts() {
             });
             r.paint_prepared(&mut pass, (WIDTH, HEIGHT), &prepared).expect("paint");
         }
-        encoder.copy_texture_to_buffer(
-            texture.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &readback,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(WIDTH * 4),
-                    rows_per_image: Some(HEIGHT),
-                },
-            },
-            wgpu::Extent3d { width: WIDTH, height: HEIGHT, depth_or_array_layers: 1 },
-        );
         r.queue().submit([encoder.finish()]);
         r.wait_idle().expect("wait");
     };
