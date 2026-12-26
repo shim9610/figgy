@@ -628,6 +628,9 @@ pub struct ColumnPickRingLayer<'a> {
     /// (`create_highlight_bind_group`), and the draw binds only the quad,
     /// one instance per row. `None` for one picked point's ring.
     pub highlight: Option<u32>,
+    /// A highlight's rows for the vector export (#651, #752); `None` for a
+    /// picked ring and for a highlight the emit does not write.
+    pub emit_rows: Option<HighlightEmit>,
 }
 impl ColumnPickRingLayer<'_> {
     /// The lanes of each vertex slot the pick ring binds (#630): slot 0 is the
@@ -658,6 +661,19 @@ pub(crate) struct HighlightRowsGpu {
 }
 
 const _: () = assert!(std::mem::size_of::<HighlightRowsGpu>() == 64);
+
+/// What the vector export's emit (#752) reads to write a highlighted row
+/// set (#651), beside the highlight's draw: the ring's or outline's style
+/// as a plain style group (the draw's group 1 is the highlight layout),
+/// the row set's `u32` lane base in the pool and the rows the series draws
+/// (`EMIT_ROWS` in `common/vector_emit.wgsl`). A handle to the draw's own
+/// style buffer and two scalars: nothing per row.
+#[derive(Clone)]
+pub struct HighlightEmit {
+    pub style_bg: wgpu::BindGroup,
+    pub rows: u32,
+    pub drawn: u32,
+}
 
 /// The lane base index of each column a highlight entry reads.
 pub(crate) const HIGHLIGHT_BASE_ROWS: usize = 0;

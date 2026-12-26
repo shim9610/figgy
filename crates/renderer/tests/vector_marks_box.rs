@@ -114,6 +114,26 @@ fn assert_written_as_drawn(r: &mut Renderer, chart: &Chart, series: &[SeriesConf
     }
 }
 
+/// The rows `sets` picks in `chart`, highlighted through row sets instead
+/// (#651): the highlight draws as the picked rows do, and is written as
+/// drawn.
+fn assert_linked_written_as_drawn(
+    r: &mut Renderer,
+    chart: &Chart,
+    series: &[SeriesConfig],
+    sets: &[(&str, &[u32])],
+    name: &str,
+) {
+    let (linked, linked_series) = harness::linked_rows(r, chart, series, sets);
+    for scale in SCALES {
+        assert!(
+            png(r, chart, series, scale).rgba == png(r, &linked, &linked_series, scale).rgba,
+            "{name} at {scale}x: the highlighted rows draw as the picked ones"
+        );
+    }
+    assert_written_as_drawn(r, &linked, &linked_series, &format!("{name}_linked"));
+}
+
 /// One box: whisker low, q1, median, q3, whisker high, mean, CI low, CI
 /// high.
 type Stats = [f64; 8];
@@ -355,6 +375,13 @@ fn boxes_are_written_as_the_png_draws_them() {
             chart.config_mut().picked_data =
                 Some(picked(vec![bin("one", 1, None), bin("two", 2, None)]));
             assert_written_as_drawn(&mut r, &chart, &series, &format!("{name}_picked"));
+            assert_linked_written_as_drawn(
+                &mut r,
+                &chart,
+                &series,
+                &[("one", &[1]), ("two", &[2])],
+                &name,
+            );
         }
     }
 }
@@ -474,6 +501,7 @@ fn violins_and_raw_points_are_written_as_the_png_draws_them() {
             // A picked violin with its box, then one half, then a point.
             chart.config_mut().picked_data = Some(picked(vec![bin("v", 1, None)]));
             assert_written_as_drawn(&mut r, &chart, &series, &format!("{name}_picked"));
+            assert_linked_written_as_drawn(&mut r, &chart, &series, &[("v", &[1])], &name);
             if label == "split" {
                 chart.config_mut().picked_data =
                     Some(picked(vec![bin("v", 0, Some(ViolinSide::Low))]));

@@ -138,6 +138,7 @@ impl PrepareContext<'_> {
             size_value: None,
             instance: 0,
             highlight: Some(count),
+            emit_rows: None,
         });
         Ok(())
     }
@@ -330,6 +331,18 @@ impl PrepareContext<'_> {
                     });
                 params.counts[1] = u32::try_from(drawn).unwrap_or(u32::MAX);
                 let params_buf = data_render::create_highlight_params_buffer(&self.device, &params);
+                // The vector export writes the rings through the picked
+                // ring's emit, which binds the ring's style as a plain
+                // style group.
+                let emit_rows = data_render::HighlightEmit {
+                    style_bg: data_render::create_style_bind_group(
+                        &self.device,
+                        &self.style_bgl,
+                        &ring_buf,
+                    ),
+                    rows: params.bases[data_render::HIGHLIGHT_BASE_ROWS],
+                    drawn: params.counts[1],
+                };
                 picked.push(ColumnPickRingLayer {
                     pipeline,
                     third,
@@ -354,6 +367,7 @@ impl PrepareContext<'_> {
                     size_value,
                     instance: 0,
                     highlight: Some(count),
+                    emit_rows: Some(emit_rows),
                 });
                 return Ok(());
             }
@@ -415,6 +429,7 @@ impl PrepareContext<'_> {
             size_value,
             instance,
             highlight: None,
+            emit_rows: None,
         };
         // The variant the ring's slots need (#630); a miss leaves the ring
         // out until the frame builds it again.

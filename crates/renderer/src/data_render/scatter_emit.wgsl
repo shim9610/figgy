@@ -44,7 +44,12 @@ fn vector_emit_markers(@builtin(global_invocation_id) id: vec3<u32>) {
     if (i >= emit_params.count) {
         return;
     }
-    let inst = emit_params.first + i;
+    // A highlight's ring is its row set's row (`emit_row`, #651).
+    let inst = emit_row(emit_params.first + i);
+    if (!emit_row_drawn(inst)) {
+        emit_none(i);
+        return;
+    }
     let tf = transform;
     let xv = emit_read_pair(emit_base(EMIT_X), inst);
     let yv = emit_read_pair(emit_base(EMIT_Y), inst);

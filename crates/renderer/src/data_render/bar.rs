@@ -385,6 +385,8 @@ pub struct ColumnBarSelectionLayer<'a> {
     /// A category or range bar highlight's styles for the vector export's
     /// emit (#752); the draw does not read them.
     pub emit_styles: Option<BarHighlightStyles>,
+    /// A histogram highlight's rows for the vector export (#651, #752).
+    pub emit_rows: Option<super::HighlightEmit>,
     /// Vertices per instance: `CATEGORY_BAR_VERTICES` for a bar or box,
     /// `RANGE_LINK_VERTICES` for a range link (#357), `BAR_SELECTION_VERTICES`
     /// for a histogram bin.

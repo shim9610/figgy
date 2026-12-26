@@ -4749,3 +4749,36 @@ after; min–max over the variants): polar range bar draw 94–119 ms
 typed pick 52–61 ms (rectangular 77–440); the genomic polar draw
 100–176 ms, its picked bar 59–129 ms, its pick 57–62 ms; each new module
 16–34 ms.
+
+## Highlighted rows in the vector export (#651)
+
+The SVG and PDF exports with `VectorData::Marks` write a highlighted row
+set through the emit entries that write picked rows (`SHADER_COMMON.md`
+§5.30). Only the export's emit modules change; no draw module, pipeline,
+bind group layout or binding changes, and the pipeline count is the same.
+Source growth: `common/vector_emit.wgsl` +990 bytes (in every emit module),
+`bar_emit.wgsl` +1,643, `field_emit.wgsl` +808, `scatter_emit.wgsl` +154.
+
+Lavapipe, `all_shader_compilation_times_and_entry_coverage`, median of three
+runs before and after (range in brackets), in ms:
+
+| Emit module or entry | Before | After |
+|---|---:|---:|
+| marker emit module | 8.3 [6.5–10.2] | 7.6 [6.2–11.6] |
+| `vector_emit_markers` | 70.7 [52.9–81.8] | 68.5 [50.4–128.9] |
+| line emit module | 8.7 [6.2–13.2] | 8.5 [6.0–12.9] |
+| error bar emit module | 5.8 [4.9–6.7] | 6.1 [4.5–11.4] |
+| field emit module | 12.8 [11.3–17.5] | 14.2 [10.9–17.3] |
+| `vector_emit_field_selection` | 46.3 [24.3–77.7] | 42.4 [25.6–56.3] |
+| bar emit module | 25.3 [19.0–30.4] | 20.7 [19.2–22.6] |
+| `vector_emit_bar_selection` | 166.6 [58.4–306.9] | 166.7 [58.9–421.8] |
+| `vector_emit_category_bar_selection` | 67.9 [47.3–90.4] | 65.2 [50.2–84.8] |
+| `vector_emit_range_bar_selection` | 94.0 [50.3–168.8] | 90.7 [51.1–167.1] |
+| `vector_emit_box_plot_selection` | 105.4 [52.0–218.7] | 102.4 [52.4–164.2] |
+| `vector_emit_violin_selection` | 122.6 [63.4–251.6] | 119.0 [61.1–170.0] |
+| All 25 emit modules and entries | 2,026.7 | 1,977.7 |
+
+Every change is inside the run-to-run spread. The emits compile only when a
+document is exported with marks, so no frame, first pick or prewarm reads
+them. Chromium with SwiftShader is left for the single full run at the end
+of 0.20.

@@ -3028,6 +3028,21 @@ to 3 with the output at 3, the parameters at 4, the category group's 8 to
 highlight binds the bar's body style as group 1, so it resolves the colours
 the body shows, and reads the ring from binding 12.
 
+A highlighted row set (#651, §5.39) is written as its picked rows are, by
+the same entries, one instance per row of the set. The marker emit's rings
+and the histogram bin outlines take the parameter flag `EMIT_ROWS`: lane
+base 7 is the row set's `u32` column and lane base 6 the rows the draw has,
+so instance `i` writes row `rows[i]` (`emit_row`) and a row past the draw's
+writes nothing (`emit_row_drawn`), as `highlight_rows.wgsl` draws them; the
+layer binds the ring's or outline's style as a plain style group in place
+of the highlight layout. The category, range bar, box and violin highlight
+emits read the rows from their ring's style at binding 12
+(`SELECTION_ROWS_SHAPE`, `emit_ring_row`, `emit_ring_rows_hold`), as their
+draws read their own style (`selection_rows.wgsl`), and the heat map cell
+emit reads them from the selection it binds (`DATA_SELECTION_KIND_CELL_ROWS`,
+the cell `rows[i]` as `y · x_cells + x`), as `vs_field_selection` does.
+Nothing per row is copied: the rows are the host's row set, read in place.
+
 The fragment holds what every emit shares: group 3 bindings 2 to 5 (the
 pool, the output chunk, the parameters and a dashed line's arc pairs; 0 and
 1 are the draw module's own value map where it has one), the parameter

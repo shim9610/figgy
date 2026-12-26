@@ -113,6 +113,26 @@ fn assert_written_as_drawn(r: &mut Renderer, chart: &Chart, series: &[SeriesConf
     }
 }
 
+/// The rows `sets` picks in `chart`, highlighted through row sets instead
+/// (#651): the highlight draws as the picked rows do, and is written as
+/// drawn.
+fn assert_linked_written_as_drawn(
+    r: &mut Renderer,
+    chart: &Chart,
+    series: &[SeriesConfig],
+    sets: &[(&str, &[u32])],
+    name: &str,
+) {
+    let (linked, linked_series) = harness::linked_rows(r, chart, series, sets);
+    for scale in SCALES {
+        assert!(
+            png(r, chart, series, scale).rgba == png(r, &linked, &linked_series, scale).rgba,
+            "{name} at {scale}x: the highlighted rows draw as the picked ones"
+        );
+    }
+    assert_written_as_drawn(r, &linked, &linked_series, &format!("{name}_linked"));
+}
+
 /// Whether every image of `text` is narrower than the colourbar strip can
 /// be (a data image covers the plot).
 fn colorbar_strip_only(text: &str, scale: f32) -> bool {
@@ -231,6 +251,14 @@ fn heat_maps_are_written_as_the_png_draws_them() {
     ] {
         picked_chart.config_mut().picked_data = Some(picked("edges", &[(1, 1), (6, 4), (3, 2)]));
         assert_written_as_drawn(&mut r, &picked_chart, &series, name);
+        // The same cells highlighted: row `y · 7 + x`.
+        assert_linked_written_as_drawn(
+            &mut r,
+            &picked_chart,
+            &series,
+            &[("edges", &[8, 34, 17])],
+            name,
+        );
     }
 
     // Cell centres, columns along y, translucent.
@@ -259,6 +287,14 @@ fn heat_maps_are_written_as_the_png_draws_them() {
     selection.outline_width_px = 3.0;
     chart_centres.config_mut().picked_data = Some(selection);
     assert_written_as_drawn(&mut r, &chart_centres, &series, "field_centres_picked");
+    // The same cell highlighted: row `y · 6 + x`.
+    assert_linked_written_as_drawn(
+        &mut r,
+        &chart_centres,
+        &series,
+        &[("centres", &[16])],
+        "field_centres_picked",
+    );
 }
 
 /// Picked cells `(x_index, y_index)` of series `series_id`.

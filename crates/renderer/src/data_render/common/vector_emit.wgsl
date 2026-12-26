@@ -41,6 +41,33 @@ fn emit_base(k: u32) -> u32 {
     return emit_params.bases[k / 4u][k % 4u];
 }
 
+// A highlighted row set's dispatch (`EMIT_ROWS` in `flags`, #651): instance
+// `i` writes row `rows[i]` of the set, the `u32` column at lane base
+// `EMIT_ROWS_BASE`, and a row at or past `EMIT_ROWS_DRAWN` (the rows the
+// draw has) writes nothing, as the highlight's draw (`highlight_rows.wgsl`).
+// The entries that take it read no lane at either slot.
+const EMIT_ROWS: u32 = 16u;
+const EMIT_ROWS_DRAWN: u32 = 6u;
+const EMIT_ROWS_BASE: u32 = 7u;
+
+/// Whether this dispatch writes a highlighted row set.
+fn emit_rows_on() -> bool {
+    return (emit_params.flags & EMIT_ROWS) != 0u;
+}
+
+/// The row instance `i` writes: `i`, or row `i` of the highlighted set.
+fn emit_row(i: u32) -> u32 {
+    if (!emit_rows_on()) {
+        return i;
+    }
+    return emit_pool[column_value_word(emit_base(EMIT_ROWS_BASE), 1u, i)];
+}
+
+/// Whether `row` is one the draw has (always, outside a row set).
+fn emit_row_drawn(row: u32) -> bool {
+    return !emit_rows_on() || row < emit_base(EMIT_ROWS_DRAWN);
+}
+
 /// Value `i` of the column at lane base `base`, as the `(hi, lo)` pair
 /// every reader takes.
 fn emit_read_pair(base: u32, i: u32) -> vec2<f32> {

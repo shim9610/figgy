@@ -55,8 +55,9 @@ fn vector_emit_field_cells(@builtin(global_invocation_id) id: vec3<u32>) {
     emit_out[at + 1u] = bitcast<vec4<u32>>(color);
 }
 
-// The picked cell's outline (#792): the selection the field's highlight
-// draw binds (`DataSelection`, kind matrix cell), at group 3 binding 12.
+// The picked cell's outline (#792), or each cell a row set highlights
+// (#651): the selection the field's highlight draw binds (`DataSelection`,
+// kind matrix cell or cell rows), at group 3 binding 12.
 // `fs_data_selection` paints `width - distance + 0.5` from the cell's
 // edges, so the outline is the band `width` pixels inside the cell: four
 // quads, one record each (`ChunkKind::Quads`), top, bottom, left, right.
@@ -67,12 +68,24 @@ fn vector_emit_field_selection(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= emit_params.count * emit_params.per) {
         return;
     }
+    // Record `r`, side `side` of the instance's outline.
     let r = id.x;
+    let side = id.x % max(emit_params.per, 1u);
     let columns_are_y = field_flag(FIELD_COLUMNS_ARE_Y);
     let along_cells = select(field.cols, field.rows, columns_are_y);
     let across_cells = select(field.rows, field.cols, columns_are_y);
-    let xi = emit_cell_selection.indices.z;
-    let yi = emit_cell_selection.indices.w;
+    var xi = emit_cell_selection.indices.z;
+    var yi = emit_cell_selection.indices.w;
+    // A highlighted row set's cell (#651): instance `i` outlines cell
+    // `rows[i]`, as `y · x_cells + x` (`vs_field_selection`); a row past
+    // the matrix, or a matrix without cells, writes nothing.
+    if (emit_cell_selection.indices.x == DATA_SELECTION_KIND_CELL_ROWS) {
+        let x_cells = emit_cell_selection.indices.z;
+        let i = emit_params.first + id.x / max(emit_params.per, 1u);
+        let row = bitcast<u32>(field_pool[emit_cell_selection.indices.y + i]);
+        xi = select(0xffffffffu, row % max(x_cells, 1u), x_cells != 0u);
+        yi = select(0xffffffffu, row / max(x_cells, 1u), x_cells != 0u);
+    }
     let width_px = emit_cell_selection.metrics.x;
     let none = vec2<f32>(0.0);
     if (xi >= quad_count(along_cells, LATTICE_QUADS) || yi >= quad_count(across_cells, LATTICE_QUADS)
@@ -96,11 +109,11 @@ fn vector_emit_field_selection(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     var a = lo;
     var b = hi;
-    if (r == 0u) {
+    if (side == 0u) {
         a.y = hi.y - w.y;
-    } else if (r == 1u) {
+    } else if (side == 1u) {
         b.y = lo.y + w.y;
-    } else if (r == 2u) {
+    } else if (side == 2u) {
         a.y = lo.y + w.y;
         b.y = hi.y - w.y;
         b.x = lo.x + w.x;
