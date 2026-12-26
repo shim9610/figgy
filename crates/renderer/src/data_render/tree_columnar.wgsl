@@ -390,7 +390,7 @@ fn vs_tree_leader(@builtin(vertex_index) vid: u32, @builtin(instance_index) v: u
 // The picked node's subtree in the selection's colour and width (group 1 is
 // the selection's style); every other instance is masked. A highlight's
 // style (`style.shape_id == SELECTION_ROWS_SHAPE`, #651, SHADER_COMMON.md
-// §5.38) draws instead the three pieces of node `rows[i / 3]` of the row
+// §5.39) draws instead the three pieces of node `rows[i / 3]` of the row
 // set it highlights: `style.cap_half_px` holds (as bits) the set's `u32`
 // lane base in the pool, which the tree reads in place. A tree reads
 // neither lane otherwise.

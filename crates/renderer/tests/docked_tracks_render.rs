@@ -639,3 +639,239 @@ fn an_unregistered_export_places_a_track_past_the_left_edge() {
         );
     }
 }
+
+/// Columns for the ring documents: a full turn sampled every degree at
+/// value 1, and twelve points at value 0.5.
+fn ring_renderer() -> Renderer {
+    let (device, queue) = shared_device();
+    let mut r = Renderer::try_new(
+        RendererDevice::new(device, queue).expect("figgy poll thread"),
+        wgpu::TextureFormat::Rgba8Unorm,
+        4 * 1024 * 1024,
+    )
+    .expect("renderer init");
+    r.add_columns(&[
+        (
+            "turn",
+            &col((0..=360).map(f64::from).collect()) as &dyn ColumnSource,
+        ),
+        ("full", &col(vec![1.0; 361]) as &dyn ColumnSource),
+        (
+            "dots.x",
+            &col((0..12).map(|i| 15.0 + 30.0 * f64::from(i)).collect()) as &dyn ColumnSource,
+        ),
+        ("dots.y", &col(vec![0.5; 12]) as &dyn ColumnSource),
+    ])
+    .unwrap();
+    r
+}
+
+/// A polar chart over a turn (`0..360` on `bottom_x`, `0..1` on `left_y`),
+/// no grid, legend or title.
+fn polar_chart(labels: bool) -> Config {
+    let mut config = renderer::default::default_config();
+    config.legend.visible = false;
+    config.chart_title.visible = false;
+    config.set_polar(Some(renderer::PolarOptions::default()));
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = 360.0;
+    config.left_y.min = 0.0;
+    config.left_y.max = 1.0;
+    config.grid.show_major_x = false;
+    config.grid.show_major_y = false;
+    config.grid.show_minor_x = false;
+    config.grid.show_minor_y = false;
+    if !labels {
+        for axis in [&mut config.bottom_x, &mut config.left_y] {
+            axis.label_style.visible = false;
+            axis.line_visible = false;
+            axis.tick = renderer::config::TickVisibility::None;
+            axis.major_tick_length = 0.0;
+        }
+    }
+    config
+}
+
+fn filled(id: &str, color: Color) -> SeriesConfig {
+    SeriesConfig::new(
+        id,
+        "turn",
+        "full",
+        DataRenderType::Xy(renderer::XySeries::line(
+            renderer::DataLineStyleConfig::new()
+                .with_line_color(color)
+                .with_line_width(0.0)
+                .with_fill(Some(renderer::LineFill::ToBaseline(0.0)))
+                .with_fill_color(Some(color)),
+        )),
+    )
+}
+
+/// A red polar parent with a hole, a green ring and a blue ring of dots
+/// round it, and a green ring in its hole (#666).
+fn ring_document() -> (Chart, Vec<SeriesConfig>) {
+    let mut config = polar_chart(true);
+    config.chart_area = ChartArea(Rect {
+        x: 0,
+        y: 0,
+        width: 480,
+        height: 480,
+    });
+    config.set_polar(Some(
+        renderer::PolarOptions::default().with_inner_radius_fraction(0.5),
+    ));
+    let ring = |side, thickness, gap, series: &str| {
+        Subplot::docked(polar_chart(false), CellRef::Parent, side, thickness)
+            .with_dock(Some(
+                TrackDock::new(CellRef::Parent, side, thickness).with_gap(gap),
+            ))
+            .with_series(vec![series.into()])
+    };
+    config
+        .subplots
+        .push(ring(DockSide::Outer, 24.0, 6.0, "outer"));
+    config
+        .subplots
+        .push(ring(DockSide::Outer, 20.0, 4.0, "dots"));
+    config
+        .subplots
+        .push(ring(DockSide::Inner, 30.0, 5.0, "inner"));
+    let dots = SeriesConfig::new(
+        "dots",
+        "dots.x",
+        "dots.y",
+        DataRenderType::Xy(renderer::XySeries::scatter(
+            renderer::DataScatterStyleConfig::new()
+                .with_point_color(BLUE)
+                .with_point_size(10.0),
+        )),
+    );
+    let series = vec![
+        filled("parent", RED),
+        filled("outer", GREEN),
+        dots,
+        filled("inner", GREEN),
+    ];
+    (Chart::new(config), series)
+}
+
+/// Rings (#666) draw their marks in the annulus the dock gives them round
+/// the parent's centre at 1x and 2x: green from the gap past the parent's
+/// ring to the thickness, the gaps empty, the inner ring inside the hole;
+/// a second export is byte-equal.
+#[test]
+fn rings_draw_in_their_annuli_at_1x_and_2x() {
+    let mut r = ring_renderer();
+    let (chart, series) = ring_document();
+    let mut placed = chart.config().clone();
+    placed.place_docked_tracks();
+    let parent = placed.polar_geometry().unwrap();
+    let ring = |i: usize| placed.subplot_config(i).unwrap().polar_geometry().unwrap();
+    let (outer, dots, inner) = (ring(0), ring(1), ring(2));
+    assert!((outer.inner_radius - (parent.radius + 6.0)).abs() <= 1.0);
+    assert!((outer.radius - (parent.radius + 30.0)).abs() <= 1.0);
+    assert!((dots.inner_radius - (parent.radius + 34.0)).abs() <= 1.0);
+    assert!((inner.radius - (parent.inner_radius - 5.0)).abs() <= 1.0);
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, &series, scale);
+        harness::save_png(&format!("docked_rings_{scale}x"), &img);
+        assert_eq!(img.rgba, export(&mut r, &chart, &series, scale).rgba);
+        let c = parent.center;
+        // Probe along four diagonals, clear of the radius axis' ray.
+        let d = std::f32::consts::FRAC_1_SQRT_2;
+        for (dx, dy) in [(d, d), (-d, d), (-d, -d), (d, -d)] {
+            let at = |radius: f32| {
+                let x = ((c[0] + dx * radius) * scale) as u32;
+                let y = ((c[1] + dy * radius) * scale) as u32;
+                pixel(&img, x, y).to_vec()
+            };
+            let mid = |g: &renderer::PolarGeometry| 0.5 * (g.inner_radius + g.radius);
+            assert!(is_red(&at(0.5 * (parent.inner_radius + parent.radius))));
+            assert!(is_green(&at(mid(&outer))), "outer ring at {scale}x");
+            assert!(is_green(&at(mid(&inner))), "inner ring at {scale}x");
+            for gap in [parent.radius + 3.0, parent.inner_radius - 2.5] {
+                let p = at(gap);
+                assert!(!is_green(&p) && !is_red(&p), "gap {gap} at {scale}x: {p:?}");
+            }
+        }
+    }
+}
+
+/// A ring's marks pick on the ring's layer (#666) after the ring is
+/// dragged away from the parent's ring.
+#[test]
+fn a_ring_picks_its_own_points_and_drags_outward() {
+    let mut r = ring_renderer();
+    let (chart, series) = ring_document();
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
+    let id = r
+        .register_chart(chart.config().clone(), series.clone())
+        .unwrap();
+    let measure = renderer::CpuTextMeasure::for_style(&chart.config().draw_style);
+    let before = r.chart(id).unwrap().config().clone();
+    let g = before.subplot_config(1).unwrap().polar_geometry().unwrap();
+    let mut moved = before.clone();
+    let grab = [g.center[0] + g.radius - 2.0, g.center[1]];
+    assert_eq!(
+        moved.nudge_from(
+            renderer::layout::Element::SubplotFrame(1),
+            &measure,
+            Some(grab),
+            8.0,
+            0.0
+        ),
+        renderer::layout::NudgeResult::Moved
+    );
+    r.chart_mut(id).unwrap().set_config(moved).unwrap();
+    let stored = r.chart(id).unwrap().config().clone();
+    let after = stored.subplot_config(1).unwrap().polar_geometry().unwrap();
+    // The ring moved 8 px away from the parent's ring; the parent's ring
+    // shrank by as much, so the stack still ends where it did.
+    let (was, now) = (
+        before.polar_geometry().unwrap(),
+        stored.polar_geometry().unwrap(),
+    );
+    assert_eq!(stored.subplots[1].dock.unwrap().gap, 12.0);
+    assert!((now.radius - (was.radius - 8.0)).abs() <= 1.0);
+    let gap = |g: &renderer::PolarGeometry, parent: &renderer::PolarGeometry| {
+        g.inner_radius - parent.radius
+    };
+    assert!((gap(&after, &now) - gap(&g, &was) - 8.0).abs() <= 1.0);
+    assert!((after.radius - g.radius).abs() <= 1.0);
+
+    r.chart_mut(id)
+        .unwrap()
+        .set_active_layer(LayerRef::Subplot(1))
+        .unwrap();
+    // The dot at index 3 stands at 105 on the angle axis, mid-ring.
+    let panel = stored.subplot_config(1).unwrap();
+    let pg = panel.polar_geometry().unwrap();
+    let angle = panel.polar_angle_map().unwrap().screen_angle(105.0);
+    let radius = 0.5 * (pg.inner_radius + pg.radius);
+    let at = [
+        pg.center[0] + radius * angle.cos() as f32,
+        pg.center[1] - radius * angle.sin() as f32,
+    ];
+    let request = renderer::GpuPickRequest::new(at, stored.document_area(), 1.0, 0.0);
+    harness::show_for_pick(&mut r, id, &request);
+    let picked = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
+    match picked {
+        Some(renderer::PickedData::Point {
+            series_id,
+            point_index,
+            ..
+        }) => {
+            assert_eq!(series_id, "dots");
+            assert_eq!(point_index, 3);
+        }
+        other => panic!("expected the ring's dot 3, got {other:?}"),
+    }
+}

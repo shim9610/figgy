@@ -849,7 +849,7 @@ fn pick_field_cell() {
 
 @group(1) @binding(4) var<uniform> data_selection: DataSelection;
 
-/// A highlighted row set's cells (#651, SHADER_COMMON.md §5.38):
+/// A highlighted row set's cells (#651, SHADER_COMMON.md §5.39):
 /// `indices.y` is the set's lane base in the pool, `indices.z` the cells per
 /// matrix row; instance `i` outlines cell `rows[i]`, as `y · x_cells + x`.
 const DATA_SELECTION_KIND_CELL_ROWS: u32 = 7u;
@@ -1045,6 +1045,8 @@ fn polar_cell_coverage(chart_t: vec2<f32>, bounds: vec4<f32>, width_px: f32) -> 
         vec4<f32>(arc_start, span, 0.0, 0.0),
         vec4<f32>(0.0),
         Material(vec4<f32>(0.0), vec4<f32>(0.0)),
+        vec4<f32>(0.0),
+        vec4<f32>(0.0),
         vec4<f32>(0.0),
         vec4<f32>(0.0),
         vec4<f32>(0.0),

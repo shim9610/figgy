@@ -3743,10 +3743,18 @@ mod range_bar_tests {
     #[test]
     fn layer_rules_hold_the_group() {
         let config = chart();
-        // Polar charts draw none.
+        // Polar charts draw them as annular sectors (#666), bodies only.
         let mut polar = config.clone();
         polar.set_polar(Some(crate::defaults::polar_options()));
-        assert!(polar.validate_range_bars(&[ranges("one")]).is_err());
+        assert!(polar.validate_range_bars(&[ranges("one")]).is_ok());
+        let mut whiskered = ranges("one");
+        if let DataRenderType::RangeBars(b) = &mut whiskered.render_type {
+            b.whiskers = Some(crate::data_config::RangeWhiskers::new("lo", "hi", 1.0));
+        }
+        assert_eq!(
+            polar.validate_series_on_polar(&whiskered),
+            Err(crate::RuleKind::PolarRangeBars)
+        );
         // The group stands side by side.
         let mut stacked = config.clone();
         stacked.bar_groups = Some(BarGroups {

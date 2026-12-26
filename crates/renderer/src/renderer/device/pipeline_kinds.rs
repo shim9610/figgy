@@ -168,7 +168,7 @@ pub(super) fn create_ternary_pipeline(
 }
 
 /// The genomic pipelines (`TargetPipelines::genomic`, #645).
-pub(in crate::renderer) const GENOMIC_PIPELINES: usize = 10;
+pub(in crate::renderer) const GENOMIC_PIPELINES: usize = 12;
 
 /// One of the pipelines of a series on a genomic axis
 /// (`TargetPipelines::genomic`, #645): the markers and the picked ring,
@@ -189,11 +189,14 @@ pub(in crate::renderer) enum GenomicPipeline {
     AreaY = 7,
     RangeBar = 8,
     RangeBarSelection = 9,
+    /// Range bars on a polar chart's genomic value axis (#666).
+    RangeBarPolar = 10,
+    RangeBarPolarSelection = 11,
 }
 
 // `TargetPipelines::genomic` is indexed by `kind as usize`: the last
 // discriminant is the last slot (#152).
-const _: () = assert!(GenomicPipeline::RangeBarSelection as usize + 1 == GENOMIC_PIPELINES);
+const _: () = assert!(GenomicPipeline::RangeBarPolarSelection as usize + 1 == GENOMIC_PIPELINES);
 
 impl GenomicPipeline {
     pub(in crate::renderer) const ALL: [Self; GENOMIC_PIPELINES] = [
@@ -207,6 +210,8 @@ impl GenomicPipeline {
         Self::AreaY,
         Self::RangeBar,
         Self::RangeBarSelection,
+        Self::RangeBarPolar,
+        Self::RangeBarPolarSelection,
     ];
 
     #[cfg_attr(not(feature = "genomic"), allow(dead_code))]
@@ -222,6 +227,8 @@ impl GenomicPipeline {
             Self::AreaY => "genomic y line area fill",
             Self::RangeBar => "genomic range bars",
             Self::RangeBarSelection => "selected genomic range bar",
+            Self::RangeBarPolar => "genomic polar range bars",
+            Self::RangeBarPolarSelection => "selected genomic polar range bar",
         }
     }
 
@@ -239,6 +246,8 @@ impl GenomicPipeline {
             Self::AreaY => "figgy line area genomic y pipeline",
             Self::RangeBar => "figgy range bar genomic pipeline",
             Self::RangeBarSelection => "figgy selected range bar genomic pipeline",
+            Self::RangeBarPolar => "figgy polar range bar genomic pipeline",
+            Self::RangeBarPolarSelection => "figgy selected polar range bar genomic pipeline",
         }
     }
 
@@ -426,18 +435,36 @@ pub(super) fn create_genomic_pipeline(
                 lanes,
             );
         }
-        GenomicPipeline::RangeBar | GenomicPipeline::RangeBarSelection => {
-            let entries = if kind == GenomicPipeline::RangeBar {
-                ("vs_range_bars", "fs_range_bars")
-            } else {
-                ("vs_range_bar_selection", "fs_range_bar_selection")
+        GenomicPipeline::RangeBar
+        | GenomicPipeline::RangeBarSelection
+        | GenomicPipeline::RangeBarPolar
+        | GenomicPipeline::RangeBarPolarSelection => {
+            let entries = match kind {
+                GenomicPipeline::RangeBar => ("vs_range_bars", "fs_range_bars"),
+                GenomicPipeline::RangeBarSelection => {
+                    ("vs_range_bar_selection", "fs_range_bar_selection")
+                }
+                GenomicPipeline::RangeBarPolar => ("vs_range_bars_polar", "fs_range_bars_polar"),
+                _ => (
+                    "vs_range_bar_selection_polar",
+                    "fs_range_bar_selection_polar",
+                ),
             };
             // No vertex buffers: the plain range bar pipeline's layouts with
-            // the genomic group 0.
+            // the genomic group 0. The polar kinds are in the genomic polar
+            // module (#666).
+            let module = if matches!(
+                kind,
+                GenomicPipeline::RangeBarPolar | GenomicPipeline::RangeBarPolarSelection
+            ) {
+                shaders.range_bar_polar_genomic()
+            } else {
+                shaders.range_bar_genomic()
+            };
             return data_render::create_category_axis_pipeline(
                 device,
                 cache,
-                shaders.range_bar_genomic(),
+                module,
                 [
                     &transform_bgl,
                     style_bgl,
@@ -947,7 +974,7 @@ thread_local! {
 }
 
 /// The precise pipelines (`TargetPipelines::precise`, #341).
-pub(in crate::renderer) const PRECISE_PIPELINES: usize = 56;
+pub(in crate::renderer) const PRECISE_PIPELINES: usize = 58;
 
 /// One of a target's precise (unstyled) pipelines (`TargetPipelines::precise`,
 /// #341): the one table that frame preparation, the prewarm and the format
@@ -1042,11 +1069,16 @@ pub(in crate::renderer) enum PrecisePipeline {
     /// The bars of a category bar series with a letter (#671), from the
     /// letter bar module.
     CategoryBarLetter = 55,
+    /// Range bars on a polar chart as annular sectors (#666), in entries of
+    /// their own so the rectangular range bar pipelines carry no polar code.
+    RangeBarPolar = 56,
+    /// The picked polar range bar's ring.
+    RangeBarPolarSelection = 57,
 }
 
 // `TargetPipelines::precise` is indexed by `kind as usize`: the last
 // discriminant is the last slot (#152).
-const _: () = assert!(PrecisePipeline::CategoryBarLetter as usize + 1 == PRECISE_PIPELINES);
+const _: () = assert!(PrecisePipeline::RangeBarPolarSelection as usize + 1 == PRECISE_PIPELINES);
 
 impl PrecisePipeline {
     /// Every kind, in the order the prewarm creates them.
@@ -1107,6 +1139,8 @@ impl PrecisePipeline {
         Self::TreeColored,
         Self::TreeLeader,
         Self::CategoryBarLetter,
+        Self::RangeBarPolar,
+        Self::RangeBarPolarSelection,
     ];
 
     /// The prewarm's progress stage for this kind (#299).
@@ -1134,6 +1168,8 @@ impl PrecisePipeline {
             Self::BoxPlotSelection => "selected box",
             Self::RangeBar => "range bars",
             Self::RangeBarSelection => "selected range bar",
+            Self::RangeBarPolar => "polar range bars",
+            Self::RangeBarPolarSelection => "selected polar range bar",
             Self::Violin => "violins",
             Self::ViolinSelection => "selected violin",
             Self::BoxPoints => "box points",
@@ -1198,6 +1234,8 @@ impl PrecisePipeline {
             Self::BoxPlotSelection => "figgy selected box plot columnar pipeline",
             Self::RangeBar => "figgy range bar columnar pipeline",
             Self::RangeBarSelection => "figgy selected range bar columnar pipeline",
+            Self::RangeBarPolar => "figgy polar range bar columnar pipeline",
+            Self::RangeBarPolarSelection => "figgy selected polar range bar columnar pipeline",
             Self::Violin => "figgy violin columnar pipeline",
             Self::ViolinSelection => "figgy selected violin columnar pipeline",
             Self::BoxPoints => "figgy box points columnar pipeline",
@@ -1257,6 +1295,8 @@ impl PrecisePipeline {
                     | Self::BoxPlotSelection
                     | Self::RangeBar
                     | Self::RangeBarSelection
+                    | Self::RangeBarPolar
+                    | Self::RangeBarPolarSelection
                     | Self::RangeLink
                     | Self::RangeLinkSelection
                     | Self::Violin
@@ -1355,6 +1395,11 @@ impl PrecisePipeline {
             Self::CategoryBar | Self::CategoryBarSelection => "bar_category",
             Self::BoxPlot | Self::BoxPlotSelection => "bar_box_plot",
             Self::RangeBar | Self::RangeBarSelection => "bar_range",
+            // Not a `bar` key: the bars preparation (the browser's queue
+            // before a bar chart's first frame) leaves them out, and only
+            // the full prewarm or a polar chart with range bars creates
+            // them (#666).
+            Self::RangeBarPolar | Self::RangeBarPolarSelection => "polar_range_bar",
             Self::Violin | Self::ViolinSelection => "bar_violin",
             Self::BoxPoints | Self::BoxPointSelection => "bar_box_points",
             Self::ValueLabelBars
@@ -1850,6 +1895,19 @@ pub(super) fn create_precise_pipeline(
             ("vs_range_bar_selection", "fs_range_bar_selection"),
         ),
         #[cfg(feature = "bar")]
+        K::RangeBarPolar => category_axis(
+            shaders.range_bar_polar(),
+            ("vs_range_bars_polar", "fs_range_bars_polar"),
+        ),
+        #[cfg(feature = "bar")]
+        K::RangeBarPolarSelection => category_axis(
+            shaders.range_bar_polar(),
+            (
+                "vs_range_bar_selection_polar",
+                "fs_range_bar_selection_polar",
+            ),
+        ),
+        #[cfg(feature = "bar")]
         K::RangeLink => category_axis(shaders.bar(), ("vs_range_links", "fs_range_links")),
         #[cfg(feature = "bar")]
         K::RangeLinkSelection => category_axis(
@@ -1901,6 +1959,8 @@ pub(super) fn create_precise_pipeline(
         | K::BoxPlotSelection
         | K::RangeBar
         | K::RangeBarSelection
+        | K::RangeBarPolar
+        | K::RangeBarPolarSelection
         | K::RangeLink
         | K::RangeLinkSelection
         | K::Violin

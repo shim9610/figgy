@@ -656,15 +656,19 @@ fn fallback_font(ch: char, bold: bool, italic: bool) -> Option<FontRef<'static>>
 }
 
 /// The chain after the primary face: (a) runtime-registered faces, (b) the
-/// bundled Liberation Sans of the same style (with `font-sans`), (c) on
-/// native only, installed system faces. Anything resolvable on every target
-/// (registered, bundled) therefore resolves identically on native and wasm;
-/// installed system fonts are a native-only last resort, consistent with
-/// family resolution, which already consults system fonts on native. The
-/// registry and system face caches are locked one at a time, never nested.
+/// bundled Liberation Sans of the same style (with `font-sans`), (c) the
+/// bundled math face (with `font-math`), which holds the geometric shapes
+/// Liberation Sans lacks, such as the open triangles of legend marks
+/// (#824), (d) on native only, installed system faces. Anything resolvable
+/// on every target (registered, bundled) therefore resolves identically on
+/// native and wasm; installed system fonts are a native-only last resort,
+/// consistent with family resolution, which already consults system fonts
+/// on native. The registry and system face caches are locked one at a
+/// time, never nested.
 fn find_fallback(ch: char, bold: bool, italic: bool) -> Option<FontRef<'static>> {
     lookup_registered_fallback(ch, bold, italic)
         .or_else(|| embedded_font(bold, italic).filter(|face| draws(*face, ch)))
+        .or_else(|| math_font::bundled_math_font().filter(|face| draws(*face, ch)))
         .or_else(|| lookup_system_fallback(ch, bold, italic))
 }
 
@@ -1458,6 +1462,10 @@ pub(crate) trait GlyphSink {
     );
     /// A filled rectangle: rules, dashes, bands, underlines, fraction bars.
     fn rect(&mut self, rect: RectF, color: &Color);
+    /// A filled convex polygon through `points`: the lines and dots of a
+    /// legend swatch's fill pattern (#790). Not outlined: the swatch glyph
+    /// under it carries the text outline.
+    fn polygon(&mut self, points: &[(f32, f32)], color: &Color);
     /// No face can draw a glyph of `role` (#525): no bundled face, no
     /// registered font and no system font resolves, or a formula has no
     /// math face. A painting sink records
@@ -1475,6 +1483,7 @@ impl GlyphSink for MeasureSink {
     }
     fn glyph(&mut self, _: FontRef<'static>, _: u16, _: f32, _: bool, _: (f32, f32), _: &Color) {}
     fn rect(&mut self, _: RectF, _: &Color) {}
+    fn polygon(&mut self, _: &[(f32, f32)], _: &Color) {}
     fn no_font(&mut self, _: crate::FontRole) {}
 }
 
@@ -1509,7 +1518,32 @@ impl GlyphSink for InkSink<'_> {
     fn rect(&mut self, r: RectF, _: &Color) {
         (self.0)(r);
     }
+    fn polygon(&mut self, points: &[(f32, f32)], _: &Color) {
+        if let Some(r) = polygon_bounds(points) {
+            (self.0)(r);
+        }
+    }
     fn no_font(&mut self, _: crate::FontRole) {}
+}
+
+/// The bounding box of `points`, `None` for none or a non-finite point.
+pub(crate) fn polygon_bounds(points: &[(f32, f32)]) -> Option<RectF> {
+    if points.is_empty() || points.iter().any(|(x, y)| !x.is_finite() || !y.is_finite()) {
+        return None;
+    }
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for &(x, y) in points {
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x);
+        y1 = y1.max(y);
+    }
+    Some(RectF {
+        x: x0,
+        y: y0,
+        width: x1 - x0,
+        height: y1 - y0,
+    })
 }
 
 /// The sink of [`draw_rich_text`]: paints onto the canvas. Its third field
@@ -1564,6 +1598,10 @@ impl GlyphSink for CanvasSink<'_> {
             &crate::raster::Paint::fill(color),
         );
     }
+    fn polygon(&mut self, points: &[(f32, f32)], color: &Color) {
+        self.0
+            .fill_polygon(points, &crate::raster::Paint::fill(color));
+    }
     fn no_font(&mut self, role: crate::FontRole) {
         self.1.get_or_insert(crate::FiggyError::NoFont { role });
     }
@@ -1609,6 +1647,7 @@ impl GlyphSink for OutlineCanvasSink<'_> {
             &crate::raster::Paint::fill(&self.3),
         );
     }
+    fn polygon(&mut self, _: &[(f32, f32)], _: &Color) {}
     fn no_font(&mut self, role: crate::FontRole) {
         self.1.get_or_insert(crate::FiggyError::NoFont { role });
     }
@@ -1808,6 +1847,19 @@ fn place_cell(
                     if let Some((font, glyph)) = resolved {
                         sink.glyph(font, glyph, size, at_script, (pen_x + inset, y), &color);
                     }
+                    if let Some(pattern) = &seg.swatch_pattern
+                        && sink.paints()
+                        && g.ink_right > g.ink_left
+                        && g.ink_bottom > g.ink_top
+                    {
+                        let ink = RectF {
+                            x: pen_x + inset + g.ink_left,
+                            y: y + g.ink_top,
+                            width: g.ink_right - g.ink_left,
+                            height: g.ink_bottom - g.ink_top,
+                        };
+                        place_swatch_pattern(sink, ink, pattern, &color);
+                    }
                     field
                 }
                 None => {
@@ -1861,6 +1913,148 @@ fn place_cell(
         width: total_w,
         ascent: max_ascent,
         descent: max_descent,
+    }
+}
+
+/// The periods of a fill pattern across a legend swatch (#790): the swatch
+/// is a key a few pixels wide, so its pattern is scaled to fit this many
+/// lines across, keeping the pattern's kind, colour and its line width's
+/// share of the spacing.
+const SWATCH_PATTERN_PERIODS: f32 = 3.0;
+
+/// The fill pattern of a patterned series' legend swatch (#790), drawn as
+/// geometry over the swatch glyph's ink box `ink`: rectangles for straight
+/// lines, the diagonal bands cut to the box, and octagons for dots, in the
+/// pattern's ink over `base` ([`crate::data_render::fill_pattern_ink`]).
+/// Lines follow `fill_pattern.wgsl`: `Diagonal` runs along `x - y` constant
+/// and `AntiDiagonal` along `x + y` constant.
+fn place_swatch_pattern(
+    sink: &mut dyn GlyphSink,
+    ink: RectF,
+    pattern: &model::FillPattern,
+    base: &Color,
+) {
+    use model::FillPatternKind as K;
+    let color = crate::data_render::fill_pattern_ink(pattern, *base);
+    let s = ink.width.min(ink.height) / SWATCH_PATTERN_PERIODS;
+    if !(s > 0.0) || !pattern.is_valid() {
+        return;
+    }
+    // At least one render pixel wide, so the key shows at 1x.
+    let w = (s * pattern.line_width / pattern.spacing).max(1.0).min(s);
+    let (x0, y0, x1, y1) = (ink.x, ink.y, ink.x + ink.width, ink.y + ink.height);
+    let cx = ink.x + ink.width * 0.5;
+    let cy = ink.y + ink.height * 0.5;
+    // Straight lines, centred on the box's middle line.
+    let lines = |sink: &mut dyn GlyphSink, vertical: bool| {
+        let (lo, hi, mid) = if vertical { (x0, x1, cx) } else { (y0, y1, cy) };
+        let first = ((lo - mid) / s).floor() as i32;
+        let last = ((hi - mid) / s).ceil() as i32;
+        for k in first..=last {
+            let c = mid + k as f32 * s;
+            let (a, b) = ((c - w * 0.5).max(lo), (c + w * 0.5).min(hi));
+            if b > a {
+                let q = if vertical {
+                    [(a, y0), (b, y0), (b, y1), (a, y1)]
+                } else {
+                    [(x0, a), (x1, a), (x1, b), (x0, b)]
+                };
+                sink.polygon(&q, &color);
+            }
+        }
+    };
+    // Diagonal bands: `n · p` within `w / 2` of `k s`, cut to the box.
+    let bands = |sink: &mut dyn GlyphSink, n: (f32, f32)| {
+        let at = |p: (f32, f32)| n.0 * (p.0 - cx) + n.1 * (p.1 - cy);
+        let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
+        let reach = corners.iter().map(|&p| at(p).abs()).fold(0.0f32, f32::max);
+        let count = (reach / s).ceil() as i32;
+        for k in -count..=count {
+            let c = k as f32 * s;
+            let mut poly = ClippedPolygon::from(corners);
+            poly.clip(|p| at(p) - (c - w * 0.5));
+            poly.clip(|p| (c + w * 0.5) - at(p));
+            if poly.len >= 3 {
+                sink.polygon(&poly.points[..poly.len], &color);
+            }
+        }
+    };
+    const H: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    match pattern.kind {
+        K::Vertical => lines(sink, true),
+        K::Horizontal => lines(sink, false),
+        K::Cross => {
+            lines(sink, true);
+            lines(sink, false);
+        }
+        K::Diagonal => bands(sink, (H, -H)),
+        K::AntiDiagonal => bands(sink, (H, H)),
+        K::DiagonalCross => {
+            bands(sink, (H, -H));
+            bands(sink, (H, H));
+        }
+        K::Dots => {
+            // A dot as wide as 0.7 of a period at least: a key's dots of the
+            // pattern's share would be a pixel speck.
+            let r = w.max(s * 0.7) * 0.5;
+            let half = (SWATCH_PATTERN_PERIODS * 0.5).floor() as i32;
+            for j in -half..=half {
+                for i in -half..=half {
+                    let (px, py) = (cx + i as f32 * s, cy + j as f32 * s);
+                    if px - r < x0 || px + r > x1 || py - r < y0 || py + r > y1 {
+                        continue;
+                    }
+                    let mut q = [(0.0, 0.0); 8];
+                    for (m, v) in q.iter_mut().enumerate() {
+                        let t = (m as f32 + 0.5) * std::f32::consts::FRAC_PI_4;
+                        *v = (px + r * t.cos(), py + r * t.sin());
+                    }
+                    sink.polygon(&q, &color);
+                }
+            }
+        }
+        // #551: a kind this renderer does not know draws no pattern.
+        _ => {}
+    }
+}
+
+/// A convex polygon of at most eight corners cut by half-planes
+/// (Sutherland–Hodgman): a rectangle cut by the two sides of a band has at
+/// most six. Fixed size, no allocation.
+struct ClippedPolygon {
+    points: [(f32, f32); 8],
+    len: usize,
+}
+
+impl From<[(f32, f32); 4]> for ClippedPolygon {
+    fn from(corners: [(f32, f32); 4]) -> Self {
+        let mut points = [(0.0, 0.0); 8];
+        points[..4].copy_from_slice(&corners);
+        Self { points, len: 4 }
+    }
+}
+
+impl ClippedPolygon {
+    /// Keep the part where `side(p) >= 0` (`side` linear in `p`).
+    fn clip(&mut self, side: impl Fn((f32, f32)) -> f32) {
+        let mut out = [(0.0, 0.0); 8];
+        let mut n = 0;
+        for i in 0..self.len {
+            let a = self.points[i];
+            let b = self.points[(i + 1) % self.len];
+            let (sa, sb) = (side(a), side(b));
+            if sa >= 0.0 && n < out.len() {
+                out[n] = a;
+                n += 1;
+            }
+            if (sa >= 0.0) != (sb >= 0.0) && n < out.len() {
+                let t = sa / (sa - sb);
+                out[n] = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+                n += 1;
+            }
+        }
+        self.points = out;
+        self.len = n;
     }
 }
 
@@ -3527,6 +3721,59 @@ mod tests {
             (31..=33).contains(&span),
             "rule ink must span the whole 32 px field, got {span}"
         );
+    }
+
+    /// Every legend sign of a marker shape draws from a bundled face, not
+    /// as `.notdef`: the open triangles, which Liberation Sans lacks, fall
+    /// back to the bundled math face (#824), and an open triangle inks less
+    /// than the filled one.
+    #[cfg(all(feature = "font-sans", feature = "font-math"))]
+    #[test]
+    fn legend_marker_signs_draw_from_a_bundled_face() {
+        use model::data_config::ScatterShape;
+        let math = math_font::bundled_math_font().unwrap();
+        let ink = |ch: char| {
+            let mut canvas = Canvas::new(32, 32).unwrap();
+            draw_plain_text(
+                &mut canvas,
+                &ch.to_string(),
+                (4.0, 24.0),
+                Color::BLACK,
+                "",
+                20.0,
+                false,
+                false,
+                FontPolicy::Standard,
+            )
+            .unwrap();
+            canvas
+                .into_rgba()
+                .chunks_exact(4)
+                .map(|px| u32::from(px[3]))
+                .sum::<u32>()
+        };
+        for (open, filled) in [
+            (ScatterShape::Triangle, ScatterShape::TriangleFilled),
+            (ScatterShape::TriangleDown, ScatterShape::TriangleDownFilled),
+            (ScatterShape::TriangleLeft, ScatterShape::TriangleLeftFilled),
+            (
+                ScatterShape::TriangleRight,
+                ScatterShape::TriangleRightFilled,
+            ),
+        ] {
+            let (o, f) = (
+                model::legend::scatter_shape_char(&open),
+                model::legend::scatter_shape_char(&filled),
+            );
+            let face = glyph_font(FontPolicy::Standard, "", false, false, o).unwrap();
+            assert!(draws(face, o), "{o} draws");
+            // Liberation Sans lacks the open sign and the math face has it,
+            // so with no registered face covering it (other tests in this
+            // process may register one) the chain ends at the math face.
+            assert!(!draws(embedded_font(false, false).unwrap(), o), "{o}");
+            assert!(draws(math, o), "{o} is in the math face");
+            assert!(ink(o) > 0 && ink(o) < ink(f), "{o} is open, {f} is filled");
+        }
     }
 
     // '\t' segments are table column separators: cells after the tab start

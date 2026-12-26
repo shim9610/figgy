@@ -354,11 +354,17 @@ impl PrepareContext<'_> {
         rows.key(&mut highlight);
         let buffer = data_render::create_style_uniform_buffer(&self.device, &highlight);
         let style_bg = data_render::create_style_bind_group(&self.device, &self.style_bgl, &buffer);
-        // On a genomic value axis, the genomic entry and group 0 (#645).
+        // On a genomic value axis, the genomic entry and group 0 (#645); on
+        // a polar chart, the sector's entries (#666).
+        let polar = chart_config.polar().is_some();
         let (pipeline, transform_bg) = if crate::renderer::device::series_on_genomic_axis(cfg) {
             (
                 pipelines
-                    .genomic_lanes(GenomicPipeline::RangeBarSelection)
+                    .genomic_lanes(if polar {
+                        GenomicPipeline::RangeBarPolarSelection
+                    } else {
+                        GenomicPipeline::RangeBarSelection
+                    })
                     .ok_or(FiggyError::internal(
                         "prepare ensured the genomic range bar selection pipeline",
                     ))?
@@ -368,7 +374,11 @@ impl PrepareContext<'_> {
         } else {
             (
                 pipelines
-                    .precise(PrecisePipeline::RangeBarSelection)
+                    .precise(if polar {
+                        PrecisePipeline::RangeBarPolarSelection
+                    } else {
+                        PrecisePipeline::RangeBarSelection
+                    })
                     .ok_or(FiggyError::internal(
                         "prepare ensured range bar selection pipeline",
                     ))?,

@@ -48,7 +48,7 @@ const POLYGON_COLOR_CATEGORY: u32 = 2u;
 /// `DataSelection.indices.x` of a picked polygon (`DATA_SELECTION_KIND_POLYGON`).
 const DATA_SELECTION_KIND_POLYGON: u32 = 6u;
 /// `DataSelection.indices.x` of a highlighted row set's polygons (#651,
-/// SHADER_COMMON.md §5.38): `indices.y` is the set's `u32` lane base in the
+/// SHADER_COMMON.md §5.39): `indices.y` is the set's `u32` lane base in the
 /// pool; instance `i` outlines polygon `rows[i]`, read in place.
 const DATA_SELECTION_KIND_POLYGON_ROWS: u32 = 9u;
 /// `DataPickCandidate.kind` of a picked polygon (`DATA_PICK_KIND_POLYGON`).

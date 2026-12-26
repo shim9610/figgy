@@ -106,7 +106,7 @@ fn fs_tile_matrix(in: TileVsOut) -> @location(0) vec4<f32> {
 // (`style.line_width_px`). The caller draws only the selected entry's
 // instance, offset past the background cells by `instance` itself. A
 // highlight's style (`style.shape_id == SELECTION_ROWS_SHAPE`, #651,
-// SHADER_COMMON.md §5.38) draws instance `i` at entry `rows[i]` of the row
+// SHADER_COMMON.md §5.39) draws instance `i` at entry `rows[i]` of the row
 // set it highlights instead: `style.cap_half_px` holds (as bits) the set's
 // `u32` lane base in the pool. The tile matrix reads neither lane
 // otherwise. The rows are the host's row set, read in place.

@@ -59,12 +59,14 @@ const ERRORBAR_QUADS: u32 = 6;
 const BAR_QUADS: u32 = 5;
 /// The outline quads of a selected bin (`BAR_SELECTION_VERTICES`).
 const BAR_SELECTION_QUADS: u32 = 4;
-/// The records of one rounded bar body (`bar_emit_body`).
-const BODY_RECORDS: u32 = 2;
+/// The records of one rounded bar body (`bar_emit_body`) and its shape
+/// record (`bar_emit_shape`: its fill pattern, #790).
+const BODY_RECORDS: u32 = 3;
 /// The records of one picked bar's highlight (`bar_emit_highlight`).
 const HIGHLIGHT_RECORDS: u32 = 3;
-/// The records of one range bar: whisker, body and connector.
-const RANGE_RECORDS: u32 = 4;
+/// The records of one range bar: whisker, body, connector and the body's
+/// shape record.
+const RANGE_RECORDS: u32 = 5;
 /// The records of one box beyond its draw's quads: its body's second and
 /// notch records (`vector_emit_box_plots`).
 const BOX_EXTRA_RECORDS: u32 = 2;

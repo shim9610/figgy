@@ -333,3 +333,15 @@ A synthetic transcription factor motif of 16 positions (#671). The host computes
 **Theme:** the documented look (`Theme::default()`), with the bases' conventional colours
 
 **Run:** `cargo run --locked -p figgy-renderer --example sequence_logo -- target/sequence-logo`
+
+## Circos plot
+
+<a href="../examples/circos.rs"><img src="../assets/gallery-circos.png" alt="Circos plot of a synthetic human genome: cytoband ideogram, copy-number, heatmap and coverage rings, and structural-variant links" width="760"></a>
+
+A synthetic human genome wound round a circle (#666), from the outside in: the chromosome ideogram as cytobands (range bars drawn as annular sectors on the polar genome axis, the centromeres red), a copy-number ring (log2 ratio per 1 Mb bin as points coloured by value), a heatmap ring (a class per 5 Mb bin, range bars again), a coverage ring (a filled line) and structural-variant links (ribbons between the two breakpoints' intervals, translocations red). The ideogram is the parent; every other ring is a polar subplot docked inside it (`DockSide::Inner`), sharing the genome axis through `link_x`, so the rings' annuli follow the parent's size and a pointer belongs to the ring under it.
+
+**Code:** [circos.rs](../examples/circos.rs), [support/circos.rs](../examples/support/circos.rs)
+
+**Theme:** the documented look (`Theme::default()`), with the stain and class colours
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example circos -- target/circos`

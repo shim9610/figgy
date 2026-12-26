@@ -255,6 +255,9 @@ struct BarStyleSlot {
     material: vec4<f32>,
     // Category bars only: x = corner radius px, y = emphasis brightness.
     finish: vec4<f32>,
+    // `BAR_STYLE_MASK_PATTERN` (#790): the fill pattern, §5.37.
+    pattern: vec4<f32>,
+    pattern_color: vec4<f32>,
 };
 
 struct BarStyleOverride {
@@ -267,6 +270,8 @@ struct BarStyleOverride {
     params: vec4<f32>,
     material: vec4<f32>,
     finish: vec4<f32>,
+    pattern: vec4<f32>,
+    pattern_color: vec4<f32>,
 };
 
 struct BarStyleMapMeta {
@@ -290,6 +295,9 @@ struct ResolvedBarStyle {
     // a histogram bin never reads them.
     material: vec4<f32>,
     finish: vec4<f32>,
+    // The fill pattern (#790, §5.37); kind 0 draws none.
+    pattern: vec4<f32>,
+    pattern_color: vec4<f32>,
 };
 
 const BAR_STYLE_MASK_FILL: u32 = 1u;
@@ -298,6 +306,7 @@ const BAR_STYLE_MASK_BORDER_WIDTH: u32 = 4u;
 const BAR_STYLE_MASK_GAP: u32 = 8u;
 const BAR_STYLE_MASK_WIDTH_RATIO: u32 = 16u;
 const BAR_STYLE_MASK_MATERIAL: u32 = 32u;
+const BAR_STYLE_MASK_PATTERN: u32 = 64u;
 
 fn apply_bar_style_slot(base: ResolvedBarStyle, slot: BarStyleSlot) -> ResolvedBarStyle {
     let mask = u32(slot.params.w);
@@ -321,6 +330,10 @@ fn apply_bar_style_slot(base: ResolvedBarStyle, slot: BarStyleSlot) -> ResolvedB
         out.material = slot.material;
         out.finish = slot.finish;
     }
+    if ((mask & BAR_STYLE_MASK_PATTERN) != 0u) {
+        out.pattern = slot.pattern;
+        out.pattern_color = slot.pattern_color;
+    }
     return out;
 }
 
@@ -333,7 +346,7 @@ fn resolve_bar_style(base: ResolvedBarStyle, inst: u32) -> ResolvedBarStyle {
         if (ov.bin_index == inst) {
             out = apply_bar_style_slot(
                 out,
-                BarStyleSlot(ov.fill_color_premul, ov.border_color_premul, ov.params, ov.material, ov.finish),
+                BarStyleSlot(ov.fill_color_premul, ov.border_color_premul, ov.params, ov.material, ov.finish, ov.pattern, ov.pattern_color),
             );
         }
     }
@@ -347,6 +360,8 @@ fn base_bar_style() -> ResolvedBarStyle {
         max(style.line_width_px, 0.0),
         max(style.cap_half_px, 0.0),
         clamp(style.cap_width_px, 0.0, 1.0),
+        vec4<f32>(0.0),
+        vec4<f32>(0.0),
         vec4<f32>(0.0),
         vec4<f32>(0.0),
     );
@@ -596,6 +611,8 @@ fn data_pick_bar(bin_index: u32) -> DataPickCandidate {
             0.0,
             data_pick_query.limits.y,
             data_pick_query.limits.z,
+            vec4<f32>(0.0),
+            vec4<f32>(0.0),
             vec4<f32>(0.0),
             vec4<f32>(0.0),
         ),

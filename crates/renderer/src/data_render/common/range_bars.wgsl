@@ -15,6 +15,11 @@
 // choose a direction colour, maps a state index to a style and a row index
 // to a row colour; it computes no value the user reads as data. Nothing per bar is stored anywhere else.
 //
+// On a polar chart (#666) a bar is an annular sector, built by
+// `range_bars_polar.wgsl` and drawn, ringed and picked by the entries of
+// `range_bars_polar_entry.wgsl` in modules of their own, so the bar module
+// compiles and runs as it did.
+//
 // The entry points are in `range_bars_entry.wgsl` (#752), so the vector export's bar emit
 // (`bar_emit.wgsl`) assembles these functions without them. A value is
 // placed on the value axis by `range_place`, which the module splices
@@ -151,7 +156,7 @@ fn range_slot(k: u32) -> BarStyleSlot {
     if (k < bar_style_meta.style_count) {
         return bar_style_slots[k];
     }
-    return BarStyleSlot(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+    return BarStyleSlot(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
 }
 
 /// The fill of slot `k`, or `fallback` when the slot sets none.
@@ -281,6 +286,9 @@ struct RangeVsOut {
     @location(7) @interpolate(flat) progress: vec4<f32>,
     /// `RANGE_DRAW_*`.
     @location(8) @interpolate(flat) draws: u32,
+    /// The body's fill pattern and its colour (#790, §5.37).
+    @location(9) @interpolate(flat) pattern: vec4<f32>,
+    @location(10) @interpolate(flat) pattern_color: vec4<f32>,
 };
 
 fn range_vs_empty() -> RangeVsOut {
@@ -295,6 +303,8 @@ fn range_vs_empty() -> RangeVsOut {
     out.metrics = vec4<f32>(0.0);
     out.progress = vec4<f32>(0.0);
     out.draws = RANGE_DRAW_FLAT;
+    out.pattern = vec4<f32>(0.0);
+    out.pattern_color = vec4<f32>(0.0);
     return out;
 }
 
@@ -343,6 +353,8 @@ fn range_body_vertex(vi: u32, row: u32, bar: RangeBar, resolved: ResolvedBarStyl
     out.fill = fill;
     out.outline_color = resolved.border_color_premul;
     out.material = resolved.material;
+    out.pattern = resolved.pattern;
+    out.pattern_color = resolved.pattern_color;
     let seed = (category_params.seed ^ (row * 2654435761u)) % 4096u;
     out.metrics = vec4<f32>(resolved.border_width_px, resolved.finish.y, f32(seed), 0.0);
     out.progress = range_body_progress(row, bar);
@@ -360,17 +372,25 @@ fn range_body_vertex(vi: u32, row: u32, bar: RangeBar, resolved: ResolvedBarStyl
 /// opacity.
 fn range_body_color(in: RangeVsOut) -> vec4<f32> {
     let bar = CategoryBar(true, in.rect, in.radii, 0u, 0.0, true, vec4<f32>(0.0), vec4<f32>(0.0));
-    let p = in.local;
-    let cover = category_coverage(p, bar, in.metrics.x);
+    let cover = category_coverage(in.local, bar, in.metrics.x);
     if (cover.x <= 0.0) {
         return vec4<f32>(0.0);
     }
+    return range_surface(in, in.radii, in.progress, cover);
+}
+
+/// The shaded body at the fragment with coverage `cover` (`(body,
+/// outline)`): the flat-body shading of a category bar over `rect` with
+/// corner `radii`, the outline over it, and the part past the `progress`
+/// split (`RangeVsOut.progress`; zero for none) at the remaining opacity.
+fn range_surface(in: RangeVsOut, radii: vec4<f32>, progress: vec4<f32>, cover: vec2<f32>) -> vec4<f32> {
+    let p = in.local;
     let fill_alpha = max(in.fill.a, 1e-6);
     // The main draw never brightens: the picked bar's emphasis is the
     // selection pass's.
     let shaded = Bar(
         in.rect,
-        in.radii,
+        radii,
         vec4<f32>(in.fill.rgb / fill_alpha, in.fill.a),
         Material(
             vec4<f32>(in.material.x, CATEGORY_BAR_ROUGHNESS, in.material.y, in.material.z),
@@ -382,14 +402,15 @@ fn range_body_color(in: RangeVsOut) -> vec4<f32> {
     );
     let outline_alpha = in.outline_color.a;
     let outline_rgb = in.outline_color.rgb / max(outline_alpha, 1e-6);
-    let c = mix(bar_surface(p, shaded), outline_rgb, outline_alpha * cover.y / max(cover.x, 0.001));
+    let surface = fill_pattern_apply(bar_surface(p, shaded), p, category_params.scale, in.pattern, in.pattern_color);
+    let c = mix(surface, outline_rgb, outline_alpha * cover.y / max(cover.x, 0.001));
     var color = vec4<f32>(c * cover.x, cover.x);
-    if (in.progress.y != 0.0) {
+    if (progress.y != 0.0) {
         // Past the split, over one pixel, the bar fades to the remaining
         // opacity.
         let along = select(p.y, p.x, category_params.horizontal != 0u);
-        let past = clamp((along - in.progress.x) * in.progress.y + 0.5, 0.0, 1.0);
-        color = color * mix(1.0, in.progress.z, past);
+        let past = clamp((along - progress.x) * progress.y + 0.5, 0.0, 1.0);
+        color = color * mix(1.0, progress.z, past);
     }
     return color;
 }
@@ -445,4 +466,11 @@ fn range_pick_row(row: u32) -> DataPickCandidate {
         best,
         row,
     );
+}
+
+/// The picked bar's ring and emphasis at a fragment of coverage `cover`.
+fn range_selection_ring(in: RangeVsOut, cover: vec2<f32>) -> vec4<f32> {
+    let ring = in.fill * cover.y;
+    let brighten = vec3<f32>(max(in.metrics.y, 0.0) * max(cover.x - cover.y, 0.0));
+    return vec4<f32>(ring.rgb + brighten, ring.a);
 }

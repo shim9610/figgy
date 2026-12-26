@@ -183,7 +183,7 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) in
 /// The instance of edge piece `instance_index` a selection redraw draws:
 /// itself for the picked edge, or, under a highlight's style
 /// (`style.shape_id == SELECTION_ROWS_SHAPE`, #651, SHADER_COMMON.md
-/// §5.38), piece `i % pieces` of edge `rows[i / pieces]` of the row set it
+/// §5.39), piece `i % pieces` of edge `rows[i / pieces]` of the row set it
 /// highlights: `style.cap_half_px` holds (as bits) the set's `u32` lane
 /// base in the pool, read in place. The edge form reads neither lane
 /// otherwise. An edge past the drawn ones maps past every instance.

@@ -55,10 +55,9 @@ fn fs_range_bar_selection(in: RangeVsOut) -> @location(0) vec4<f32> {
     if (cover.x <= 0.0) {
         discard;
     }
-    let ring = in.fill * cover.y;
-    let brighten = vec3<f32>(max(in.metrics.y, 0.0) * max(cover.x - cover.y, 0.0));
-    return vec4<f32>(ring.rgb + brighten, ring.a);
+    return range_selection_ring(in, cover);
 }
+
 
 @compute @workgroup_size(DATA_PICK_WORKGROUP_SIZE)
 fn pick_range_bar(

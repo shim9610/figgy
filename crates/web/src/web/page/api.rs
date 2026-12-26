@@ -1490,8 +1490,9 @@ impl FiggyPage {
     /// (#647): an annotation strip, a bar track or a dendrogram beside a
     /// heatmap. `dock` is `{ parent, side, gap?, thickness }`: `parent`
     /// `"Parent"` or `{ Subplot: j }` with `j < index`, `side` `"Left"`,
-    /// `"Right"`, `"Top"` or `"Bottom"`, `gap` and `thickness` logical
-    /// pixels. The track's frame then follows that plot on every move and
+    /// `"Right"`, `"Top"` or `"Bottom"` (or, for a polar parent and track,
+    /// `"Outer"` or `"Inner"`: a ring round its ring or inside its hole,
+    /// #666), `gap` and `thickness` logical pixels. The track's frame then follows that plot on every move and
     /// resize, tracks on one side stack outward in subplot order, and the
     /// parent's axis on that side is drawn past them. The shared axis is
     /// linked to the parent (`link_y` on the left and right, `link_x` on

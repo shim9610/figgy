@@ -19,7 +19,7 @@ struct Style {
     dash: array<vec4<f32>, 2>,
 };
 
-/// The `shape_id` of a highlight's style (#651, SHADER_COMMON.md §5.38):
+/// The `shape_id` of a highlight's style (#651, SHADER_COMMON.md §5.39):
 /// a selection entry draws its instances at the rows of a row set,
 /// `cap_half_px` holding (as bits) the set's `u32` lane base in the pool.
 /// No marker shape takes it (`style.rs::SELECTION_ROWS_SHAPE`).

@@ -1,4 +1,4 @@
-// ── Highlighted rows (#651, SHADER_COMMON.md §5.37) ─────────────────────────
+// ── Highlighted rows (#651, SHADER_COMMON.md §5.38) ─────────────────────────
 //
 // A series that names a row set (`SeriesConfig::highlight_rows`) draws its
 // highlight as one instanced draw: instance `i` is row `rows[i]` of the
