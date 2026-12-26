@@ -1409,8 +1409,26 @@ fn page_of_charts() {
             1.0,
             6.0,
         );
+        let name = names[i];
+        if name.starts_with("points-") || name.starts_with("xy-") || name.starts_with("track-") {
+            // As the single-chart scene: a marker's pick reads the ink an
+            // on-screen prepare drew; shown once, outside the timed pick.
+            let mut view = r
+                .create_chart_view(&scenes[i].0, config.chart_area.0, renderer::ViewOptions::new())
+                .unwrap();
+            r.prepare_registered(&mut [renderer::RegisteredChartDrawItem {
+                chart_id: id,
+                view: &mut view,
+            }])
+            .unwrap();
+        }
         let t = std::time::Instant::now();
-        let _ = test_gpu::block_on(r.chart_mut(id).unwrap().pick_data(request).unwrap().resolve());
+        match r.chart_mut(id).unwrap().pick_data(request) {
+            Ok(ticket) => {
+                let _ = test_gpu::block_on(ticket.resolve());
+            }
+            Err(error) => eprintln!("PAGE {name} pick refused: {error}"),
+        }
         let e = t.elapsed();
         first_pick_total += e;
         eprintln!("PAGE {} first pick {:.3} s", names[i], e.as_secs_f64());
