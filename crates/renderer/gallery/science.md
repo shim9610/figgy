@@ -93,3 +93,15 @@ The same study's observed −log10 p against the expected uniform quantiles, bot
 **Theme:** the `gallery` family
 
 **Run:** `cargo run --locked --release -p figgy-renderer --example manhattan_qq -- target/manhattan-qq`
+
+## Genome browser tracks
+
+<a href="../examples/genome_tracks.rs"><img src="../assets/gallery-genome-tracks.png" alt="Gene models over RNA-seq coverage in a 400 kb window of chromosome 7" width="760"></a>
+
+A 400 kb window of chromosome 7 on a genomic x axis (#665): gene models from existing series (exons as horizontal range bars, introns as a line, strand arrows as triangle markers), in lanes the host packs, over the read depth as a filled line in a subplot that follows the same x. Inside one chromosome the axis ticks base-pair positions (`chr7:55.00 Mb`, `55.05 Mb`, ...).
+
+**Code:** [genome_tracks.rs](../examples/genome_tracks.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), with the series' own colours
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example genome_tracks -- target/genome-tracks`
