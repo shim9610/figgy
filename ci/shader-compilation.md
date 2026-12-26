@@ -3743,3 +3743,64 @@ cheap; `prepareExport` moves most of the first export's cost ahead of it.
 
 Cost: the kept pipelines stay in driver memory until
 `release_export_pipelines`; the end RSS above does not move.
+
+## Edge series (#669)
+
+The edge series draws a network's edges as a fifth input form of the
+vector module (rule 9): one new module, `vector_edges`
+(`VECTOR_EDGES_SHADER_BY_SET`, SHADER_COMMON "Edge form"), compiled only
+when a panel first draws an edge series (and by the full prewarm): a draw
+and a selection render pipeline per target, and a pick kernel with its
+reduction, created by the first edge pick. No existing module changed:
+every other module is byte for byte the size it was at a7947e5c (the
+measurement binary prints them all). No new bind group layout; the data
+pick bundle has one pipeline layout more. The prewarm contract goes from
+374 to 380 pipelines (279 → 283 render, 95 → 97 compute) and from 74 to
+75 layouts.
+
+| Module | Basic | Full |
+|---|---:|---:|
+| Vector edges, WGSL bytes | 75,340 | 92,731 |
+
+Scenes of `crates/renderer/tests/value_label_measure.rs` and
+`crates/web/tests/value_label_timing.rs`: `edges`, 1,000 nodes on a
+40 × 25 grid and 3,000 edges between rows `k` and `37k + 11` (mod
+1,000), most of them crossing much of the plot: 2,000 straight with a bar
+head and 1,000 bent (17 pieces each) with an arrow head; the controls
+`points-linear` and `bars-labels` (lavapipe) and `points-linear`
+(browser), before (integration/0.20 at a7947e5c) and after, alternating,
+each in a fresh process or browser (lavapipe, Mesa 25.2.8,
+`MESA_SHADER_CACHE_DISABLE=true`, release, 480 × 360; headed Chromium
+with SwiftShader under Xvfb, 800 × 500, the GPU process's peak RSS
+sampled every 0.1 s). Medians (min–max) of three runs, measured on
+2026-12-26.
+
+lavapipe:
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| Edges | 0.576 s (0.570–0.611) | 0.080 s (0.075–0.080) | 0.696 s (0.626–0.924) | 154 MiB (154–154) |
+| Points, linear, before | 0.302 s (0.269–0.338) | 0.022 s (0.020–0.025) | 0.382 s (0.333–0.393) | 126 MiB (124–126) |
+| Points, linear, after | 0.278 s (0.278–0.377) | 0.023 s (0.020–0.023) | 0.322 s (0.289–0.379) | 128 MiB (127–128) |
+| Bars with labels, before | 0.873 s (0.788–0.955) | 0.020 s (0.020–0.021) | 0.792 s (0.790–0.804) | 151 MiB (150–152) |
+| Bars with labels, after | 0.903 s (0.864–0.903) | 0.021 s (0.021–0.021) | 0.832 s (0.787–0.917) | 152 MiB (149–152) |
+
+Chromium + SwiftShader:
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| Edges | 1.80 s (1.78–1.83) | 1.09 s (1.07–1.12) | 2.03 s (1.80–2.11) | 420 MiB (419–421) |
+| Points, linear, before | 0.73 s (0.71–0.86) | 0.13 s (0.12–0.21) | 0.38 s (0.32–0.42) | 399 MiB (399–400) |
+| Points, linear, after | 0.76 s (0.73–0.80) | 0.14 s (0.14–0.19) | 0.36 s (0.35–0.41) | 391 MiB (391–397) |
+
+The controls' before and after ranges overlap in every column except the
+lavapipe points scene's peak RSS, 1 to 4 MiB higher after, where the
+edge module is neither compiled nor drawn; its cause is not established.
+The edge scene's own first frame and first pick include the edge module's
+compile and its pick kernels (the scatter nodes' pipelines too). Its
+browser later frame is fill-bound: the 3,000 edges average about 300 px,
+so SwiftShader runs the edge distance for roughly 16 times the plot's
+pixels; the same scene without bends draws its later frame in 0.70 s
+(one run). Before the head became its own piece, a straight edge with a
+head drew a quad as wide as the head along its whole length (lavapipe
+later frame 0.48 s on 94fd8b00 with the earlier export path).
