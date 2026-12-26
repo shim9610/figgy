@@ -137,3 +137,24 @@ fn the_first_label_keeps_its_name_far_along_the_genome() {
         "{labels:?}"
     );
 }
+
+/// Inside one segment a genomic axis labels positions, so its labels yield
+/// at a corner as a numeric axis' do; over several segments it names them
+/// and keeps every name, as a categorical axis does.
+#[test]
+fn position_labels_yield_at_corners_and_segment_names_do_not() {
+    let numeric = crate::defaults::axis_options_x();
+    let zoomed = axis(50.0e6, 60.0e6);
+    let whole = axis(0.0, 300.0e6);
+    // A y axis of positions yields to the x axis.
+    assert!(super::line::yields_corner(&zoomed, &Side::Left, &numeric));
+    assert!(!super::line::yields_corner(&whole, &Side::Left, &numeric));
+    // An x axis of positions yields to a y axis that names segments.
+    assert!(super::line::yields_corner(&zoomed, &Side::Bottom, &whole));
+    assert!(!super::line::yields_corner(
+        &zoomed,
+        &Side::Bottom,
+        &numeric
+    ));
+    assert!(!super::line::yields_corner(&whole, &Side::Bottom, &zoomed));
+}
