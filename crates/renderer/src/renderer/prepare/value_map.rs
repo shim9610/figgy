@@ -53,7 +53,7 @@ impl PrepareContext<'_> {
     pub(in crate::renderer) fn ensure_value_map_scratches(
         &mut self,
         items: &[PanelDraw<'_>],
-        scale: f32,
+        scale: Option<f32>,
     ) -> Result<()> {
         self.frame_batch(|ctx| ctx.ensure_value_map_scratches_in_frame(items, scale))
     }
@@ -61,7 +61,7 @@ impl PrepareContext<'_> {
     fn ensure_value_map_scratches_in_frame(
         &mut self,
         items: &[PanelDraw<'_>],
-        scale: f32,
+        scale: Option<f32>,
     ) -> Result<()> {
         retain_frame_series(
             &mut self.value_map_cache,
@@ -75,6 +75,10 @@ impl PrepareContext<'_> {
                 continue;
             }
             for series in item.series {
+                // On screen a series' sizes follow the display scale its
+                // style was made at, as a fixed marker size does; an export
+                // passes its own scale (#788).
+                let scale = scale.unwrap_or(series.style.display_scale);
                 self.ensure_value_map_scratch(item.chart_config, series.config, scale)?;
             }
         }
@@ -89,8 +93,9 @@ impl PrepareContext<'_> {
     /// shader derives per point — the colour from the colourbar ramp, the radius
     /// from the size domain — is computed on every draw from the value columns;
     /// this uploads only the parameters and the ramp's control points, and only
-    /// when the signature changed. `scale` is the export DPI multiplier applied
-    /// to the size map's pixel range.
+    /// when the signature changed. `scale` multiplies the size map's pixel
+    /// range: the series style's display scale on screen and in a pick, the
+    /// export's scale in an export.
     pub(in crate::renderer) fn ensure_value_map_scratch(
         &mut self,
         chart_config: &Config,
@@ -214,7 +219,7 @@ impl Renderer {
     pub(in crate::renderer) fn ensure_value_map_scratches(
         &mut self,
         items: &[PanelDraw<'_>],
-        scale: f32,
+        scale: Option<f32>,
     ) -> Result<()> {
         self.preparation_parts()
             .1

@@ -320,7 +320,7 @@ impl PrepareContext<'_> {
             items,
         );
         let mut grid_sources = self.ensure_field_scratches(items)?;
-        self.ensure_value_map_scratches(items, 1.0)?;
+        self.ensure_value_map_scratches(items, None)?;
         grid_sources.append(&mut self.ensure_vector_scratches(items, None)?);
         grid_sources.append(&mut self.ensure_molecule_scratches(items)?);
         grid_sources.append(&mut self.ensure_cartoon_scratches(items)?);

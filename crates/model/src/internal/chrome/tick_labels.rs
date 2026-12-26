@@ -212,23 +212,21 @@ pub fn prune_numeric_labels(
         ),
     };
     let gap = ls.font_size * 0.5;
-    let mut previous: Option<RectF> = None;
-    let walked = labels
-        .into_iter()
-        .filter(|label| kept(ladder, label))
-        .enumerate()
-        .filter_map(|(index, label)| {
-            if grid_index(index, label.value) % stride != 0 {
-                return None;
-            }
-            if grid.is_some() && previous.is_some_and(|a| !boxes_clear(a, label.bounds, gap)) {
-                return None;
-            }
-            previous = Some(label.bounds);
-            Some(label)
-        });
+    let on_stride =
+        |index: usize, label: &NumericTickLabel| grid_index(index, label.value) % stride == 0;
+    let mut walked: Vec<NumericTickLabel> = match grid {
+        None => labels
+            .into_iter()
+            .filter(|label| kept(ladder, label))
+            .enumerate()
+            .filter_map(|(index, label)| on_stride(index, &label).then_some(label))
+            .collect(),
+        // The grid is only set without a ladder, so every label is kept
+        // and `labels`' indices are the walk's.
+        Some(_) => broken_walk(labels, gap, on_stride, |value| cut_piece(axis, value)),
+    };
     if extras.is_empty() {
-        return walked.collect();
+        return walked;
     }
     // A walked label that comes within the visual gap of a chosen tick's
     // label is left out; the chosen ones all stay, in value order with
@@ -237,16 +235,78 @@ pub fn prune_numeric_labels(
         NumericTickText::Power(text) => text.font_size,
         NumericTickText::Plain(_) => ls.font_size,
     };
-    let mut kept_labels: Vec<NumericTickLabel> = walked
-        .filter(|label| {
-            !extras.iter().any(|extra| {
-                boxes_touch((&label.bounds, font(label)), (&extra.bounds, font(extra)))
-            })
+    walked.retain(|label| {
+        !extras
+            .iter()
+            .any(|extra| boxes_touch((&label.bounds, font(label)), (&extra.bounds, font(extra))))
+    });
+    walked.append(&mut extras);
+    walked.sort_by(|a, b| a.value.total_cmp(&b.value));
+    walked
+}
+
+/// The piece of a broken linear axis `value` lies in: how many of the
+/// axis' cuts lie below it, at most [`crate::config::MAX_AXIS_BREAKS`].
+fn cut_piece(axis: &AxisOptions, value: f64) -> usize {
+    axis.breaks.as_ref().map_or(0, |breaks| {
+        breaks
+            .ranges
+            .iter()
+            .filter(|cut| value >= cut.from.max(cut.to))
+            .count()
+            .min(crate::config::MAX_AXIS_BREAKS)
+    })
+}
+
+/// The labels a broken axis keeps on its unbroken walk (#769, #791):
+/// those on the stride (`on_stride(index, label)`), and in a piece with
+/// none on the stride its middle label, so that every piece is numbered.
+/// Two kept neighbours that do not stand `gap` clear lose the label of the
+/// piece (`piece(value)`) with more kept labels, the later one on a tie,
+/// until every two neighbours stand clear.
+fn broken_walk(
+    labels: Vec<NumericTickLabel>,
+    gap: f32,
+    on_stride: impl Fn(usize, &NumericTickLabel) -> bool,
+    piece: impl Fn(f64) -> usize,
+) -> Vec<NumericTickLabel> {
+    const PIECES: usize = crate::config::MAX_AXIS_BREAKS + 1;
+    // Each piece's first and last label and whether one is on the stride.
+    let mut first = [usize::MAX; PIECES];
+    let mut last = [0usize; PIECES];
+    let mut stride = [false; PIECES];
+    for (index, label) in labels.iter().enumerate() {
+        let p = piece(label.value);
+        first[p] = first[p].min(index);
+        last[p] = index;
+        stride[p] |= on_stride(index, label);
+    }
+    let mut kept: Vec<NumericTickLabel> = labels
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, label)| {
+            let p = piece(label.value);
+            let middle = !stride[p] && index == (first[p] + last[p]) / 2;
+            (on_stride(index, &label) || middle).then_some(label)
         })
         .collect();
-    kept_labels.append(&mut extras);
-    kept_labels.sort_by(|a, b| a.value.total_cmp(&b.value));
-    kept_labels
+    let mut index = 1;
+    while index < kept.len() {
+        let (a, b) = (&kept[index - 1], &kept[index]);
+        if boxes_clear(a.bounds, b.bounds, gap) {
+            index += 1;
+            continue;
+        }
+        let (pa, pb) = (piece(a.value), piece(b.value));
+        let count = |p: usize| kept.iter().filter(|label| piece(label.value) == p).count();
+        if pa != pb && count(pa) > count(pb) {
+            kept.remove(index - 1);
+            index = (index - 1).max(1);
+        } else {
+            kept.remove(index);
+        }
+    }
+    kept
 }
 
 /// Whether boxes `a` and `b` stand `gap` clear of each other, either
