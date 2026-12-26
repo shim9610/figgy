@@ -1316,8 +1316,8 @@ fn a_dot_plot_key_draws_each_fraction_as_the_plot_does() {
 
 /// An oncoprint's frequency bars and an UpSet plot's set-size bars (#660)
 /// dock beside a reordered matrix as a track of category bars (#647): each
-/// gene's bar stands at its row's display slot, so it covers the row its
-/// cells are drawn in, is as long as its value says, grows away from the
+/// gene's bar keeps its gene index and the shared order places it on the
+/// row its cells are drawn in, is as long as its value says, grows away from the
 /// plot (to the right, or to the left on an inverted axis) at 1x and 2x,
 /// and its pick reports the gene's bar.
 #[cfg(feature = "tracks")]
@@ -1337,7 +1337,8 @@ fn marginal_bars_dock_beside_the_reordered_rows() {
     for (s, &g) in ORDER.iter().enumerate() {
         slot[g as usize] = s as f32;
     }
-    r.add_column("slot", &slot.to_vec()).unwrap();
+    r.add_column("gene", &(0..GENES).map(|g| g as f32).collect::<Vec<_>>())
+        .unwrap();
     // Gene g's value is g + 1 of 4.
     r.add_column("value", &(1..=GENES).map(|v| v as f32).collect::<Vec<_>>())
         .unwrap();
@@ -1350,7 +1351,7 @@ fn marginal_bars_dock_beside_the_reordered_rows() {
     let bars = SeriesConfig::new(
         "bars",
         "value",
-        "slot",
+        "gene",
         DataRenderType::CategoryBars(
             renderer::CategoryBarSeries::new(BLUE).with_style(harness::flat_style()),
         ),
@@ -1367,6 +1368,17 @@ fn marginal_bars_dock_beside_the_reordered_rows() {
         track.bottom_x.min = 0.0;
         track.bottom_x.max = 4.0;
         track.bottom_x.inverted = inverted;
+        // The track's frame is its plot alone, so it fits inside the
+        // parent's margin.
+        for axis in [
+            &mut track.bottom_x,
+            &mut track.top_x,
+            &mut track.left_y,
+            &mut track.right_y,
+        ] {
+            axis.out_margin = 0.0;
+            axis.label_style.visible = false;
+        }
         track.set_bar_groups(Some(
             BarGroups::new()
                 .with_mode(CategoryBarMode::Grouped)

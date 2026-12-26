@@ -158,7 +158,7 @@ The same coordinate columns coloured by one gene's expression (log of one plus t
 
 <a href="../examples/bio_matrices.rs"><img src="../assets/gallery-oncoprint.png" alt="Oncoprint of alterations in 12 genes across 48 tumours" width="760"></a>
 
-Alterations in 12 genes across 48 synthetic tumours as one tile matrix series (#648, #660): amplifications and deep deletions fill the cell, missense and truncating mutations are a bar across its middle third, fusions a triangle, over grey background cells. A cell with two alterations draws both, in entry order. The host sorts the genes by frequency and the samples by their altered genes; the entries keep their indices and both axes' `category_order` places them. The gene labels carry the host's frequencies, and the legend lists each glyph.
+Alterations in 12 genes across 48 synthetic tumours as one tile matrix series (#648, #660): amplifications and deep deletions fill the cell, missense and truncating mutations are a bar across its middle third, fusions a triangle, over grey background cells. A cell with two alterations draws both, in entry order. The host sorts the genes by frequency and the samples by their altered genes; the entries keep their indices and both axes' `category_order` places them. The gene labels carry the host's frequencies. Two tracks docked to the plot (#647) draw the host's counts as category bars: the altered genes of each sample above the matrix and each gene's share of altered samples to its right. The bars keep their sample and gene indices, and the order shared with the matrix places them over their cells. The legend lists each glyph.
 
 **Code:** [bio_matrices.rs](../examples/bio_matrices.rs), `oncoprint`
 
@@ -170,7 +170,7 @@ Alterations in 12 genes across 48 synthetic tumours as one tile matrix series (#
 
 <a href="../examples/bio_matrices.rs"><img src="../assets/gallery-upset.png" alt="UpSet plot of four gene lists" width="760"></a>
 
-The overlap of four synthetic gene lists (#660): the host's intersections, largest first, as category bars, over the membership matrix in a subplot that follows their x. The matrix is a tile matrix with a dot in every cell, dark where the set is a member, and a line series joins each intersection's members. The set labels carry the host's set sizes.
+The overlap of four synthetic gene lists (#660): the host's intersections, largest first, as category bars, over the membership matrix in a subplot that follows their x. The matrix is a tile matrix with a dot in every cell, dark where the set is a member, and a line series joins each intersection's members. A track docked to the matrix's left (#647) draws the host's set sizes as bars that grow to the left on an inverted axis.
 
 **Code:** [bio_matrices.rs](../examples/bio_matrices.rs), `upset`
 

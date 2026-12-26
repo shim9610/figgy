@@ -6,11 +6,14 @@
 //!   fusion), two alterations of one gene and sample drawn in one cell.
 //!   The host orders the genes and the samples: the entries keep their
 //!   gene and sample indices and the axes' `category_order` places them
-//!   (no column is touched).
+//!   (no column is touched). Docked tracks draw each sample's count of
+//!   altered genes above the matrix and each gene's share of altered
+//!   samples to its right.
 //! - `gallery-upset.png`: the overlap of four differential expression gene
 //!   lists, the intersections sorted by size: the intersection sizes as
 //!   category bars over the membership matrix, a dot per set and
-//!   intersection and a connector between the members of each.
+//!   intersection and a connector between the members of each, and the set
+//!   sizes as bars in a track left of the matrix.
 //! - `gallery-dotplot.png`: 8 marker genes in 6 cell types, each dot sized
 //!   by the fraction of cells expressing the gene and coloured by its mean
 //!   expression, with a size key of four dots.
@@ -19,8 +22,9 @@
 //! alterations, the gene frequencies in the gene labels, the sample order,
 //! the intersection memberships and sizes, the fractions and the means. The
 //! renderer places, sizes and colours the glyphs. The data is synthetic.
-//! The marginal bars of an oncoprint and the set-size bars of an UpSet
-//! plot dock beside the matrix with the annotation tracks of #647.
+//! The marginal bars are category bars in tracks docked to the matrix
+//! (#647); they keep their gene and sample indices and the order the
+//! track shares with the matrix places them.
 //!
 //! cargo run --locked -p figgy-renderer --example bio_matrices -- [out-dir]
 #[allow(dead_code)]
@@ -303,21 +307,15 @@ fn oncoprint(r: &mut Renderer) -> Result<(Chart, Vec<SeriesConfig>)> {
     r.add_column("onco.glyph", &data.glyph)?;
     // The marginal bars, as the host counts them: the altered genes of
     // each sample over the matrix and each gene's share of altered samples
-    // beside it. A bar stands at its row's or column's display slot, the
-    // inverse of the axis' order, so it lines up with the reordered cells.
-    let mut slot_of_sample = vec![0f32; SAMPLES];
-    for (slot, &sample) in data.order.iter().enumerate() {
-        slot_of_sample[sample as usize] = slot as f32;
-    }
-    let mut slot_of_gene = vec![0f32; GENES.len()];
-    for (slot, &gene) in data.genes.iter().enumerate() {
-        slot_of_gene[gene as usize] = slot as f32;
-    }
+    // beside it. A bar keeps its sample or gene index; the axis' order
+    // places it with its column or row of cells.
+    let sample_index: Vec<f32> = (0..SAMPLES).map(|s| s as f32).collect();
+    let gene_index: Vec<f32> = (0..GENES.len()).map(|g| g as f32).collect();
     let per_sample: Vec<f32> = (0..SAMPLES).map(|s| data.altered[s] as f32).collect();
     let percent: Vec<f32> = data.frequency.iter().map(|f| (f * 100.0) as f32).collect();
-    r.add_column("onco.sample.slot", &slot_of_sample)?;
+    r.add_column("onco.sample.index", &sample_index)?;
     r.add_column("onco.sample.count", &per_sample)?;
-    r.add_column("onco.gene.slot", &slot_of_gene)?;
+    r.add_column("onco.gene.index", &gene_index)?;
     r.add_column("onco.gene.percent", &percent)?;
     let glyphs = alteration_glyphs();
     let bar_color = Color::from_rgb8(110, 110, 120);
@@ -336,14 +334,14 @@ fn oncoprint(r: &mut Renderer) -> Result<(Chart, Vec<SeriesConfig>)> {
         alterations,
         flat_bars(
             "altered genes",
-            "onco.sample.slot",
+            "onco.sample.index",
             "onco.sample.count",
             bar_color,
         ),
         flat_bars(
             "altered samples",
             "onco.gene.percent",
-            "onco.gene.slot",
+            "onco.gene.index",
             bar_color,
         ),
     ];
