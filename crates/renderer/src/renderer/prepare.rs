@@ -19,7 +19,7 @@ pub(in crate::renderer) use cartoon::*;
 pub(in crate::renderer) use contour::*;
 pub(in crate::renderer) use energy_levels::*;
 pub(in crate::renderer) use field::*;
-pub(in crate::renderer) use layers::{genomic_group0, genomic_segments};
+pub(in crate::renderer) use layers::{genomic_group0, genomic_segments, polygon_params};
 pub(in crate::renderer) use molecule::*;
 pub(in crate::renderer) use value_label::*;
 pub(in crate::renderer) use value_map::*;
@@ -104,6 +104,8 @@ pub(super) struct PrepareContext<'a> {
     pub(super) field_bgl: &'a wgpu::BindGroupLayout,
     pub(super) surface_bgl: &'a wgpu::BindGroupLayout,
     pub(super) region_bgl: &'a wgpu::BindGroupLayout,
+    /// Group 2 of the polygon entries (`create_polygon_bind_group_layout`).
+    pub(super) polygon_bgl: &'a wgpu::BindGroupLayout,
     pub(super) vector_bgl: &'a wgpu::BindGroupLayout,
     pub(super) molecule_bgl: &'a wgpu::BindGroupLayout,
     pub(super) category_bar_data_bgl: &'a wgpu::BindGroupLayout,
@@ -306,6 +308,15 @@ impl PrepareContext<'_> {
             self.pipeline_cache.as_ref(),
             &self.transform_bgl,
             self.region_bgl,
+            self.surface_format,
+            items,
+        );
+        self.pipelines.ensure_polygon_pipelines(
+            &self.device,
+            self.pipeline_cache.as_ref(),
+            &self.transform_bgl,
+            self.data_selection_bgl,
+            self.polygon_bgl,
             self.surface_format,
             items,
         );

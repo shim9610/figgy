@@ -481,6 +481,12 @@ impl ChartCtx<'_> {
                 }
                 // A mesh colours by its value column (#210).
                 DataRenderType::TriMesh(mesh) => union(&mesh.values.column)?,
+                // A polygon series coloured by value (#650).
+                DataRenderType::Polygons(polygons) => {
+                    if let renderer::PolygonColor::Value { column } = &polygons.color_by {
+                        union(column)?;
+                    }
+                }
                 // A molecule coloured by value (#560).
                 DataRenderType::Molecule(molecule) => {
                     if let Some(value) = &molecule.value {

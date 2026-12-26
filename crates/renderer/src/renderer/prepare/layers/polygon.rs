@@ -1,0 +1,190 @@
+//! A polygon series' layers (#650): its fill and its picked polygons'
+//! highlights, over one group 2 built from the pool and the SSOT config.
+
+use super::*;
+
+/// The lane base of `handle`'s first value: the column's header is the 16
+/// bytes before it (#630).
+fn polygon_lane(series_id: &str, handle: ColumnHandle) -> Result<u32> {
+    let invalid = |kind: crate::RuleKind| FiggyError::InvalidSeriesConfig {
+        series_id: series_id.to_owned(),
+        kind,
+    };
+    if !handle.offset.is_multiple_of(4) {
+        return Err(invalid(crate::RuleKind::RegionColumnAlignment));
+    }
+    u32::try_from(handle.offset / 4).map_err(|_| invalid(crate::RuleKind::RegionColumnLaneOverflow))
+}
+
+/// A polygon series' params at `scale` render pixels per logical pixel:
+/// the lane bases of its ragged vertex column, its y column and its colour
+/// column, and its look. `lookup` resolves each column the draw reads and
+/// records its allocation for the frame. `Ok(None)` for a series with no
+/// polygon to draw.
+pub(in crate::renderer) fn polygon_params(
+    pool: &ColumnPool,
+    cfg: &SeriesConfig,
+    scale: f32,
+    mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+) -> Result<Option<data_render::polygon::PolygonParamsGpu>> {
+    let Some(polygons) = cfg.render_type.polygons() else {
+        return Ok(None);
+    };
+    let fail = |kind: crate::RuleKind| FiggyError::InvalidSeriesConfig {
+        series_id: cfg.series_id.clone(),
+        kind,
+    };
+    let ragged = pool
+        .ragged(&cfg.x_column)
+        .ok_or_else(|| fail(crate::RuleKind::PolygonVertices))?;
+    let groups = ragged.stats().groups;
+    let slot = ragged.slot();
+    let values = lookup(&slot.values)?;
+    let offsets = lookup(&slot.offsets)?;
+    let y = lookup(&cfg.y_column)?;
+    if groups == 0 {
+        return Ok(None);
+    }
+    let vertices = u32::try_from(values.len_values.min(y.len_values))
+        .map_err(|_| fail(crate::RuleKind::PolygonVertices))?;
+    let (mode, color_base, color_rows) = match &polygons.color_by {
+        crate::PolygonColor::Value { column } | crate::PolygonColor::Category { column, .. } => {
+            let handle = lookup(column)?;
+            let mode = if matches!(polygons.color_by, crate::PolygonColor::Value { .. }) {
+                data_render::polygon::POLYGON_COLOR_VALUE
+            } else {
+                data_render::polygon::POLYGON_COLOR_CATEGORY
+            };
+            (
+                mode,
+                polygon_lane(&cfg.series_id, handle)?,
+                u32::try_from(handle.len_values).unwrap_or(u32::MAX),
+            )
+        }
+        _ => (data_render::polygon::POLYGON_COLOR_SINGLE, 0, 0),
+    };
+    let color = polygons.color;
+    let alpha = color.a.clamp(0.0, 1.0);
+    let (outline_color, half, outline_opacity) = match &polygons.outline {
+        Some(outline) => (
+            outline
+                .color
+                .map_or([0.0, 0.0, 0.0, -1.0], |c| [c.r, c.g, c.b, c.a]),
+            outline.width_px.max(0.0) * scale * 0.5,
+            outline.opacity,
+        ),
+        None => ([0.0, 0.0, 0.0, -1.0], 0.0, 0.0),
+    };
+    Ok(Some(data_render::polygon::PolygonParamsGpu {
+        series_premul: [color.r * alpha, color.g * alpha, color.b * alpha, alpha],
+        outline_color,
+        bases: [
+            polygon_lane(&cfg.series_id, values)?,
+            polygon_lane(&cfg.series_id, y)?,
+            polygon_lane(&cfg.series_id, offsets)?,
+            groups,
+        ],
+        color: [color_base, mode, vertices, color_rows],
+        look: [polygons.fill_opacity, half, outline_opacity, 0.0],
+    }))
+}
+
+impl PrepareContext<'_> {
+    /// A polygon series' layers: its fill and the highlight of each of its
+    /// polygons the visible selection names. Resident only: a streamed
+    /// phase draws none (rule 8; registration refuses a streamed column).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn polygon_layers<'a>(
+        &'a self,
+        view: &'a ChartView,
+        chart_config: &Config,
+        series: &Series<'a>,
+        pipelines: &'a TargetPipelines,
+        column_buffer: &'a wgpu::Buffer,
+        phase: Option<streaming_runtime::StreamDrawPhase>,
+        lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+    ) -> Result<data_render::SeriesLayers<'a>> {
+        let cfg = series.config;
+        if phase.is_some() {
+            return Ok(data_render::SeriesLayers::empty());
+        }
+        let Some(params) = polygon_params(&self.pool, cfg, series.style.display_scale, lookup)?
+        else {
+            return Ok(data_render::SeriesLayers::empty());
+        };
+        // The colour map's group (`ensure_value_map_scratch`), or the
+        // neutral one under a single colour.
+        let color_map = match self.value_map_cache.get(cfg.series_id.as_str()) {
+            Some(scratch) => &scratch.buffers,
+            None => self.neutral_point_value_map_buffers,
+        };
+        let (polygon_bg, charge) = data_render::polygon::create_polygon_bind_group(
+            &self.gpu_ledger,
+            &self.device,
+            self.polygon_bgl,
+            column_buffer,
+            &params,
+            color_map,
+        )?;
+        let pipeline = |pass: data_render::polygon::PolygonPass| {
+            pipelines.polygon[pass as usize]
+                .as_ref()
+                .ok_or(FiggyError::internal(
+                    "prepare ensured the polygon pipelines",
+                ))
+        };
+        let polygons = params.bases[3];
+        let mut selected_fields = Vec::new();
+        let selections = chart_config
+            .picked_data
+            .as_ref()
+            .filter(|config| config.visible && !config.refs.is_empty());
+        if let Some(selection_cfg) = selections {
+            for picked in &selection_cfg.refs {
+                let PickedDataRef::Polygon { polygon_index, .. } = picked else {
+                    continue;
+                };
+                let Ok(index) = u32::try_from(*polygon_index) else {
+                    continue;
+                };
+                if !picked_data_ref_matches_series(cfg, picked) || index >= polygons {
+                    continue;
+                }
+                let mut selection =
+                    data_render::DataSelectionGpu::from_color(selection_cfg.highlight_color);
+                selection.metrics[0] =
+                    selection_cfg.outline_width_px.max(0.0) * series.style.display_scale;
+                selection.indices = [data_render::DATA_SELECTION_KIND_POLYGON, index, 0, 0];
+                let (selection_bg, selection_charge) =
+                    data_render::create_data_selection_bind_group(
+                        &self.gpu_ledger,
+                        &self.device,
+                        self.data_selection_bgl,
+                        &selection,
+                    )?;
+                selected_fields.push(data_render::ColumnFieldSelectionLayer {
+                    pipeline: pipeline(data_render::polygon::PolygonPass::Selection)?,
+                    transform_bg: &view.transform_bg,
+                    selection_bg,
+                    selection_charge,
+                    field_bg: polygon_bg.clone(),
+                    charge: charge.clone(),
+                    drawable: true,
+                    vertices: data_render::polygon::POLYGON_VERTICES,
+                    instances: index..index + 1,
+                });
+            }
+        }
+        Ok(data_render::SeriesLayers {
+            polygon: Some(data_render::polygon::ColumnPolygonLayer {
+                pipeline: pipeline(data_render::polygon::PolygonPass::Fill)?,
+                transform_bg: &view.transform_bg,
+                polygon_bg,
+                charge: std::borrow::Cow::Owned(charge),
+                polygons,
+            }),
+            selected_fields,
+            ..data_render::SeriesLayers::empty()
+        })
+    }
+}

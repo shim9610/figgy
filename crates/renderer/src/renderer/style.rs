@@ -1152,6 +1152,9 @@ pub(super) struct EffectiveSeriesPrimitives {
     pub(super) mesh: bool,
     /// A triangle mesh series' contour strokes, precise like the fill.
     pub(super) mesh_contour: bool,
+    /// A polygon series' polygons (#650). Precise mode only, like fields:
+    /// a stylized mode has no polygon entry.
+    pub(super) polygon: bool,
     /// A tile matrix series' cells and glyphs (#648). Precise mode only,
     /// like category bars.
     pub(super) tile_matrix: bool,
@@ -1179,6 +1182,7 @@ pub(super) fn effective_series_primitives(
             tree: false,
             mesh: false,
             mesh_contour: false,
+            polygon: false,
             tile_matrix: false,
         };
     }
@@ -1235,6 +1239,8 @@ pub(super) fn effective_series_primitives(
             && matches!(render_type, DataRenderType::TriMesh(mesh) if mesh.fill.is_some()),
         mesh_contour: matches!(draw_style, DrawStyle::Precise)
             && matches!(render_type, DataRenderType::TriMesh(mesh) if mesh.contour.is_some()),
+        // Polygons are filled areas: precise for the field's reason (#650).
+        polygon: matches!(draw_style, DrawStyle::Precise) && render_type.polygons().is_some(),
         // Tile matrices are precise like category bars, for the same reason.
         tile_matrix: cfg!(feature = "tile_matrix")
             && matches!(draw_style, DrawStyle::Precise)
@@ -1319,6 +1325,7 @@ pub(super) fn constellation_supports(rt: &DataRenderType) -> bool {
         | DataRenderType::Parallel(_)
         | DataRenderType::EnergyLevels(_)
         | DataRenderType::TriMesh(_)
+        | DataRenderType::Polygons(_)
         | DataRenderType::Feynman(_)
         // Stylized modes need every sample of a line (#271).
         | DataRenderType::MonotonicLine(_) => false,

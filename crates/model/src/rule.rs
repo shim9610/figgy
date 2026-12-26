@@ -277,6 +277,21 @@ rule_kinds! {
         TriMeshTernary => "a triangle mesh is not drawn on a ternary chart",
         TriMeshParallel => "a triangle mesh is not drawn on a parallel chart",
         TriMeshWithoutZColumn => "a triangle mesh on a 3D chart names its vertex height column (z_column)",
+        PolygonFillOpacity => "a polygon series' fill_opacity is in 0..=1",
+        PolygonOutlineWidth => "a polygon outline's width_px is finite and positive",
+        PolygonOutlineOpacity => "a polygon outline's opacity is in 0..=1",
+        PolygonNothingDrawn => "a polygon series draws a fill (fill_opacity above 0), an outline or both",
+        PolygonColorColumn => "a polygon series coloured by value or category names its column",
+        PolygonVertexColumns => "a polygon series names its vertex columns (x_column: a ragged column of x, y_column: the y of every vertex)",
+        PolygonNeedsColorbar => "a polygon series coloured by value needs Config.colorbar",
+        PolarPolygons => "a polygon series is not drawn on polar axes",
+        PolygonTernary => "a polygon series is not drawn on a ternary chart",
+        PolygonParallel => "a polygon series is not drawn on a parallel chart",
+        Polygon3d => "a polygon series is not drawn on a 3D chart",
+        PolygonAxisBreaks => "a polygon series is not drawn on a chart with broken axes",
+        PolygonVertices => "a polygon series' x_column is a ragged column and its y_column has one value per vertex",
+        PolygonColumnLength => "a polygon series' value or category column has one row per polygon",
+        StreamedPolygons => "polygon series require GPU-resident columns; streamed sources are not supported",
         MoleculeElements => "a molecule names its element column",
         MoleculeColumnEmpty => "a molecule's optional columns are named when given (radius, chain, residue, value)",
         MoleculeBondColumns => "molecule bonds name both atom index columns (from, to) and a named order column when given",
@@ -1970,6 +1985,66 @@ mod tests {
             (
                 RuleKind::TriMeshWithoutZColumn,
                 "a triangle mesh on a 3D chart names its vertex height column (z_column)",
+            ),
+            (
+                RuleKind::PolygonFillOpacity,
+                "a polygon series' fill_opacity is in 0..=1",
+            ),
+            (
+                RuleKind::PolygonOutlineWidth,
+                "a polygon outline's width_px is finite and positive",
+            ),
+            (
+                RuleKind::PolygonOutlineOpacity,
+                "a polygon outline's opacity is in 0..=1",
+            ),
+            (
+                RuleKind::PolygonNothingDrawn,
+                "a polygon series draws a fill (fill_opacity above 0), an outline or both",
+            ),
+            (
+                RuleKind::PolygonColorColumn,
+                "a polygon series coloured by value or category names its column",
+            ),
+            (
+                RuleKind::PolygonVertexColumns,
+                "a polygon series names its vertex columns (x_column: a ragged column of x, y_column: the y of every vertex)",
+            ),
+            (
+                RuleKind::PolygonNeedsColorbar,
+                "a polygon series coloured by value needs Config.colorbar",
+            ),
+            (
+                RuleKind::PolarPolygons,
+                "a polygon series is not drawn on polar axes",
+            ),
+            (
+                RuleKind::PolygonTernary,
+                "a polygon series is not drawn on a ternary chart",
+            ),
+            (
+                RuleKind::PolygonParallel,
+                "a polygon series is not drawn on a parallel chart",
+            ),
+            (
+                RuleKind::Polygon3d,
+                "a polygon series is not drawn on a 3D chart",
+            ),
+            (
+                RuleKind::PolygonAxisBreaks,
+                "a polygon series is not drawn on a chart with broken axes",
+            ),
+            (
+                RuleKind::PolygonVertices,
+                "a polygon series' x_column is a ragged column and its y_column has one value per vertex",
+            ),
+            (
+                RuleKind::PolygonColumnLength,
+                "a polygon series' value or category column has one row per polygon",
+            ),
+            (
+                RuleKind::StreamedPolygons,
+                "polygon series require GPU-resident columns; streamed sources are not supported",
             ),
             (
                 RuleKind::SubplotNested,

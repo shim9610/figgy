@@ -19,6 +19,7 @@ pub(in crate::renderer) struct PreparedSeries {
     pub(in crate::renderer) floor: Option<PreparedSurfaceLayer>,
     pub(in crate::renderer) selected_surface: Option<PreparedSurfaceLayer>,
     pub(in crate::renderer) region: Option<PreparedTernaryRegionLayer>,
+    pub(in crate::renderer) polygon: Option<PreparedPolygonLayer>,
     pub(in crate::renderer) bar: Option<PreparedBarLayer>,
     pub(in crate::renderer) violin: Option<PreparedCategoryBarLayer>,
     pub(in crate::renderer) category_bars: Option<PreparedCategoryBarLayer>,
@@ -301,6 +302,7 @@ impl PreparedSeries {
             floor: layers.floor.map(PreparedSurfaceLayer::own),
             selected_surface: layers.selected_surface.map(PreparedSurfaceLayer::own),
             region: layers.region.map(PreparedTernaryRegionLayer::own),
+            polygon: layers.polygon.map(PreparedPolygonLayer::own),
             field: layers.field.map(|layer| PreparedFieldLayer {
                 pipeline: layer.pipeline.clone(),
                 transform_bg: layer.transform_bg.clone(),
@@ -470,6 +472,7 @@ impl PreparedSeries {
                 .as_ref()
                 .map(PreparedSurfaceLayer::borrow),
             region: self.region.as_ref().map(PreparedTernaryRegionLayer::borrow),
+            polygon: self.polygon.as_ref().map(|layer| layer.borrow(transform)),
             field: self
                 .field
                 .as_ref()

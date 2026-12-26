@@ -90,6 +90,7 @@ impl<'a> SelectionLayers<'a> {
             field: None,
             mesh: None,
             mesh_contour: None,
+            polygon: None,
             bar: None,
             violin: None,
             category_bars: None,

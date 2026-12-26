@@ -17822,6 +17822,96 @@ fn parallel_typed_picks_answer_as_the_single_workgroup_kernels() {
     assert!(picked > 0, "the requests hit bars");
 }
 
+/// #650: the polygon pick spread over `ceil(N / 64)` workgroups answers
+/// exactly what one workgroup striding over every polygon answers, at 1,
+/// 63, 64, 65, 5k and 70k polygons: overlapping squares (the later wins
+/// a tie), a hole, an outline reach and a miss.
+#[cfg(feature = "polygon")]
+#[test]
+fn parallel_polygon_picks_answer_as_the_single_workgroup_kernel() {
+    let Some(mut oracle) = state_test_renderer_with_capacity(16 * 1024 * 1024) else {
+        return;
+    };
+    let mut parallel = state_test_renderer_with_capacity(16 * 1024 * 1024).unwrap();
+    oracle.enable_gpu_picking_now().unwrap();
+    parallel.enable_gpu_picking_now().unwrap();
+    oracle.picker.data_kernels.single_workgroup = true;
+    parallel.picker.data_kernels.max_groups_per_dimension = Some(16);
+    let mut picked = 0;
+    for n in [1usize, 63, 64, 65, 5_000, 70_000] {
+        // Polygon k: the square k..k + 1.5 × 0..10, every third with the
+        // hole k + 0.2..k + 0.8 × 4..6 as a second ring.
+        let (mut xs, mut ys, mut offsets) = (Vec::new(), Vec::new(), vec![0.0]);
+        for k in 0..n {
+            let x = k as f64;
+            xs.extend_from_slice(&[x, x + 1.5, x + 1.5, x]);
+            ys.extend_from_slice(&[0.0, 0.0, 10.0, 10.0]);
+            if k % 3 == 0 {
+                xs.extend_from_slice(&[f64::NAN, x + 0.2, x + 0.8, x + 0.8, x + 0.2]);
+                ys.extend_from_slice(&[f64::NAN, 4.0, 4.0, 6.0, 6.0]);
+            }
+            offsets.push(xs.len() as f64);
+        }
+        for renderer in [&mut oracle, &mut parallel] {
+            renderer
+                .upsert_ragged(
+                    "poly.x",
+                    &crate::RaggedSource {
+                        values: &xs,
+                        offsets: &offsets,
+                    },
+                )
+                .unwrap();
+            renderer.upsert_column("poly.y", &ys).unwrap();
+        }
+        let config = typed_pick_config((-0.5, n as f64 + 1.0), (-1.0, 11.0));
+        for outline in [None, Some(crate::PolygonOutline::new(3.0))] {
+            let series = vec![SeriesConfig::new(
+                "poly",
+                "poly.x",
+                "poly.y",
+                DataRenderType::Polygons(
+                    crate::PolygonSeries::new(Color::BLACK).with_outline(outline),
+                ),
+            )];
+            let a = oracle
+                .register_chart(config.clone(), series.clone())
+                .unwrap();
+            let b = parallel.register_chart(config.clone(), series).unwrap();
+            for (x, y) in [
+                (0.1, 5.0),
+                (0.5, 5.0),
+                ((n / 2) as f64 + 1.2, 2.0),
+                ((n / 2) as f64 + 0.5, 5.0),
+                (n as f64 - 0.5, 8.0),
+                (n as f64 + 0.7, 5.0),
+                (0.5, 10.5),
+            ] {
+                for reach in [0.0, 24.0] {
+                    let mut request =
+                        typed_pick_request(&config, typed_pick_position(&config, x, y));
+                    request.max_distance_px = reach;
+                    let expected = oracle
+                        .pick_chart_data(a, request)
+                        .unwrap()
+                        .resolve_full_blocking()
+                        .unwrap();
+                    let actual = parallel
+                        .pick_chart_data(b, request)
+                        .unwrap()
+                        .resolve_full_blocking()
+                        .unwrap();
+                    assert_eq!(actual, expected, "{n} polygons at {request:?}");
+                    picked += usize::from(expected.data.is_some());
+                }
+            }
+            oracle.remove_chart(a).unwrap();
+            parallel.remove_chart(b).unwrap();
+        }
+    }
+    assert!(picked > 0, "the requests hit polygons");
+}
+
 /// #445: repeated typed picks reuse the prepared work and the readback
 /// ring: after the first two picks no readback buffer is created, a pick
 /// at another cursor keeps the prepared scratch, and an edit of the chart

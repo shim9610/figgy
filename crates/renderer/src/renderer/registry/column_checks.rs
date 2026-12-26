@@ -25,6 +25,16 @@ pub(in crate::renderer) trait ColumnRegistration {
     /// The smallest and largest finite value of resident column `id` (its
     /// scalar statistics); `None` for a streamed or unknown column.
     fn value_range(&self, id: &str) -> Option<(f64, f64)>;
+
+    /// The statistics of resident ragged column `id` (#650); `None` when
+    /// `id` is not one. Ragged columns are resident only.
+    fn ragged_stats(&self, id: &str) -> Option<crate::data_render::column_pool::RaggedStats>;
+
+    /// Whether `id` names a streamed column (rule 8: new features refuse
+    /// them).
+    fn is_streamed(&self, _id: &str) -> bool {
+        false
+    }
 }
 
 impl ColumnRegistration for ColumnPool {
@@ -54,6 +64,10 @@ impl ColumnRegistration for ColumnPool {
             .filter(|_| !self.is_member_column(id))
             .map(|slot| (slot.min, slot.max))
     }
+
+    fn ragged_stats(&self, id: &str) -> Option<crate::data_render::column_pool::RaggedStats> {
+        ColumnPool::ragged_stats(self, id)
+    }
 }
 
 impl ColumnRegistration for (&ColumnPool, &HashMap<ColumnId, RegisteredStreamColumn>) {
@@ -81,6 +95,14 @@ impl ColumnRegistration for (&ColumnPool, &HashMap<ColumnId, RegisteredStreamCol
             return None;
         }
         self.0.value_range(id)
+    }
+
+    fn ragged_stats(&self, id: &str) -> Option<crate::data_render::column_pool::RaggedStats> {
+        self.0.ragged_stats(id)
+    }
+
+    fn is_streamed(&self, id: &str) -> bool {
+        self.1.contains_key(id)
     }
 }
 

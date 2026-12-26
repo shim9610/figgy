@@ -136,6 +136,7 @@ impl Renderer {
             &self.vector_bgl,
             &self.category_bar_data_bgl,
             &self.parallel_bgl,
+            &self.polygon_bgl,
             observer,
         )
     }
@@ -179,6 +180,7 @@ impl Renderer {
                 &self.vector_bgl,
                 &self.category_bar_data_bgl,
                 &self.parallel_bgl,
+                &self.polygon_bgl,
                 observer,
             )
             .await

@@ -1638,6 +1638,27 @@ impl Renderer {
                         y_extent.union(&own_y);
                     }
                 }
+                // A polygon series fits from its vertex columns' statistics
+                // (#650): its ragged column's finite x values and its y
+                // column's, every registered vertex.
+                for item in &state.series {
+                    if item.render_type.polygons().is_none() {
+                        continue;
+                    }
+                    let (x, y) = state.config.series_fit_roles(layer, &item.series_id);
+                    if x {
+                        x_extent.union(&crate::chart::Chart::ragged_extent(
+                            &self.pool,
+                            &item.x_column,
+                        )?);
+                    }
+                    if y {
+                        y_extent.union(&crate::chart::Chart::slot_extent(
+                            &self.pool,
+                            &item.y_column,
+                        )?);
+                    }
+                }
                 // A triangle mesh fits from its vertex columns' statistics
                 // (#210): every registered vertex, referenced or not; so
                 // does a molecule from its atom columns' (#560) and a

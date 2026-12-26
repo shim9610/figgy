@@ -456,6 +456,42 @@ impl PreparedTriMeshLayer {
     }
 }
 
+/// Owned polygon layer (#650): a refcounted clone of the series' group 2.
+pub(in crate::renderer) struct PreparedPolygonLayer {
+    pub(in crate::renderer) pipeline: wgpu::RenderPipeline,
+    pub(in crate::renderer) transform_bg: wgpu::BindGroup,
+    pub(in crate::renderer) polygon_bg: wgpu::BindGroup,
+    pub(in crate::renderer) charge: crate::gpu_memory::SharedCharge,
+    pub(in crate::renderer) polygons: u32,
+}
+
+impl PreparedPolygonLayer {
+    pub(super) fn own(layer: data_render::polygon::ColumnPolygonLayer<'_>) -> Self {
+        Self {
+            pipeline: layer.pipeline.clone(),
+            transform_bg: layer.transform_bg.clone(),
+            polygon_bg: layer.polygon_bg,
+            charge: layer.charge.into_owned(),
+            polygons: layer.polygons,
+        }
+    }
+
+    /// Borrowed for a draw, through `transform` when a panel piece of a
+    /// broken axis draws it.
+    pub(super) fn borrow<'a>(
+        &'a self,
+        transform: Option<&'a wgpu::BindGroup>,
+    ) -> data_render::polygon::ColumnPolygonLayer<'a> {
+        data_render::polygon::ColumnPolygonLayer {
+            pipeline: &self.pipeline,
+            transform_bg: transform.unwrap_or(&self.transform_bg),
+            polygon_bg: self.polygon_bg.clone(),
+            charge: std::borrow::Cow::Borrowed(&self.charge),
+            polygons: self.polygons,
+        }
+    }
+}
+
 /// Owned surface layer (a heatmap on a 3D chart): refcounted clones of the
 /// field's group 2 and the surface's group 3.
 pub(in crate::renderer) struct PreparedSurfaceLayer {
