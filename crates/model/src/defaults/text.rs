@@ -57,6 +57,11 @@ pub(crate) fn plain_number_format() -> PlainNumberFormat {
     PlainNumberFormat {
         decimals: None,
         trim_zeros: false,
+        thousands: None,
+        decimal: None,
+        prefix: None,
+        suffix: None,
+        duration: None,
     }
 }
 

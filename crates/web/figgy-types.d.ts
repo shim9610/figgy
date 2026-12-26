@@ -2758,7 +2758,19 @@ export interface FiggyAutoNumberFormat {
 export interface FiggyPlainNumberFormat {
     decimals?: number | null;
     trim_zeros?: boolean;
+    /** One character between groups of three digits, such as "," (#820). */
+    thousands?: string | null;
+    /** One character in place of ".", such as "," (#820). */
+    decimal?: string | null;
+    /** Text before the number, at most 16 bytes (#820). */
+    prefix?: string | null;
+    /** Text after the number, at most 16 bytes (#820). */
+    suffix?: string | null;
+    /** Write the value as elapsed time in this unit (#820). */
+    duration?: FiggyDurationUnit | null;
 }
+
+export type FiggyDurationUnit = "Seconds" | "Minutes" | "Hours";
 
 export interface FiggyTimestampLabelFormat {
     unit: FiggyTimestampUnit;
