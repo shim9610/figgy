@@ -1048,6 +1048,14 @@ pub(in crate::web) trait ColumnsPage {
     fn web_remove_triangles(&mut self, id: &str) -> Result<bool, JsValue>;
     fn web_register_tree(&mut self, id: &str, parents: js_sys::Uint32Array) -> Result<(), JsValue>;
     fn web_remove_tree(&mut self, id: &str) -> Result<bool, JsValue>;
+    fn web_register_flow(
+        &mut self,
+        id: &str,
+        from: js_sys::Uint32Array,
+        to: js_sys::Uint32Array,
+        weight: js_sys::Float64Array,
+    ) -> Result<(), JsValue>;
+    fn web_remove_flow(&mut self, id: &str) -> Result<bool, JsValue>;
 }
 
 impl ColumnsPage for WindowedRenderer<'static> {
@@ -1371,5 +1379,35 @@ impl ColumnsPage for WindowedRenderer<'static> {
 
     fn web_remove_tree(&mut self, id: &str) -> Result<bool, JsValue> {
         self.remove_tree(id).map_err(column_registration_error)
+    }
+
+    fn web_register_flow(
+        &mut self,
+        id: &str,
+        from: js_sys::Uint32Array,
+        to: js_sys::Uint32Array,
+        weight: js_sys::Float64Array,
+    ) -> Result<(), JsValue> {
+        if self.logical_column(id).is_some() {
+            return Err(web_error(
+                "duplicate_id",
+                format!("flow column '{id}': the id is a registered column"),
+            ));
+        }
+        let from = JsU32Column::new(from);
+        let to = JsU32Column::new(to);
+        let weight = JsF64StreamSource::new(weight);
+        let source = renderer::FlowSource {
+            from: &from,
+            to: &to,
+            weight: &weight,
+        };
+        self.upsert_flow(id, &source)
+            .map_err(column_registration_error)?;
+        Ok(())
+    }
+
+    fn web_remove_flow(&mut self, id: &str) -> Result<bool, JsValue> {
+        self.remove_flow(id).map_err(column_registration_error)
     }
 }
