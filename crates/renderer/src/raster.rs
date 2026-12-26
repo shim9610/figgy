@@ -517,6 +517,45 @@ impl Canvas {
         }
     }
 
+    /// Paint `image` (premultiplied) stretched over `rect`, inside `clip`
+    /// only, sampled bilinearly, through the current transform: a picture
+    /// annotation (#830).
+    #[cfg(feature = "annotation-image")]
+    pub(crate) fn draw_image(
+        &mut self,
+        image: &Pixmap,
+        rect: crate::layout::RectF,
+        clip: crate::layout::RectF,
+    ) {
+        let x0 = rect.x.max(clip.x);
+        let y0 = rect.y.max(clip.y);
+        let x1 = (rect.x + rect.width).min(clip.x + clip.width);
+        let y1 = (rect.y + rect.height).min(clip.y + clip.height);
+        let Some(shown) = tiny_skia::Rect::from_ltrb(x0, y0, x1, y1) else {
+            return;
+        };
+        let to_rect = Transform::from_row(
+            rect.width / image.width() as f32,
+            0.0,
+            0.0,
+            rect.height / image.height() as f32,
+            rect.x,
+            rect.y,
+        );
+        let paint = tiny_skia::Paint {
+            shader: tiny_skia::Pattern::new(
+                image.as_ref(),
+                tiny_skia::SpreadMode::Pad,
+                FilterQuality::Bilinear,
+                1.0,
+                to_rect,
+            ),
+            anti_alias: true,
+            ..tiny_skia::Paint::default()
+        };
+        self.pix.fill_rect(shown, &paint, self.ts, None);
+    }
+
     /// Filtered glyph blit for general transforms. Text at unit quarter turns
     /// uses `blit_mask_orthogonal` instead, preserving rasterized coverage.
     pub fn draw_mask(&mut self, x: f32, y: f32, w: u32, h: u32, alpha: &[u8], color: &Color) {

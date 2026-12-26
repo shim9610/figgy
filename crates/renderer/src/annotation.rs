@@ -495,7 +495,9 @@ fn skip_reason(
                 AnnotationSkip::OutOfRange
             }
         }
-        AnnotationKind::Rect { from, to, .. } | AnnotationKind::Ellipse { from, to, .. } => {
+        AnnotationKind::Rect { from, to, .. }
+        | AnnotationKind::Ellipse { from, to, .. }
+        | AnnotationKind::Image { from, to, .. } => {
             if !finite_anchor(from) || !finite_anchor(to) {
                 AnnotationSkip::NonFinite
             } else if !anchor_has_axes(from) || !anchor_has_axes(to) {
@@ -636,6 +638,11 @@ impl Sink for LayerSink {
     fn ramp(&mut self, slot: Slot, rect: RectF, bar: &model::config::ColorBarOptions) {
         self.ensure(slot);
         self.canvas_sink().ramp(slot, rect, bar);
+    }
+
+    fn image(&mut self, slot: Slot, rect: RectF, clip: RectF, png: &std::sync::Arc<[u8]>) {
+        self.ensure(slot);
+        self.canvas_sink().image(slot, rect, clip, png);
     }
 }
 
@@ -812,7 +819,8 @@ fn place_item(
         AnnotationKind::Span { .. }
         | AnnotationKind::Rect { .. }
         | AnnotationKind::Ellipse { .. }
-        | AnnotationKind::Polygon { .. } => None,
+        | AnnotationKind::Polygon { .. }
+        | AnnotationKind::Image { .. } => None,
         AnnotationKind::Text {
             text, box_style, ..
         } => measure(

@@ -490,6 +490,7 @@ Overlay elements are addressed as `DecorationId::Overlay { layer, inner }`
 | `Rect` | `from: Anchor`, `to: Anchor`, `style: ShapeStyle` | The axis-aligned rectangle between the two anchors, clipped to the plot area (or the panel with `style.area = Panel`, #799); a rectangle with nothing left inside is skipped. Overlay, or the underlay with `style.below` (#138) |
 | `Ellipse` | `from: Anchor`, `to: Anchor`, `style: ShapeStyle` | The ellipse inscribed in that rectangle, drawn as `ELLIPSE_SEGMENTS` (64) chords in the raster and the vector export alike, clipped to the plot area or the panel (`style.area`) |
 | `Polygon` | `vertices: Vec<Anchor>` (at least three), `style: ShapeStyle` | The closed polygon through the anchors in order, concave or not, clipped to the plot area or the panel (`style.area`) |
+| `Image` | `from: Anchor`, `to: Anchor`, `image: Arc<[u8]>` (a PNG file, base64 in JSON) | The picture stretched over the rectangle between the anchors, clipped to the plot area; dragged, resized and picked as a `Rect`. Shown smaller than its pixels, it is drawn from a box-filtered half-size level (bilinear inside it), the same in the GPU layer and the exports. A file that does not decode draws nothing; bytes that are not a PNG file are `RuleKind::AnnotationImage`. Needs the `annotation-image` feature (#830) |
 | `Table` | `TableAnnotation { axis, side: DockSide, offset: f32, positions: Vec<f64>, lines: Vec<TableLine { label, cells }>, title: Option<RichText>, style: TableStyle }` | Single-line text cells laid along `axis` outside the plot (#655, #676): an `X` table's lines are rows under (`Bottom`) or over (`Top`) the plot, each cell centred on its position, labels left of the plot; a `Y` table's lines are columns right (`Right`) or left (`Left`) of it, each cell on its position's row, labels as headers over the plot. `offset` logical pixels from the plot edge (0..4096); a cell whose position is outside the drawn span is not drawn. A fitted layout keeps room for the table; a drag moves `offset` only. Overlay |
 
 `AnnotationAxis` is `X` (horizontal on screen) or `Y` (vertical) in every
@@ -2026,7 +2027,7 @@ pub struct Config {
 |---|---|---|
 | `id` | `String` | 재정렬에도 유지되는 호스트용 자유 라벨. 기본값은 빈 문자열이며 그때 JSON에서 생략한다 |
 | `visible` | `bool` | 숨긴 항목은 그리지도 히트 맵에 등록하지도 않고 기하만 보존한다. 기본 `true`, 그때 생략 |
-| `kind` | `AnnotationKind` | 아래 종류 중 하나(도형 `Rect`·`Ellipse`·`Polygon`은 영어 표 참고). 다른 enum처럼 외부 태그 방식(`"kind": {"Span": {...}}`)이다 |
+| `kind` | `AnnotationKind` | 아래 종류 중 하나(도형 `Rect`·`Ellipse`·`Polygon`과 그림 `Image`는 영어 표 참고). 다른 enum처럼 외부 태그 방식(`"kind": {"Span": {...}}`)이다 |
 
 | `AnnotationKind` | 필드 | 그리는 위치와 방식 |
 |---|---|---|

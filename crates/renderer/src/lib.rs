@@ -24,6 +24,8 @@ macro_rules! kind_call {
 pub(crate) use kind_call;
 
 mod annotation;
+#[cfg(feature = "annotation-image")]
+mod annotation_image;
 mod annotation_marks;
 pub mod axis_render;
 #[cfg(target_arch = "wasm32")]
