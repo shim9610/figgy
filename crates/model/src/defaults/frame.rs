@@ -165,6 +165,7 @@ pub(crate) fn axis_title_options() -> AxisTitleOptions {
         visible: true,
         offset_x: 0.0,
         offset_y: 0.0,
+        angle_degrees: None,
     }
 }
 
@@ -350,6 +351,7 @@ pub(crate) fn label_style_x() -> LabelStyle {
         format: LabelFormat::Decimal,
         significant_digits: 3,
         clearance: crate::config::LabelClearanceMode::Auto,
+        angle_degrees: None,
     }
 }
 

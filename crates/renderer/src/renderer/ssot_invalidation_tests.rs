@@ -1029,6 +1029,34 @@ fn label_clearance_edits() -> Vec<Edit> {
     cases
 }
 
+/// Turned tick labels and axis titles (#819): an axis chrome edit, the
+/// labels and the title drawn again in the raster.
+fn text_angle_edits() -> Vec<Edit> {
+    let mut cases = Vec::new();
+    for (name, apply) in [
+        (
+            "bottom_x.label_style.angle_degrees",
+            (|c: &mut Config| c.bottom_x.label_style.angle_degrees = Some(-45.0))
+                as fn(&mut Config),
+        ),
+        ("left_y.title_option.angle_degrees", |c| {
+            c.left_y.title_option.angle_degrees = Some(0.0)
+        }),
+    ] {
+        cases.push(Edit {
+            name,
+            apply,
+            work: Work::Prefix,
+            differs: true,
+            raster: true,
+            annotation: false,
+            pixels: Pixels::Changed,
+            streams: true,
+        });
+    }
+    cases
+}
+
 /// A unit on a logarithmic axis (#273): its decades are re-planned on the
 /// shown value, an axis chrome edit like the tick policy.
 fn log_unit_edits() -> Vec<Edit> {
@@ -1868,6 +1896,15 @@ fn annotation_edits() -> Vec<Edit> {
             Pixels::Changed,
         ),
         case(
+            "annotations.items[text].angle_degrees",
+            |c| match &mut c.annotations.items[2].kind {
+                AnnotationKind::Text { angle_degrees, .. } => *angle_degrees = Some(-30.0),
+                _ => unreachable!(),
+            },
+            true,
+            Pixels::Changed,
+        ),
+        case(
             "annotations.items[arrow].to",
             |c| match &mut c.annotations.items[3].kind {
                 AnnotationKind::Arrow { to, .. } => *to = Anchor::Data { x: 1.0, y: 0.7 },
@@ -1947,6 +1984,7 @@ fn baseline_with_annotations() -> Config {
             text: text.clone(),
             box_style: Some(Default::default()),
             align: Default::default(),
+            angle_degrees: None,
         }),
         Annotation::new(AnnotationKind::Arrow {
             from: Anchor::Data { x: 0.2, y: 0.3 },
@@ -2168,6 +2206,7 @@ fn matrix(resident: bool, cache: bool) {
         (baseline_with_crossed_axes(), cross_place_edits()),
         (baseline_with_log_axes(), log_unit_edits()),
         (baseline_with_crowded_corner(), label_clearance_edits()),
+        (baseline(), text_angle_edits()),
         (baseline_with_breaks(), break_edits()),
         (in_unit_interval(baseline()), probability_edits()),
         (
@@ -2402,12 +2441,14 @@ fn config_fields_are_classified() {
         format: _,
         significant_digits: _,
         clearance: _, // axis!(...).label_style.clearance + label_clearance_edits(): Prefix
+        angle_degrees: _, // text_angle_edits(): Prefix
     } = model::internal::fields::label_style(label_style);
     let model::internal::fields::AxisTitleOptionsFields {
         text: _,
         visible: _,
         offset_x: _,
         offset_y: _,
+        angle_degrees: _, // text_angle_edits(): Prefix
     } = model::internal::fields::axis_title_options(title_option);
     let model::internal::fields::ChartTitleOptionsFields {
         text: _,

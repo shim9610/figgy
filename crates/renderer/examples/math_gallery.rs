@@ -129,5 +129,6 @@ fn text(text: RichText, x: f32, y: f32, align: NoteAlign) -> Annotation {
         text,
         box_style: None,
         align,
+        angle_degrees: None,
     })
 }

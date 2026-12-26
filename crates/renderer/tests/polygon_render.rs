@@ -1064,6 +1064,7 @@ fn annotations_and_decoration_drags_leave_the_polygons_in_place() {
                 .with_padding(6.0),
         ),
         align: Default::default(),
+        angle_degrees: None,
     })];
     let plain = chart(None);
     let mut dragged = chart(None);

@@ -1078,6 +1078,7 @@ fn radial_cases() -> Vec<(&'static str, RadialChart)> {
             text: renderer::text::RichText::plain("note", Color::BLACK, 14.0, ""),
             box_style: None,
             align: Default::default(),
+            angle_degrees: None,
         }));
     annotated.decorations.selected = Some(DecorationId::ChartTitle);
     vec![

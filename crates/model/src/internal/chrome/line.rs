@@ -638,7 +638,7 @@ pub(crate) fn emit_category_tick_labels(
         |value| value_to_screen(value, axis, side.clone(), plot),
         |text, pos, measured| {
             let placement = measured.placement(pos, side.clone(), axis);
-            place_tick_text_at(&text, placement, axis, offset, sink);
+            place_tick_text_at(&text, placement, &side, axis, offset, sink);
         },
     );
 }

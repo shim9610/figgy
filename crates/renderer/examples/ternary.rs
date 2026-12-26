@@ -286,6 +286,7 @@ pub fn render(r: &mut Renderer, out: &Path) -> Result {
             text,
             box_style: None,
             align: Default::default(),
+            angle_degrees: None,
         })
     };
     for (name, _, [sand, silt, clay]) in classes() {
@@ -303,6 +304,7 @@ pub fn render(r: &mut Renderer, out: &Path) -> Result {
             text: note,
             box_style: None,
             align: Default::default(),
+            angle_degrees: None,
         }));
 
     let image = export(r, &mut chart, &specs, bg)?;

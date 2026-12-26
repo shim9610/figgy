@@ -378,6 +378,7 @@ impl Mark<'_> {
             text: ink.text(&text.text, text.color, text.font_size),
             box_style,
             align: align(text.anchor),
+            angle_degrees: None,
         };
         match self {
             Self::Text(item) => {

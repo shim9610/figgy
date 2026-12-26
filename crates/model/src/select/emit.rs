@@ -1,6 +1,7 @@
 //! The model's own placements of the decoration elements.
 
 use super::*;
+use crate::layout::TitlePlacement;
 
 // The model's own placements: the elements it can lay out from the layout
 // functions and a text measure. The renderer draws them through the same
@@ -134,16 +135,24 @@ fn emit_axis_title(cfg: &Config, side: &Side, measure: &dyn MeasureText, sink: &
         return;
     }
     let ternary = slanted;
-    // At the far end of the moved line (#797), not rotated; the offsets
-    // keep the band title's frame, so a drag moves both alike.
-    if let Some(placement) = axis_title_at_line_end(cfg, side, &da, m) {
+    // At the far end of the moved line (#797), level unless the title
+    // asks for an angle; the offsets keep the band title's frame, so a drag
+    // moves both alike.
+    if let Some(origin) = axis_title_at_line_end(cfg, side, &da, m) {
+        let level = TitlePlacement {
+            origin,
+            rotation_center: origin,
+            rotation_degrees: 0.0,
+        };
+        let placement = turned_axis_title(level, m, to.angle_degrees);
         sink.text(
             Slot::Above,
             &PlacedText {
                 text: TextRef::Rich(&to.text),
-                origin: placement,
+                origin: placement.origin,
                 extents: m,
-                rotation: None,
+                rotation: (placement.rotation_degrees != 0.0)
+                    .then_some((placement.rotation_degrees, placement.rotation_center)),
                 outline: None,
             },
         );
@@ -173,7 +182,9 @@ fn emit_axis_title(cfg: &Config, side: &Side, measure: &dyn MeasureText, sink: &
                 placement.rotation_center.1 + dy,
             );
         }
-        placement
+        // A title angle (#819) turns the title about its centre; only a
+        // rectangular chart takes one.
+        turned_axis_title(placement, m, to.angle_degrees)
     });
     sink.text(
         Slot::Above,
@@ -186,6 +197,36 @@ fn emit_axis_title(cfg: &Config, side: &Side, measure: &dyn MeasureText, sink: &
             outline: None,
         },
     );
+}
+
+/// `placement` of a title measured `extents`, turned to `angle` degrees
+/// (clockwise on screen) about the centre of the block as `placement`
+/// draws it (#819). The block keeps its centre, so the offsets, which
+/// `placement` applied in the side's own frame, keep moving it as they
+/// did; `None` keeps `placement`.
+pub(crate) fn turned_axis_title(
+    placement: TitlePlacement,
+    extents: crate::text::TextExtents,
+    angle: Option<f32>,
+) -> TitlePlacement {
+    let Some(angle) = angle.filter(|a| a.is_finite()) else {
+        return placement;
+    };
+    // The block's centre before its turn, and where the turn puts it.
+    let half = (
+        extents.width * 0.5,
+        (extents.descent - extents.ascent) * 0.5,
+    );
+    let local = (placement.origin.0 + half.0, placement.origin.1 + half.1);
+    let (cx, cy) = placement.rotation_center;
+    let (sin, cos) = placement.rotation_degrees.to_radians().sin_cos();
+    let (dx, dy) = (local.0 - cx, local.1 - cy);
+    let centre = (cx + cos * dx - sin * dy, cy + sin * dx + cos * dy);
+    TitlePlacement {
+        origin: (centre.0 - half.0, centre.1 - half.1),
+        rotation_center: centre,
+        rotation_degrees: angle,
+    }
 }
 
 /// The origin of the axis title on `side` at the far end of its moved line

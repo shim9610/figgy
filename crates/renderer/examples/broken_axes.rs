@@ -103,6 +103,7 @@ fn gamma_spectrum(r: &mut Renderer, out: &Path) -> Result {
             text: RichText::plain(text, color, size, ""),
             box_style: None,
             align: Default::default(),
+            angle_degrees: None,
         })
     };
     config.annotations.items = vec![

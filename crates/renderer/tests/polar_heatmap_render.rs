@@ -1183,6 +1183,7 @@ fn annotations_on_a_polar_heatmap() {
                     .with_padding(6.0),
             ),
             align: Default::default(),
+            angle_degrees: None,
         })
     };
     chart.config_mut().annotations.items = vec![

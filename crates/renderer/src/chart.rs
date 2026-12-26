@@ -3302,6 +3302,7 @@ mod tests {
                     .with_segments(broken),
                 box_style: None,
                 align: Default::default(),
+                angle_degrees: None,
             },
         ));
         assert!(matches!(
