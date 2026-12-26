@@ -126,6 +126,7 @@ impl DataRenderType {
             | DataRenderType::BoxPlot(_)
             | DataRenderType::RangeBars(_)
             | DataRenderType::RangeLinks(_)
+            | DataRenderType::Ribbon(_)
             | DataRenderType::EnergyLevels(_)
             | DataRenderType::TriMesh(_)
             | DataRenderType::Molecule(_)

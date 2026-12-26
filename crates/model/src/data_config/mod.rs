@@ -519,6 +519,18 @@ pub enum DataRenderType {
     /// residue's secondary structure. See [`crate::cartoon`] and
     /// `Config::validate_cartoon_series`.
     Cartoon(crate::cartoon::CartoonSeries),
+    /// Links between pairs of intervals (#649): per row, a band from a
+    /// source interval to a target interval, or a stroke between their
+    /// midpoints, each end an interval along one axis at a lane across it.
+    /// The columns are named in the series ([`RibbonSeries`]); `x_column`
+    /// and `y_column` stay empty. The renderer places the ends and draws the
+    /// curve between them on every draw; it computes no total, order or
+    /// layout. The columns must be GPU resident; a streamed source is
+    /// rejected with an error. See [`crate::ribbon`] and
+    /// `Config::validate_ribbon_series`.
+    ///
+    /// [`RibbonSeries`]: crate::ribbon::RibbonSeries
+    Ribbon(crate::ribbon::RibbonSeries),
 }
 
 /// The fields of a [`DataRenderType::Parallel`] series.
@@ -588,6 +600,14 @@ impl SeriesConfig {
         if self.is_dataless() || self.render_type.range_links().is_some() {
             return;
         }
+        // A ribbon series names its columns in its ends (#649); its x and y
+        // columns stay empty.
+        if let Some(ribbon) = self.render_type.ribbon() {
+            for column in ribbon.columns() {
+                visit(column);
+            }
+            return;
+        }
         visit(&self.x_column);
         if self.render_type.box_plot().is_none() {
             visit(&self.y_column);
@@ -650,7 +670,9 @@ impl SeriesConfig {
             | DataRenderType::Histogram(_)
             | DataRenderType::CategoryBars(_)
             | DataRenderType::Radar(_)
-            | DataRenderType::RangeLinks(_) => {}
+            | DataRenderType::RangeLinks(_)
+            // Visited above from its ends (#649).
+            | DataRenderType::Ribbon(_) => {}
             DataRenderType::Ternary(TernarySeries { c_column, .. }) => visit(c_column),
             // Its triangle index column and its value column (#210); the
             // height is the `z_column` visited above.

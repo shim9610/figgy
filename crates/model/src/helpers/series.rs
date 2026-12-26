@@ -710,6 +710,7 @@ impl SeriesConfig {
             | DataRenderType::BoxPlot(BoxSeries { color: c, .. })
             | DataRenderType::RangeBars(RangeBarSeries { color: c, .. })
             | DataRenderType::RangeLinks(RangeLinkSeries { color: c, .. })
+            | DataRenderType::Ribbon(crate::ribbon::RibbonSeries { color: c, .. })
             | DataRenderType::Radar(RadarPolygonSeries { color: c, .. }) => *c = color,
             DataRenderType::Ternary(TernarySeries { scatter, line, .. }) => {
                 if let Some(scatter) = scatter {

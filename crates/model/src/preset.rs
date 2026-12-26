@@ -686,6 +686,11 @@ pub(crate) fn recolor_series(series: &mut SeriesConfig, c: Color) {
         // Dependency links keep their own accent (#357): a cycle colour
         // would read as one more task series.
         DataRenderType::RangeLinks(_) => {}
+        // A ribbon takes the cycle's hue and keeps its own opacity, which
+        // lets overlapping links show through (#649).
+        DataRenderType::Ribbon(crate::ribbon::RibbonSeries { color, .. }) => {
+            *color = Color { a: color.a, ..c };
+        }
         // The outline and markers join the cycle, and the fill follows
         // them unless the style names its own.
         DataRenderType::Radar(RadarPolygonSeries { color, .. }) => {

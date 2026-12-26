@@ -595,6 +595,16 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
         DataRenderType::RangeBars(RangeBarSeries { color, .. }) => {
             scatter_symbol(&ScatterShape::SquareFilled, *color)
         }
+        // A ribbon band reads as a filled swatch and a ribbon stroke as the
+        // line it is drawn with (#649).
+        DataRenderType::Ribbon(ribbon) => match ribbon.mode {
+            crate::ribbon::RibbonMode::Band => {
+                scatter_symbol(&ScatterShape::SquareFilled, ribbon.color)
+            }
+            crate::ribbon::RibbonMode::Stroke => {
+                line_symbol(ribbon.color, ribbon.line_style, None, Some(ribbon.width))
+            }
+        },
         // A dependency link reads as the line it is drawn with (#357).
         DataRenderType::RangeLinks(links) => {
             line_symbol(links.color, LineStylePreset::Solid, None, Some(links.width))

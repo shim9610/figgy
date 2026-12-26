@@ -129,6 +129,7 @@ pub mod legacy;
 pub mod molecule;
 pub mod parallel;
 pub mod polar;
+pub mod ribbon;
 pub mod ternary;
 pub mod tri_mesh;
 pub mod view3d;
@@ -150,6 +151,10 @@ pub use parallel::{ParallelAxis, ParallelOptions};
 pub use polar::{
     AngleMap, AngleUnit, GridShape, MAX_POLAR_ARC_PIECES, PolarGeometry, PolarInterpolation,
     PolarOptions,
+};
+pub use ribbon::{
+    ArcSide, MAX_RIBBON_STROKE_WIDTH, RibbonAxis, RibbonEnd, RibbonLane, RibbonMode, RibbonOutline,
+    RibbonSeries,
 };
 pub use tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
 pub mod radar;

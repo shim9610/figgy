@@ -2991,7 +2991,9 @@ impl Theme {
             | DataRenderType::Molecule(_)
             // A cartoon's colours come from its structure, ids or values.
             | DataRenderType::Cartoon(_)
-            | DataRenderType::RangeLinks(_) => {}
+            | DataRenderType::RangeLinks(_)
+            // A ribbon keeps its own colour and width (#649).
+            | DataRenderType::Ribbon(_) => {}
         }
         if let DataRenderType::RangeBars(RangeBarSeries {
             whiskers,
