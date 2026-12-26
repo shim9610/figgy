@@ -471,11 +471,22 @@ fn plot_rect(value: &JsValue) -> Result<Option<renderer::layout::Rect>, JsValue>
     }))
 }
 
-/// `range`, `[min, max]` or `"autoscale"`, as the range `setMonotonic`
-/// sets.
+/// `range`, `[min, max]`, `"autoscale"` or `{ trailing: span }` (#587),
+/// as the range `setMonotonic` sets.
 fn monotonic_range(range: &JsValue) -> Result<MonotonicRange, JsValue> {
     if range.as_string().as_deref() == Some("autoscale") {
         return Ok(MonotonicRange::Autoscale);
+    }
+    if range.is_object() && !js_sys::Array::is_array(range) {
+        let span = js_sys::Reflect::get(range, &JsValue::from_str("trailing"))
+            .ok()
+            .and_then(|span| span.as_f64());
+        return match span {
+            Some(span) => Ok(MonotonicRange::Trailing { span }),
+            None => Err(layout_error(
+                "the range is [x_min, x_max], \"autoscale\" or { trailing: span }",
+            )),
+        };
     }
     let pair = range
         .dyn_ref::<js_sys::Array>()
@@ -483,7 +494,9 @@ fn monotonic_range(range: &JsValue) -> Result<MonotonicRange, JsValue> {
         .and_then(|pair| Some((pair.get(0).as_f64()?, pair.get(1).as_f64()?)));
     match pair {
         Some((min, max)) => Ok(MonotonicRange::X { min, max }),
-        None => Err(layout_error("the range is [x_min, x_max] or \"autoscale\"")),
+        None => Err(layout_error(
+            "the range is [x_min, x_max], \"autoscale\" or { trailing: span }",
+        )),
     }
 }
 

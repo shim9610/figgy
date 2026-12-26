@@ -627,6 +627,7 @@ fn annotations(
     let space = frame.annotation_space();
     let scale = frame.scale;
     let gpu = cache.gpu().clone();
+    let whole = crate::annotation::whole(frame.size);
     let ledger = gpu.ledger();
     let (used, limit) = (ledger.total_bytes(), ledger.budget_limit());
     cache.annotations.prepare(
@@ -635,6 +636,7 @@ fn annotations(
         &config.annotations,
         space,
         frame.size,
+        whole,
         scale,
         selected,
         guides,

@@ -31,6 +31,16 @@ impl RadialCache {
         let frame = self.prepare(chart, size, scale)?;
         self.prepare_annotations_guided(&frame, chart, scale, guides, true)
     }
+    /// The annotation layer over `frame`, covering its window (#615),
+    /// cached like the layer of [`Self::prepare_annotations_with_guides`].
+    pub(crate) fn prepare_frame_annotations(
+        &mut self,
+        frame: &RadialFrame,
+        chart: &RadialChart,
+        guides: crate::layout::SnapGuides,
+    ) -> crate::Result<Arc<crate::annotation::BoundedAnnotationFrame>> {
+        self.prepare_annotations_guided(frame, chart, frame.scale, guides, true)
+    }
     /// The annotation layer of a raster export's `frame`
     /// ([`Self::export_frame`]): the cached layer when it matches, otherwise
     /// one built for the export alone, so the layer drawn on screen stays
@@ -54,6 +64,8 @@ impl RadialCache {
         let selected = crate::annotation::selected_index(chart.decorations.selected.as_ref());
         let guides = selected.map_or(crate::layout::SnapGuides::NONE, |_| guides);
         let space = frame.annotation_space();
+        // The layer covers the frame's window, as its labels do (#615).
+        let window = frame.window;
         // The admission `Self::admit` makes, for the bytes new marks
         // allocate: asked once they are placed, before any is allocated.
         let ledger = Arc::clone(self.gpu.ledger());
@@ -63,6 +75,7 @@ impl RadialCache {
             &chart.annotations,
             space,
             frame.size,
+            window,
             scale,
             selected,
             guides,
@@ -109,7 +122,26 @@ impl RadialCache {
     ) -> crate::Result<Arc<RadialFrame>> {
         let guides = frame_selection(&chart.decorations.selected)
             .map_or(crate::layout::SnapGuides::NONE, |_| guides);
-        self.build_frame(chart, size, scale, guides, true)
+        self.build_frame(chart, size, scale, None, guides, true)
+    }
+
+    /// [`Self::prepare_with_guides`] for the part `visible` of the chart, a
+    /// rectangle in its physical pixels (#615): the frame is laid out for
+    /// the whole chart (its picks, hit map and decorations answer for all
+    /// of it), but its label raster covers only `visible` and a draw paints
+    /// only that part. Only `visible` has to fit the device's texture
+    /// limit.
+    pub(crate) fn prepare_visible(
+        &mut self,
+        chart: &RadialChart,
+        size: (u32, u32),
+        scale: f32,
+        visible: crate::layout::Rect,
+        guides: crate::layout::SnapGuides,
+    ) -> crate::Result<Arc<RadialFrame>> {
+        let guides = frame_selection(&chart.decorations.selected)
+            .map_or(crate::layout::SnapGuides::NONE, |_| guides);
+        self.build_frame(chart, size, scale, Some(visible), guides, true)
     }
 
     /// A raster export's frame (#469): the cached frame when it matches,
@@ -122,23 +154,42 @@ impl RadialCache {
         size: (u32, u32),
         scale: f32,
     ) -> crate::Result<Arc<RadialFrame>> {
-        self.build_frame(chart, size, scale, crate::layout::SnapGuides::NONE, false)
+        self.build_frame(
+            chart,
+            size,
+            scale,
+            None,
+            crate::layout::SnapGuides::NONE,
+            false,
+        )
     }
 
-    /// [`Self::prepare_with_guides`] once `guides` apply; `keep` false
-    /// leaves both caches as they are.
+    /// [`Self::prepare_with_guides`] once `guides` apply, for the window
+    /// `visible` of the chart or, for `None`, the whole chart, which then
+    /// has to fit the texture limit as before; `keep` false leaves both
+    /// caches as they are.
     fn build_frame(
         &mut self,
         chart: &RadialChart,
         size: (u32, u32),
         scale: f32,
+        visible: Option<crate::layout::Rect>,
         guides: crate::layout::SnapGuides,
         keep: bool,
     ) -> crate::Result<Arc<RadialFrame>> {
         // A lost device refuses here, before any buffer is created: wgpu's
         // `create_buffer_init` panics on a destroyed device.
         self.gpu.health().check()?;
-        let (width, height) = self.frame_size(chart, size, scale)?;
+        let physical = match visible {
+            None => self.frame_size(chart, size, scale)?,
+            Some(_) => self.chart_size(chart, size, scale)?,
+        };
+        let window = self.window(physical, visible)?;
+        let window = match visible {
+            Some(_) => self.lift_reach(chart, physical, window),
+            None => window,
+        };
+        let (width, height) = (window.width, window.height);
         let fonts = crate::text_render::font_generation();
         if let Some((_, _, _, _, frame)) =
             self.cached
@@ -146,7 +197,7 @@ impl RadialCache {
                 .filter(|((c, g), s, k, generation, _)| {
                     c.matches(chart)
                         && *g == guides
-                        && *s == size
+                        && *s == (size, window)
                         && *k == scale
                         && *generation == fonts
                 })
@@ -159,7 +210,7 @@ impl RadialCache {
             .annotations_cached
             .as_ref()
             .filter(|((c, g), s, k, f, _)| {
-                c == &key && *g == guides && *s == size && *k == scale && *f == fonts
+                c == &key && *g == guides && *s == (size, window) && *k == scale && *f == fonts
             })
             .map(|(_, _, _, _, t)| Arc::clone(t));
         self.admit(
@@ -171,7 +222,7 @@ impl RadialCache {
                 + count as u64 * std::mem::size_of::<Sector>() as u64,
         )?;
         let labels = if reused.is_none() {
-            layout::Labels::Raster(guides)
+            layout::Labels::Window(guides, window)
         } else {
             layout::Labels::None
         };
@@ -225,12 +276,13 @@ impl RadialCache {
             );
             Arc::new(annotations)
         };
-        let globals = frame_globals(chart, &l, (width, height), self.pipelines.format);
+        let globals = frame_globals(chart, &l, window, self.pipelines.format);
         let (uniform, sectors, bind_group) = self.bind_frame(&globals, &l, &annotations)?;
         let frame = Arc::new(RadialFrame {
             decorations: l.decorations,
             gpu: self.gpu.clone(),
-            size: (width, height),
+            size: physical,
+            window,
             pipeline: self.pipelines.pipeline.clone(),
             target: self.pipelines.target.clone(),
             bind_group,
@@ -249,10 +301,10 @@ impl RadialCache {
         if !keep {
             return Ok(frame);
         }
-        self.annotations_cached = Some(((key, guides), size, scale, fonts, annotations));
+        self.annotations_cached = Some(((key, guides), (size, window), scale, fonts, annotations));
         self.cached = Some((
             (FrameKey::of(chart), guides),
-            size,
+            (size, window),
             scale,
             fonts,
             Arc::clone(&frame),
