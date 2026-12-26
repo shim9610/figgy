@@ -82,6 +82,41 @@ pub(crate) const RANGE_BAR_GENOMIC_SHADER_BY_SET: crate::shader_assembly::Assemb
     "data_render/common/range_bars_entry.wgsl",
     "data_render/bar_columnar.wgsl",
 );
+/// The letter bar module (#671): the category bar fragment and what it
+/// reads, the exact area coverage (`area_coverage.wgsl`, §5.34) and the
+/// letter bar entries (`bar_letter_entry.wgsl`), which draw a bar as its
+/// series' letter. Its own module, so a renderer that draws no letter bar
+/// never compiles it, and the bar module is unchanged by it.
+#[cfg(feature = "sequence")]
+pub(crate) const BAR_LETTER_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
+    "data_render/common/transform.wgsl",
+    "data_render/common/style.wgsl",
+    set,
+    "data_render/common/projection.wgsl",
+    "data_render/common/data_pick.wgsl",
+    "data_render/common/material.wgsl",
+    "data_render/common/bounded_shading.wgsl",
+    "data_render/common/radial_sector.wgsl",
+    "data_render/common/column_lanes.wgsl",
+    "data_render/common/category_bars.wgsl",
+    "data_render/common/ramp.wgsl",
+    "data_render/common/sketch_noise.wgsl",
+    "data_render/common/category_jitter.wgsl",
+    "data_render/common/marker.wgsl",
+    "data_render/common/errorbar_segment.wgsl",
+    "data_render/common/box_plot.wgsl",
+    "data_render/common/range_bars.wgsl",
+    "data_render/common/range_place.wgsl",
+    "data_render/common/violin.wgsl",
+    "data_render/common/area_coverage.wgsl",
+    "data_render/bar_columnar.wgsl",
+    "data_render/bar_letter_entry.wgsl",
+);
+/// The full assembly of [`BAR_LETTER_SHADER_BY_SET`].
+#[cfg(all(feature = "sequence", any(test, feature = "test-internals")))]
+pub(crate) const BAR_LETTER_SHADER: crate::shader_assembly::Assembled =
+    BAR_LETTER_SHADER_BY_SET.full;
+
 /// The vector export's bar module (#752): the bar module's histogram,
 /// category bar, box plot, range bar, violin and raw point functions
 /// without their entries (`bar_entry.wgsl`, `category_bars_entry.wgsl`,
@@ -584,8 +619,18 @@ pub struct CategoryBarParamsGpu {
     /// drawn in slot `table[c]`. 0 for none (a pool column's values never
     /// start at lane 0, which holds its header).
     pub category_order: u32,
-    pub _reserved: u32,
+    /// `CATEGORY_STACK_*`: the order of a stack's bars in each category
+    /// (#671).
+    pub stack_order: u32,
 }
+
+/// [`CategoryBarParamsGpu::stack_order`]: series order.
+#[cfg(any(test, feature = "bar"))]
+pub const CATEGORY_STACK_SERIES: u32 = 0;
+/// [`CategoryBarParamsGpu::stack_order`]: each category's bars by size
+/// (#671).
+#[cfg(any(test, feature = "bar"))]
+pub const CATEGORY_STACK_ASCENDING: u32 = 1;
 
 const _: () = assert!(std::mem::size_of::<CategoryBarParamsGpu>() == 80);
 

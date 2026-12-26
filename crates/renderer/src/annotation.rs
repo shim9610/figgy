@@ -827,10 +827,77 @@ fn place_item(
         _ => None,
     };
     let text_size = measured.map(|m| m.size);
+    if let AnnotationKind::Table(table) = &item.kind {
+        let metrics = table.measure(&ScaledMeasure { scale, policy });
+        if model::annotation::table_geometry(table, &space, &metrics).is_none() {
+            return Err(table_skip_reason(table, &space));
+        }
+        return Ok(AnnotationElement::new(index, space, None, None).with_table(Some(metrics)));
+    }
     if geometry(&item.kind, &space, text_size).is_none() {
         return Err(skip_reason(&item.kind, &space, text_size));
     }
     Ok(AnnotationElement::new(index, space, measured, None))
+}
+
+/// Why a table annotation is not drawn: its axis has no values, or the
+/// block misses the panel.
+fn table_skip_reason(
+    table: &model::annotation::TableAnnotation,
+    space: &PixelSpace,
+) -> AnnotationSkip {
+    let axes = space.value_axes();
+    let has_values = match table.axis {
+        AnnotationAxis::X => axes[0],
+        AnnotationAxis::Y => axes[1],
+    };
+    if has_values {
+        AnnotationSkip::OutOfRange
+    } else {
+        AnnotationSkip::NoValueAxis
+    }
+}
+
+/// Text measured the way the annotation raster draws it: at `scale`
+/// physical pixels per logical pixel in `policy`, reported in logical
+/// pixels (the frame measure of `radial_layout.rs`).
+struct ScaledMeasure {
+    scale: f32,
+    policy: FontPolicy,
+}
+
+impl model::text::MeasureText for ScaledMeasure {
+    fn measure_rich(&self, rt: &model::text::RichText) -> model::text::TextExtents {
+        let m = measure_rich_text(&scaled_rich_text(rt, self.scale), self.policy);
+        model::text::TextExtents {
+            width: m.width / self.scale,
+            ascent: m.ascent / self.scale,
+            descent: m.descent / self.scale,
+        }
+    }
+    fn measure_plain(&self, text: &str, family: &str, size: f32) -> model::text::TextExtents {
+        let m = crate::text_render::measure_plain_text(
+            text,
+            family,
+            size * self.scale,
+            false,
+            false,
+            self.policy,
+        );
+        model::text::TextExtents {
+            width: m.width / self.scale,
+            ascent: m.ascent / self.scale,
+            descent: m.descent / self.scale,
+        }
+    }
+    fn font_line(&self, family: &str, size: f32) -> model::text::TextExtents {
+        let m = crate::text_render::font_line_metrics(family, size * self.scale, self.policy);
+        model::text::TextExtents {
+            width: 0.0,
+            ascent: m.ascent / self.scale,
+            descent: m.descent / self.scale,
+        }
+    }
 }
 
 /// Where an annotation item that is not part of a layer yet would be drawn

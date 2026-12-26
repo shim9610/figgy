@@ -173,7 +173,7 @@ fn field_cell_sample(t: vec2<f32>) -> FieldCellSample {
     let along_cells = select(field.cols, field.rows, columns_are_y);
     let across_cells = select(field.rows, field.cols, columns_are_y);
     let x = locate(field.x_base, field.x_len, quad_count(along_cells, LATTICE_QUADS), 0u, t.x, LATTICE_QUADS);
-    let y = locate(field.y_base, field.y_len, quad_count(across_cells, LATTICE_QUADS), 1u, t.y, LATTICE_QUADS);
+    let y = locate(field.y_base, field.y_len, quad_count(across_cells, LATTICE_QUADS), field_y_axis(), t.y, LATTICE_QUADS);
     if (!x.hit || !y.hit) {
         return out;
     }
@@ -716,7 +716,7 @@ fn field_pick_cell(cursor_t: vec2<f32>) -> DataPickCandidate {
         field.y_base,
         field.y_len,
         quad_count(across_cells, LATTICE_QUADS),
-        1u,
+        field_y_axis(),
         t.y,
         LATTICE_QUADS,
     );
@@ -865,8 +865,8 @@ struct FieldSelectionOut {
 /// chart area with `vs_main`'s quad, instance 0. A highlighted row set
 /// draws one quad per row over that row's cell, two pixels wider on every
 /// side so each sample the full quad covered there is still covered; a
-/// polar cell keeps the full quad, so its cost grows with the plot area
-/// times the rows.
+/// polar or diagonal cell keeps the full quad, so its cost grows with the
+/// plot area times the rows.
 @vertex
 fn vs_field_selection(
     @builtin(vertex_index) vid: u32,
@@ -897,7 +897,9 @@ fn vs_field_selection(
         return out;
     }
     out.cell = vec2<u32>(row % x_cells, row / x_cells);
-    if (transform.polar_angle.x > 0.5) {
+    // A polar cell and a diagonal one (#663) keep the full quad: neither is
+    // its grid bounds on screen.
+    if (transform.polar_angle.x > 0.5 || field_flag(FIELD_DIAGONAL)) {
         return out;
     }
     var bounds = vec4<f32>(0.0);
@@ -971,8 +973,9 @@ fn selected_cell_coverage(chart_t: vec2<f32>, x_index: u32, y_index: u32) -> f32
     let y_lanes = field_pool_lanes(field.y_base);
     let x0 = boundary_t(field.x_base, x_lanes, field.x_len, x_index, 0u, LATTICE_QUADS);
     let x1 = boundary_t(field.x_base, x_lanes, field.x_len, x_index + 1u, 0u, LATTICE_QUADS);
-    let y0 = boundary_t(field.y_base, y_lanes, field.y_len, y_index, 1u, LATTICE_QUADS);
-    let y1 = boundary_t(field.y_base, y_lanes, field.y_len, y_index + 1u, 1u, LATTICE_QUADS);
+    let y_axis = field_y_axis();
+    let y0 = boundary_t(field.y_base, y_lanes, field.y_len, y_index, y_axis, LATTICE_QUADS);
+    let y1 = boundary_t(field.y_base, y_lanes, field.y_len, y_index + 1u, y_axis, LATTICE_QUADS);
     if (!f32_is_finite(x0) || !f32_is_finite(x1)
         || !f32_is_finite(y0) || !f32_is_finite(y1)
         || t.x < min(x0, x1) || t.x > max(x0, x1)
@@ -981,6 +984,20 @@ fn selected_cell_coverage(chart_t: vec2<f32>, x_index: u32, y_index: u32) -> f32
     }
     if (transform.polar_angle.x > 0.5) {
         return polar_cell_coverage(chart_t, vec4<f32>(x0, x1, y0, y1), width_px);
+    }
+    // A diagonal cell (#663) is a diamond: each lookup coordinate's edge is
+    // a line on screen, as far in pixels as its gradient is steep.
+    if (field_flag(FIELD_DIAGONAL)) {
+        let grad_x = length(vec2<f32>(lookup.jac_x.x, lookup.jac_y.x));
+        let grad_y = length(vec2<f32>(lookup.jac_x.y, lookup.jac_y.y));
+        if (!(grad_x > 0.0) || !(grad_y > 0.0)) {
+            return 0.0;
+        }
+        let diamond_px = min(
+            min(abs(t.x - x0), abs(t.x - x1)) / grad_x,
+            min(abs(t.y - y0), abs(t.y - y1)) / grad_y,
+        );
+        return width_px - diamond_px + 0.5;
     }
     let pixel_t = transform.pixel_to_ndc * 0.5;
     if (!vec2_f32_is_finite(pixel_t) || pixel_t.x <= 0.0 || pixel_t.y <= 0.0) {

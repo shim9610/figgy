@@ -986,7 +986,9 @@ impl Config {
                     }
                     continue;
                 }
-                DataRenderType::RgbImage(_) if view_3d.is_some() => {
+                DataRenderType::RgbImage(_) | DataRenderType::ChannelImage(_)
+                    if view_3d.is_some() =>
+                {
                     return Err(crate::RuleKind::View3dImage);
                 }
                 DataRenderType::Parallel(_) if view_3d.is_some() => {
@@ -1006,12 +1008,14 @@ impl Config {
                     fill: Some(fill),
                     contour: None,
                     surface,
+                    projection: _,
                 }) => (surface, matrix, Some(fill), None),
                 DataRenderType::Field(crate::data_config::FieldSeries {
                     matrix,
                     fill: Some(fill),
                     contour: Some(contour),
                     surface,
+                    projection: _,
                 }) => (surface, matrix, Some(fill), Some(contour)),
                 DataRenderType::Field(crate::data_config::FieldSeries {
                     matrix,
@@ -1135,6 +1139,7 @@ mod tests {
                 }),
                 contour: None,
                 surface,
+                projection: crate::data_config::FieldProjection::Grid,
             }),
         }
     }
@@ -1635,6 +1640,7 @@ mod tests {
             fill: Some(fill),
             contour: None,
             surface: _,
+            projection: _,
         }) = &mut banded.render_type
         {
             fill.mode = FillMode::Bands;
@@ -1686,6 +1692,7 @@ mod tests {
                 fill: None,
                 contour: Some(contour),
                 surface: None,
+                projection: crate::data_config::FieldProjection::Grid,
             }),
             ..heatmap(None)
         };

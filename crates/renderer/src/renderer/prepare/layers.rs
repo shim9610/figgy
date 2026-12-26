@@ -468,7 +468,7 @@ impl PrepareContext<'_> {
                 floor,
                 contour,
             } = self.field_layers(&s)?;
-            let vector = self.vector_layer(&s)?;
+            let vector = self.vector_layer(&s, &mut lookup)?;
             let (molecule, picked_molecule) = self.molecule_layers(&s)?;
             let (cartoon, picked_cartoon) = self.cartoon_layers(&s)?;
             // Without the `bar` feature no series is a bar kind (#620).

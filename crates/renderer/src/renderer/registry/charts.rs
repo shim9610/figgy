@@ -1092,6 +1092,8 @@ pub(crate) enum SelectionRowSpace {
     FeynmanVertices,
     /// `PickedDataRef::Polygon`.
     Polygons,
+    /// `PickedDataRef::Edge`.
+    Edges,
 }
 
 impl SelectionRowSpace {
@@ -1103,11 +1105,14 @@ impl SelectionRowSpace {
             | DataRenderType::EnergyLevels(_)
             | DataRenderType::Ribbon(_) => Self::Bins,
             DataRenderType::BoxPlot(boxes) if boxes.points.is_none() => Self::Bins,
-            DataRenderType::Field(_) | DataRenderType::RgbImage(_) => Self::Cells,
+            DataRenderType::Field(_)
+            | DataRenderType::RgbImage(_)
+            | DataRenderType::ChannelImage(_) => Self::Cells,
             DataRenderType::Vector(vector) if vector.components.grid().is_some() => Self::Cells,
             DataRenderType::TriMesh(_) => Self::Triangles,
             DataRenderType::Feynman(_) => Self::FeynmanVertices,
             DataRenderType::Polygons(_) => Self::Polygons,
+            DataRenderType::Edges(_) => Self::Edges,
             _ => Self::Points,
         }
     }
@@ -1133,6 +1138,7 @@ impl SelectionRowSpace {
                 Some(*vertex_index)
             }
             (Self::Polygons, PickedDataRef::Polygon { polygon_index, .. }) => Some(*polygon_index),
+            (Self::Edges, PickedDataRef::Edge { edge_index, .. }) => Some(*edge_index),
             _ => None,
         }
     }

@@ -698,19 +698,45 @@ pub(super) fn tile_matrix_style_map(
     use crate::data_config::TileShape;
     use data_render::BarStyleSlotGpu;
     use data_render::tile_matrix::{TILE_KIND_MARKER, TILE_KIND_RECT};
+    // A letter glyph's outline (#672) follows the lane table's header
+    // (`series.rs::tile_matrix_data`), which the fragment stage reads:
+    // `params.y` is its first word and `params.z` its segment count, four
+    // words each.
     let slot_count = tiles.glyphs.len().saturating_add(stops.len());
     data_render::create_bar_style_map_written(
         device,
         layout,
         slot_count,
         |push| {
+            #[cfg_attr(not(feature = "sequence"), allow(unused_mut, unused_variables))]
+            let mut next_word = data_render::tile_matrix::TILE_HEADER;
             for glyph in tiles.glyphs.iter() {
-                let (kind, shape) = match &glyph.shape {
-                    TileShape::Rect => (TILE_KIND_RECT, 0),
-                    TileShape::Marker(shape) => (TILE_KIND_MARKER, data_render::shape_id(shape)),
-                    // #551: a shape this renderer does not know draws its
-                    // box; covered by `TileShape::ALL`.
-                    _ => (TILE_KIND_RECT, 0),
+                let (kind, shape, segments, aspect) = match &glyph.shape {
+                    TileShape::Rect => (TILE_KIND_RECT, 0.0, 0.0, 0.0),
+                    TileShape::Marker(shape) => (
+                        TILE_KIND_MARKER,
+                        data_render::shape_id(shape) as f32,
+                        0.0,
+                        0.0,
+                    ),
+                    #[cfg(feature = "sequence")]
+                    TileShape::Letter(letter) => {
+                        let (count, aspect) =
+                            crate::text_render::letter_outline(*letter, &mut |_| {})
+                                .unwrap_or((0, 0.0));
+                        let first = next_word as f32;
+                        next_word = next_word.saturating_add(count.saturating_mul(4));
+                        (
+                            data_render::tile_matrix::TILE_KIND_LETTER,
+                            first,
+                            count as f32,
+                            aspect,
+                        )
+                    }
+                    // #551: a shape this renderer does not know (or a
+                    // letter without the `sequence` feature, which the model
+                    // refuses) draws its box; covered by `TileShape::ALL`.
+                    _ => (TILE_KIND_RECT, 0.0, 0.0, 0.0),
                 };
                 let (outline, width) = glyph.outline.as_ref().map_or(([0.0; 4], 0.0), |o| {
                     (premul_rgba(o.color), o.width.max(0.0) * scale)
@@ -718,9 +744,9 @@ pub(super) fn tile_matrix_style_map(
                 push(&BarStyleSlotGpu {
                     fill_color_premul: premul_rgba(glyph.color),
                     border_color_premul: outline,
-                    params: [width, shape as f32, 0.0, kind],
+                    params: [width, shape, segments, kind],
                     material: glyph.bounds,
-                    finish: [0.0; 4],
+                    finish: [aspect, 0.0, 0.0, 0.0],
                 });
             }
             for stop in stops {
@@ -1322,6 +1348,7 @@ pub(super) fn constellation_supports(rt: &DataRenderType) -> bool {
         DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Vector(_)
         | DataRenderType::CategoryBars(_)
         | DataRenderType::BoxPlot(_)
@@ -1335,6 +1362,7 @@ pub(super) fn constellation_supports(rt: &DataRenderType) -> bool {
         | DataRenderType::EnergyLevels(_)
         | DataRenderType::TriMesh(_)
         | DataRenderType::Polygons(_)
+        | DataRenderType::Edges(_)
         | DataRenderType::Feynman(_)
         // Stylized modes need every sample of a line (#271).
         | DataRenderType::MonotonicLine(_) => false,

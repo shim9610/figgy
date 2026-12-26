@@ -162,6 +162,7 @@ export type FiggyDataPick =
     | { kind: "mesh_triangle"; source_id: string | null; series_id: string; triangle_index: number; vertex_index: number; distance_px: number }
     | { kind: "molecule_bond"; source_id: string | null; series_id: string; bond_index: number; distance_px: number }
     | { kind: "polygon"; source_id: string | null; series_id: string; polygon_index: number; distance_px: number }
+    | { kind: "edge"; source_id: string | null; series_id: string; edge_index: number; distance_px: number }
     | { kind: "feynman_vertex" | "feynman_propagator"; source_id: string | null; series_id: string; index: number; distance_px: number }
     | { kind: "feynman_label"; source_id: string | null; series_id: string; part: unknown; index: number; distance_px: number };
 
@@ -250,7 +251,7 @@ export interface FiggyDrawnAnnotation {
     id: string;
     /** The `hitTest` id of the drawn item: `"annotation_<index>"`. */
     element: string;
-    kind: "ReferenceLine" | "Span" | "Text" | "Arrow" | "Rect" | "Ellipse" | "Polygon" | "Annotation";
+    kind: "ReferenceLine" | "Span" | "Text" | "Arrow" | "Rect" | "Ellipse" | "Polygon" | "Table" | "Annotation";
     rect: FiggyRectTuple;
     handles: FiggyRectTuple[];
     selected: boolean;
@@ -259,7 +260,7 @@ export interface FiggyDrawnAnnotation {
 /** A placed annotation shape in one unit system. */
 export type FiggyAnnotationShape = (
     | { shape: "line" | "arrow" | "polygon"; points: [number, number][] }
-    | { shape: "span" | "text"; rect: FiggyRectTuple }
+    | { shape: "span" | "text" | "table"; rect: FiggyRectTuple }
 ) & { bounds: FiggyRectTuple };
 
 /** `annotationPreview`. */
@@ -826,6 +827,8 @@ export interface FiggyBarGroups {
     bar_gap: number;
     /** Overlays count their bars into the base layer's slots (#770). Omitted while `false`. */
     across_layers?: boolean;
+    /** The order of a stack's bars in each category (#671): `"Ascending"` stacks them by size, smallest first. Omitted while `"Series"`. */
+    stack_order?: "Series" | "Ascending";
 }
 
 export type FiggyChartArea = FiggyRect;
@@ -967,8 +970,9 @@ export type FiggyDataRenderType =
     | { LineScatterErrorbarY: { scatter: FiggyDataScatterStyleConfig; line: FiggyDataLineStyleConfig; err_y: FiggyErrorRef; err_style: FiggyDataErrorBarStyleConfig; stem?: FiggyStem | null; } }
     | { LineScatterErrorbarXY: { scatter: FiggyDataScatterStyleConfig; line: FiggyDataLineStyleConfig; err_x: FiggyErrorRef; err_y: FiggyErrorRef; err_style: FiggyDataErrorBarStyleConfig; stem?: FiggyStem | null; } }
     | { Histogram: FiggyHistogramSeries }
-    | { Heatmap: { matrix: FiggyMatrixRef; fill: FiggyFieldFillConfig; surface?: FiggySurfaceStyle | null; } }
+    | { Heatmap: { matrix: FiggyMatrixRef; fill: FiggyFieldFillConfig; surface?: FiggySurfaceStyle | null; projection?: FiggyFieldProjection; } }
     | { RgbImage: FiggyRgbImageSeries }
+    | { ChannelImage: FiggyChannelImageSeries }
     | { Contour: { matrix: FiggyMatrixRef; contour: FiggyContourConfig; } }
     | { HeatmapContour: { matrix: FiggyMatrixRef; fill: FiggyFieldFillConfig; contour: FiggyContourConfig; surface?: FiggySurfaceStyle | null; } }
     | { Vector: FiggyVectorSeries }
@@ -987,7 +991,8 @@ export type FiggyDataRenderType =
     | { MonotonicLine: FiggyMonotonicLineSeries }
     | { Molecule: FiggyMoleculeSeries }
     | { Cartoon: FiggyCartoonSeries }
-    | { Polygons: FiggyPolygonSeries };
+    | { Polygons: FiggyPolygonSeries }
+    | { Edges: FiggyEdgeSeries };
 
 export type FiggyAnnotationKind =
     | { ReferenceLine: { axis: FiggyAnnotationAxis; value: number; style: FiggyAnnotationLineStyle; label?: FiggyRichText | null; below?: boolean; } }
@@ -996,7 +1001,23 @@ export type FiggyAnnotationKind =
     | { Arrow: { from: FiggyAnchor; to: FiggyAnchor; style: FiggyArrowStyle; text?: FiggyRichText | null; } }
     | { Rect: { from: FiggyAnchor; to: FiggyAnchor; style?: FiggyShapeStyle; } }
     | { Ellipse: { from: FiggyAnchor; to: FiggyAnchor; style?: FiggyShapeStyle; } }
-    | { Polygon: { vertices: FiggyAnchor[]; style?: FiggyShapeStyle; } };
+    | { Polygon: { vertices: FiggyAnchor[]; style?: FiggyShapeStyle; } }
+    | { Table: FiggyTableAnnotation };
+
+/** A table of text cells beside the plot whose cells follow one axis (#655, #676). */
+export interface FiggyTableAnnotation {
+    axis: FiggyAnnotationAxis;
+    /** `"Bottom"` or `"Top"` for an `X` table, `"Left"` or `"Right"` for a `Y` table. */
+    side: "Bottom" | "Top" | "Left" | "Right";
+    /** Logical pixels between the plot edge and the table, 0..4096. */
+    offset: number;
+    /** The axis values the cells sit at. */
+    positions: number[];
+    /** Rows (`X`) or columns (`Y`): one cell per position each. */
+    lines: { label?: string; cells: string[] }[];
+    title?: FiggyRichText;
+    style: { font?: string; font_size: number; color: FiggyColor; line_gap: number };
+}
 
 export interface FiggyRichSegment {
     text: string;
@@ -1033,6 +1054,7 @@ export type FiggyPickedDataRef =
     | { kind: "mesh_triangle" } & { source_id?: string | null; series_id: string; triangle_index: number; }
     | { kind: "molecule_bond" } & { source_id?: string | null; series_id: string; bond_index: number; }
     | { kind: "polygon" } & { source_id?: string | null; series_id: string; polygon_index: number; }
+    | { kind: "edge" } & { source_id?: string | null; series_id: string; edge_index: number; }
     | { kind: "feynman_vertex" } & { source_id?: string | null; series_id: string; vertex_index: number; }
     | { kind: "feynman_propagator" } & { source_id?: string | null; series_id: string; propagator_index: number; }
     | { kind: "feynman_label" } & { source_id?: string | null; series_id: string; part: FiggyFeynmanLabelPart; index: number; };
@@ -1586,6 +1608,8 @@ export interface FiggyCategoryBarSeries {
     labels?: FiggyCategoryBarSeriesLabels;
     label_format?: FiggyCategoryBarLabelFormat;
     overrides?: FiggyCategoryBarOverride[] | null;
+    /** A letter each bar draws, stretched to the bar (#671, a sequence logo). Omitted while unset. */
+    letter?: string | null;
 }
 
 export interface FiggyContourConfig {
@@ -1748,6 +1772,23 @@ export interface FiggyRibbonOutline {
     width: number;
 }
 
+/** One grayscale matrix per channel, each in its colour and added (#662). */
+export interface FiggyChannelImageSeries {
+    channels: FiggyImageChannel[];
+    shading?: FiggyShading;
+    opacity?: number;
+}
+
+/** A channel of a `ChannelImage`: `window` maps to black..`color`, raised to `gamma`. */
+export interface FiggyImageChannel {
+    name?: string;
+    matrix: FiggyMatrixRef;
+    color: FiggyColor;
+    window: [number, number];
+    gamma?: number;
+    visible?: boolean;
+}
+
 export interface FiggyRgbImageSeries {
     red: FiggyMatrixRef;
     green: FiggyMatrixRef;
@@ -1823,6 +1864,25 @@ export interface FiggyPolygonOutline {
     width_px: number;
     color?: FiggyColor | null;
     opacity?: number;
+}
+
+/**
+ * Network edges (#669): the series' `x_column` and `y_column` hold each
+ * edge's source and target node rows (whole numbers, `u32` or `f32`
+ * columns) of the scatter series `nodes` in the same layer. Each edge is
+ * cut at its nodes' markers.
+ */
+export interface FiggyEdgeSeries {
+    nodes: string;
+    color: FiggyColor;
+    width_px: number;
+    head?: "None" | "Arrow" | "Bar";
+    head_length_px?: number;
+    head_width_px?: number;
+    bend?: number;
+    gap_px?: number;
+    color_map?: FiggyPointColorMap | null;
+    width_map?: FiggyPointSizeMap | null;
 }
 
 /** A molecule on a 3D chart (#560): atoms from the series' x, y and z columns. */
@@ -2550,6 +2610,11 @@ export type FiggyGridLayout =
     | "Edges"
     | "Centers"
     | "Hexagonal";
+
+/** Where a heatmap's cells are drawn (#663): `"Diagonal"` turns the upper triangle 45°. */
+export type FiggyFieldProjection =
+    | "Grid"
+    | "Diagonal";
 
 export type FiggyMatrixOrientation =
     | "ColumnsAreX"

@@ -490,11 +490,17 @@ impl crate::config::Config {
                     fill: Some(fill),
                     contour: None,
                     surface: _,
+                    projection: _,
                 }) => (matrix, Some(&fill.shading)),
                 // An image's three grids share one layout (its own rule).
                 DataRenderType::RgbImage(RgbImageSeries { red, shading, .. }) => {
                     (red, Some(shading))
                 }
+                // So do a channel image's (#662).
+                DataRenderType::ChannelImage(image) => match image.channels.first() {
+                    Some(channel) => (&channel.matrix, Some(&image.shading)),
+                    None => continue,
+                },
                 DataRenderType::Field(crate::data_config::FieldSeries {
                     matrix,
                     contour: Some(_),
@@ -549,6 +555,51 @@ impl crate::config::Config {
         Ok(())
     }
 
+    /// The rules a diagonal field ([`crate::data_config::FieldProjection::Diagonal`],
+    /// #663) is held to on its chart: a flat rectangular chart whose x and y
+    /// axes (the ones the series is scaled by) are linear and unbroken, so
+    /// the cells turn by 45° exactly. Contours and a hexagonal grid are
+    /// refused by the series itself (`FieldSeries::validate`).
+    pub(crate) fn validate_diagonal_series(
+        &self,
+        series: &[SeriesConfig],
+    ) -> Result<(), crate::RuleKind> {
+        for item in series {
+            let DataRenderType::Field(field) = &item.render_type else {
+                continue;
+            };
+            if field.projection != crate::data_config::FieldProjection::Diagonal {
+                continue;
+            }
+            let chart = self.series_chart(&item.series_id);
+            if !matches!(
+                chart.coordinates,
+                crate::coordinates::Coordinates::Cartesian
+            ) {
+                return Err(crate::RuleKind::DiagonalChart);
+            }
+            let overlay = match self.layer_of_series(&item.series_id) {
+                crate::LayerRef::Overlay(index) | crate::LayerRef::SubplotOverlay(_, index) => {
+                    Some(index)
+                }
+                _ => None,
+            };
+            let (x_axis, y_axis) = chart.scaling_axes(overlay);
+            let straight = |axis: &crate::config::AxisOptions| {
+                axis.scale == AxisScale::Linear
+                    && axis.categories.is_none()
+                    && axis
+                        .breaks
+                        .as_ref()
+                        .is_none_or(|breaks| breaks.ranges.is_empty())
+            };
+            if !straight(x_axis) || !straight(y_axis) {
+                return Err(crate::RuleKind::DiagonalAxes);
+            }
+        }
+        Ok(())
+    }
+
     /// The rules an image series ([`DataRenderType::RgbImage`], #139) is
     /// held to: its three grids share their column count, orientation and
     /// grid layout (one lattice, three tables), `range` is finite with a
@@ -556,6 +607,11 @@ impl crate::config::Config {
     /// `view_3d`). Polar charts reject every field series (the renderer's
     /// rule), and a hexagonal lattice follows
     /// [`validate_hexagonal_series`](Self::validate_hexagonal_series).
+    ///
+    /// A channel image ([`DataRenderType::ChannelImage`], #662) is held to
+    /// the same lattice, opacity and flatness rules across its channels; it
+    /// has at least one channel, and each channel's window is finite with a
+    /// smaller low end and its gamma finite and positive.
     pub(crate) fn validate_rgb_image_series(
         &self,
         series: &[SeriesConfig],
@@ -591,6 +647,38 @@ impl crate::config::Config {
                 return Err(crate::RuleKind::ImageRange);
             }
             if !opacity.is_finite() || !(0.0..=1.0).contains(opacity) {
+                return Err(crate::RuleKind::ImageOpacity);
+            }
+            if self.view_3d().is_some() {
+                return Err(crate::RuleKind::View3dImage);
+            }
+        }
+        for item in series {
+            let DataRenderType::ChannelImage(image) = &item.render_type else {
+                continue;
+            };
+            let Some(first) = image.channels.first() else {
+                return Err(crate::RuleKind::ImageNoChannels);
+            };
+            for channel in &image.channels {
+                let matrix = &channel.matrix;
+                if matrix.columns.len() != first.matrix.columns.len() {
+                    return Err(crate::RuleKind::ImageChannelColumns);
+                }
+                if matrix.orientation != first.matrix.orientation
+                    || matrix.grid_layout != first.matrix.grid_layout
+                {
+                    return Err(crate::RuleKind::ImageChannelLattice);
+                }
+                let [lo, hi] = channel.window;
+                if !lo.is_finite() || !hi.is_finite() || !(lo < hi) {
+                    return Err(crate::RuleKind::ImageChannelWindow);
+                }
+                if !channel.gamma.is_finite() || !(channel.gamma > 0.0) {
+                    return Err(crate::RuleKind::ImageChannelGamma);
+                }
+            }
+            if !image.opacity.is_finite() || !(0.0..=1.0).contains(&image.opacity) {
                 return Err(crate::RuleKind::ImageOpacity);
             }
             if self.view_3d().is_some() {

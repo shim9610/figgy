@@ -3,17 +3,20 @@
 //!
 //! - `gallery-phylo-tracks.png`: 48 sampled genomes on a dated tree, the
 //!   root at the left and each node at its date on a calendar axis. The tip
-//!   names are the leaf axis' categories. Beside the tips, two docked
+//!   names stand just past the deepest tip: the leaf categories on the
+//!   right axis, whose line `cross_at` moves to that date, with dotted
+//!   leaders from each tip (`TreeSeries::tip_leaders`). Beside them, two docked
 //!   tracks share the leaf axis: a strip coloured by sampling region (a
 //!   one-column tile matrix) and the count of mutations from the root (bars).
-//!   One clade is collapsed into a wedge.
+//!   Each branch takes its region's colour (`TreeSeries::node_colors`), and
+//!   one clade is collapsed into a wedge in its colour.
 //! - `gallery-phylo-circular.png`: the same tree as a circular tree on a
 //!   polar chart, the dates along the radius and the tip names round the
-//!   rim.
+//!   rim, the leaders running out to it.
 //!
 //! The host computes every value read as data (CLAUDE.md rule 1): the
-//! topology, each node's date, the tip order, the regions and the mutation
-//! counts. The renderer lays the tree out (leaf `r` of the pre-order input
+//! topology, each node's date, the tip order, each node's region and the
+//! mutation counts. The renderer lays the tree out (leaf `r` of the pre-order input
 //! in slot `r`) and draws it; the tracks line up because their rows follow
 //! the same leaf order. The data is synthetic.
 //!
@@ -34,7 +37,7 @@ use renderer::data_config::{
     TileMatrixSeries,
 };
 use renderer::format::{CalendarStep, LabelFormat, TimestampLabelFormat, TimestampLabelMode};
-use renderer::hierarchy::{TreeAxis, TreeSeries};
+use renderer::hierarchy::{TreeAxis, TreeColors, TreeSeries};
 use renderer::{
     CategoryBarSeries, CellRef, Chart, Color, Config, DataLineStyleConfig, DataRenderType,
     DockSide, ExportOptions, ExportSource, Renderer, SeriesConfig, Subplot, TREE_ROOT, TreeSource,
@@ -73,6 +76,8 @@ struct Phylogeny {
     parent: Vec<u32>,
     date: Vec<f64>,
     mutations: Vec<f64>,
+    /// Each node's region code, for its branch colour.
+    node_region: Vec<u32>,
     tip_region: Vec<u32>,
     tip_mutations: Vec<f64>,
     tip_names: Vec<String>,
@@ -101,6 +106,7 @@ impl Phylogeny {
         self.parent.push(parent);
         self.date.push(parent_date + days * DAY);
         self.mutations.push(mutations);
+        self.node_region.push(region);
         if tips == 1 {
             let index = self.tip_region.len();
             self.tip_region.push(region);
@@ -154,6 +160,34 @@ const INK: Color = Color {
     b: 0.2,
     a: 1.0,
 };
+
+/// The dotted leaders from each tip to its name.
+fn leaders() -> DataLineStyleConfig {
+    edges()
+        .with_line_style(renderer::line::LineStylePreset::Dot)
+        .with_line_color(Color::from_rgb8(150, 152, 160))
+        .with_line_width(1.0)
+}
+
+/// The tip names past the deepest tip, at `deepest` on the depth axis: the
+/// leaf categories on the right axis, its line moved there by `cross_at`
+/// and the labels drawn on the line's outer side. The left axis keeps the
+/// categories for the tree and draws no names. The host writes `deepest`
+/// again when the dates change.
+fn names_at_tips(config: &mut Config, deepest: f64) {
+    let names = config.left_y.categories.clone();
+    config.left_y.label_style.label_visible = false;
+    let axis = &mut config.right_y;
+    axis.categories = names;
+    axis.min = config.left_y.min;
+    axis.max = config.left_y.max;
+    tip_labels(axis);
+    axis.label_style.visible = true;
+    axis.label_style.label_visible = true;
+    axis.line_visible = false;
+    axis.cross_at = Some(deepest);
+    axis.label_place = renderer::config::AxisPlace::Line;
+}
 
 fn edges() -> DataLineStyleConfig {
     DataLineStyleConfig::new()
@@ -217,7 +251,8 @@ fn rectangular(r: &mut Renderer, tree: &Phylogeny) -> Result<(Chart, Vec<SeriesC
     config.legend.visible = false;
     quiet_grid(config);
     date_axis(config, true, CalendarStep::Quarter);
-    chart.set_x_range(ROOT_DATE - 45.0 * DAY, last + 20.0 * DAY);
+    // Room past the deepest tip for the names.
+    chart.set_x_range(ROOT_DATE - 45.0 * DAY, last + 75.0 * DAY);
 
     // Track 1: one cell per tip coloured by region (a one-column tile
     // matrix in the dense layout, one entry per row in leaf order).
@@ -280,15 +315,19 @@ fn rectangular(r: &mut Renderer, tree: &Phylogeny) -> Result<(Chart, Vec<SeriesC
     config.subplots.push(counts);
     config.right_y.out_margin = 200.0;
     config.right_y.tick = TickVisibility::None;
+    names_at_tips(config, last);
     let mut chart = REGIONS.iter().fold(chart, |chart, &(name, color)| {
         chart.with_legend_swatch(name, rgb(color))
     });
+    // Clear of the names, below the root.
+    chart.config_mut().legend.corner = renderer::legend::LegendCorner::BottomLeft;
 
     let slots: Vec<f64> = (0..TIPS).map(|i| i as f64).collect();
     r.add_column("phylo.slot", &slots)?;
     r.add_column("phylo.region", &tree.tip_region)?;
     r.add_column("phylo.tip_mutations", &tree.tip_mutations)?;
     let collapsed = tree.collapsed.map(|row| Arc::from([row]));
+    let region_colors: Arc<[Color]> = REGIONS.iter().map(|&(_, color)| rgb(color)).collect();
     let series = vec![
         SeriesConfig::new(
             "tree",
@@ -297,7 +336,8 @@ fn rectangular(r: &mut Renderer, tree: &Phylogeny) -> Result<(Chart, Vec<SeriesC
             DataRenderType::Tree(
                 TreeSeries::new(edges())
                     .with_collapsed(collapsed)
-                    .with_wedge_color(Some(Color::from_rgb8(150, 150, 160).with_alpha(0.5))),
+                    .with_node_colors(Some(TreeColors::new(region_colors, "phylo.node_region")))
+                    .with_tip_leaders(Some(leaders())),
             ),
         ),
         SeriesConfig::new(
@@ -342,12 +382,24 @@ fn circular(tree: &Phylogeny) -> (Chart, Vec<SeriesConfig>) {
         .set_polar(Some(renderer::PolarOptions::new().with_interpolation(
             renderer::PolarInterpolation::Arc { pieces: 16 },
         )));
-    chart.set_y_range(ROOT_DATE - 45.0 * DAY, last + 10.0 * DAY);
+    // The rim at the deepest tip, where the leaders end.
+    chart.set_y_range(ROOT_DATE - 45.0 * DAY, last);
     let series = vec![SeriesConfig::new(
         "tree",
         "phylo.tree",
         "phylo.date",
-        DataRenderType::Tree(TreeSeries::new(edges()).with_depth_axis(TreeAxis::Y)),
+        DataRenderType::Tree(
+            TreeSeries::new(edges())
+                .with_depth_axis(TreeAxis::Y)
+                .with_node_colors(Some(TreeColors::new(
+                    REGIONS
+                        .iter()
+                        .map(|&(_, color)| rgb(color))
+                        .collect::<Arc<[Color]>>(),
+                    "phylo.node_region",
+                )))
+                .with_tip_leaders(Some(leaders())),
+        ),
     )];
     chart.fit_layout();
     (chart, series)
@@ -377,6 +429,7 @@ fn main() -> Result {
         },
     )?;
     r.add_column("phylo.date", &tree.date)?;
+    r.add_column("phylo.node_region", &tree.node_region)?;
     let (chart, series) = rectangular(&mut r, &tree)?;
     save(
         &mut r,

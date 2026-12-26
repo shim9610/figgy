@@ -115,6 +115,7 @@ pub(in crate::renderer) struct PreparedTreeLayer {
     pub(in crate::renderer) selected: Option<(wgpu::RenderPipeline, wgpu::BindGroup)>,
     /// A highlighted row set's redraw (#651): its pipeline, style and length.
     pub(in crate::renderer) highlighted: Option<(wgpu::RenderPipeline, wgpu::BindGroup, u32)>,
+    pub(in crate::renderer) leaders: Option<(wgpu::RenderPipeline, wgpu::BindGroup)>,
 }
 
 impl PreparedTreeLayer {
@@ -134,6 +135,9 @@ impl PreparedTreeLayer {
             highlighted: layer
                 .highlighted
                 .map(|(selected, rows)| (selected.pipeline.clone(), selected.style_bg, rows)),
+            leaders: layer
+                .leaders
+                .map(|leaders| (leaders.pipeline.clone(), leaders.style_bg)),
         }
     }
 
@@ -164,6 +168,13 @@ impl PreparedTreeLayer {
                     *rows,
                 )
             }),
+            leaders: self
+                .leaders
+                .as_ref()
+                .map(|(pipeline, style_bg)| data_render::TreeLeaders {
+                    pipeline,
+                    style_bg: style_bg.clone(),
+                }),
         }
     }
 }
@@ -612,6 +623,13 @@ pub(in crate::renderer) struct PreparedVectorLayer {
     pub(in crate::renderer) indirect: Option<(wgpu::Buffer, wgpu::BindGroup)>,
     /// A 3D chart's arrows (#211): the camera group.
     pub(in crate::renderer) view3d: Option<data_render::surface_mesh::View3dBinding>,
+    /// An edge series' picked edge (#669): its redraw pipeline, the
+    /// selection style and the edge's instances.
+    pub(in crate::renderer) selected:
+        Option<(wgpu::RenderPipeline, wgpu::BindGroup, std::ops::Range<u32>)>,
+    /// An edge series' highlighted row set (#651): the same parts.
+    pub(in crate::renderer) highlighted:
+        Option<(wgpu::RenderPipeline, wgpu::BindGroup, std::ops::Range<u32>)>,
 }
 
 impl PreparedVectorLayer {
@@ -627,6 +645,12 @@ impl PreparedVectorLayer {
                 .indirect
                 .map(|(buffer, slots)| (buffer.clone(), slots.clone())),
             view3d: layer.view3d,
+            selected: layer
+                .selected
+                .map(|(pipeline, style_bg, instances)| (pipeline.clone(), style_bg, instances)),
+            highlighted: layer
+                .highlighted
+                .map(|(pipeline, style_bg, instances)| (pipeline.clone(), style_bg, instances)),
         }
     }
 
@@ -650,6 +674,18 @@ impl PreparedVectorLayer {
                 .as_ref()
                 .map(|(buffer, slots)| (buffer, slots)),
             view3d: self.view3d.clone(),
+            selected: self
+                .selected
+                .as_ref()
+                .map(|(pipeline, style_bg, instances)| {
+                    (pipeline, style_bg.clone(), instances.clone())
+                }),
+            highlighted: self
+                .highlighted
+                .as_ref()
+                .map(|(pipeline, style_bg, instances)| {
+                    (pipeline, style_bg.clone(), instances.clone())
+                }),
         }
     }
 }

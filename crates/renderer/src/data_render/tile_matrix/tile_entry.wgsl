@@ -68,6 +68,13 @@ fn fs_tile_matrix(in: TileVsOut) -> @location(0) vec4<f32> {
     let d = shape.x;
     let aa = max(fwidth(d), MARKER_AA_MIN_PX);
     let width = max(in.metrics.x, 0.0);
+    if (in.metrics.z == TILE_KIND_LETTER) {
+        let cover = tile_letter_cover(in.local - vec2<f32>(0.5), in.rect, u32(in.metrics.y), u32(in.metrics.w));
+        if (cover <= 0.0 || in.fill.a <= 0.0) {
+            discard;
+        }
+        return in.fill * cover;
+    }
     if (in.metrics.z == TILE_KIND_RECT && width <= 0.0) {
         // The quad is the box.
         if (in.fill.a <= 0.0) {

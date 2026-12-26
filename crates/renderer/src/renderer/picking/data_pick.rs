@@ -737,7 +737,14 @@ impl Renderer {
                     self.tree_data_pick(request, cfg, paint_order, &mut data_series)?;
                 }
                 DataPickRoute::Vector => {
-                    self.vector_data_pick(&config, request, cfg, paint_order, &mut data_series)?;
+                    self.vector_data_pick(
+                        &config,
+                        series,
+                        request,
+                        cfg,
+                        paint_order,
+                        &mut data_series,
+                    )?;
                 }
                 DataPickRoute::Mesh => self.mesh_data_pick(
                     &config,

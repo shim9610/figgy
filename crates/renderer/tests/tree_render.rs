@@ -21,7 +21,9 @@ use harness::{
 use harness::ShowForPick as _;
 use renderer::config::{Category, DataSelectionsConfig, PickedDataRef, TickVisibility};
 use renderer::data_config::{DataLineStyleConfig, DataRenderType, LineInterpolation};
-use renderer::hierarchy::{TreeAxis, TreeDepth, TreeNodeSet, TreeNodes, TreeSeries, TreeShape};
+use renderer::hierarchy::{
+    TreeAxis, TreeColors, TreeDepth, TreeNodeSet, TreeNodes, TreeSeries, TreeShape,
+};
 use renderer::layout::{ChartArea, Rect};
 use renderer::{Chart, Config, Renderer, SeriesConfig, TREE_ROOT, TreeSource};
 use test_gpu::BlockOn as _;
@@ -223,6 +225,140 @@ fn a_collapsed_node_draws_a_wedge_in_place_of_its_clade() {
         assert!(is_red(&pixel_at(&img, at(&chart, 1.0, 2.5, scale))[..]));
         // A's clade is untouched.
         assert!(is_red(&pixel_at(&img, at(&chart, 2.0, 0.0, scale))[..]));
+    }
+}
+
+/// Colours by node (#664): each node's edge, dot and collapsed wedge take
+/// the colour its code picks from the table, at 1x and 2x. A code past the
+/// table, a code that is not a whole number and a node past the code
+/// column keep the line colour, and the picked subtree keeps the
+/// selection's colour.
+#[test]
+fn node_colours_paint_each_node_edge_dot_and_wedge() {
+    let mut r = renderer();
+    upload(&mut r, &PARENTS, &DISTANCES);
+    // Root, A's clade green (0), B's clade blue (1), a2 past the table.
+    r.add_columns(&[(
+        "clade",
+        &col(vec![0.0, 0.0, 0.0, 9.0, 1.0, 1.0, 1.0]) as &dyn renderer::ColumnSource,
+    )])
+    .unwrap();
+    let colors = TreeColors::new(vec![GREEN, BLUE], "clade");
+    let tree = red_tree()
+        .with_node_colors(Some(colors.clone()))
+        .with_nodes(Some(TreeNodes::new(TreeNodeSet::Leaves, 6.0)));
+    let chart = Chart::new(bare_config());
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, &[tree_series(tree.clone())], scale);
+        save(&format!("tree-node-colors-{scale}x"), &img);
+        let px = |depth, slot| pixel_at(&img, at(&chart, depth, slot, scale));
+        // A's leg and a1's leg are green, B's and b1's blue.
+        assert!(is_green(&px(0.5, 0.5)[..]), "A ({scale}x)");
+        assert!(is_green(&px(2.0, 0.0)[..]), "a1 ({scale}x)");
+        assert!(is_blue(&px(1.0, 2.5)[..]), "B ({scale}x)");
+        assert!(is_blue(&px(3.0, 2.0)[..]), "b1 ({scale}x)");
+        // a2's code is past the table: its leg keeps the line colour.
+        assert!(is_red(&px(1.5, 1.0)[..]), "a2 ({scale}x)");
+        // The leaves' dots take their node's colour: a1 green at its tip.
+        assert!(is_green(&px(3.0, 0.0)[..]), "a1 dot ({scale}x)");
+        assert!(is_red(&px(2.0, 1.0)[..]), "a2 dot ({scale}x)");
+    }
+
+    // A collapsed B without its own wedge colour fills in B's colour, faded.
+    let collapsed = tree.clone().with_collapsed(Some(vec![4u32].into()));
+    let img = export(&mut r, &chart, &[tree_series(collapsed)], 1.0);
+    save("tree-node-colors-wedge", &img);
+    let p = pixel_at(&img, at(&chart, 3.5, 2.5, 1.0));
+    // Blue at the default fill alpha over the clear background.
+    assert!(
+        p[0] < 10 && p[1] < 10 && p[2] > 240 && (54..=74).contains(&p[3]),
+        "{p:?}"
+    );
+
+    // Codes that are not whole numbers, and a column shorter than the
+    // tree, keep the line colour.
+    r.remove_column("clade").unwrap();
+    r.add_columns(&[(
+        "clade",
+        &col(vec![0.0, 0.5, 0.0]) as &dyn renderer::ColumnSource,
+    )])
+    .unwrap();
+    let img = export(&mut r, &chart, &[tree_series(tree.clone())], 1.0);
+    let px = |depth, slot| pixel_at(&img, at(&chart, depth, slot, 1.0));
+    assert!(is_red(&px(0.5, 0.5)[..]), "A, code 0.5");
+    assert!(is_green(&px(2.0, 0.0)[..]), "a1, code 0");
+    assert!(is_red(&px(1.0, 2.5)[..]), "B, past the column");
+
+    // The picked subtree is drawn in the selection's colour over the
+    // node colours.
+    let mut config = bare_config();
+    config.picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "tree".into(),
+                point_index: 1,
+            }])
+            .with_highlight_color(MAGENTA)
+            .with_outline_width_px(3.0),
+    );
+    let picked = Chart::new(config);
+    let img = export(&mut r, &picked, &[tree_series(tree)], 1.0);
+    assert!(is_magenta(&pixel_at(&img, at(&picked, 2.0, 0.0, 1.0))[..]));
+}
+
+/// Tip leaders (#664) draw every leaf's extension to the deepest tip in
+/// their own colour, width and dash, with or without `align_tips`, at 1x
+/// and 2x; the edges keep the line's style, and a click on a leader picks
+/// its leaf.
+#[test]
+fn tip_leaders_draw_dashed_in_their_own_style_and_pick_their_leaf() {
+    let mut r = renderer();
+    upload(&mut r, &PARENTS, &DISTANCES);
+    let config = bare_config();
+    let chart = Chart::new(config.clone());
+    let leader = line(BLUE, 2.0).with_line_style(renderer::line::LineStylePreset::Dash);
+    for aligned in [false, true] {
+        let tree = red_tree()
+            .with_align_tips(aligned)
+            .with_tip_leaders(Some(leader.clone()));
+        for scale in [1.0f32, 2.0] {
+            let img = export(&mut r, &chart, &[tree_series(tree.clone())], scale);
+            save(&format!("tree-leaders-{aligned}-{scale}x"), &img);
+            // a2's leg (slot 1, depth 1 to 2) keeps the edges' red.
+            assert!(is_red(&pixel_at(&img, at(&chart, 1.5, 1.0, scale))[..]));
+            // Its leader, depth 2 to 4: blue dashes with gaps, no red.
+            let (from, to) = (at(&chart, 2.1, 1.0, scale), at(&chart, 3.9, 1.0, scale));
+            let (mut ink, mut gap) = (0, 0);
+            let mut x = from.0;
+            while x <= to.0 {
+                let p = pixel_at(&img, (x, from.1));
+                assert!(
+                    !is_red(&p[..]),
+                    "red on the leader at x {x} ({aligned}, {scale}x)"
+                );
+                if is_blue(&p[..]) {
+                    ink += 1;
+                } else {
+                    gap += 1;
+                }
+                x += 1.0;
+            }
+            assert!(
+                ink > 0 && gap > 0,
+                "leader dashes {ink} ink, {gap} gap ({aligned}, {scale}x)"
+            );
+            // b1 is the deepest tip: no leader past it.
+            assert!(!is_blue(&pixel_at(&img, at(&chart, 4.5, 2.0, scale))[..]));
+        }
+    }
+    let series = [tree_series(red_tree().with_tip_leaders(Some(leader)))];
+    for scale in [1.0f32, 2.0] {
+        assert_eq!(
+            pick(&mut r, &config, &series, scale, at(&chart, 3.5, 1.0, scale)),
+            Some(("tree".into(), 3)),
+            "a2's leader at {scale}x"
+        );
     }
 }
 

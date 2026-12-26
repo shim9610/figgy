@@ -519,6 +519,9 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
         }
         // An image's colours are its data: no mark stands for them.
         DataRenderType::RgbImage(_) => blank_symbol(),
+        // Neither are a channel image's: each channel's entry is its colour
+        // swatch, written by the host (#662).
+        DataRenderType::ChannelImage(_) => blank_symbol(),
         // A polygon series reads as a filled swatch of its colour, or the
         // colourbar's ramp when a value colours it (#650).
         DataRenderType::Polygons(polygons) => match polygons.color_by {
@@ -526,6 +529,17 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
                 colormap.map_or_else(blank_symbol, colormap_symbol)
             }
             _ => scatter_symbol(&ScatterShape::SquareFilled, polygons.color),
+        },
+        // An edge series reads as its stroke, or the colourbar's ramp when a
+        // value colours it (#669).
+        DataRenderType::Edges(edges) => match edges.color_map {
+            Some(_) => colormap.map_or_else(blank_symbol, colormap_symbol),
+            None => line_symbol(
+                edges.color,
+                LineStylePreset::Solid,
+                None,
+                Some(edges.width_px),
+            ),
         },
         // A level reads as its stroke (#203).
         DataRenderType::EnergyLevels(levels) => line_symbol(
@@ -1657,12 +1671,14 @@ mod tests {
                 fill: None,
                 contour: Some(contour(level_color)),
                 surface: None,
+                projection: crate::data_config::FieldProjection::Grid,
             }),
             DataRenderType::Field(crate::data_config::FieldSeries {
                 matrix: matrix(),
                 fill: Some(fill()),
                 contour: Some(contour(level_color)),
                 surface: None,
+                projection: crate::data_config::FieldProjection::Grid,
             }),
         ] {
             let mark = series_symbol_segments(&field_series(render_type), None);
@@ -1689,6 +1705,7 @@ mod tests {
             }),
             contour: None,
             surface: None,
+            projection: crate::data_config::FieldProjection::Grid,
         }));
         let map = ColorMap::Viridis;
         let mark = series_symbol_segments(&heatmap, Some(&map));
@@ -1739,6 +1756,7 @@ mod tests {
             fill: Some(fill()),
             contour: None,
             surface: None,
+            projection: crate::data_config::FieldProjection::Grid,
         }));
         let mark = series_symbol_segments(&heatmap, None);
         assert_eq!(mark.len(), 1);

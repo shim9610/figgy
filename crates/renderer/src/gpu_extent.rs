@@ -171,6 +171,11 @@ impl GpuSeriesFitMode {
             DataRenderType::RgbImage(RgbImageSeries { red, shading, .. }) => {
                 (red, matches!(shading, Shading::Interpolated))
             }
+            // A channel image as one of its first channel's (#662).
+            DataRenderType::ChannelImage(image) => (
+                &image.channels.first()?.matrix,
+                matches!(image.shading, Shading::Interpolated),
+            ),
             DataRenderType::Field(crate::data_config::FieldSeries {
                 matrix,
                 fill: Some(fill),
@@ -190,7 +195,9 @@ impl GpuSeriesFitMode {
             | DataRenderType::RangeBars(_)
             | DataRenderType::RangeLinks(_)
             // Ribbons fit from their end columns' statistics (#649).
-            | DataRenderType::Ribbon(_) => {
+            | DataRenderType::Ribbon(_)
+            // Edges join their nodes, which fit the axes (#669).
+            | DataRenderType::Edges(_) => {
                 return None;
             }
             // A radar series and streamlines fit as the line they draw (the
@@ -304,6 +311,8 @@ impl GpuSeriesExtentMode {
             | DataRenderType::RangeBars(_)
             | DataRenderType::RangeLinks(_)
             | DataRenderType::Ribbon(_)
+            // Edges join their nodes, which fit the axes (#669).
+            | DataRenderType::Edges(_)
             // A ternary chart's axes are the triangle, not a data extent.
             | DataRenderType::Ternary(_)
             // A parallel chart's are the categorical positions and the
@@ -316,7 +325,8 @@ impl GpuSeriesExtentMode {
             | DataRenderType::TriMesh(_)
             | DataRenderType::Feynman(_)
             | DataRenderType::Field(_)
-            | DataRenderType::RgbImage(_) => None,
+            | DataRenderType::RgbImage(_)
+            | DataRenderType::ChannelImage(_) => None,
             _ => None,
         }
     }
