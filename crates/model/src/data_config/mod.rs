@@ -519,6 +519,16 @@ pub enum DataRenderType {
     /// residue's secondary structure. See [`crate::cartoon`] and
     /// `Config::validate_cartoon_series`.
     Cartoon(crate::cartoon::CartoonSeries),
+    /// Filled polygons from columns (#650): cell boundaries, regions, any
+    /// closed shapes. `x_column` is a ragged column whose values are every
+    /// vertex's x and whose group `p` is polygon `p`; `y_column` holds every
+    /// vertex's y. A NaN vertex starts another ring of the same polygon,
+    /// filled by the even-odd rule, so rings make holes. Polygons draw in
+    /// order with an optional outline, coloured singly, by a value per
+    /// polygon through `Config.colorbar`, or by a category per polygon.
+    /// The renderer computes nothing the reader reads as data. See
+    /// [`crate::polygon`] and `Config::validate_polygon_series`.
+    Polygons(crate::polygon::PolygonSeries),
 }
 
 /// The fields of a [`DataRenderType::Parallel`] series.
@@ -580,15 +590,20 @@ impl SeriesConfig {
     /// ternary series' third component, a parallel series' further axes and
     /// colour, a streamline colour column, a box plot's densities and raw
     /// points, a range bar's further columns, a field's and an image's grid
-    /// columns, and a vector field's components and colour. Records and
-    /// ragged columns are visited by [`Self::visit_composite_columns`].
+    /// columns, a vector field's components and colour, and a polygon
+    /// series' y column and per-polygon column. Records and ragged columns
+    /// are visited by [`Self::visit_composite_columns`].
     pub fn visit_columns<'a>(&'a self, visit: &mut impl FnMut(&'a str)) {
         // A DataLess series reads no column (#203, #234), nor do range
         // links, whose links are SSOT (#357).
         if self.is_dataless() || self.render_type.range_links().is_some() {
             return;
         }
-        visit(&self.x_column);
+        // A polygon series' `x_column` is its ragged vertex column (#650),
+        // visited by `visit_composite_columns`.
+        if self.render_type.polygons().is_none() {
+            visit(&self.x_column);
+        }
         if self.render_type.box_plot().is_none() {
             visit(&self.y_column);
         }
@@ -652,6 +667,12 @@ impl SeriesConfig {
             | DataRenderType::Radar(_)
             | DataRenderType::RangeLinks(_) => {}
             DataRenderType::Ternary(TernarySeries { c_column, .. }) => visit(c_column),
+            // Its value or category column, one row per polygon (#650).
+            DataRenderType::Polygons(polygons) => {
+                if let Some(column) = polygons.polygon_column() {
+                    visit(column);
+                }
+            }
             // Its triangle index column and its value column (#210); the
             // height is the `z_column` visited above.
             DataRenderType::TriMesh(mesh) => {
@@ -746,8 +767,12 @@ impl SeriesConfig {
 
     /// The record and ragged columns this series reads: a box plot's record
     /// (its `y_column`, when it names one) and its outlier and violin curve
-    /// columns. Every other kind reads none.
+    /// columns, and a polygon series' ragged vertex column (its `x_column`,
+    /// #650). Every other kind reads none.
     pub fn visit_composite_columns<'a>(&'a self, visit: &mut impl FnMut(&'a str)) {
+        if self.render_type.polygons().is_some() && !self.x_column.is_empty() {
+            visit(&self.x_column);
+        }
         if let Some(boxes) = self.render_type.box_plot() {
             if !self.y_column.is_empty() {
                 visit(&self.y_column);
@@ -871,6 +896,12 @@ impl DataRenderType {
     /// ternary series.
     pub(crate) fn is_ternary_kind(&self) -> bool {
         matches!(self, Self::Ternary(_))
+    }
+
+    /// Whether this kind is gated by the `polygon` feature (#650): a
+    /// polygon series.
+    pub(crate) fn is_polygon_kind(&self) -> bool {
+        matches!(self, Self::Polygons(_))
     }
 
     /// Whether this series draws error bars, which the `errorbar` feature

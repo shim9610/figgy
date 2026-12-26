@@ -741,6 +741,9 @@ impl SeriesConfig {
                     .with_color(crate::cartoon::CartoonColor::Uniform(color));
                 cartoon.style = Some(style);
             }
+            // The series colour: the fill under a single colouring, the
+            // fallback of a category without an entry (#650).
+            DataRenderType::Polygons(polygons) => polygons.color = color,
             DataRenderType::RgbImage(_)
             | DataRenderType::EnergyLevels(_)
             | DataRenderType::Feynman(_) => {}

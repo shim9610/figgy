@@ -80,6 +80,11 @@ impl Renderer {
                                 pool.triangles(column)
                                     .map(|triangles| triangles.stats().triangles as usize * 3)
                             })
+                            // A polygon series' ragged vertex column: one
+                            // group per polygon (#650).
+                            .or_else(|| {
+                                pool.ragged_stats(column).map(|stats| stats.groups as usize)
+                            })
                     })
                     .map_err(|kind| FiggyError::InvalidConfig {
                         field: "picked_data",

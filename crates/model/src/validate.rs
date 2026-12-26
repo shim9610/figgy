@@ -560,6 +560,17 @@ impl Config {
                     },
                 });
             }
+            // Without the `polygon` feature the renderer draws no polygon
+            // series, so it refuses one by name (#650).
+            if cfg!(not(feature = "polygon")) && item.render_type.is_polygon_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "polygon".into(),
+                    },
+                });
+            }
             // A composed kind draws only the combinations it has a form for.
             let composition = match &item.render_type {
                 DataRenderType::Xy(xy) => xy.validate_rule(),
@@ -573,7 +584,7 @@ impl Config {
             })?;
         }
         type Rule = fn(&Config, &[SeriesConfig]) -> Result<(), crate::RuleKind>;
-        let rules: [(&'static str, Rule); 17] = [
+        let rules: [(&'static str, Rule); 18] = [
             ("category_bars", Config::validate_category_bars),
             ("box_plots", Config::validate_box_plots),
             ("range_bars", Config::validate_range_bars),
@@ -583,6 +594,7 @@ impl Config {
             ("parallel", Config::validate_parallel_series),
             ("energy_levels", Config::validate_energy_levels),
             ("tri_mesh", Config::validate_tri_mesh_series),
+            ("polygons", Config::validate_polygon_series),
             ("molecule", Config::validate_molecule_series),
             ("cartoon", Config::validate_cartoon_series),
             ("feynman", Config::validate_feynman),
@@ -774,6 +786,9 @@ impl Config {
             }
             DataRenderType::TriMesh(_) => {
                 return Err(crate::RuleKind::PolarTriMesh);
+            }
+            DataRenderType::Polygons(_) => {
+                return Err(crate::RuleKind::PolarPolygons);
             }
             DataRenderType::Molecule(_) => {
                 return Err(crate::RuleKind::MoleculeNeedsView3d);
