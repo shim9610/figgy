@@ -30,6 +30,9 @@ const FIELD_FACE_VALUES: u32 = 256u;
 /// `(x, d)` to `(x − d/2, x + d/2)` and both lookup coordinates are read on
 /// the x axis (`field_y_axis`).
 const FIELD_DIAGONAL: u32 = 512u;
+/// The heat map draws cell borders, gaps or outlined cells (#827):
+/// `FieldParams.cell` and `cell_px` describe them (`field_cell_style`).
+const FIELD_CELL_STYLE: u32 = 1024u;
 
 /// Everything the field needs that is not already in `Transform` / `Style`.
 ///
@@ -68,6 +71,17 @@ struct FieldParams {
     /// 0 for uniform coordinate columns, non-zero for a lattice that draws
     /// and picks nothing.
     image: vec4<u32>,
+    /// With `FIELD_CELL_STYLE` (#827): `(first, gaps along x, gaps along y,
+    /// outlined cells)`. The grid table holds, from entry `first`, the gap
+    /// indices along x, then along y (each in `base`), then the outlined
+    /// cells (`base` = x index, `len` = y index); each list strictly
+    /// increasing, so a fragment binary-searches it.
+    cell: vec4<u32>,
+    /// `(border width, gap width, outline width, 0)` in render pixels.
+    cell_px: vec4<f32>,
+    /// The border's and the outline's colours, premultiplied.
+    border_color: vec4<f32>,
+    outline_color: vec4<f32>,
 };
 
 @group(2) @binding(0) var<storage, read> field_pool: array<f32>;

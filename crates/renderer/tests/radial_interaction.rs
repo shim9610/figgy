@@ -751,3 +751,125 @@ fn a_chart_other_than_the_prepared_one_answers_nothing_and_never_panics() {
             .unwrap();
     }
 }
+
+/// Pixels of `image` inside `r` (logical) within 40 of `color` per channel.
+fn colored(image: &RasterImage, r: RectF, scale: f32, color: Color) -> usize {
+    let want = [color.r, color.g, color.b].map(|v| (v * 255.0).round() as i32);
+    let x0 = (r.x * scale).floor().max(0.) as u32;
+    let y0 = (r.y * scale).floor().max(0.) as u32;
+    let x1 = ((r.x + r.width) * scale).ceil().min(image.width as f32) as u32;
+    let y1 = ((r.y + r.height) * scale).ceil().min(image.height as f32) as u32;
+    (y0..y1)
+        .flat_map(|y| (x0..x1).map(move |x| ((y * image.width + x) * 4) as usize))
+        .filter(|&i| (0..3).all(|c| (image.rgba[i + c] as i32 - want[c]).abs() < 40))
+        .count()
+}
+
+/// #825: a radial chart's legend draws one swatch per drawn slice in its
+/// colour and outline, picks, selects, drags through the shared decoration
+/// path (its offset stored in `decorations`), invalidates the label raster,
+/// round-trips through JSON to the same pixels at 1x and 2x, and its reset
+/// restores the first image.
+#[test]
+fn radial_legend_draws_picks_drags_and_roundtrips() {
+    let _guard = LOCK.lock().unwrap();
+    let mut r = harness::RadialHost::with_format(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
+    let colors = [
+        Color::from_rgb8(200, 40, 40),
+        Color::from_rgb8(40, 150, 60),
+        Color::from_rgb8(40, 70, 200),
+    ];
+    let mut c = RadialChart::new()
+        .with_kind(RadialKind::Pie)
+        .with_labels(RadialLabels::None)
+        .with_slices(vec![
+            RadialSlice::new("Coding", 50., colors[0]),
+            RadialSlice::new("Intron", 30., colors[1]),
+            RadialSlice::new("Intergenic", 20., colors[2]),
+            // Not drawn, so not listed.
+            RadialSlice::new("Empty", 0., Color::from_rgb8(250, 200, 0)),
+        ]);
+    c.set_title_text("Reads by region");
+    c.style.outline.rim = true;
+    c.style.outline.width = 1.0;
+    c.style.outline.color = Color::BLACK;
+    let content = renderer::legend::radial_legend_content(&c);
+    assert_eq!(renderer::legend::legend_entry_count(&content), 3);
+    c.legend = Some(
+        renderer::legend::Legend::new()
+            .with_visible(true)
+            .with_content(content)
+            .with_corner(renderer::legend::LegendCorner::TopLeft),
+    );
+    c.validate().unwrap();
+    let key = DecorationId::Legend;
+    for scale in [1., 2.] {
+        c.decorations = Default::default();
+        let size = (800, 520);
+        let export = |r: &mut harness::RadialHost, c: &RadialChart| {
+            r.radial_with(c)
+                .export_rgba(size, renderer::ExportOptions::document(scale))
+                .block_on()
+                .unwrap()
+        };
+        let before = export(&mut r, &c);
+        save(&format!("radial-legend-{scale}x"), &before);
+        let f = r.radial_with(&c).prepare(size, scale).unwrap();
+        let boxed = f.bounds(&c, f.id_of(&c, &key)).expect("the legend box");
+        for color in colors {
+            assert!(
+                colored(&before, boxed, scale, color) > (4.0 * scale * scale) as usize,
+                "a swatch in {color:?} at {scale}x"
+            );
+        }
+        assert_eq!(
+            colored(&before, boxed, scale, Color::from_rgb8(250, 200, 0)),
+            0,
+            "an empty slice has no entry"
+        );
+        let shown = c.clone();
+        let old = moved(&*f, &mut c, &key, 60., 140.);
+        assert_eq!(
+            c.decorations.effective_offset(&key),
+            [60., 140.],
+            "the offset is stored in decorations"
+        );
+        assert_eq!(c.legend.as_ref().unwrap().offset_x, 0.);
+        c.validate().unwrap();
+        let g = r.radial_with(&c).prepare(size, scale).unwrap();
+        assert!(!f.shares_annotations_with(&g), "a moved legend redraws");
+        assert!(near(
+            g.text_bounds(&c, g.id_of(&c, &key)),
+            Some(old.translated(60., 140.))
+        ));
+        assert_eq!(f.text_bounds(&shown, f.id_of(&shown, &key)), Some(old));
+        let after = export(&mut r, &c);
+        let moved_box = boxed.translated(60., 140.);
+        for color in colors {
+            assert!(colored(&after, moved_box, scale, color) > (4.0 * scale * scale) as usize);
+        }
+        assert!(
+            ink(&after, old, scale) < ink(&before, old, scale) / 3,
+            "old legend remains"
+        );
+        #[cfg(feature = "serde")]
+        {
+            let json = serde_json::to_string(&c).unwrap();
+            assert!(json.contains("\"legend\":{"));
+            let restored: RadialChart = serde_json::from_str(&json).unwrap();
+            assert_eq!(restored, c);
+            assert_eq!(export(&mut r, &restored).rgba, after.rgba);
+        }
+        c.decorations.selected = Some(key.clone());
+        let selected = export(&mut r, &c);
+        assert_ne!(after.rgba, selected.rgba, "selection box missing");
+        c.decorations = Default::default();
+        assert_eq!(export(&mut r, &c).rgba, before.rgba, "reset not restored");
+        r.end_gpu_frame();
+    }
+    // A legend with offsets of its own is refused: its place is in
+    // `decorations`.
+    let mut offset = c.clone();
+    offset.legend.as_mut().unwrap().offset_x = 4.0;
+    assert!(offset.validate().is_err());
+}

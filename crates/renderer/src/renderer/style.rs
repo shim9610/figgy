@@ -398,6 +398,9 @@ pub(super) fn scatter_style_slot_gpu(
         point_color,
         point_shape,
         point_size,
+        outline_color,
+        outline_width,
+        ground,
     } = model::internal::fields::data_scatter_point_style_config(slot);
     let mut mask = 0u32;
     let mut color_premul = [0.0; 4];
@@ -415,10 +418,59 @@ pub(super) fn scatter_style_slot_gpu(
         mask |= mask_shape;
         shape_id = data_render::shape_id(shape) as f32;
     }
+    // The outline and the ground (#821): the width at `scale`, as the
+    // radius is.
+    let mut outline_premul = [0.0; 4];
+    let mut ground_premul = [0.0; 4];
+    let mut half_px = 0.0;
+    if let Some(c) = *outline_color {
+        mask |= data_render::STYLE_MASK_OUTLINE_COLOR;
+        outline_premul = premul_rgba(c);
+    }
+    if let Some(width) = *outline_width {
+        mask |= data_render::STYLE_MASK_OUTLINE_WIDTH;
+        half_px = width.max(0.0) * 0.5 * scale;
+    }
+    if let Some(c) = *ground {
+        mask |= data_render::STYLE_MASK_GROUND;
+        ground_premul = premul_rgba(c);
+    }
     data_render::ScatterStyleSlotGpu {
         color_premul,
-        meta: [radius_px, shape_id, mask as f32, 0.0],
+        meta: [radius_px, shape_id, mask as f32, half_px],
+        outline_premul,
+        ground_premul,
     }
+}
+
+/// A scatter series' marker paint at `scale` (#821, #822), in the
+/// precise marker's `Style` lanes (`scatter_columnar.wgsl`): the stroke's
+/// half-width in `cap_width_px`, the outline colour in `dash[0]`, the
+/// ground in `dash[1]` and the `MARKER_*` bits in `primitive_flags`.
+pub(super) fn apply_marker_paint(
+    s: &mut PrimitiveStyle,
+    outline_color: Option<Color>,
+    outline_width: Option<f32>,
+    ground: Option<Color>,
+    scale: f32,
+) {
+    s.cap_width_px = marker_stroke_half_px(outline_width, scale);
+    let mut flags = 0;
+    if outline_width.is_some() {
+        flags |= data_render::MARKER_OUTLINED;
+    }
+    if let Some(c) = outline_color {
+        s.dash[0] = premul_rgba(c);
+        flags |= data_render::MARKER_OUTLINED | data_render::MARKER_OUTLINE_COLOR;
+    }
+    s.dash[1] = ground.map_or([0.0; 4], premul_rgba);
+    s.primitive_flags = flags;
+}
+
+/// A marker's stroke half-width in pixels at `scale`: half the series'
+/// `outline_width`, 1.5 logical pixels by default (#822).
+pub(crate) fn marker_stroke_half_px(outline_width: Option<f32>, scale: f32) -> f32 {
+    outline_width.map_or(data_render::MARKER_STROKE_HALF_PX, |w| w.max(0.0) * 0.5) * scale
 }
 
 pub(super) fn errorbar_style_slot_gpu(
@@ -1000,7 +1052,13 @@ pub(super) fn box_points_style_map(
     } + if style.filled { BOX_POINTS_FILLED } else { 0 };
     let slot = BarStyleSlotGpu {
         fill_color_premul: premul_rgba(style.color),
-        params: [0.0, 0.0, 0.0, BAR_STYLE_MASK_FILL as f32],
+        // An open point's stroke half-width at `scale` (#822).
+        params: [
+            data_render::MARKER_STROKE_HALF_PX * scale,
+            0.0,
+            0.0,
+            BAR_STYLE_MASK_FILL as f32,
+        ],
         finish: [
             style.size.max(0.0) * 0.5 * scale,
             style.jitter,
@@ -1103,14 +1161,18 @@ pub(super) fn box_plot_part_slots(
         pattern: [0.0; 4],
         pattern_color: [0.0; 4],
     };
+    // The border width is an open outlier's stroke at `scale` (#822).
     let markers = BarStyleSlotGpu {
         fill_color_premul: premul_rgba(*mean_color),
         border_color_premul: premul_rgba(*outlier_color),
         params: [
+            2.0 * data_render::MARKER_STROKE_HALF_PX * scale,
             0.0,
             0.0,
-            0.0,
-            (BAR_STYLE_MASK_FILL | BAR_STYLE_MASK_BORDER_COLOR | BAR_STYLE_MASK_MATERIAL) as f32,
+            (BAR_STYLE_MASK_FILL
+                | BAR_STYLE_MASK_BORDER_COLOR
+                | BAR_STYLE_MASK_BORDER_WIDTH
+                | BAR_STYLE_MASK_MATERIAL) as f32,
         ],
         material: [
             shown(*show_mean, *mean_size),
@@ -1579,10 +1641,14 @@ impl Renderer {
                 point_style_overrides: _,
                 point_color_map: _,
                 point_size_map: _,
+                outline_color,
+                outline_width,
+                ground,
             }) => {
                 let mut s = PrimitiveStyle::from_color(*point_color);
                 s.point_radius_px = point_size * scale;
                 s.shape_id = data_render::shape_id(point_shape);
+                apply_marker_paint(&mut s, *outline_color, *outline_width, *ground, scale);
                 s
             }
             None => PrimitiveStyle::from_color(Color::BLACK),
@@ -1904,6 +1970,8 @@ impl Renderer {
                     _pad: [0; 3],
                     color_premul: slot.color_premul,
                     meta: slot.meta,
+                    outline_premul: slot.outline_premul,
+                    ground_premul: slot.ground_premul,
                 })
             })
             .collect();

@@ -492,6 +492,30 @@ pub struct DataScatterStyleConfig {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub point_size_map: Option<PointSizeMap>,
+    /// The colour of the marker's outline (#821). An open shape's stroke,
+    /// a plus, a cross and a tick take it; a filled shape gets an outline
+    /// over its fill only when this or `outline_width` is set. `None` is the
+    /// point's own colour.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub outline_color: Option<Color>,
+    /// The outline's width in logical pixels (#821), multiplied by the
+    /// display or export scale like a line's width. `None` is 1.5.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub outline_width: Option<f32>,
+    /// The inside of an open shape (#821), drawn under its outline, so a
+    /// line behind the marker does not show through. `None` leaves it
+    /// empty. A filled shape, a plus, a cross and a tick ignore it.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub ground: Option<Color>,
 }
 
 impl DataScatterStyleConfig {
@@ -553,9 +577,45 @@ impl DataScatterStyleConfig {
         self
     }
 
+    /// Checks the outline widths (#821): the series', every style table
+    /// slot's and every override's are finite and non-negative
+    /// ([`crate::RuleKind::MarkerOutlineWidth`]).
+    pub fn validate_outline(&self) -> Result<(), crate::RuleKind> {
+        let ok = |width: Option<f32>| width.is_none_or(|w| w.is_finite() && w >= 0.0);
+        let table = self.point_style_table.iter().flatten();
+        let overrides = self
+            .point_style_overrides
+            .iter()
+            .flatten()
+            .map(|o| &o.style);
+        if ok(self.outline_width) && table.chain(overrides).all(|s| ok(s.outline_width)) {
+            Ok(())
+        } else {
+            Err(crate::RuleKind::MarkerOutlineWidth)
+        }
+    }
+
     /// Sets [`Self::point_size_map`], for chained construction.
     pub fn with_point_size_map(mut self, point_size_map: Option<PointSizeMap>) -> Self {
         self.point_size_map = point_size_map;
+        self
+    }
+
+    /// Sets [`Self::outline_color`], for chained construction.
+    pub fn with_outline_color(mut self, outline_color: Option<Color>) -> Self {
+        self.outline_color = outline_color;
+        self
+    }
+
+    /// Sets [`Self::outline_width`], for chained construction.
+    pub fn with_outline_width(mut self, outline_width: Option<f32>) -> Self {
+        self.outline_width = outline_width;
+        self
+    }
+
+    /// Sets [`Self::ground`], for chained construction.
+    pub fn with_ground(mut self, ground: Option<Color>) -> Self {
+        self.ground = ground;
         self
     }
 }
@@ -760,6 +820,30 @@ pub struct DataScatterPointStyleConfig {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub point_size: Option<f32>,
+    /// The colour of the marker's outline (#821). An open shape's stroke,
+    /// a plus, a cross and a tick take it; a filled shape gets an outline
+    /// over its fill only when this or `outline_width` is set. `None` is the
+    /// point's own colour.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub outline_color: Option<Color>,
+    /// The outline's width in logical pixels (#821), multiplied by the
+    /// display or export scale like a line's width. `None` is 1.5.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub outline_width: Option<f32>,
+    /// The inside of an open shape (#821), drawn under its outline, so a
+    /// line behind the marker does not show through. `None` leaves it
+    /// empty. A filled shape, a plus, a cross and a tick ignore it.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub ground: Option<Color>,
 }
 
 impl DataScatterPointStyleConfig {
@@ -785,6 +869,24 @@ impl DataScatterPointStyleConfig {
     /// Sets [`Self::point_size`], for chained construction.
     pub fn with_point_size(mut self, point_size: Option<f32>) -> Self {
         self.point_size = point_size;
+        self
+    }
+
+    /// Sets [`Self::outline_color`], for chained construction.
+    pub fn with_outline_color(mut self, outline_color: Option<Color>) -> Self {
+        self.outline_color = outline_color;
+        self
+    }
+
+    /// Sets [`Self::outline_width`], for chained construction.
+    pub fn with_outline_width(mut self, outline_width: Option<f32>) -> Self {
+        self.outline_width = outline_width;
+        self
+    }
+
+    /// Sets [`Self::ground`], for chained construction.
+    pub fn with_ground(mut self, ground: Option<Color>) -> Self {
+        self.ground = ground;
         self
     }
 }
@@ -979,6 +1081,9 @@ pub enum ScatterShape {
     HexagonFilled,
     OctagonFilled,
     StarFilled,
+    /// A short upright line of the marker's height, always stroked (#821):
+    /// the usual sign of a censored subject on a survival curve.
+    Tick,
 }
 
 /// Without the `errorbar` feature a series with error bars is refused by

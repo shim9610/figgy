@@ -30,8 +30,10 @@
 //! adds the first and a later `autoFitAll` (the first compiles the GPU
 //! extent kernel). `track-linear`, `track-genomic`, `genes-linear` and
 //! `genes-genomic` (#645) are a dashed filled line and horizontal range
-//! bars on a linear and on a genomic x, and `genes-polar` (#666) the
-//! genomic bars as annular sectors, as in `value_label_measure.rs`, as
+//! bars on a linear and on a genomic x (`track-compressed`, #670, the
+//! genomic track with two kept intervals in each segment), and
+//! `genes-polar` (#666) the genomic bars as annular sectors, as in
+//! `value_label_measure.rs`, as
 //! are `ribbon-bands`, `ribbon-genomic`, `ribbon-chords` and `ribbon-arcs`
 //! (#649), 1,000 ribbons each. `points-highlight` (#651) is
 //! `points-linear` with every eighth row highlighted through a row set.
@@ -324,14 +326,14 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
         "rgb-image" => image_scene(config, false),
         "channel-image" => image_scene(config, true),
         "contours-mercator" => contours(config),
+        "heatmap-cells" | "heatmap-styled" => heatmap(name, config),
         "cells" => cells(config),
         "polygon-ring" => polygon_ring(config),
         "xy" => xy(config),
         "points-linear" | "points-probability" | "points-mercator" | "points-genomic"
         | "points-highlight" => points(name, config),
-        "track-linear" | "track-genomic" | "genes-linear" | "genes-genomic" | "genes-polar" => {
-            genomic_scene(name, config)
-        }
+        "track-linear" | "track-genomic" | "track-compressed" | "genes-linear"
+        | "genes-genomic" | "genes-polar" => genomic_scene(name, config),
         #[cfg(feature = "ribbon")]
         "ribbon-bands" | "ribbon-genomic" | "ribbon-chords" | "ribbon-arcs" => {
             ribbon_scene(name, config)
@@ -655,6 +657,37 @@ fn contours(mut config: Config) -> (Config, Vec<SeriesConfig>) {
         ),
     );
     (config, vec![series])
+}
+
+/// The `heatmap-cells` scene (#827): the `hexbin` scene's columns as a
+/// rectangular heat map of cell centres; `heatmap-styled` adds a border, a
+/// gap after every tenth column and row, and 50 outlined cells.
+fn heatmap(name: &str, config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::data_config::{FieldSeries, GridLayout, MatrixOrientation, MatrixRef};
+    let (config, mut series) = hexbin(config);
+    let field = &mut series[0];
+    if let DataRenderType::Field(FieldSeries { matrix, fill, .. }) = &mut field.render_type {
+        *matrix = MatrixRef::new(matrix.columns.clone(), MatrixOrientation::ColumnsAreX)
+            .with_grid_layout(GridLayout::Centers);
+        if name == "heatmap-styled"
+            && let Some(plain) = fill.take()
+        {
+            use renderer::data_config::{CellBorder, CellGaps, CellOutlines};
+            let every_tenth = |n: usize| (9..n as u32).step_by(10).collect();
+            let cells = (0..50u32).map(|k| [k * 4, k % 20]).collect();
+            *fill = Some(
+                plain
+                    .with_cell_border(Some(CellBorder::new(Color::WHITE, 1.0)))
+                    .with_cell_gaps(Some(CellGaps::new(
+                        every_tenth(HEX_COLS),
+                        every_tenth(HEX_ROWS),
+                        3.0,
+                    )))
+                    .with_outlined_cells(Some(CellOutlines::new(cells, Color::BLACK, 2.0))),
+            );
+        }
+    }
+    (config, series)
 }
 
 /// The `tree` scene's tree (#646): a balanced binary tree of 512 leaves
@@ -1006,17 +1039,31 @@ fn genomic_scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) 
     use renderer::data_config::{DataLineStyleConfig, RangeBarSeries, XySeries};
     use renderer::genomic::{GenomicAxis, GenomicSegment};
     use renderer::line::LineStylePreset;
+    let compressed = name.ends_with("-compressed");
     // `genes-polar` (#666): the genomic genes as annular sectors.
     let polar = name == "genes-polar";
-    let genomic = name.ends_with("-genomic") || polar;
+    let genomic = name.ends_with("-genomic") || compressed || polar;
     config.bottom_x.min = 0.0;
     config.bottom_x.max = 10.0;
     if genomic {
-        let axis = GenomicAxis::new(
+        let mut axis = GenomicAxis::new(
             (1..=4)
                 .map(|i| GenomicSegment::new(format!("chr{i}"), 2.5))
                 .collect::<Vec<_>>(),
         );
+        // #670: two kept intervals in each segment, the rest squeezed.
+        if compressed {
+            use renderer::genomic::{GenomicCompression, GenomicInterval};
+            let keep: Vec<GenomicInterval> = (0..4u32)
+                .flat_map(|s| {
+                    [
+                        GenomicInterval::new(s, 0.2, 0.8),
+                        GenomicInterval::new(s, 1.4, 2.0),
+                    ]
+                })
+                .collect();
+            axis = axis.with_compress(Some(GenomicCompression::new(keep)));
+        }
         (config.bottom_x.min, config.bottom_x.max) = axis.full_range();
         config.bottom_x.genomic = Some(axis);
     }
@@ -1380,9 +1427,8 @@ async fn first_frame_and_first_pick() {
         "points-linear" | "points-probability" | "points-mercator" | "points-genomic"
         | "points-highlight" => points_columns(),
         "vector-fit" => vector_columns(),
-        "track-linear" | "track-genomic" | "genes-linear" | "genes-genomic" | "genes-polar" => {
-            genomic_columns()
-        }
+        "track-linear" | "track-genomic" | "track-compressed" | "genes-linear"
+        | "genes-genomic" | "genes-polar" => genomic_columns(),
         "ribbon-bands" | "ribbon-genomic" | "ribbon-chords" | "ribbon-arcs" => ribbon_columns(),
         "tiles" => tile_columns(),
         _ => Vec::new(),
@@ -1492,7 +1538,7 @@ async fn first_frame_and_first_pick() {
             .upsert_row_set("hl", js_sys::Uint32Array::from(&rows[..]))
             .unwrap();
     }
-    if name == "hexbin" {
+    if matches!(name, "hexbin" | "heatmap-cells" | "heatmap-styled") {
         for (k, (id, values)) in hex_columns().into_iter().enumerate() {
             if lanes == "f32" || (lanes == "mixed" && k % 2 == 1) {
                 let values: Vec<f32> = values.iter().map(|&v| v as f32).collect();

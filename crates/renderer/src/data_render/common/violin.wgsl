@@ -544,6 +544,8 @@ struct BoxRawPoint {
     radius: f32,
     shape: u32,
     filled: bool,
+    // An open point's stroke half-width in render pixels (#822).
+    half: f32,
 };
 
 fn box_points_slot() -> BarStyleSlot {
@@ -577,6 +579,7 @@ fn box_raw_point(i: u32) -> BoxRawPoint {
     let code = u32(round(max(slot.finish.w, 0.0)));
     out.filled = code >= 100u;
     out.shape = code % 100u;
+    out.half = max(slot.params.x, 0.0);
     out.valid = bar_finite(cross);
     return out;
 }
@@ -587,7 +590,8 @@ struct BoxPointVsOut {
     /// `(centre x, centre y, radius, shape)`.
     @location(1) @interpolate(flat) marker: vec4<f32>,
     @location(2) @interpolate(flat) fill: vec4<f32>,
-    /// x = 1 when filled, y = the ring width of a highlight (0 in the draw).
+    /// x = 1 when filled, y = the ring width of a highlight (0 in the draw),
+    /// z = the stroke's half-width (#822).
     @location(3) @interpolate(flat) metrics: vec4<f32>,
 };
 
@@ -597,11 +601,11 @@ fn box_point_vertex(vi: u32, m: BoxRawPoint, color: vec4<f32>, ring: f32) -> Box
     out.local = vec2<f32>(0.0);
     out.marker = vec4<f32>(m.centre, m.radius, f32(m.shape));
     out.fill = color;
-    out.metrics = vec4<f32>(select(0.0, 1.0, m.filled), ring, 0.0, 0.0);
+    out.metrics = vec4<f32>(select(0.0, 1.0, m.filled), ring, m.half, 0.0);
     if (!m.valid) {
         return out;
     }
-    let reach = m.radius * 1.6 + ring + QUAD_MARGIN_PX;
+    let reach = m.radius * 1.6 + ring + marker_quad_margin(m.half);
     let p = box_quad_corner(vi, vec4<f32>(m.centre - vec2<f32>(reach), m.centre + vec2<f32>(reach)), 0.0);
     out.local = p;
     out.pos = box_px_to_clip(p);

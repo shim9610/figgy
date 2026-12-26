@@ -119,6 +119,13 @@ struct Source<'a> {
     map: &'a PointSizeMap,
     shape: &'a ScatterShape,
     color: Color,
+    /// The series' outline (#821): its colour, its width in logical pixels
+    /// and the ground of an open shape.
+    outline_color: Color,
+    outline_width: f32,
+    ground: Option<Color>,
+    /// Whether the series sets an outline, which a filled shape draws.
+    outlined: bool,
     values: Values<'a>,
     /// The step the labels are formatted with, and the values' range.
     step: f64,
@@ -154,6 +161,12 @@ impl<'a> Source<'a> {
             map,
             shape: &scatter.point_shape,
             color: legend.color.unwrap_or(scatter.point_color),
+            outline_color: scatter
+                .outline_color
+                .unwrap_or(legend.color.unwrap_or(scatter.point_color)),
+            outline_width: scatter.outline_width.unwrap_or(2.0 * MARKER_STROKE_HALF_PX),
+            ground: scatter.ground,
+            outlined: scatter.outline_color.is_some() || scatter.outline_width.is_some(),
             values,
             step,
             range: (lo, hi),
@@ -372,7 +385,7 @@ pub fn emit_size_legend(
             measure,
             scale,
             |text, center, r, origin, m| {
-                draw_marker(sink, source.shape, center, r, source.color);
+                draw_marker(sink, &source, center, r, scale);
                 if ls.label_visible {
                     sink.text(
                         Slot::Above,
@@ -612,8 +625,8 @@ pub const MARKER_SHAPE_SCALE: [(u8, f32); 9] = [
 ];
 /// The star's scale ([`MARKER_SHAPE_SCALE`]).
 pub const MARKER_STAR_SCALE: f32 = 1.462_850_3;
-/// Half the width of an open marker's outline in pixels, as the marker
-/// shaders draw it.
+/// Half the default width of a marker's outline in logical pixels, as the
+/// marker shaders draw it, before the display or export scale (#822).
 const MARKER_STROKE_HALF_PX: f32 = 0.75;
 /// The points of a circle marker's outline.
 const CIRCLE_POINTS: usize = 64;
@@ -648,6 +661,7 @@ fn base_shape(shape: &ScatterShape) -> (u8, bool) {
         ScatterShape::OctagonFilled => (11, true),
         ScatterShape::Star => (12, false),
         ScatterShape::StarFilled => (12, true),
+        ScatterShape::Tick => (13, false),
     }
 }
 
@@ -661,34 +675,38 @@ fn shape_scale(base: u8) -> f32 {
         .map_or(1.0, |(_, s)| *s)
 }
 
-/// Draw one sample marker of `shape` at `center` with radius `r`, the
-/// outline the marker shaders draw: filled shapes filled, open ones
-/// outlined by a 1.5 px stroke. Fixed-size point arrays only.
-fn draw_marker(
-    sink: &mut dyn Sink,
-    shape: &ScatterShape,
-    center: (f32, f32),
-    r: f32,
-    color: Color,
-) {
+/// Draw one sample marker of the source's shape at `center` with radius
+/// `r`, as the marker shaders draw it: a filled shape filled, outlined only
+/// when its series sets an outline; an open shape stroked over its ground.
+/// The stroke is the series' outline width at `scale` (#822). Fixed-size
+/// point arrays only.
+fn draw_marker(sink: &mut dyn Sink, source: &Source<'_>, center: (f32, f32), r: f32, scale: f32) {
     if r <= 0.0 {
         return;
     }
-    let (base, filled) = base_shape(shape);
+    let color = source.color;
+    let (base, filled) = base_shape(source.shape);
     let rv = r * shape_scale(base);
+    let half = (source.outline_width.max(0.0) * 0.5 * scale).max(0.0);
     let stroke = StrokeStyle {
-        width: 2.0 * MARKER_STROKE_HALF_PX,
-        color,
+        width: 2.0 * half,
+        color: source.outline_color,
         dash: &[],
         tag: "size_legend_marker",
     };
+    let outlined_fill = filled && source.outlined;
     // Shape points are y-up, as the shaders read them; the screen is y-down.
     let at = |x: f32, y: f32| [center.0 + x, center.1 - y];
     let mut draw = |points: &[[f32; 2]]| {
         if filled {
-            sink.polygon(Slot::Above, points, Some(color), None);
+            sink.polygon(
+                Slot::Above,
+                points,
+                Some(color),
+                outlined_fill.then_some(&stroke),
+            );
         } else {
-            sink.polygon(Slot::Above, points, None, Some(&stroke));
+            sink.polygon(Slot::Above, points, source.ground, Some(&stroke));
         }
     };
     let regular = |n: usize, rot: f32, radius: f32, out: &mut [[f32; 2]]| {
@@ -763,7 +781,15 @@ fn draw_marker(
                 for (point, (x, y)) in p.iter_mut().zip(outline) {
                     *point = rot(x, y);
                 }
-                sink.polygon(Slot::Above, &p, Some(color), None);
+                sink.polygon(
+                    Slot::Above,
+                    &p,
+                    Some(color),
+                    outlined_fill.then_some(&stroke),
+                );
+            } else if base == 13 {
+                // The tick: an upright stroke of the marker's height.
+                sink.stroke(Slot::Above, at(0.0, -rv), at(0.0, rv), &stroke);
             } else {
                 let ends = if base == 4 {
                     [((-rv, -rv), (rv, rv)), ((-rv, rv), (rv, -rv))]

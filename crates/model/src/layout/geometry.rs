@@ -68,16 +68,26 @@ pub fn axis_anchor(side: Side, plot: &RectF, cross: Option<f32>) -> ((f32, f32),
 /// `bottom_x` for the left and right ones. `None` without a crossing, for a
 /// value with no position on that axis, and on a polar chart.
 pub(crate) fn axis_cross(config: &Config, side: &Side) -> Option<f32> {
+    let axis = match side {
+        Side::Top => &config.top_x,
+        Side::Bottom => &config.bottom_x,
+        Side::Left => &config.left_y,
+        Side::Right => &config.right_y,
+    };
+    axis_cross_at(config, side, axis.cross_at?)
+}
+
+/// Where an axis on `side` crossing the perpendicular axis at `value`
+/// runs, as [`axis_cross`] places `cross_at`: a stacked genomic row's axis
+/// (#668) crosses at its row.
+pub(crate) fn axis_cross_at(config: &Config, side: &Side, value: f64) -> Option<f32> {
     if config.polar().is_some() {
         return None;
     }
-    let (axis, perpendicular) = match side {
-        Side::Top => (&config.top_x, &config.left_y),
-        Side::Bottom => (&config.bottom_x, &config.left_y),
-        Side::Left => (&config.left_y, &config.bottom_x),
-        Side::Right => (&config.right_y, &config.bottom_x),
+    let perpendicular = match side {
+        Side::Top | Side::Bottom => &config.left_y,
+        Side::Left | Side::Right => &config.bottom_x,
     };
-    let value = axis.cross_at?;
     let t = if perpendicular.categories.is_some() {
         let (min, max) = perpendicular.data_range();
         span_fraction(value, min, max, &AxisScale::Linear)
@@ -167,18 +177,37 @@ pub fn legend_rect(
     offset: (f32, f32),
     extents: TextExtents,
 ) -> RectF {
+    let area = RectF {
+        x: data_area.x as f32,
+        y: data_area.y as f32,
+        width: data_area.width as f32,
+        height: data_area.height as f32,
+    };
+    legend_rect_in(area, corner, padding, offset, extents)
+}
+
+/// [`legend_rect`] in a region given in logical pixels: the corner of
+/// `area` the legend sits in, inset by `LEGEND_INSET`, moved by `offset`.
+/// A radial chart passes its canvas (#825).
+pub fn legend_rect_in(
+    area: RectF,
+    corner: LegendCorner,
+    padding: f32,
+    offset: (f32, f32),
+    extents: TextExtents,
+) -> RectF {
     let width = extents.width + padding * 2.0;
     let height = extents.height() + padding * 2.0;
     let x = match corner {
-        LegendCorner::TopLeft | LegendCorner::BottomLeft => data_area.x as f32 + LEGEND_INSET,
+        LegendCorner::TopLeft | LegendCorner::BottomLeft => area.x + LEGEND_INSET,
         LegendCorner::TopRight | LegendCorner::BottomRight => {
-            (data_area.x + data_area.width) as f32 - width - LEGEND_INSET
+            (area.x + area.width) - width - LEGEND_INSET
         }
     };
     let y = match corner {
-        LegendCorner::TopLeft | LegendCorner::TopRight => data_area.y as f32 + LEGEND_INSET,
+        LegendCorner::TopLeft | LegendCorner::TopRight => area.y + LEGEND_INSET,
         LegendCorner::BottomLeft | LegendCorner::BottomRight => {
-            (data_area.y + data_area.height) as f32 - height - LEGEND_INSET
+            (area.y + area.height) - height - LEGEND_INSET
         }
     };
     RectF {

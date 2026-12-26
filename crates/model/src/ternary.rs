@@ -455,6 +455,9 @@ mod tests {
 
     fn scatter() -> DataScatterStyleConfig {
         DataScatterStyleConfig {
+            outline_color: None,
+            outline_width: None,
+            ground: None,
             point_color: Color::BLACK,
             point_shape: ScatterShape::CircleFilled,
             point_size: 4.0,

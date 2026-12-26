@@ -12,7 +12,11 @@
 //   left (`rows`); the pixel's coverage is the non-zero area coverage of
 //   the outline over the pixel's square;
 // - kind 2, a text block: one cell of the CPU-baked text atlas, one texel
-//   per pixel, premultiplied as the raster baked it.
+//   per pixel, premultiplied as the raster baked it;
+// - kind 3, a picture (#830): its chain of box-filtered levels in the atlas,
+//   sampled bilinearly in the level whose texels are closest to the
+//   screen's pixels without being fewer (`color` holds the picture's whole
+//   rectangle, `data.w` its first level's width and height, 16 bits each).
 //
 // The layer is drawn with premultiplied alpha blending, so the parts compose
 // as they did on the CPU canvas, and the canvas over the frame.
@@ -20,10 +24,12 @@
 struct Piece {
     /// The piece's rectangle in layer pixels: (x0, y0, x1, y1).
     rect: vec4<f32>,
-    /// The premultiplied colour of kinds 0 and 1.
+    /// The premultiplied colour of kinds 0 and 1; a picture's whole
+    /// rectangle (x0, y0, x1, y1) for kind 3.
     color: vec4<f32>,
     /// (kind, then by kind: edge start, edge count, first row's winding
-    /// for kind 1; the cell's atlas texel x and y for kind 2).
+    /// for kind 1; the cell's atlas texel x and y for kind 2; the chain's
+    /// atlas texel x and y and its first level's size for kind 3).
     data: vec4<u32>,
 };
 
@@ -83,6 +89,9 @@ fn fs_mark(in: MarkOut) -> @location(0) vec4<f32> {
         let texel = vec2<i32>(piece.data.yz) + vec2<i32>(px - piece.rect.xy);
         return textureLoad(atlas, texel, 0);
     }
+    if (kind == 3u) {
+        return image_sample(piece, in.local);
+    }
     let row = u32(max(px.y - piece.rect.y, 0.0));
     var winding = rows[piece.data.w + row];
     let end = piece.data.y + piece.data.z;
@@ -90,4 +99,55 @@ fn fs_mark(in: MarkOut) -> @location(0) vec4<f32> {
         winding = winding + edge_cover(edges[k], px);
     }
     return piece.color * min(abs(winding), 1.0);
+}
+
+/// The levels of a chain whose first level is `size`: down to one texel on
+/// the longer side. CPU twin: `annotation_image::level_count`.
+fn image_level_count(size: vec2<u32>) -> u32 {
+    return 32u - countLeadingZeros(max(max(size.x, size.y), 1u));
+}
+
+/// Level `level`'s size. CPU twin: `annotation_image::level_size`.
+fn image_level_size(size: vec2<u32>, level: u32) -> vec2<u32> {
+    return max(size >> vec2<u32>(level), vec2<u32>(1u));
+}
+
+/// Where level `level` lies in its block: level 0 at the corner, the later
+/// ones in a column to its right. CPU twin: `image_level_origin`.
+fn image_level_origin(size: vec2<u32>, level: u32) -> vec2<u32> {
+    if (level == 0u) {
+        return vec2<u32>(0u);
+    }
+    var y = 0u;
+    for (var k = 1u; k < level; k = k + 1u) {
+        y = y + image_level_size(size, k).y;
+    }
+    return vec2<u32>(size.x, y);
+}
+
+/// A picture's premultiplied colour at layer point `local` (a pixel's
+/// centre): the level of `annotation_image::level_for` for the size the
+/// picture is shown at, sampled bilinearly, its edge texels repeated.
+fn image_sample(piece: Piece, local: vec2<f32>) -> vec4<f32> {
+    let size = vec2<u32>(piece.data.w >> 16u, piece.data.w & 0xffffu);
+    let full = piece.color;
+    let shown = max(full.zw - full.xy, vec2<f32>(1e-6));
+    let ratio = max(f32(size.x) / shown.x, f32(size.y) / shown.y);
+    var level = 0u;
+    if (ratio >= 2.0) {
+        level = min(u32(floor(log2(ratio))), image_level_count(size) - 1u);
+    }
+    let dims = image_level_size(size, level);
+    let corner = vec2<i32>(piece.data.yz + image_level_origin(size, level));
+    let t = (local - full.xy) / shown * vec2<f32>(dims) - 0.5;
+    let base = floor(t);
+    let f = t - base;
+    let last = vec2<i32>(dims) - 1;
+    let a = clamp(vec2<i32>(base), vec2<i32>(0), last);
+    let b = clamp(vec2<i32>(base) + 1, vec2<i32>(0), last);
+    let c00 = textureLoad(atlas, corner + a, 0);
+    let c10 = textureLoad(atlas, corner + vec2<i32>(b.x, a.y), 0);
+    let c01 = textureLoad(atlas, corner + vec2<i32>(a.x, b.y), 0);
+    let c11 = textureLoad(atlas, corner + b, 0);
+    return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
 }

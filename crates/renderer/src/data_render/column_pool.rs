@@ -141,6 +141,7 @@ macro_rules! test_internals_pub {
 mod alloc;
 mod expand;
 mod fish_layout;
+mod flow_layout;
 mod monitor;
 mod transactions;
 mod tree_layout;
@@ -162,6 +163,8 @@ use expand::StagedLanes;
 #[cfg_attr(not(feature = "hierarchy"), allow(unused_imports))]
 pub(crate) use fish_layout::fish_block_pairs;
 use fish_layout::{FishLayoutError, FishLayoutSource};
+pub(crate) use flow_layout::FLOW_RECORD_PAIRS;
+use flow_layout::{FlowLayoutError, FlowLayoutSource};
 pub use monitor::GpuAllocCtx;
 pub(crate) use monitor::PoolIdentity;
 use monitor::{buffer_ceiling, create_buffer_checked};
@@ -241,6 +244,10 @@ pub(crate) type TriangleId = ColumnId;
 /// The id of a tree column in the pool (#646). It shares the one id space
 /// of columns, records, ragged and triangle columns.
 pub(crate) type TreeId = ColumnId;
+
+/// The id of a flow column in the pool (#678). It shares the one id space
+/// of columns and the other composites.
+pub(crate) type FlowId = ColumnId;
 
 /// A record schema: the field names in slot order, each with whether the
 /// field is required. Static per consumer; a record's fields are checked by
@@ -348,6 +355,21 @@ pub struct RowSetSource<'a> {
 #[derive(Clone, Copy)]
 pub struct TreeSource<'a> {
     pub parent: &'a dyn ColumnSource,
+}
+
+/// A flow column (#678 Sankey, #677 chord): one link per row, from a
+/// source node to a target node with a weight. Nodes are indices from 0;
+/// weights are finite and not negative. [`crate::Renderer::upsert_flow`]
+/// reads the three sources once, while it lays the links out into the
+/// column's one member (its layout record, `flow_layout.rs`): each link's
+/// offset inside its source's outflow and its target's inflow, in row
+/// order. The CPU keeps each node's inflow and outflow total
+/// ([`FlowStats`]), nothing per link.
+#[derive(Clone, Copy)]
+pub struct FlowSource<'a> {
+    pub from: &'a dyn ColumnSource,
+    pub to: &'a dyn ColumnSource,
+    pub weight: &'a dyn ColumnSource,
 }
 
 /// The parent of a root in a [`TreeSource`]: `u32::MAX`.
@@ -475,6 +497,31 @@ pub struct TreeStats {
     pub max_depth: u32,
 }
 
+/// What a flow column's layout pass measured (#678): the link and node
+/// counts and each node's totals. Nodes are the indices `0..nodes`; the
+/// totals sit two per node, its inflow then its outflow, the sums of its
+/// links' weights. Sized by the node count, never by the links (the
+/// per-node exception decided on #678).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FlowStats {
+    /// The link count: the flow column's rows.
+    pub links: u32,
+    /// One more than the largest node index a link names.
+    pub nodes: u32,
+    /// `[inflow, outflow]` of node `k` at `2k` and `2k + 1`.
+    pub totals: std::sync::Arc<[f64]>,
+}
+
+impl FlowStats {
+    /// Node `node`'s inflow and outflow, zero past the nodes the links name.
+    pub fn node_totals(&self, node: usize) -> (f64, f64) {
+        match self.totals.get(2 * node..2 * node + 2) {
+            Some(pair) => (pair[0], pair[1]),
+            None => (0.0, 0.0),
+        }
+    }
+}
+
 /// The scalar statistics of a fish column (#674), measured while it was
 /// laid out: no clone is kept, only these.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -555,6 +602,15 @@ pub(crate) struct TreeSlot {
     /// A fish column's statistics (#674): it shares the tree columns'
     /// registry, and a tree lookup does not see it.
     pub fish: Option<FishStats>,
+}
+
+/// A resident flow column: its one member column, the layout record.
+#[derive(Debug, Clone)]
+pub(crate) struct FlowSlot {
+    pub record: ColumnId,
+    /// The allocation epoch of this upload: a fit's stamp (#570).
+    pub epoch: u64,
+    pub stats: FlowStats,
 }
 
 /// A record looked up in the pool ([`ColumnPool::record`]).
@@ -638,6 +694,28 @@ impl<'a> TreeRef<'a> {
     /// The layout record column: [`TREE_RECORD_PAIRS`] pairs per node.
     /// `None` only if the member was removed from under its tree column,
     /// which the pool's own remove and upsert reject.
+    pub fn record(&self) -> Option<ColumnHandle> {
+        self.pool.handle_for(&self.slot.record)
+    }
+}
+
+/// A flow column looked up in the pool ([`ColumnPool::flow`], #678).
+#[derive(Clone, Copy)]
+pub struct FlowRef<'a> {
+    pool: &'a ColumnPool,
+    slot: &'a FlowSlot,
+}
+
+impl<'a> FlowRef<'a> {
+    pub(crate) fn slot(&self) -> &'a FlowSlot {
+        self.slot
+    }
+
+    pub fn stats(&self) -> &'a FlowStats {
+        &self.slot.stats
+    }
+
+    /// The layout record column: [`FLOW_RECORD_PAIRS`] pairs per link.
     pub fn record(&self) -> Option<ColumnHandle> {
         self.pool.handle_for(&self.slot.record)
     }
@@ -928,6 +1006,8 @@ pub struct ColumnPool {
     row_sets: HashMap<ColumnId, RowSetSlot>,
     /// Resident tree columns (#646); their member columns are in `slots`.
     trees: HashMap<TreeId, TreeSlot>,
+    /// Resident flow columns (#678); their member columns are in `slots`.
+    flows: HashMap<FlowId, FlowSlot>,
     /// Inverse category order tables (#647), one per order allocation,
     /// keyed by its address; their member columns are in `slots`.
     order_tables: HashMap<usize, OrderTableSlot>,
@@ -1002,6 +1082,7 @@ impl ColumnPool {
             triangles: HashMap::new(),
             row_sets: HashMap::new(),
             trees: HashMap::new(),
+            flows: HashMap::new(),
             order_tables: HashMap::new(),
             free: vec![FreeRegion {
                 offset: 0,
@@ -1096,6 +1177,7 @@ impl ColumnPool {
             self.triangles.clear();
             self.row_sets.clear();
             self.trees.clear();
+            self.flows.clear();
             self.order_tables.clear();
             self.allocation_epochs.clear();
             self.free.clear();

@@ -115,7 +115,7 @@ impl Renderer {
         {
             let (_, mut ctx) = self.preparation_parts();
             for cfg in surfaces() {
-                ctx.ensure_field_scratch(config, cfg)?;
+                ctx.ensure_field_scratch(config, cfg, request.display_scale)?;
             }
             for cfg in floors() {
                 ctx.ensure_contour_scratch(cfg, config, request.display_scale)?;

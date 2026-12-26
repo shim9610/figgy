@@ -609,6 +609,8 @@ export interface FiggyRichText {
     font_size: number;
     font: string;
     align?: FiggyTextAlign;
+    /** Least baseline-to-baseline distance between lines, in font sizes (0.8..4, #825). */
+    line_height_em?: number | null;
 }
 
 export type FiggyLayerRef =
@@ -647,6 +649,8 @@ export interface FiggyRadialChart {
     label_color: FiggyColor;
     background: FiggyColor;
     inner_label_fallback?: FiggyInnerLabelFallback;
+    /** The chart's legend (#825); its offsets stay 0, its position is in `decorations`. */
+    legend?: FiggyLegend | null;
 }
 
 export interface FiggyRadialTarget {
@@ -1018,6 +1022,8 @@ export type FiggyAnnotationKind =
     | { Rect: { from: FiggyAnchor; to: FiggyAnchor; style?: FiggyShapeStyle; } }
     | { Ellipse: { from: FiggyAnchor; to: FiggyAnchor; style?: FiggyShapeStyle; } }
     | { Polygon: { vertices: FiggyAnchor[]; style?: FiggyShapeStyle; } }
+    /** A picture between two anchors (#830): `image` is a PNG file as a base64 string. */
+    | { Image: { from: FiggyAnchor; to: FiggyAnchor; image: string; } }
     | { Table: FiggyTableAnnotation };
 
 /** A table of text cells beside the plot whose cells follow one axis (#655, #676). */
@@ -1055,6 +1061,13 @@ export interface FiggyRichSegment {
     math_parent?: FiggyMathSlot | null;
     series_id?: string | null;
     swatch_pattern?: FiggyFillPattern | null;
+    /** Outline of a legend swatch, its width in em of the segment's font size (#825). */
+    swatch_outline?: FiggySwatchOutline | null;
+}
+
+export interface FiggySwatchOutline {
+    color: FiggyColor;
+    width_em: number;
 }
 
 export type FiggyTextAlign =
@@ -1674,6 +1687,14 @@ export interface FiggyDataScatterStyleConfig {
     point_style_overrides?: FiggyDataScatterPointStyleOverride[] | null;
     point_color_map?: FiggyPointColorMap | null;
     point_size_map?: FiggyPointSizeMap | null;
+    /** The outline's colour (#821); the point colour when omitted. A
+     * filled shape is outlined only when this or `outline_width` is set. */
+    outline_color?: FiggyColor | null;
+    /** The stroke width in logical px (#821, #822); 1.5 when omitted,
+     * scaled by the display and export scale like `point_size`. */
+    outline_width?: number | null;
+    /** The inside of an open closed shape, under its stroke (#821). */
+    ground?: FiggyColor | null;
 }
 
 export interface FiggyEnergyLevelSeries {
@@ -1701,6 +1722,29 @@ export interface FiggyFieldFillConfig {
     mode: FiggyFillMode;
     shading: FiggyShading;
     opacity: number;
+    /** A line along every cell edge (#827). */
+    cell_border?: FiggyCellBorder | null;
+    /** Clear bands after chosen cells along x and y (#827). */
+    cell_gaps?: FiggyCellGaps | null;
+    /** Outlines inside chosen `[x, y]` cells (#827). */
+    outlined_cells?: FiggyCellOutlines | null;
+}
+
+export interface FiggyCellBorder {
+    color: FiggyColor;
+    width: number;
+}
+
+export interface FiggyCellGaps {
+    after_x?: number[];
+    after_y?: number[];
+    width: number;
+}
+
+export interface FiggyCellOutlines {
+    cells: [number, number][];
+    color: FiggyColor;
+    width: number;
 }
 
 export interface FiggyHistogramSeries {
@@ -2499,6 +2543,9 @@ export interface FiggyDataScatterPointStyleConfig {
     point_color?: FiggyColor | null;
     point_shape?: FiggyScatterShape | null;
     point_size?: number | null;
+    outline_color?: FiggyColor | null;
+    outline_width?: number | null;
+    ground?: FiggyColor | null;
 }
 
 export type FiggyDataScatterPointStyleOverride = {
@@ -2544,7 +2591,8 @@ export type FiggyScatterShape =
     | "PentagonFilled"
     | "HexagonFilled"
     | "OctagonFilled"
-    | "StarFilled";
+    | "StarFilled"
+    | "Tick";
 
 export interface FiggyEnergyLevel {
     id: string;

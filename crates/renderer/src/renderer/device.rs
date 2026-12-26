@@ -30,6 +30,8 @@ pub(super) use precise_variants::bar_highlight_kind;
 #[cfg(target_arch = "wasm32")]
 pub(super) use precise_variants::series_pipeline_labels;
 // Read by the bar layers and the ribbon paths (#649), all behind `bar`.
+#[cfg(feature = "ribbon")]
+pub(super) use precise_variants::ribbon_is_flow;
 #[cfg(feature = "bar")]
 pub(super) use precise_variants::ribbon_on_genomic_axis;
 pub(super) use precise_variants::series_on_genomic_axis;

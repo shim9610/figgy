@@ -300,6 +300,8 @@ impl PickChartPlan {
                     style_overrides: Vec::new(),
                     style_meta: None,
                     size_map: None,
+                    outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                    outlined: false,
                 })
             } else if primitives.scatter {
                 let scatter = extract_scatter(&series.render_type).ok_or(
@@ -310,6 +312,11 @@ impl PickChartPlan {
                 let scatter = scatter.as_ref();
                 let base_radius_px = scatter.point_size;
                 let base_shape_id = data_render::shape_id(&scatter.point_shape);
+                // The marker's stroke and whether a filled one is outlined
+                // (#821), at scale 1 like the radius.
+                let outline_half_px =
+                    crate::renderer::style::marker_stroke_half_px(scatter.outline_width, 1.0);
+                let outlined = scatter.outline_color.is_some() || scatter.outline_width.is_some();
                 if config.draw_style.is_precise() {
                     let style_table = scatter.point_style_table.as_deref().unwrap_or(&[]);
                     let overrides = scatter.point_style_overrides.as_deref().unwrap_or(&[]);
@@ -346,6 +353,8 @@ impl PickChartPlan {
                             _pad: [0; 3],
                             color_premul: slot.color_premul,
                             meta: slot.meta,
+                            outline_premul: [0.0; 4],
+                            ground_premul: [0.0; 4],
                         });
                     }
 
@@ -382,6 +391,8 @@ impl PickChartPlan {
                         style_overrides,
                         style_meta,
                         size_map,
+                        outline_half_px,
+                        outlined,
                     })
                 } else {
                     Some(OwnedGpuPickScatter {
@@ -392,6 +403,8 @@ impl PickChartPlan {
                         style_overrides: Vec::new(),
                         style_meta: None,
                         size_map: None,
+                        outline_half_px,
+                        outlined,
                     })
                 }
             } else {
@@ -528,6 +541,8 @@ fn molecule_pick_descriptor(
                 style_overrides: Vec::new(),
                 style_meta: None,
                 size_map: None,
+                outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                outlined: false,
             }),
             // The bond slot's datum is a segment: the line kind.
             line_width_px: bonds.then_some(1.0),
@@ -659,6 +674,8 @@ pub(super) fn errorbar_style_rows(
                 if row.color_premul[3] > 0.0 { 1.0 } else { 0.0 },
             ],
             meta: row.meta,
+            outline_premul: [0.0; 4],
+            ground_premul: [0.0; 4],
         }
     };
     slots.extend(
@@ -679,6 +696,8 @@ pub(super) fn errorbar_style_rows(
             _pad: [0; 3],
             color_premul: slot.color_premul,
             meta: slot.meta,
+            outline_premul: [0.0; 4],
+            ground_premul: [0.0; 4],
         });
     }
 }
@@ -719,10 +738,11 @@ pub(super) fn pick_area(
     }
 }
 
-/// A style table row or override as the pick reads it: its radius and
-/// shape at scale 1. The pick never reads colour, so the colour lanes and
-/// the colour mask bit stay zero and a colour-only edit leaves the row's
-/// bytes, and with them the slot's resource, equal.
+/// A style table row or override as the pick reads it: its radius, shape
+/// and outline half-width at scale 1. The pick never reads colour, so the
+/// colour lanes and the colour mask bit stay zero and a colour-only edit
+/// leaves the row's bytes, and with them the slot's resource, equal; the
+/// outline colour's bit stays, since it outlines a filled shape (#821).
 pub(super) fn pick_style_row(
     style: &DataScatterPointStyleConfig,
 ) -> data_render::ScatterStyleSlotGpu {
@@ -734,5 +754,9 @@ pub(super) fn pick_style_row(
         data_render::STYLE_MASK_SHAPE,
     );
     row.color_premul = [0.0; 4];
+    row.outline_premul = [0.0; 4];
+    row.ground_premul = [0.0; 4];
+    // A ground never changes what is hit.
+    row.meta[2] = ((row.meta[2] as u32) & !data_render::STYLE_MASK_GROUND) as f32;
     row
 }

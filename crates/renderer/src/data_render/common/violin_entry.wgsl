@@ -96,7 +96,7 @@ fn fs_box_points(in: BoxPointVsOut) -> @location(0) vec4<f32> {
     let filled = in.metrics.x > 0.5;
     let d = box_point_distance(in);
     let aa = max(fwidth(d), MARKER_AA_MIN_PX);
-    let alpha = 1.0 - smoothstep(-aa, aa, marker_edge(d, filled));
+    let alpha = 1.0 - smoothstep(-aa, aa, marker_edge(d, filled, in.metrics.z));
     if (alpha <= 0.0) {
         discard;
     }

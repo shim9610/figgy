@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 152;
+pub const FRAGMENT_COUNT: usize = 153;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -173,6 +173,7 @@ fragment_table!(
     "data_render/common/ribbon_entry.wgsl",
     "data_render/common/ribbon_place.wgsl",
     "data_render/common/ribbon_place_genomic.wgsl",
+    "data_render/common/ribbon_place_flow.wgsl",
     "data_render/common/sample_validity.wgsl",
     "data_render/common/selection_rows.wgsl",
     "data_render/common/sketch_noise.wgsl",
@@ -510,6 +511,11 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "ribbon",
         crate::data_render::ribbon::RIBBON_SHADER_BY_SET.full,
     ),
+    #[cfg(feature = "ribbon")]
+    (
+        "ribbon_flow",
+        crate::data_render::ribbon::RIBBON_FLOW_SHADER_BY_SET.full,
+    ),
     #[cfg(all(feature = "ribbon", feature = "genomic"))]
     (
         "ribbon_genomic",
@@ -671,6 +677,11 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     ),
     #[cfg(feature = "ribbon")]
     ("ribbon", crate::data_render::ribbon::RIBBON_SHADER_BY_SET),
+    #[cfg(feature = "ribbon")]
+    (
+        "ribbon_flow",
+        crate::data_render::ribbon::RIBBON_FLOW_SHADER_BY_SET,
+    ),
     #[cfg(all(feature = "ribbon", feature = "genomic"))]
     (
         "ribbon_genomic",
@@ -1361,6 +1372,7 @@ mod tests {
             ("boxes", "value_label_box_plot"),
             ("radar", "value_label_radar"),
             ("range", "value_label_range_bar"),
+            ("flow", "value_label_flow"),
         ];
         for (set, source) in [("basic", bar.basic.source()), ("full", bar.full.source())] {
             let module = parse(set, &source);
@@ -1395,6 +1407,7 @@ mod tests {
             ("boxes", 4, 4, 4),
             ("radar", 2, 2, 2),
             ("range", 5, 2, 2),
+            ("flow", 1, 1, 1),
         ] {
             for (entry, copies) in [
                 (format!("vs_value_label_{kind}"), draw),
@@ -1524,6 +1537,7 @@ mod tests {
             ("FIELD_MESH", dr::FIELD_FLAG_MESH),
             ("FIELD_FACE_VALUES", dr::FIELD_FLAG_FACE_VALUES),
             ("FIELD_DIAGONAL", dr::FIELD_FLAG_DIAGONAL),
+            ("FIELD_CELL_STYLE", dr::FIELD_FLAG_CELL_STYLE),
             ("MESH_VALUES", dr::tri_mesh::MESH_TABLE_VALUES as u32),
             ("MESH_INDICES", dr::tri_mesh::MESH_TABLE_INDICES as u32),
             ("VECTOR_FLAG_GRID", vector::VECTOR_FLAG_GRID),
@@ -1597,6 +1611,20 @@ mod tests {
             ("STYLE_MASK_SHAPE", dr::STYLE_MASK_SHAPE),
             ("PICK_STYLE_MASK_RADIUS", dr::STYLE_MASK_RADIUS),
             ("PICK_STYLE_MASK_SHAPE", dr::STYLE_MASK_SHAPE),
+            ("STYLE_MASK_OUTLINE_COLOR", dr::STYLE_MASK_OUTLINE_COLOR),
+            ("STYLE_MASK_OUTLINE_WIDTH", dr::STYLE_MASK_OUTLINE_WIDTH),
+            ("STYLE_MASK_GROUND", dr::STYLE_MASK_GROUND),
+            (
+                "PICK_STYLE_MASK_OUTLINE_COLOR",
+                dr::STYLE_MASK_OUTLINE_COLOR,
+            ),
+            (
+                "PICK_STYLE_MASK_OUTLINE_WIDTH",
+                dr::STYLE_MASK_OUTLINE_WIDTH,
+            ),
+            ("MARKER_OUTLINED", dr::MARKER_OUTLINED),
+            ("MARKER_OUTLINE_COLOR", dr::MARKER_OUTLINE_COLOR),
+            ("RING_OUTLINED", dr::RING_OUTLINED),
             ("MATERIAL_FLAT", dr::MATERIAL_FLAT),
             ("MATERIAL_MATTE", dr::MATERIAL_MATTE),
             ("MATERIAL_CERAMIC", dr::MATERIAL_CERAMIC),
@@ -1708,6 +1736,25 @@ mod tests {
             ("VALUE_LABEL_KIND_BOXES", dr::VALUE_LABEL_KIND_BOXES),
             ("VALUE_LABEL_KIND_RADAR", dr::VALUE_LABEL_KIND_RADAR),
             ("VALUE_LABEL_KIND_RANGE", dr::VALUE_LABEL_KIND_RANGE),
+            ("VALUE_LABEL_KIND_FLOW", dr::VALUE_LABEL_KIND_FLOW),
+            (
+                "VALUE_LABEL_FLOW_LANE_NODES",
+                dr::VALUE_LABEL_FLOW_LANE_NODES,
+            ),
+            (
+                "VALUE_LABEL_FLOW_LANE_NODE_COUNT",
+                dr::VALUE_LABEL_FLOW_LANE_NODE_COUNT,
+            ),
+            (
+                "VALUE_LABEL_FLOW_LANE_FLAGS",
+                dr::VALUE_LABEL_FLOW_LANE_FLAGS,
+            ),
+            (
+                "VALUE_LABEL_FLOW_NODE_WORDS",
+                dr::VALUE_LABEL_FLOW_NODE_WORDS,
+            ),
+            ("VALUE_LABEL_FLOW_ALONG_Y", dr::VALUE_LABEL_FLOW_ALONG_Y),
+            ("VALUE_LABEL_FLOW_POLAR", dr::VALUE_LABEL_FLOW_POLAR),
             ("VALUE_LABEL_OUTSIDE", dr::VALUE_LABEL_OUTSIDE),
             ("VALUE_LABEL_INSIDE", dr::VALUE_LABEL_INSIDE),
             ("VALUE_LABEL_AUTO", dr::VALUE_LABEL_AUTO),
@@ -1781,6 +1828,37 @@ mod tests {
                 ("RIBBON_FLAG_POLAR", ribbon::RIBBON_FLAG_POLAR),
                 ("RIBBON_LANE_ABSENT", ribbon::RIBBON_LANE_ABSENT),
                 ("RIBBON_CAP_DIVISOR", ribbon::RIBBON_CAP_DIVISOR),
+                (
+                    "RIBBON_LANE_FLOW_RECORD",
+                    ribbon::RIBBON_LANE_FLOW_RECORD as u32,
+                ),
+                (
+                    "RIBBON_LANE_FLOW_NODES",
+                    ribbon::RIBBON_LANE_FLOW_NODES as u32,
+                ),
+                (
+                    "RIBBON_LANE_FLOW_NODE_COUNT",
+                    ribbon::RIBBON_LANE_FLOW_NODE_COUNT as u32,
+                ),
+                (
+                    "RIBBON_LANE_FLOW_COLOR",
+                    ribbon::RIBBON_LANE_FLOW_COLOR as u32,
+                ),
+                (
+                    "RIBBON_LANE_FLOW_SCALE",
+                    ribbon::RIBBON_LANE_FLOW_SCALE as u32,
+                ),
+                (
+                    "RIBBON_FLOW_NODE_WORDS",
+                    ribbon::RIBBON_FLOW_NODE_WORDS as u32,
+                ),
+                (
+                    "RIBBON_FLOW_RECORD_PAIRS",
+                    crate::data_render::column_pool::FLOW_RECORD_PAIRS as u32,
+                ),
+                ("RIBBON_FLOW_COLOR_SOURCE", ribbon::RIBBON_FLOW_COLOR_SOURCE),
+                ("RIBBON_FLOW_COLOR_TARGET", ribbon::RIBBON_FLOW_COLOR_TARGET),
+                ("RIBBON_FLAG_FLOW_NODES", ribbon::RIBBON_FLAG_FLOW_NODES),
             ]
         };
         #[cfg(not(feature = "ribbon"))]
@@ -1892,6 +1970,7 @@ mod tests {
             PointValueMapParamsGpu, PrimitiveStyle, ScatterStyleMapMeta, ScatterStyleOverrideGpu,
             ScatterStyleSlotGpu, ScatterTransform,
         };
+        use crate::data_render::{ErrorBarStyleOverrideGpu, ErrorBarStyleSlotGpu};
         use crate::gpu_contour::{AnchorParamsGpu, LabelAnchorGpu, LabelParamsGpu};
         use crate::gpu_data_pick::{DataPickCandidateGpu, DataPickQueryGpu};
         use crate::gpu_pick::types::{PickCandidateGpu, PickQueryParamsGpu};
@@ -1922,11 +2001,23 @@ mod tests {
             .with(module, wgsl)
         };
         let slot = |module, wgsl| {
-            mirror!("", "", ScatterStyleSlotGpu { color_premul }; "params" = meta + 0)
-                .with(module, wgsl)
+            mirror!("", "", ScatterStyleSlotGpu { color_premul, outline_premul, ground_premul };
+                "params" = meta + 0)
+            .with(module, wgsl)
         };
         let over = |module, wgsl| {
-            mirror!("", "", ScatterStyleOverrideGpu { point_index, color_premul };
+            mirror!("", "", ScatterStyleOverrideGpu {
+                point_index, color_premul, outline_premul, ground_premul
+            };
+                "_pad0" = _pad + 0, "_pad1" = _pad + 4, "_pad2" = _pad + 8, "params" = meta + 0)
+            .with(module, wgsl)
+        };
+        let bar_slot = |module, wgsl| {
+            mirror!("", "", ErrorBarStyleSlotGpu { color_premul }; "params" = meta + 0)
+                .with(module, wgsl)
+        };
+        let bar_over = |module, wgsl| {
+            mirror!("", "", ErrorBarStyleOverrideGpu { point_index, color_premul };
                 "_pad0" = _pad + 0, "_pad1" = _pad + 4, "_pad2" = _pad + 8, "params" = meta + 0)
             .with(module, wgsl)
         };
@@ -2007,6 +2098,10 @@ mod tests {
                     z_min,
                     z_max,
                     image,
+                    cell,
+                    cell_px,
+                    border_color,
+                    outline_color,
                 }
             ),
             mirror!(
@@ -2105,14 +2200,14 @@ mod tests {
             slot("scatter", "ScatterStyleSlot"),
             over("scatter", "ScatterStyleOverride"),
             meta("scatter", "ScatterStyleMapMeta"),
-            slot("errorbar", "ErrorBarStyleSlot"),
-            over("errorbar", "ErrorBarStyleOverride"),
+            bar_slot("errorbar", "ErrorBarStyleSlot"),
+            bar_over("errorbar", "ErrorBarStyleOverride"),
             meta("errorbar", "ErrorBarStyleMapMeta"),
             slot("pick_marker", "PickScatterStyleSlot"),
             over("pick_marker", "PickScatterStyleOverride"),
             // The error-bar rows share the marker rows' buffers and bytes.
-            slot("pick_marker", "ErrorBarStyleSlot"),
-            slot("pick_marker_line", "ErrorBarStyleSlot"),
+            bar_slot("pick_marker", "ErrorBarStyleSlot"),
+            bar_slot("pick_marker_line", "ErrorBarStyleSlot"),
             mirror!(
                 "bar",
                 "BarStyleSlot",

@@ -130,6 +130,15 @@ pub(crate) fn category_bar_series_labels() -> CategoryBarSeriesLabels {
     }
 }
 
+/// The documented default of a flow node series' labels (#678): no names,
+/// drawn beside their node once there are.
+pub(crate) fn flow_node_labels() -> CategoryBarSeriesLabels {
+    CategoryBarSeriesLabels {
+        placement: CategoryBarLabels::Outside,
+        ..category_bar_series_labels()
+    }
+}
+
 /// The documented default of [`CategoryBarStyle`]: the value a document that
 /// omits it takes.
 pub(crate) fn category_bar_style() -> CategoryBarStyle {
@@ -190,6 +199,9 @@ pub(crate) fn data_scatter_point_style_config() -> DataScatterPointStyleConfig {
         point_color: None,
         point_shape: None,
         point_size: None,
+        outline_color: None,
+        outline_width: None,
+        ground: None,
     }
 }
 
@@ -362,6 +374,9 @@ pub(crate) fn data_scatter_style_config() -> DataScatterStyleConfig {
         point_style_overrides: None,
         point_color_map: None,
         point_size_map: None,
+        outline_color: None,
+        outline_width: None,
+        ground: None,
     }
 }
 
@@ -432,6 +447,9 @@ pub(crate) fn field_fill_config() -> FieldFillConfig {
         mode: FillMode::Continuous,
         shading: Shading::Flat,
         opacity: 1.0,
+        cell_border: None,
+        cell_gaps: None,
+        outlined_cells: None,
     }
 }
 

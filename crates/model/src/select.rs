@@ -26,7 +26,7 @@ use crate::drag::{DragConfig, Draggable};
 use crate::layer::LayerRef;
 use crate::layout::{
     Element, LEGEND_BORDER_WIDTH, MeasuredTitle, NudgeReject, NudgeResult, RectF, Side, SnapAreas,
-    axis_title_placement, chart_title_placement_in, colorbar_title_placement, legend_rect,
+    axis_title_placement, chart_title_placement_in, colorbar_title_placement,
     visible_colorbar_rect,
 };
 use crate::resize::{Resizable, ResizeHandle};

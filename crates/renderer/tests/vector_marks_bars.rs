@@ -136,6 +136,26 @@ fn assert_written_as_drawn(r: &mut Renderer, chart: &Chart, series: &[SeriesConf
     }
 }
 
+/// The rows `sets` picks in `chart`, highlighted through row sets instead
+/// (#651): the highlight draws as the picked rows do, and is written as
+/// drawn.
+fn assert_linked_written_as_drawn(
+    r: &mut Renderer,
+    chart: &Chart,
+    series: &[SeriesConfig],
+    sets: &[(&str, &[u32])],
+    name: &str,
+) {
+    let (linked, linked_series) = harness::linked_rows(r, chart, series, sets);
+    for scale in SCALES {
+        assert!(
+            png(r, chart, series, scale).rgba == png(r, &linked, &linked_series, scale).rgba,
+            "{name} at {scale}x: the highlighted rows draw as the picked ones"
+        );
+    }
+    assert_written_as_drawn(r, &linked, &linked_series, &format!("{name}_linked"));
+}
+
 fn picked(series_id: &str, bins: &[usize]) -> DataSelectionsConfig {
     DataSelectionsConfig::new()
         .with_visible(true)
@@ -208,6 +228,7 @@ fn histogram_bins_are_written_as_the_png_draws_them() {
         // Two picked bins: the ring and the emphasis over the bin.
         chart.config_mut().picked_data = Some(picked("hist", &[2, 7]));
         assert_written_as_drawn(&mut r, &chart, &series, &format!("{name}_picked"));
+        assert_linked_written_as_drawn(&mut r, &chart, &series, &[("hist", &[2, 7])], &name);
     }
 }
 
@@ -348,6 +369,13 @@ fn category_bars_are_written_as_the_png_draws_them() {
             });
             chart.config_mut().picked_data = Some(selection);
             assert_written_as_drawn(&mut r, &chart, &series, &format!("{name}_picked"));
+            assert_linked_written_as_drawn(
+                &mut r,
+                &chart,
+                &series,
+                &[("one", &[1]), ("two", &[2])],
+                &name,
+            );
         }
     }
 }
@@ -401,6 +429,7 @@ fn range_bars_are_written_as_the_png_draws_them() {
         }
         chart.config_mut().picked_data = Some(picked("ranges", &[0, 2]));
         assert_written_as_drawn(&mut r, &chart, &series, &format!("{name}_picked"));
+        assert_linked_written_as_drawn(&mut r, &chart, &series, &[("ranges", &[0, 2])], &name);
         // With the fade, the backdrop the draw brightens through it is
         // written as white at the emphasis (`open_emphasis`), under the
         // bars written again.

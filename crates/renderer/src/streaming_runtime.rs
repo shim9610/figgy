@@ -969,6 +969,14 @@ fn stream_draw_phases(
             kind: crate::RuleKind::StreamedTileMatrix,
         }
         .into()),
+        // Nor to a heat map's cell style (#827, rule 8).
+        DataRenderType::Field(crate::data_config::FieldSeries {
+            fill: Some(fill), ..
+        }) if fill.has_cell_style() => Err(FiggyError::InvalidSeriesConfig {
+            series_id: series.series_id.clone(),
+            kind: crate::RuleKind::StreamedHeatmapCellStyle,
+        }
+        .into()),
         // Nor to monotonic series (M5, #271): their own calls feed them.
         DataRenderType::MonotonicLine(_) => Err(FiggyError::InvalidSeriesConfig {
             series_id: series.series_id.clone(),

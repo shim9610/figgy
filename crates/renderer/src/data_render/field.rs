@@ -120,9 +120,13 @@ pub(crate) fn field_is_diagonal(render_type: &crate::data_config::DataRenderType
     )
 }
 
+/// The heat map draws cell borders, gaps or outlined cells (#827):
+/// [`FieldParamsGpu::cell`] and its neighbours describe them.
+pub const FIELD_FLAG_CELL_STYLE: u32 = 1024;
+
 /// Everything the field shader needs beyond `Transform` and `Style`.
 ///
-/// GPU twin: `common/field_grid.wgsl::FieldParams`, 80 B. `z_min` / `z_max` are the
+/// GPU twin: `common/field_grid.wgsl::FieldParams`, 144 B. `z_min` / `z_max` are the
 /// colourbar's bounds as the pool's `(hi, lo)` f32 pair, **already
 /// log-transformed** when [`FIELD_FLAG_LOG_Z`] is set: the bounds are f64 on the
 /// host, so taking the logarithm here keeps precision the shader would lose.
@@ -156,6 +160,16 @@ pub struct FieldParamsGpu {
     /// hexagonal grid `image[1]` is written on the GPU by the lattice check
     /// before the grid draws (#692): 0 for uniform coordinate columns.
     pub image: [u32; 4],
+    /// With [`FIELD_FLAG_CELL_STYLE`] (#827): `[first, gaps along x, gaps
+    /// along y, outlined cells]`, the cell style's lists in the grid table
+    /// from entry `first`.
+    pub cell: [u32; 4],
+    /// `[border width, gap width, outline width, 0]` in render pixels.
+    pub cell_px: [f32; 4],
+    /// The border's colour, premultiplied.
+    pub border_color: [f32; 4],
+    /// The outline's colour, premultiplied.
+    pub outline_color: [f32; 4],
 }
 
 impl FieldParamsGpu {
@@ -188,11 +202,15 @@ impl FieldParamsGpu {
             z_min: [0.0, 0.0],
             z_max: [1.0, 0.0],
             image: [0; 4],
+            cell: [0; 4],
+            cell_px: [0.0; 4],
+            border_color: [0.0; 4],
+            outline_color: [0.0; 4],
         }
     }
 }
 
-const _: () = assert!(std::mem::size_of::<FieldParamsGpu>() == 80);
+const _: () = assert!(std::mem::size_of::<FieldParamsGpu>() == 144);
 
 /// Bind group layout for the field's own data (group 2).
 ///

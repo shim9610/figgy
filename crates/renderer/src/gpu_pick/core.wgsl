@@ -61,6 +61,8 @@ fn pick_variant(bits: u32) -> bool {
 
 const PICK_STYLE_MASK_RADIUS: u32 = 2u;
 const PICK_STYLE_MASK_SHAPE: u32 = 4u;
+const PICK_STYLE_MASK_OUTLINE_COLOR: u32 = 8u;
+const PICK_STYLE_MASK_OUTLINE_WIDTH: u32 = 16u;
 
 struct Transform {
     data_min: vec2<f32>,
@@ -114,8 +116,9 @@ struct PickQueryParams {
     size_map: vec4<u32>,
     // (domain_min hi, domain_min lo, domain_max hi, domain_max lo).
     size_domain: vec4<f32>,
-    // (min_px, max_px, 0, 0), logical pixels; the display scale is applied
-    // with the other radii.
+    // (min_px, max_px, the marker outline's half-width, 1 when a filled
+    // marker is outlined), logical pixels (#821, #822); the display scale
+    // is applied with the other radii.
     size_px: vec4<f32>,
     // Line geometry in canvas pixels, the display scale applied: (stroke
     // half-width `max(width, 1) / 2`, milkyway half extent, per-axis gate
@@ -181,6 +184,8 @@ struct PickQueryParams {
 struct PickScatterStyleSlot {
     color_premul: vec4<f32>,
     params: vec4<f32>,
+    outline_premul: vec4<f32>,
+    ground_premul: vec4<f32>,
 };
 
 struct PickScatterStyleOverride {
@@ -190,6 +195,8 @@ struct PickScatterStyleOverride {
     _pad2: u32,
     color_premul: vec4<f32>,
     params: vec4<f32>,
+    outline_premul: vec4<f32>,
+    ground_premul: vec4<f32>,
 };
 
 // Thirty-two bytes, byte-for-byte with Rust's PickCandidateGpu. The public

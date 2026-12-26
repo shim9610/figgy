@@ -256,6 +256,9 @@ export declare class FiggyChartElement extends HTMLElement {
   removeTriangles(id: string): boolean;
   registerTree(id: string, parents: Uint32Array): void;
   removeTree(id: string): boolean;
+  /** A Sankey or chord diagram's links (#678, #677): `from`, `to` and `weight` per link. */
+  registerFlow(id: string, from: Uint32Array, to: Uint32Array, weight: Float64Array): void;
+  removeFlow(id: string): boolean;
   /** Fish column (#674): per clone `[parent, fraction at each time]`, `times + 1` values. */
   registerFish(id: string, rows: Float64Array, times: number): void;
   removeFish(id: string): boolean;

@@ -54,7 +54,29 @@ pub(in crate::renderer) fn validate_renderer_series(
         // A ribbon reads only the columns it names (#649): its x and y
         // columns stay empty.
         if let Some(ribbon) = item.render_type.ribbon() {
+            // A flow series (#678) reads a resident flow column; a node
+            // series lists at least the nodes it names.
+            let flow_column = ribbon.flow.as_ref().map(|flow| flow.column.as_str());
+            if let Some(id) = flow_column {
+                let needed = pool
+                    .flow_nodes(id)
+                    .ok_or_else(|| FiggyError::UnknownColumn { id: id.to_owned() })?;
+                if let Some((nodes, _)) = ribbon.flow_node_part()
+                    && nodes.len() < needed as usize
+                {
+                    return Err(FiggyError::InvalidSeriesConfig {
+                        series_id: item.series_id.clone(),
+                        kind: crate::RuleKind::FlowNodeCount {
+                            nodes: nodes.len() as u64,
+                            needed: u64::from(needed),
+                        },
+                    });
+                }
+            }
             for id in ribbon.columns() {
+                if Some(id.as_str()) == flow_column {
+                    continue;
+                }
                 validate_registered_column(pool, id)?;
             }
             if ribbon.color_map.is_some() && config.series_chart(&item.series_id).colorbar.is_none()
@@ -224,6 +246,12 @@ pub(in crate::renderer) fn validate_renderer_series(
             if let Some(column) = scatter.point_style_index_column.as_deref() {
                 validate_registered_column(pool, column)?;
             }
+            scatter
+                .validate_outline()
+                .map_err(|kind| FiggyError::InvalidSeriesConfig {
+                    series_id: item.series_id.clone(),
+                    kind,
+                })?;
             if let Some(map) = scatter.point_color_map.as_ref() {
                 validate_registered_column(pool, &map.column)?;
                 if config.series_chart(&item.series_id).colorbar.is_none() {

@@ -388,16 +388,25 @@ mod serde_tests {
 
     fn point_style_mapping_round_trips_with_flattened_override() {
         let scatter = DataScatterStyleConfig {
+            outline_color: None,
+            outline_width: None,
+            ground: None,
             point_color: Color::BLACK,
             point_shape: ScatterShape::Circle,
             point_size: 3.0,
             point_style_table: Some(vec![
                 DataScatterPointStyleConfig {
+                    outline_color: None,
+                    outline_width: None,
+                    ground: None,
                     point_color: Some(Color::from_rgb8(255, 0, 0)),
                     point_shape: None,
                     point_size: Some(5.0),
                 },
                 DataScatterPointStyleConfig {
+                    outline_color: None,
+                    outline_width: None,
+                    ground: None,
                     point_color: None,
                     point_shape: Some(ScatterShape::DiamondFilled),
                     point_size: None,
@@ -407,6 +416,9 @@ mod serde_tests {
             point_style_overrides: Some(vec![DataScatterPointStyleOverride {
                 index: 7,
                 style: DataScatterPointStyleConfig {
+                    outline_color: None,
+                    outline_width: None,
+                    ground: None,
                     point_color: None,
                     point_shape: Some(ScatterShape::StarFilled),
                     point_size: Some(9.0),
@@ -696,6 +708,9 @@ mod serde_tests {
             mode: FillMode::Bands,
             shading: Shading::Interpolated,
             opacity: 0.8,
+            cell_border: None,
+            cell_gaps: None,
+            outlined_cells: None,
         };
         let contour = ContourConfig {
             levels: vec![1.0, 2.0, 4.0],
@@ -3288,6 +3303,9 @@ mod step_selection_tests {
                 mode: FillMode::Continuous,
                 shading: Shading::Flat,
                 opacity: 1.0,
+                cell_border: None,
+                cell_gaps: None,
+                outlined_cells: None,
             }),
             contour: None,
             surface: None,
@@ -4495,6 +4513,9 @@ mod hexagonal_tests {
             mode: FillMode::Continuous,
             shading,
             opacity: 1.0,
+            cell_border: None,
+            cell_gaps: None,
+            outlined_cells: None,
         }
     }
 

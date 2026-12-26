@@ -150,7 +150,12 @@ impl Renderer {
         checked_annotation_raster_size(self.caps, chart.config(), panel_rect)?;
         view.annotation_rect = annotation_rect(chart.config(), panel_rect);
         view.annotation_map = crate::annotation::place_marks(
-            &annotation_request_for_config(chart.config(), None, crate::layout::SnapGuides::NONE),
+            &annotation_request_for_config(
+                chart.config(),
+                None,
+                crate::layout::SnapGuides::NONE,
+                scale,
+            ),
             &mut view.annotation_marks,
             self.mark_gpu(),
             false,
@@ -393,6 +398,7 @@ impl Renderer {
                 chart.config(),
                 view.annotation_selected,
                 view.annotation_guides,
+                view.display_scale,
             ),
             &mut view.annotation_marks,
             self.mark_gpu(),

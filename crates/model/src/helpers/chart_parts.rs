@@ -80,7 +80,7 @@ impl Annotation {
     }
 
     /// The item with its line or border drawn in `style` (dashed, dotted,
-    /// ...); a span and a text block are returned unchanged.
+    /// ...); a span, a text block and an image are returned unchanged.
     pub fn with_line_style(mut self, style: LineStylePreset) -> Self {
         match &mut self.kind {
             AnnotationKind::ReferenceLine { style: line, .. } => line.style = style,
@@ -90,6 +90,7 @@ impl Annotation {
             | AnnotationKind::Polygon { style: shape, .. } => shape.border.style = style,
             AnnotationKind::Span { .. }
             | AnnotationKind::Text { .. }
+            | AnnotationKind::Image { .. }
             | AnnotationKind::Table(_) => {}
         }
         self

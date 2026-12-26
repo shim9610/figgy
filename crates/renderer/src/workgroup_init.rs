@@ -31,6 +31,7 @@ pub(super) const EXPLICIT_ZERO_ENTRIES: &[&str] = &[
     "pick_value_labels_boxes",
     "pick_value_labels_radar",
     "pick_value_labels_range",
+    "pick_value_labels_flow",
     "pick_parallel",
     "pick_tri_mesh",
     "pick_reduce_data",
@@ -66,6 +67,31 @@ pub(crate) fn compilation_options(
         explicit_options()
     } else {
         wgpu::PipelineCompilationOptions::default()
+    }
+}
+
+/// [`compilation_options`] with `GENOMIC_COMPRESSED` on when `compressed`:
+/// a pick kernel or dash scan on a compressed genomic axis (#670,
+/// `common/genomic.wgsl`).
+#[cfg_attr(not(feature = "genomic"), allow(dead_code))]
+pub(crate) fn genomic_compilation_options(
+    device: &wgpu::Device,
+    compressed: bool,
+) -> wgpu::PipelineCompilationOptions<'static> {
+    const COMPRESSED: &[(&str, f64)] = &[("GENOMIC_COMPRESSED", 1.0)];
+    const COMPRESSED_EXPLICIT: &[(&str, f64)] =
+        &[("GENOMIC_COMPRESSED", 1.0), (EXPLICIT_ZERO, 1.0)];
+    let options = compilation_options(device);
+    if !compressed {
+        return options;
+    }
+    wgpu::PipelineCompilationOptions {
+        constants: if options.constants.is_empty() {
+            COMPRESSED
+        } else {
+            COMPRESSED_EXPLICIT
+        },
+        ..options
     }
 }
 

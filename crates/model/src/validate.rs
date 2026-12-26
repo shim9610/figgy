@@ -120,6 +120,8 @@ fn validate_axis_range(field: &'static str, axis: &AxisOptions) -> Result<(), Co
                 crate::genomic::GenomicAxisError::GapFraction => {
                     crate::RuleKind::GenomicGapFraction
                 }
+                crate::genomic::GenomicAxisError::Rows => crate::RuleKind::GenomicRows,
+                crate::genomic::GenomicAxisError::Compress => crate::RuleKind::GenomicCompress,
             });
         }
         // A genomic axis is linear in the drawn genome coordinate (#645).
@@ -183,7 +185,8 @@ impl Config {
     /// the four axes and the colourbar's (finite, increasing, positive on a
     /// log scale, a colourbar axis never categorical), the overlay axes and
     /// layer membership, the subplot rules, the parallel axis count, the
-    /// layout (a non-empty data area), the math in every title and legend,
+    /// layout (a non-empty data area), the math, line height and swatches
+    /// of every title and legend (#825),
     /// the annotations, the line offset layout, the overlay expansion, and
     /// each subplot held to the same rules with its links applied.
     pub fn validate_chart(&self) -> Result<(), ConfigError> {
@@ -293,6 +296,14 @@ impl Config {
                         field,
                         crate::RuleKind::GenomicAxisPlacement,
                     ));
+                }
+                // Stacked rows (#668) run along the x axis of a
+                // rectangular chart, one at each y value.
+                if axis.genomic.as_ref().is_some_and(|g| g.rows.is_some())
+                    && (field != "bottom_x"
+                        || !matches!(self.coordinates, crate::coordinates::Coordinates::Cartesian))
+                {
+                    return Err(ConfigError::chart(field, crate::RuleKind::GenomicRows));
                 }
                 // The stylized draw styles have no genomic entries.
                 if !matches!(self.draw_style, crate::config::DrawStyle::Precise) {
@@ -463,6 +474,9 @@ impl Config {
             text.validate_math().map_err(|error| {
                 ConfigError::chart(field, crate::RuleKind::InvalidMath { error })
             })?;
+            if !text.spacing_and_swatches_valid() {
+                return Err(ConfigError::chart(field, crate::RuleKind::TextLineSpacing));
+            }
         }
         // Malformed annotation styles are refused like any other field;
         // non-finite values and anchors are not malformed, the raster skips
@@ -814,6 +828,10 @@ impl Config {
         if xy.line.is_some() && x.is_some() && y.is_some() {
             return Err(("render_type", crate::RuleKind::GenomicLineTwoAxes));
         }
+        // A line on stacked rows would join rows (#668).
+        if xy.line.is_some() && x.is_some_and(|x| x.rows.is_some()) {
+            return Err(("render_type", crate::RuleKind::GenomicRowLine));
+        }
         Ok(())
     }
 
@@ -974,6 +992,9 @@ mod tests {
             highlight_rows: None,
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
                 scatter: Some(DataScatterStyleConfig {
+                    outline_color: None,
+                    outline_width: None,
+                    ground: None,
                     point_color: Color::BLACK,
                     point_shape: ScatterShape::CircleFilled,
                     point_size: 3.0,
@@ -1163,6 +1184,9 @@ mod tests {
                 mode: FillMode::Continuous,
                 shading: Shading::Flat,
                 opacity: 1.0,
+                cell_border: None,
+                cell_gaps: None,
+                outlined_cells: None,
             }),
             contour: contour.then(|| ContourConfig {
                 levels: vec![0.5],
@@ -1275,6 +1299,23 @@ mod tests {
                 c.set_polar(Some(crate::defaults::polar_options()));
             }),
             Err(("left_y", crate::RuleKind::GenomicAxisPlacement))
+        );
+        // Stacked rows (#668): bottom_x of a rectangular chart only.
+        let rows = || {
+            let row = crate::genomic::GenomicRow::new("A", vec![0]);
+            genomic().with_rows(Some(vec![row].into()))
+        };
+        assert_eq!(with(&|c| c.bottom_x.genomic = Some(rows())), Ok(()));
+        assert_eq!(
+            with(&|c| c.left_y.genomic = Some(rows())),
+            Err(("left_y", crate::RuleKind::GenomicRows))
+        );
+        assert_eq!(
+            with(&|c| {
+                c.bottom_x.genomic = Some(rows());
+                c.set_polar(Some(crate::defaults::polar_options()));
+            }),
+            Err(("bottom_x", crate::RuleKind::GenomicRows))
         );
     }
 

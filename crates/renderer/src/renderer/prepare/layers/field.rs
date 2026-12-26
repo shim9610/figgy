@@ -35,8 +35,16 @@ impl PrepareContext<'_> {
                 .get(cfg.series_id.as_str())
                 .ok_or(FiggyError::internal("prepare ensured this field's scratch"))?;
             Some(data_render::ColumnFieldLayer {
+                // A cell style (#827) draws through its own entry.
                 pipeline: pipelines
-                    .precise(PrecisePipeline::Field)
+                    .precise(
+                        if scratch.signature.params.flags & data_render::FIELD_FLAG_CELL_STYLE != 0
+                        {
+                            PrecisePipeline::FieldCellStyle
+                        } else {
+                            PrecisePipeline::Field
+                        },
+                    )
                     .ok_or(FiggyError::internal("prepare ensured field pipeline"))?,
                 transform_bg: &view.transform_bg,
                 style_bg: scratch.style_bg.clone(),

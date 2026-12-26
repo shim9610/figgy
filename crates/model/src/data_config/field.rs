@@ -140,6 +140,19 @@ impl FieldSeries {
                 return Err(crate::RuleKind::DiagonalHexagonalGrid);
             }
         }
+        if let Some(fill) = &self.fill
+            && fill.has_cell_style()
+        {
+            // Cell borders, gaps and outlines follow rectangular cells on
+            // the chart's axes (#827).
+            if matches!(self.matrix.grid_layout, GridLayout::Hexagonal)
+                || matches!(fill.shading, Shading::Interpolated)
+                || self.projection == FieldProjection::Diagonal
+            {
+                return Err(crate::RuleKind::HeatmapCellStyleLattice);
+            }
+            fill.validate_cell_style()?;
+        }
         Ok(())
     }
 }
@@ -306,9 +319,161 @@ pub struct FieldFillConfig {
     /// Multiplied into the colormap's alpha — the way to put contour lines over
     /// a muted field without editing the ramp.
     pub opacity: f32,
+    /// A line along every cell edge (#827), or none. The cell style draws on
+    /// a flat-shaded heat map of rectangular cells on a flat, rectangular
+    /// chart only.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub cell_border: Option<CellBorder>,
+    /// Gaps after chosen columns and rows of cells (#827), or none. A heat
+    /// map on a rectangular lattice only.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub cell_gaps: Option<CellGaps>,
+    /// An outline around chosen cells (#827), or none. A heat map on a
+    /// rectangular lattice only.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub outlined_cells: Option<CellOutlines>,
 }
 
+/// A line along every edge of a heat map's cells (#827): `width` logical
+/// pixels centred on the edge, the outer edges included, in `color` over
+/// the cells' colour. Scaled with the export like every logical width.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct CellBorder {
+    pub color: Color,
+    /// Logical pixels, in `0..=`[`MAX_CELL_LINE_PX`].
+    pub width: f32,
+}
+
+impl CellBorder {
+    /// A border `width` logical pixels wide in `color`.
+    pub fn new(color: Color, width: f32) -> Self {
+        Self { color, width }
+    }
+}
+
+/// Gaps in a heat map (#827): after each listed cell index along x and
+/// along y, a band `width` logical pixels wide, centred on the edge between
+/// that cell and the next, leaves the cells undrawn. The cells keep their
+/// places on the axes: a gap takes its width from the two cells beside it,
+/// and a pointer in a gap picks nothing. Indices count cells from the
+/// first coordinate in its column's order, as a pick reports them; an
+/// index past the grid draws nothing. Each list is strictly increasing and may hold any number of
+/// indices.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct CellGaps {
+    /// Cell indices along x after which a gap follows.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub after_x: Vec<u32>,
+    /// Cell indices along y after which a gap follows.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub after_y: Vec<u32>,
+    /// Logical pixels, in `0..=`[`MAX_CELL_GAP_PX`].
+    pub width: f32,
+}
+
+impl CellGaps {
+    /// Gaps `width` logical pixels wide after the cells `after_x` along x
+    /// and `after_y` along y.
+    pub fn new(after_x: Vec<u32>, after_y: Vec<u32>, width: f32) -> Self {
+        Self {
+            after_x,
+            after_y,
+            width,
+        }
+    }
+}
+
+/// An outline around chosen cells of a heat map (#827): `width` logical
+/// pixels inside each cell's edges, in `color`, over the cells' colour and
+/// border. Cells are `[x index, y index]`, as a pick reports them, in
+/// strictly increasing order of x then y, any number of them; a cell past
+/// the grid draws nothing.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct CellOutlines {
+    pub cells: Vec<[u32; 2]>,
+    pub color: Color,
+    /// Logical pixels, in `0..=`[`MAX_CELL_LINE_PX`].
+    pub width: f32,
+}
+
+impl CellOutlines {
+    /// Outlines `width` logical pixels wide in `color` around `cells`.
+    pub fn new(cells: Vec<[u32; 2]>, color: Color, width: f32) -> Self {
+        Self {
+            cells,
+            color,
+            width,
+        }
+    }
+}
+
+/// The widest cell border or outline, in logical pixels (#827): a style
+/// bound, not a data count.
+pub const MAX_CELL_LINE_PX: f32 = 64.0;
+
+/// The widest gap between cells, in logical pixels (#827): a style bound,
+/// as the tile matrix's `cell_gap`.
+pub const MAX_CELL_GAP_PX: f32 = 64.0;
+
 impl FieldFillConfig {
+    /// Whether the fill draws any cell decoration (#827).
+    pub fn has_cell_style(&self) -> bool {
+        self.cell_border.is_some() || self.cell_gaps.is_some() || self.outlined_cells.is_some()
+    }
+
+    /// The decorations' own rule (#827): finite widths in range, colours
+    /// with every channel in `0..=1`, and strictly increasing index lists.
+    pub(crate) fn validate_cell_style(&self) -> Result<(), crate::RuleKind> {
+        let bad = || Err(crate::RuleKind::HeatmapCellStyle);
+        let width = |w: f32, max: f32| w.is_finite() && (0.0..=max).contains(&w);
+        let color = |c: &Color| {
+            [c.r, c.g, c.b, c.a]
+                .iter()
+                .all(|v| v.is_finite() && (0.0..=1.0).contains(v))
+        };
+        if let Some(border) = &self.cell_border
+            && !(width(border.width, MAX_CELL_LINE_PX) && color(&border.color))
+        {
+            return bad();
+        }
+        if let Some(gaps) = &self.cell_gaps
+            && !(width(gaps.width, MAX_CELL_GAP_PX)
+                && gaps.after_x.windows(2).all(|w| w[0] < w[1])
+                && gaps.after_y.windows(2).all(|w| w[0] < w[1]))
+        {
+            return bad();
+        }
+        if let Some(outlines) = &self.outlined_cells
+            && !(width(outlines.width, MAX_CELL_LINE_PX)
+                && color(&outlines.color)
+                && outlines.cells.windows(2).all(|w| w[0] < w[1]))
+        {
+            return bad();
+        }
+        Ok(())
+    }
+
     /// The documented default, built without the `helpers` feature: the
     /// value `FieldFillConfig::default()` gives where that feature is on.
     #[allow(clippy::new_without_default)]
@@ -331,6 +496,24 @@ impl FieldFillConfig {
     /// Sets [`Self::opacity`], for chained construction.
     pub fn with_opacity(mut self, opacity: f32) -> Self {
         self.opacity = opacity;
+        self
+    }
+
+    /// Sets [`Self::cell_border`], for chained construction.
+    pub fn with_cell_border(mut self, cell_border: Option<CellBorder>) -> Self {
+        self.cell_border = cell_border;
+        self
+    }
+
+    /// Sets [`Self::cell_gaps`], for chained construction.
+    pub fn with_cell_gaps(mut self, cell_gaps: Option<CellGaps>) -> Self {
+        self.cell_gaps = cell_gaps;
+        self
+    }
+
+    /// Sets [`Self::outlined_cells`], for chained construction.
+    pub fn with_outlined_cells(mut self, outlined_cells: Option<CellOutlines>) -> Self {
+        self.outlined_cells = outlined_cells;
         self
     }
 }

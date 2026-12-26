@@ -40,6 +40,149 @@ fn fs_main(in: FieldOut) -> @location(0) vec4<f32> {
     return field_fill_color(s.z00, s.z10, s.z01, s.z11, s.fc, s.fr, style.color_premul);
 }
 
+/// `fs_main` for a heat map with a cell style (#827): its own pipeline
+/// (`PrecisePipeline::FieldCellStyle`), so a plain heat map compiles none
+/// of it. Only a flat, rectangular grid reaches it.
+@fragment
+fn fs_field_cell_style(in: FieldOut) -> @location(0) vec4<f32> {
+    let lookup = field_lookup(field_fragment_center_t(in.axis_t), LATTICE_QUADS);
+    if (!lookup.hit) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+    let s = field_cell_sample(lookup.t);
+    if (!s.hit) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+    let fill = field_fill_color(s.z00, s.z10, s.z01, s.z11, s.fc, s.fr, style.color_premul);
+    return field_cell_style(lookup.t, field_cell_box(lookup.t), fill);
+}
+
+/// The rectangular cell at axis `t` for the cell style (#827): its index
+/// along x and along y and its edges in axis `t` (x low, x high, y low, y
+/// high). Its own lookup, so `field_cell_sample`, which a plain heat map's
+/// draw and pick share, stays as it was. A cell style is refused on a
+/// hexagonal lattice.
+struct FieldCellBox {
+    xi: u32,
+    yi: u32,
+    edges: vec4<f32>,
+};
+
+fn field_cell_box(t: vec2<f32>) -> FieldCellBox {
+    let columns_are_y = field_flag(FIELD_COLUMNS_ARE_Y);
+    let along_cells = select(field.cols, field.rows, columns_are_y);
+    let across_cells = select(field.rows, field.cols, columns_are_y);
+    let x = locate(field.x_base, field.x_len, quad_count(along_cells, LATTICE_QUADS), 0u, t.x, LATTICE_QUADS);
+    let y = locate(field.y_base, field.y_len, quad_count(across_cells, LATTICE_QUADS), 1u, t.y, LATTICE_QUADS);
+    var out: FieldCellBox;
+    out.xi = x.index;
+    out.yi = y.index;
+    out.edges = vec4<f32>(x.lo_t, x.hi_t, y.lo_t, y.hi_t);
+    return out;
+}
+
+/// Whether grid table entries `first .. first + count` hold `key` in their
+/// `base` words, a strictly increasing list (#827).
+fn field_cell_list_has(first: u32, count: u32, key: u32) -> bool {
+    var lo = first;
+    var hi = first + count;
+    while (lo < hi) {
+        let mid = lo + (hi - lo) / 2u;
+        let v = grid[mid].base;
+        if (v == key) {
+            return true;
+        }
+        if (v < key) {
+            lo = mid + 1u;
+        } else {
+            hi = mid;
+        }
+    }
+    return false;
+}
+
+/// Whether the outlined cell list holds cell `(xi, yi)`: `(base, len)`
+/// pairs in strictly increasing order of x, then y (#827).
+fn field_cell_outlined(xi: u32, yi: u32) -> bool {
+    var lo = field.cell.x + field.cell.y + field.cell.z;
+    var hi = lo + field.cell.w;
+    while (lo < hi) {
+        let mid = lo + (hi - lo) / 2u;
+        let v = grid[mid];
+        if (v.base == xi && v.len == yi) {
+            return true;
+        }
+        if (v.base < xi || (v.base == xi && v.len < yi)) {
+            lo = mid + 1u;
+        } else {
+            hi = mid;
+        }
+    }
+    return false;
+}
+
+/// Pixels from the located cell's visible edges at `t`, low x, high x, low
+/// y and high y (#827): a gap after a cell takes half its width from each
+/// of the two cells beside it, so the visible edge moves in by that half.
+/// A negative distance is inside a gap.
+fn field_cell_edge_px(t: vec2<f32>, s: FieldCellBox) -> vec4<f32> {
+    let pixel_t = abs(transform.pixel_to_ndc * 0.5);
+    let d = vec4<f32>(
+        abs(t.x - s.edges.x) / pixel_t.x,
+        abs(s.edges.y - t.x) / pixel_t.x,
+        abs(t.y - s.edges.z) / pixel_t.y,
+        abs(s.edges.w - t.y) / pixel_t.y,
+    );
+    let half = field.cell_px.y * 0.5;
+    if (half <= 0.0) {
+        return d;
+    }
+    let first = field.cell.x;
+    let gx = field.cell.y;
+    let gy = field.cell.z;
+    let inset = vec4<f32>(
+        select(0.0, half, s.xi > 0u && field_cell_list_has(first, gx, s.xi - 1u)),
+        select(0.0, half, field_cell_list_has(first, gx, s.xi)),
+        select(0.0, half, s.yi > 0u && field_cell_list_has(first + gx, gy, s.yi - 1u)),
+        select(0.0, half, field_cell_list_has(first + gx, gy, s.yi)),
+    );
+    return d - inset;
+}
+
+/// Whether `t` lies in a gap of the located cell (#827): the fill and the
+/// pick leave it, so a pointer in a gap picks nothing.
+fn field_cell_in_gap(t: vec2<f32>, s: FieldCellBox) -> bool {
+    if (!field_flag(FIELD_CELL_STYLE)) {
+        return false;
+    }
+    let d = field_cell_edge_px(t, s);
+    return min(min(d.x, d.y), min(d.z, d.w)) < 0.0;
+}
+
+/// The fill colour `fill` at `t` in the located cell with the cell style
+/// (#827): clear in a gap; the border, `cell_px.x` wide and centred on the
+/// visible edges, and then an outlined cell's stroke, `cell_px.z` wide
+/// inside them, laid over the fill. A heat map without a cell style keeps
+/// `fill` as it is.
+fn field_cell_style(t: vec2<f32>, s: FieldCellBox, fill: vec4<f32>) -> vec4<f32> {
+    if (!field_flag(FIELD_CELL_STYLE)) {
+        return fill;
+    }
+    let d = field_cell_edge_px(t, s);
+    let edge = min(min(d.x, d.y), min(d.z, d.w));
+    if (edge < 0.0) {
+        return vec4<f32>(0.0);
+    }
+    var color = fill;
+    let border = clamp(field.cell_px.x * 0.5 - edge + 0.5, 0.0, 1.0) * select(0.0, 1.0, field.cell_px.x > 0.0);
+    color = field.border_color * border + color * (1.0 - field.border_color.a * border);
+    if (field.cell.w > 0u && field.cell_px.z > 0.0 && field_cell_outlined(s.xi, s.yi)) {
+        let outline = clamp(field.cell_px.z - edge + 0.5, 0.0, 1.0);
+        color = field.outline_color * outline + color * (1.0 - field.outline_color.a * outline);
+    }
+    return color;
+}
+
 @vertex
 fn vs_floor(@builtin(vertex_index) vid: u32) -> FieldOut {
     var corners = array<vec2<f32>, 6>(
@@ -206,6 +349,31 @@ fn vs_field_selection(
     out.pos = vec4<f32>(t * 2.0 - vec2<f32>(1.0, 1.0), 0.0, 1.0);
     out.axis_t = t;
     return out;
+}
+
+// `pick_field_cell` for a heat map with a cell style (#827), its own kernel
+// (`DataPickKernel::FieldCellStyle`) so a plain heat map's compiles none of
+// it: the cell under the cursor, unless the pixel centre lies in a gap.
+@compute @workgroup_size(1)
+fn pick_field_cell_style() {
+    if (data_pick_output.valid != 0u) {
+        return;
+    }
+    if ((data_pick_query.data.x & DATA_PICK_FLAG_FILL) == 0u) {
+        return;
+    }
+    let candidate = field_pick_cell(data_pick_query.cursor_ndc_t.zw);
+    if (candidate.valid == 0u) {
+        data_pick_output = candidate;
+        return;
+    }
+    let lookup = field_lookup(field_fragment_center_t(data_pick_query.cursor_ndc_t.zw), LATTICE_QUADS);
+    let s = field_cell_sample(lookup.t);
+    if (!lookup.hit || !s.hit || field_cell_in_gap(lookup.t, field_cell_box(lookup.t))) {
+        data_pick_output = field_pick_invalid();
+        return;
+    }
+    data_pick_output = candidate;
 }
 
 /// Cell outlines and whole-level contour highlights from the same grid,

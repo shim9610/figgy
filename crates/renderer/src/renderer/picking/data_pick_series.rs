@@ -323,6 +323,7 @@ impl Renderer {
         display_config: &Config,
         ink_view: Option<&ChartView>,
         request: GpuPickRequest,
+        series: &[SeriesConfig],
         cfg: &SeriesConfig,
         paint_order: u32,
         data_series: &mut Vec<crate::gpu_data_pick::GpuDataPickSeries>,
@@ -333,8 +334,10 @@ impl Renderer {
             &self.category_bar_data_bgl,
             &self.per_point_style_map_bgl,
             self.pool.buffer(),
+            &self.pool,
             display_config,
             cfg,
+            &|id| series.iter().find(|s| s.series_id == id),
             request.display_scale,
             |id| {
                 self.pool
@@ -358,6 +361,7 @@ impl Renderer {
                     data: ribbon.data,
                     rows: ribbon.count,
                     genomic,
+                    flow: crate::renderer::device::ribbon_is_flow(cfg),
                 },
             });
         }
@@ -688,7 +692,7 @@ impl Renderer {
         let has_contour = primitives.contour;
         let mut nan_color_premul = [0.0; 4];
         let (field_bg, charge, drawable) = if has_fill {
-            self.ensure_field_scratch(&config, cfg)?;
+            self.ensure_field_scratch(&config, cfg, request.display_scale)?;
             let scratch = self
                 .field_cache
                 .get(cfg.series_id.as_str())
@@ -745,6 +749,9 @@ impl Renderer {
                 charge,
                 has_fill,
                 has_contour,
+                cell_style: has_fill
+                    && crate::renderer::series::extract_field_fill(&cfg.render_type)
+                        .is_some_and(|fill| fill.has_cell_style()),
                 contour_width_px,
                 nan_color_premul,
                 label,
