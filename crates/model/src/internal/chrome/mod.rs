@@ -35,6 +35,11 @@ mod tick_format;
 pub use tick_format::*;
 mod side_tag;
 pub(crate) use side_tag::*;
+mod size_legend;
+pub use size_legend::{
+    MARKER_SHAPE_SCALE, MARKER_STAR_SCALE, emit_size_legend, size_legend_bounds, size_legend_hit,
+    size_legend_markers, size_legend_selection_box,
+};
 mod box3d;
 pub(crate) use box3d::box_label_reach as box3d_label_reach;
 mod parallel;
@@ -48,6 +53,8 @@ mod cross_place_tests;
 mod extra_ticks_tests;
 #[cfg(all(test, feature = "genomic"))]
 mod genomic_ticks_tests;
+#[cfg(test)]
+mod size_legend_tests;
 mod ternary;
 pub(crate) use ternary::ternary_label_reach;
 
@@ -70,6 +77,7 @@ pub(crate) use ternary::ternary_label_reach;
 /// ([`timestamp_plan_sides`]); all `false` without a data area.
 pub fn emit_chart_chrome(
     config: &Config,
+    series: &[crate::data_config::SeriesConfig],
     measure: &dyn MeasureText,
     sink: &mut dyn Sink,
     scale: f32,
@@ -190,6 +198,8 @@ pub fn emit_chart_chrome(
     }
     emit_element(config, &Element::ChartTitle, measure, sink);
     emit_element(config, &Element::Legend, measure, sink);
+    // The size legend reads its series' size map (#798).
+    emit_size_legend(config, series, None, measure, sink, scale);
     plans.each_ref().map(Option::is_some)
 }
 

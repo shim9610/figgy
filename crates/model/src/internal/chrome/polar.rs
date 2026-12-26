@@ -1588,6 +1588,7 @@ mod tests {
             let mut strokes = 0usize;
             emit_chart_chrome(
                 &config,
+                &[],
                 &measure,
                 &mut crate::sink::Parts(&mut |part| match part {
                     crate::sink::DrawnPart::Text(_) => texts += 1,

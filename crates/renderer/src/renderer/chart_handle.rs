@@ -110,6 +110,11 @@ impl<'r> ChartRef<'r> {
         self.state.selected
     }
 
+    /// The selected part of the size legend (#798).
+    pub fn size_legend_selection(&self) -> Option<crate::size_legend::SizeLegendRef> {
+        self.state.size_legend_selected
+    }
+
     /// The render stamp: what changed since a host last drew the chart.
     pub fn render_stamp(&self) -> ChartRenderStamp {
         ChartRenderStamp {
@@ -226,9 +231,22 @@ impl<'r> ChartMut<'r> {
         self.renderer.set_chart_view_state(self.id, view)
     }
 
-    /// Selects a chart element (`None`: nothing).
+    /// Selects a chart element (`None`: nothing). Clears a size legend
+    /// selection.
     pub fn set_selection(&mut self, selected: Option<HitId>) -> Result<()> {
         self.renderer.set_chart_selection(self.id, selected)
+    }
+
+    /// Selects a part of the size legend (#798), which reads its series and
+    /// so has no [`HitId`]: a pointer finds it through
+    /// [`crate::ChartView::hit_test_active_layer`], and a drag moves it
+    /// through [`crate::Config::nudge_size_legend`]. Clears the element
+    /// selection; `None` clears this one.
+    pub fn set_size_legend_selection(
+        &mut self,
+        part: Option<crate::size_legend::SizeLegendRef>,
+    ) -> Result<()> {
+        self.renderer.set_chart_size_legend_selection(self.id, part)
     }
 
     /// Shows `guides`, the snap guides of the decoration drag in progress,

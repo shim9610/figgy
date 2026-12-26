@@ -252,6 +252,13 @@ impl Config {
                 crate::RuleKind::ColorbarProbabilityAxis,
             ));
         }
+        // The size legend holds its own display rules (#798); the series it
+        // names is read where it is drawn and may be missing.
+        if let Some(legend) = &self.size_legend {
+            legend
+                .validate_rule()
+                .map_err(|kind| ConfigError::chart("size_legend", kind))?;
+        }
         let axes = [
             ("top_x", &self.top_x),
             ("bottom_x", &self.bottom_x),

@@ -1658,3 +1658,49 @@ fn every_scale_log_reader_reads_scale_prob() {
     assert!(readers > 10, "found {readers} scale_log readers");
     assert!(offending.is_empty(), "{offending:#?}");
 }
+
+/// The size legend (#798) draws its sample markers on the CPU with the
+/// marker shaders' sizing: each base shape's visual radius factor, the
+/// star's inner ratio and the outline's half width must be the WGSL's, so
+/// a legend marker is the size the series draws the same value.
+#[test]
+fn size_legend_markers_use_the_marker_shader_sizing() {
+    let marker = read("src/data_render/common/marker.wgsl");
+    let body = wgsl_function(&marker, "visual_shape_radius");
+    let mut shader = BTreeMap::new();
+    for line in body.lines() {
+        let Some(case) = line.trim().strip_prefix("case ") else {
+            continue;
+        };
+        let (bases, rest) = case.split_once(':').expect("a case label");
+        let value: f32 = rest
+            .split("scale = ")
+            .nth(1)
+            .and_then(|v| v.split(';').next())
+            .expect("a scale")
+            .trim()
+            .parse()
+            .expect("a number");
+        for base in bases.split(',') {
+            let base: u8 = base.trim().trim_end_matches('u').parse().expect("a base");
+            shader.insert(base, value);
+        }
+    }
+    let mut model: BTreeMap<u8, f32> = renderer::size_legend::MARKER_SHAPE_SCALE
+        .iter()
+        .copied()
+        .collect();
+    model.insert(12, renderer::size_legend::MARKER_STAR_SCALE);
+    assert_eq!(model, shader, "visual_shape_radius factors");
+    assert!(marker.contains("const STAR_INNER_RATIO: f32 = 0.5;"));
+    assert!(marker.contains("const STROKE_HALF_PX: f32 = 0.75;"));
+    let legend =
+        fs::read_to_string(workspace_root().join("../model/src/internal/chrome/size_legend.rs"))
+            .unwrap();
+    assert!(legend.contains("const MARKER_STROKE_HALF_PX: f32 = 0.75;"));
+    assert!(legend.contains("rv * 0.5"), "the star's inner ratio");
+    assert!(
+        legend.contains("(rv * 0.32).max(MARKER_STROKE_HALF_PX)"),
+        "the filled arms"
+    );
+}

@@ -274,6 +274,7 @@ JavaScript 타임스탬프에는 `"unit": "Milliseconds"`를 사용한다. 한�
 - `setSeries` / `applyColorCycle`은 자동 범례에서 인식할 수 있는 기호 부분만 갱신한다. `\t` 앞의 고정 너비 영역이 기호이며, 뒤의 사용자 텍스트는 보존한다. 항목은 기호의 `series_id`로 시리즈와 짝지으므로 순서나 라벨 없는 시리즈에 영향받지 않는다. 선 색뿐 아니라 `line_style`의 점선·도트 패턴과 `fill`의 채움색 띠(`rule_band`)도 반영한다.
 - `setSeriesLabel(id, label)`은 해당 범례의 텍스트만 바꾼다. 빈 문자열이면 해당 행을 제거한다. `setConfig`로 직접 편집한 `legend.content`는 이후 시리즈 변경으로 전체를 다시 쓰지 않는다.
 - 전체 범례를 `SeriesConfig.label`에서 다시 만들 때는 `resetLegendFromSeriesLabels()`를 호출한다. `SeriesConfig.label`에 저장한 일반 문자열 라벨은 리치 텍스트 라벨이 없는 시리즈에서만 대체값으로 사용한다.
+- `size_legend`(#798)는 마커 크기 범례다. 예: `"size_legend": { "series_id": "bubbles", "title": <RichText>, "count": 3, "direction": "Vertical", "corner": "BottomRight" }`. 시리즈 `series_id`의 `point_size_map`이 값마다 주는 반지름으로 견본 마커를 그리며, 규칙은 시리즈에서 매번 읽으므로 범례에 따로 저장하지 않는다. `values`(숫자 배열)를 주면 그 값을 그대로 그리고, 없으면 규칙의 범위 안에서 둥근 값 `count`개(2~5, 기본 3)를 고른다. `color`가 없으면 시리즈의 점 색을 쓴다. `series_id` 말고는 모두 기본값으로 읽는다. 크기 범례가 없으면 키를 쓰지 않는다. `hitTest`는 `size_legend`(상자)와 `size_legend_title`(제목)을 돌려주고, `onPress`와 `onMove`로 선택해 끌 수 있으며, `decorationBounds`도 이 두 id를 받는다. 서브플롯의 `config`에도 자기 크기 범례를 둘 수 있으며, 그 id는 `subplot_<i>:size_legend`, `subplot_<i>:size_legend_title`이다. 크기 범례가 있는 차트의 스트리밍 시리즈는 거부한다(`StreamedSizeLegend`).
 
 <a id="picked_data--typed-data-selection-overlay-config-선택-키"></a>
 
