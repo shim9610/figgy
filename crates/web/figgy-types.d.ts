@@ -968,8 +968,9 @@ export type FiggyDataRenderType =
     | { LineScatterErrorbarY: { scatter: FiggyDataScatterStyleConfig; line: FiggyDataLineStyleConfig; err_y: FiggyErrorRef; err_style: FiggyDataErrorBarStyleConfig; stem?: FiggyStem | null; } }
     | { LineScatterErrorbarXY: { scatter: FiggyDataScatterStyleConfig; line: FiggyDataLineStyleConfig; err_x: FiggyErrorRef; err_y: FiggyErrorRef; err_style: FiggyDataErrorBarStyleConfig; stem?: FiggyStem | null; } }
     | { Histogram: FiggyHistogramSeries }
-    | { Heatmap: { matrix: FiggyMatrixRef; fill: FiggyFieldFillConfig; surface?: FiggySurfaceStyle | null; } }
+    | { Heatmap: { matrix: FiggyMatrixRef; fill: FiggyFieldFillConfig; surface?: FiggySurfaceStyle | null; projection?: FiggyFieldProjection; } }
     | { RgbImage: FiggyRgbImageSeries }
+    | { ChannelImage: FiggyChannelImageSeries }
     | { Contour: { matrix: FiggyMatrixRef; contour: FiggyContourConfig; } }
     | { HeatmapContour: { matrix: FiggyMatrixRef; fill: FiggyFieldFillConfig; contour: FiggyContourConfig; surface?: FiggySurfaceStyle | null; } }
     | { Vector: FiggyVectorSeries }
@@ -1765,6 +1766,23 @@ export type FiggyArcSide = "Positive" | "Negative";
 export interface FiggyRibbonOutline {
     color: FiggyColor;
     width: number;
+}
+
+/** One grayscale matrix per channel, each in its colour and added (#662). */
+export interface FiggyChannelImageSeries {
+    channels: FiggyImageChannel[];
+    shading?: FiggyShading;
+    opacity?: number;
+}
+
+/** A channel of a `ChannelImage`: `window` maps to black..`color`, raised to `gamma`. */
+export interface FiggyImageChannel {
+    name?: string;
+    matrix: FiggyMatrixRef;
+    color: FiggyColor;
+    window: [number, number];
+    gamma?: number;
+    visible?: boolean;
 }
 
 export interface FiggyRgbImageSeries {
@@ -2588,6 +2606,11 @@ export type FiggyGridLayout =
     | "Edges"
     | "Centers"
     | "Hexagonal";
+
+/** Where a heatmap's cells are drawn (#663): `"Diagonal"` turns the upper triangle 45°. */
+export type FiggyFieldProjection =
+    | "Grid"
+    | "Diagonal";
 
 export type FiggyMatrixOrientation =
     | "ColumnsAreX"

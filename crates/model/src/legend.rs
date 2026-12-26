@@ -518,6 +518,9 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
         }
         // An image's colours are its data: no mark stands for them.
         DataRenderType::RgbImage(_) => blank_symbol(),
+        // Neither are a channel image's: each channel's entry is its colour
+        // swatch, written by the host (#662).
+        DataRenderType::ChannelImage(_) => blank_symbol(),
         // A polygon series reads as a filled swatch of its colour, or the
         // colourbar's ramp when a value colours it (#650).
         DataRenderType::Polygons(polygons) => match polygons.color_by {
@@ -1665,12 +1668,14 @@ mod tests {
                 fill: None,
                 contour: Some(contour(level_color)),
                 surface: None,
+                projection: crate::data_config::FieldProjection::Grid,
             }),
             DataRenderType::Field(crate::data_config::FieldSeries {
                 matrix: matrix(),
                 fill: Some(fill()),
                 contour: Some(contour(level_color)),
                 surface: None,
+                projection: crate::data_config::FieldProjection::Grid,
             }),
         ] {
             let mark = series_symbol_segments(&field_series(render_type), None);
@@ -1697,6 +1702,7 @@ mod tests {
             }),
             contour: None,
             surface: None,
+            projection: crate::data_config::FieldProjection::Grid,
         }));
         let map = ColorMap::Viridis;
         let mark = series_symbol_segments(&heatmap, Some(&map));
@@ -1747,6 +1753,7 @@ mod tests {
             fill: Some(fill()),
             contour: None,
             surface: None,
+            projection: crate::data_config::FieldProjection::Grid,
         }));
         let mark = series_symbol_segments(&heatmap, None);
         assert_eq!(mark.len(), 1);

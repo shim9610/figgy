@@ -26,6 +26,10 @@ const FIELD_RGB: u32 = 64u;
 const FIELD_MESH: u32 = 128u;
 /// With `FIELD_MESH`: the values are one per triangle, painted flat.
 const FIELD_FACE_VALUES: u32 = 256u;
+/// The cells are turned 45° (#663): `field_lookup` maps a chart point
+/// `(x, d)` to `(x − d/2, x + d/2)` and both lookup coordinates are read on
+/// the x axis (`field_y_axis`).
+const FIELD_DIAGONAL: u32 = 512u;
 
 /// Everything the field needs that is not already in `Transform` / `Style`.
 ///
@@ -53,8 +57,12 @@ struct FieldParams {
     level_color_count: u32,
     z_min: vec2<f32>,
     z_max: vec2<f32>,
-    /// `(channel stride, 0, 0, 0)`: an image's (`FIELD_RGB`) green and blue
-    /// tables follow the red one `image.x` and `2 · image.x` entries later.
+    /// An image's (`FIELD_RGB`, #139, #662) channel layout: channel `k`'s
+    /// table is `k · image.x` entries into `grid`, `image.z` channels are
+    /// drawn, and `image.w` is 1 where every channel must have a value (an
+    /// RGB image) and 0 where a missing value adds nothing (a channel
+    /// image). Their windows are in `levels`, their colours and gammas in
+    /// `level_colors` (`field_image_color`).
     /// `image.y` of a hexagonal grid (#692): the lattice check's verdict,
     /// written on the GPU before the grid is drawn (`hex_lattice_check.wgsl`):
     /// 0 for uniform coordinate columns, non-zero for a lattice that draws
@@ -79,6 +87,12 @@ struct FieldParams {
 
 fn field_flag(bit: u32) -> bool {
     return (field.flags & bit) != 0u;
+}
+
+/// The axis the y coordinate column is read on: y (1), or x (0) for a
+/// diagonal field, whose two coordinate columns are positions on x (#663).
+fn field_y_axis() -> u32 {
+    return select(1u, 0u, field_flag(FIELD_DIAGONAL));
 }
 
 /// Value `i` of the column at lane base `base`, in the layout its header
@@ -786,8 +800,39 @@ fn field_lookup(t: vec2<f32>, lattice: u32) -> FieldLookup {
     out.t = t;
     out.jac_x = vec2<f32>(transform.pixel_to_ndc.x * 0.5, 0.0);
     out.jac_y = vec2<f32>(0.0, transform.pixel_to_ndc.y * 0.5);
+    if (field_flag(FIELD_DIAGONAL)) {
+        return field_diagonal_lookup(t, out);
+    }
     if (transform.polar_angle.x < 0.5) {
         return out;
     }
     return field_polar_lookup(t, lattice, out);
+}
+
+/// The diagonal lookup (#663). The chart point's x is a position `p` and
+/// its y a distance `d`, both linear (`Config::validate_diagonal_series`);
+/// the cell under it is the one at x `p − d/2` and y `p + d/2`, each as x
+/// axis `t`. On a linear axis that is the point's own x `t` moved by
+/// `d/2` of the x range in panel units, so only `d` is unprojected. A
+/// negative distance (the mirror half) is a miss. Inverted axes need no
+/// case: their swapped bounds make the ranges negative.
+fn field_diagonal_lookup(t: vec2<f32>, base: FieldLookup) -> FieldLookup {
+    var out = base;
+    let range_x = (transform.data_max.x - transform.data_min.x)
+        + (transform.data_max_lo.x - transform.data_min_lo.x);
+    let range_y = (transform.data_max.y - transform.data_min.y)
+        + (transform.data_max_lo.y - transform.data_min_lo.y);
+    let data_t = (t.y - transform.data_to_panel_offset.y) / transform.data_to_panel_scale.y;
+    let d = (transform.data_min.y + transform.data_min_lo.y) + data_t * range_y;
+    // `t` per unit of distance, half on each side.
+    let k = 0.5 * transform.data_to_panel_scale.x / range_x;
+    let half = d * k;
+    out.t = vec2<f32>(t.x - half, t.x + half);
+    out.hit = d >= 0.0 && f32_is_finite(out.t.x) && f32_is_finite(out.t.y);
+    // One pixel along x moves both coordinates alike; along y it moves them
+    // apart by the distance it adds.
+    let dy = base.jac_y.y / transform.data_to_panel_scale.y * range_y * k;
+    out.jac_x = vec2<f32>(base.jac_x.x, base.jac_x.x);
+    out.jac_y = vec2<f32>(-dy, dy);
+    return out;
 }

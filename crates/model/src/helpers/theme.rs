@@ -2993,6 +2993,8 @@ impl Theme {
             DataRenderType::Streamlines(_)
             | DataRenderType::MonotonicLine(_)
             | DataRenderType::RgbImage(_)
+            // A channel image's colours are its channels' (#662).
+            | DataRenderType::ChannelImage(_)
             // A molecule's colours come from its elements, ids or values.
             | DataRenderType::Molecule(_)
             // A cartoon's colours come from its structure, ids or values.

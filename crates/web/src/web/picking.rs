@@ -114,6 +114,7 @@ pub(super) fn scatter_style(rt: &DataRenderType) -> Option<&renderer::DataScatte
         | DataRenderType::Tree(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Vector(_) => None,
         _ => None,
     }

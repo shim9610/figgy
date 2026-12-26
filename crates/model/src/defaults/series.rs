@@ -327,6 +327,11 @@ pub(crate) fn image_shading() -> Shading {
     Shading::Flat
 }
 
+/// A channel image's channel gamma where a document omits it (#662).
+pub(crate) fn channel_gamma() -> f32 {
+    1.0
+}
+
 /// An image series' opacity where a document omits it.
 pub(crate) fn image_opacity() -> f32 {
     1.0

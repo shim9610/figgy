@@ -499,10 +499,17 @@ rule_kinds! {
         HexagonalShading => "a hexagonal grid is shaded flat",
         HexagonalAxes => "a hexagonal grid needs linear x and y axes: its lattice is uniform",
         HexagonalBrokenAxis => "a hexagonal grid's lattice is uniform: not on a Continuous broken axis",
+        DiagonalContours => "contours read a rectangular lattice: a diagonal field draws as a Heatmap only",
+        DiagonalHexagonalGrid => "a diagonal field turns a rectangular lattice: not a hexagonal grid",
+        DiagonalAxes => "a diagonal field needs linear, unbroken x and y axes: its cells are turned 45°",
+        DiagonalChart => "a diagonal field is drawn flat on a rectangular chart: not on a 3D or polar chart",
         ImageChannelColumns => "an image's channels share one lattice: the same number of columns",
         ImageChannelLattice => "an image's channels share one lattice: the same orientation and grid layout",
         ImageRange => "an image's range is finite with a smaller low end",
         ImageOpacity => "an image's opacity is 0..=1",
+        ImageNoChannels => "a channel image has at least one channel",
+        ImageChannelWindow => "an image channel's window is finite with a smaller low end",
+        ImageChannelGamma => "an image channel's gamma is finite and positive",
         RadarNotPolar => "radar series are drawn on a polar chart (Config.polar)",
         RadarAngleAxis => "radar series need a categorical angle axis: bottom_x.categories on the polar chart",
         RadarInterpolation => "radar polygons have straight edges: the polar interpolation must be Chord",
@@ -708,6 +715,7 @@ rule_kinds! {
         StreamedHistogram => "histogram series require GPU-resident columns; streamed sources are not supported",
         StreamedStreamlines => "streamline series require GPU-resident columns; streamed sources are not supported",
         StreamedHexagonal => "hexagonal grids require GPU-resident columns; streamed sources are not supported",
+        StreamedDiagonal => "diagonal fields require GPU-resident columns; streamed sources are not supported",
         StreamedTernary => "ternary series require GPU-resident columns; streamed sources are not supported",
         StreamedBreak => "broken axes require GPU-resident columns; streamed sources are not supported",
         StreamedProbability => "probability axes require GPU-resident columns; streamed sources are not supported",
@@ -2755,6 +2763,22 @@ mod tests {
                 "a hexagonal grid's lattice is uniform: not on a Continuous broken axis",
             ),
             (
+                RuleKind::DiagonalContours,
+                "contours read a rectangular lattice: a diagonal field draws as a Heatmap only",
+            ),
+            (
+                RuleKind::DiagonalHexagonalGrid,
+                "a diagonal field turns a rectangular lattice: not a hexagonal grid",
+            ),
+            (
+                RuleKind::DiagonalAxes,
+                "a diagonal field needs linear, unbroken x and y axes: its cells are turned 45°",
+            ),
+            (
+                RuleKind::DiagonalChart,
+                "a diagonal field is drawn flat on a rectangular chart: not on a 3D or polar chart",
+            ),
+            (
                 RuleKind::ImageChannelColumns,
                 "an image's channels share one lattice: the same number of columns",
             ),
@@ -2767,6 +2791,18 @@ mod tests {
                 "an image's range is finite with a smaller low end",
             ),
             (RuleKind::ImageOpacity, "an image's opacity is 0..=1"),
+            (
+                RuleKind::ImageNoChannels,
+                "a channel image has at least one channel",
+            ),
+            (
+                RuleKind::ImageChannelWindow,
+                "an image channel's window is finite with a smaller low end",
+            ),
+            (
+                RuleKind::ImageChannelGamma,
+                "an image channel's gamma is finite and positive",
+            ),
             (
                 RuleKind::RadarNotPolar,
                 "radar series are drawn on a polar chart (Config.polar)",
@@ -3528,6 +3564,10 @@ mod tests {
             (
                 RuleKind::StreamedHexagonal,
                 "hexagonal grids require GPU-resident columns; streamed sources are not supported",
+            ),
+            (
+                RuleKind::StreamedDiagonal,
+                "diagonal fields require GPU-resident columns; streamed sources are not supported",
             ),
             (
                 RuleKind::StreamedTernary,

@@ -35,6 +35,7 @@ impl DataRenderType {
             DataRenderType::Histogram(_)
             | DataRenderType::Field(_)
             | DataRenderType::RgbImage(_)
+            | DataRenderType::ChannelImage(_)
             | DataRenderType::CategoryBars(_)
             | DataRenderType::RangeBars(_)
             | DataRenderType::RangeLinks(_)
@@ -365,6 +366,11 @@ impl crate::config::Config {
                     DataRenderType::Field(crate::data_config::FieldSeries { matrix, .. }) => matrix,
                     // An image steps over its red grid, which the others match.
                     DataRenderType::RgbImage(RgbImageSeries { red, .. }) => red,
+                    // A channel image over its first channel's (#662).
+                    DataRenderType::ChannelImage(image) => match image.channels.first() {
+                        Some(channel) => &channel.matrix,
+                        None => return Err(crate::RuleKind::SelectedMatrixGone),
+                    },
                     DataRenderType::Vector(VectorSeries {
                         components: VectorComponents::Grid { u, .. },
                         ..

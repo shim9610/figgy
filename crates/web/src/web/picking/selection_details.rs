@@ -1295,6 +1295,12 @@ impl SelectionDetailsPage for WindowedRenderer<'static> {
             // An image's lattice is its red grid's; the green and
             // blue values are read beside it (#139).
             DataRenderType::RgbImage(RgbImageSeries { red, .. }) => (red, None),
+            // A channel image's is its first channel's; every channel's
+            // value is read beside it (#662).
+            DataRenderType::ChannelImage(channel_image) => match channel_image.channels.first() {
+                Some(channel) => (&channel.matrix, None),
+                None => return Err(web_error("stale", "selected image has no channel")),
+            },
             rt => match vector_columns(rt) {
                 Some(VectorColumns::Grid { u, v, color }) => (u, Some((v, color))),
                 _ => return Err(web_error("wrong_kind", "selected series is not a grid")),
@@ -1337,6 +1343,15 @@ impl SelectionDetailsPage for WindowedRenderer<'static> {
             samples.push((grid_column(green)?, sample_index));
             samples.push((grid_column(blue)?, sample_index));
         }
+        let channels = match &series.render_type {
+            DataRenderType::ChannelImage(channel_image) => channel_image.channels.len(),
+            _ => 0,
+        };
+        for k in 1..channels {
+            if let Some(grid) = series.render_type.image_grid(k) {
+                samples.push((grid_column(grid)?, sample_index));
+            }
+        }
         // A surface coloured by a second grid also reports the value
         // its colour came from.
         let surface_color = series
@@ -1364,6 +1379,12 @@ impl SelectionDetailsPage for WindowedRenderer<'static> {
         });
         let mut next = if edges || hexagonal { 5 } else { 3 };
         match vector {
+            None if channels > 0 => {
+                // Every channel's value, hidden ones too, in channel order.
+                result["channels"] = std::iter::once(values[2])
+                    .chain(values[next..next + channels - 1].iter().copied())
+                    .collect();
+            }
             None if image.is_some() => {
                 result["red"] = serde_json::json!(values[2]);
                 result["green"] = serde_json::json!(values[next]);

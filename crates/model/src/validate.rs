@@ -653,6 +653,7 @@ impl Config {
             ("feynman", Config::validate_feynman),
             ("view_3d", Config::validate_view3d_series),
             ("hexagonal", Config::validate_hexagonal_series),
+            ("diagonal", Config::validate_diagonal_series),
             ("rgb_image", Config::validate_rgb_image_series),
             ("line_offsets", Config::validate_line_offsets),
             ("monotonic", Config::validate_monotonic_series),
@@ -819,7 +820,7 @@ impl Config {
                 }
                 None
             }
-            DataRenderType::RgbImage(_) => {
+            DataRenderType::RgbImage(_) | DataRenderType::ChannelImage(_) => {
                 return Err(crate::RuleKind::PolarImage);
             }
             DataRenderType::Vector(_) => {
@@ -1105,6 +1106,7 @@ mod tests {
                 labels: None,
             }),
             surface: None,
+            projection: crate::data_config::FieldProjection::Grid,
         });
         series
     }

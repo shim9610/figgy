@@ -282,9 +282,14 @@ pub(in crate::renderer) fn validate_renderer_series(
                 validate_registered_column(pool, column)?;
             }
         }
-        // An image's other two channels alike (#139), after its own rules.
-        if let Some([_, green, blue]) = item.render_type.rgb_image() {
-            for column in green.columns.iter().chain(&blue.columns) {
+        // An image's other channels alike (#139, #662), after its own rules.
+        for k in 1..item.render_type.image_grid_count() {
+            for column in item
+                .render_type
+                .image_grid(k)
+                .into_iter()
+                .flat_map(|m| &m.columns)
+            {
                 validate_registered_column(pool, column)?;
             }
         }
