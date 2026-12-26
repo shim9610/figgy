@@ -76,12 +76,12 @@ pub mod vector;
 pub use column_pool::{
     AllocError, BOX_PLOT_RECORD, BatchSource, ColumnHandle, ColumnId, ColumnPool, DefragPolicy,
     GpuAllocCtx, GrowthPolicy, MAX_RECORD_FIELDS, RaggedSource, RecordSchema, RecordSource,
-    TREE_ROOT, TreeSource, TriangleSource,
+    RowSetSource, TREE_ROOT, TreeSource, TriangleSource,
 };
 #[cfg(feature = "test-internals")]
 pub use column_pool::{
-    ColumnSlot, FreeRegion, RaggedRef, RaggedStats, RecordRef, RecordStats, TreeRef, TreeStats,
-    TriangleRef, TriangleStats,
+    ColumnSlot, FreeRegion, RaggedRef, RaggedStats, RecordRef, RecordStats, RowSetRef, RowSetStats,
+    TreeRef, TreeStats, TriangleRef, TriangleStats,
 };
 pub(crate) use column_pool::{
     ColumnStaging, ColumnStagingError, RaggedId, RecordId, TreeId, TriangleId,

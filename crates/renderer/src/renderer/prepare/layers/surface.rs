@@ -25,10 +25,7 @@ impl PrepareContext<'_> {
         pipelines: &'a TargetPipelines,
         scratch: &FieldScratch,
         index: usize,
-    ) -> Result<(
-        Option<data_render::surface_mesh::ColumnSurfaceLayer<'a>>,
-        Option<data_render::surface_mesh::ColumnSurfaceLayer<'a>>,
-    )> {
+    ) -> Result<SurfaceLayers<'a>> {
         use data_render::surface_mesh::{self as mesh, SurfacePass};
         let cfg = series.config;
         let panel = view.panel_rect;
@@ -40,7 +37,7 @@ impl PrepareContext<'_> {
             mesh::view3d_gpu(chart_config, target, target),
             pipelines.surface[SurfacePass::Draw as usize].as_ref(),
         ) else {
-            return Ok((None, None));
+            return Ok((None, None, None));
         };
         let params = &scratch.signature.params;
         let columns_are_y = params.flags & data_render::FIELD_FLAG_COLUMNS_ARE_Y != 0;
@@ -102,7 +99,7 @@ impl PrepareContext<'_> {
         ) {
             (Some((selection, x, y)), Some(pipeline)) if quads > 0 => {
                 let (Ok(x), Ok(y)) = (u32::try_from(x), u32::try_from(y)) else {
-                    return Ok((Some(surface), None));
+                    return Ok((Some(surface), None, None));
                 };
                 let (c, r) = if columns_are_y { (y, x) } else { (x, y) };
                 let look =
@@ -134,7 +131,28 @@ impl PrepareContext<'_> {
             }
             _ => None,
         };
-        Ok((Some(surface), selected))
+        let highlighted = match pipelines.surface[SurfacePass::Selected as usize].as_ref() {
+            Some(pipeline) if quads > 0 => {
+                let x_cells = super::super::registry::matrix_x_cells(cfg, |id| {
+                    self.pool.handle_for(id).map_or(0, |h| h.len_values)
+                });
+                self.surface_highlight_layer(
+                    view,
+                    chart_config,
+                    cfg,
+                    pipeline,
+                    scratch,
+                    (&camera, &look),
+                    (
+                        mesh::SURFACE_QUAD_VERTICES,
+                        mesh::SURFACE_SELECTED_INSTANCES,
+                    ),
+                    u32::try_from(x_cells).unwrap_or(u32::MAX),
+                )?
+            }
+            _ => None,
+        };
+        Ok((Some(surface), selected, highlighted))
     }
 
     /// A triangle mesh on a 3D chart (#210): its triangles as a surface
@@ -151,10 +169,7 @@ impl PrepareContext<'_> {
         pipelines: &'a TargetPipelines,
         scratch: &FieldScratch,
         index: usize,
-    ) -> Result<(
-        Option<data_render::surface_mesh::ColumnSurfaceLayer<'a>>,
-        Option<data_render::surface_mesh::ColumnSurfaceLayer<'a>>,
-    )> {
+    ) -> Result<SurfaceLayers<'a>> {
         use data_render::surface_mesh::{self as mesh, SurfacePass};
         use data_render::tri_mesh::TRI_MESH_VERTICES;
         let cfg = series.config;
@@ -167,7 +182,7 @@ impl PrepareContext<'_> {
             mesh::view3d_gpu(chart_config, target, target),
             pipelines.tri_surface[SurfacePass::Draw as usize].as_ref(),
         ) else {
-            return Ok((None, None));
+            return Ok((None, None, None));
         };
         let triangles = if scratch.drawable {
             scratch.signature.params.rows
@@ -219,10 +234,10 @@ impl PrepareContext<'_> {
         ) {
             (Some((selection, triangle)), Some(pipeline)) if triangles > 0 => {
                 let Ok(triangle) = u32::try_from(triangle) else {
-                    return Ok((Some(surface), None));
+                    return Ok((Some(surface), None, None));
                 };
                 if triangle >= triangles {
-                    return Ok((Some(surface), None));
+                    return Ok((Some(surface), None, None));
                 }
                 let look = mesh::surface_params_gpu(style, 0, scale, Some((triangle, 0)), pick_id);
                 let (surface_bg, surface_charge) = mesh::create_surface_bind_group(
@@ -252,7 +267,90 @@ impl PrepareContext<'_> {
             }
             _ => None,
         };
-        Ok((Some(surface), selected))
+        let highlighted = match pipelines.tri_surface[SurfacePass::Selected as usize].as_ref() {
+            Some(pipeline) if triangles > 0 => self.surface_highlight_layer(
+                view,
+                chart_config,
+                cfg,
+                pipeline,
+                scratch,
+                (&camera, &look),
+                (TRI_MESH_VERTICES, 1),
+                0,
+            )?,
+            _ => None,
+        };
+        Ok((Some(surface), selected, highlighted))
+    }
+
+    /// The patches of the rows a surface's row set highlights (#651): one
+    /// draw through the picked patch's entry, `per_row` instances a row,
+    /// its style marked `SELECTION_ROWS_SHAPE` with the set's lane base and
+    /// `x_cells` (`surface_selected_vertex`). `look` is the surface's own
+    /// look, with no picked sample.
+    #[allow(clippy::too_many_arguments)]
+    fn surface_highlight_layer<'a>(
+        &'a self,
+        view: &'a ChartView,
+        chart_config: &Config,
+        cfg: &SeriesConfig,
+        pipeline: &'a wgpu::RenderPipeline,
+        scratch: &FieldScratch,
+        (camera, look): (
+            &data_render::surface_mesh::View3dGpu,
+            &data_render::surface_mesh::SurfaceParamsGpu,
+        ),
+        (vertices, per_row): (u32, u32),
+        x_cells: u32,
+    ) -> Result<Option<data_render::surface_mesh::ColumnSurfaceLayer<'a>>> {
+        let Some(id) = cfg.highlight_rows.as_deref() else {
+            return Ok(None);
+        };
+        let selection = chart_config
+            .picked_data
+            .clone()
+            .unwrap_or_else(crate::DataSelectionsConfig::new);
+        if !selection.visible {
+            return Ok(None);
+        }
+        let Some((base, count)) = self.row_set_lanes(cfg, id, |id| {
+            self.pool
+                .handle_for(id)
+                .ok_or(FiggyError::UnknownColumn { id: id.to_string() })
+        })?
+        else {
+            return Ok(None);
+        };
+        let instances = count
+            .checked_mul(per_row)
+            .ok_or(FiggyError::GpuResourceLimit {
+                resource: "figgy highlighted surface patches",
+                requested: u64::from(count) * u64::from(per_row),
+                limit: u64::from(u32::MAX),
+            })?;
+        let (surface_bg, surface_charge) = data_render::surface_mesh::create_surface_bind_group(
+            &self.gpu_ledger,
+            &self.device,
+            &self.surface_bgl,
+            camera,
+            look,
+        )?;
+        let mut style = PrimitiveStyle::from_color(selection.highlight_color);
+        style.shape_id = data_render::SELECTION_ROWS_SHAPE;
+        style.cap_half_px = f32::from_bits(base);
+        style.dash_len = x_cells;
+        let buffer = data_render::create_style_uniform_buffer(&self.device, &style);
+        Ok(Some(data_render::surface_mesh::ColumnSurfaceLayer {
+            pipeline,
+            transform_bg: &view.transform_bg,
+            style_bg: data_render::create_style_bind_group(&self.device, &self.style_bgl, &buffer),
+            field_bg: scratch.field_bg.clone(),
+            surface_bg,
+            vertices,
+            instances,
+            charge: std::borrow::Cow::Owned(Arc::clone(&scratch.charge)),
+            surface_charge: std::borrow::Cow::Owned(surface_charge),
+        }))
     }
 
     /// A triangle mesh's contours on a 3D chart's floor (#210): every
@@ -355,3 +453,11 @@ impl PrepareContext<'_> {
         }))
     }
 }
+
+/// A surface's layers (#651): its draw, its picked patch and the patches of
+/// the rows it highlights.
+type SurfaceLayers<'a> = (
+    Option<data_render::surface_mesh::ColumnSurfaceLayer<'a>>,
+    Option<data_render::surface_mesh::ColumnSurfaceLayer<'a>>,
+    Option<data_render::surface_mesh::ColumnSurfaceLayer<'a>>,
+);

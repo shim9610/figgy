@@ -138,14 +138,14 @@ fn pick_field_cell() {
 /// Cell outlines and whole-level contour highlights from the same grid,
 /// lattice and implicit-contour functions as the normal field draw.
 @fragment
-fn fs_data_selection(in: FieldOut) -> @location(0) vec4<f32> {
+fn fs_data_selection(in: FieldSelectionOut) -> @location(0) vec4<f32> {
     return data_selection_color(in);
 }
 
 /// `fs_data_selection` for a labelled contour: the selected level's highlight
 /// leaves the label gaps `fs_contour_labelled` leaves, with the same test.
 @fragment
-fn fs_data_selection_labelled(in: FieldOut) -> @location(0) vec4<f32> {
+fn fs_data_selection_labelled(in: FieldSelectionOut) -> @location(0) vec4<f32> {
     let color = data_selection_color(in);
     if (color.a > 0.0 && data_selection.indices.x == DATA_PICK_KIND_CONTOUR_LEVEL
         && contour_label_gap_contains(in.axis_t)) {

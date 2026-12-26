@@ -26,7 +26,8 @@
 // marker per node of the chosen set, `vs_tree_wedge` one wedge per collapsed
 // node over its leaf span out to its clade's deepest tip.
 // `vs_tree_selected` redraws the picked node's subtree (rows `s..=end[s]`,
-// pre-order) in the selection's style. `pick_tree` answers the node whose
+// pre-order) in the selection's style, or each highlighted node's own
+// pieces (#651). `pick_tree` answers the node whose
 // edge or marker is nearest, as a point candidate (kind 0, `index0` the row).
 //
 // Cost (CLAUDE.md rule 10, measured, never capped): every draw walks
@@ -387,9 +388,23 @@ fn vs_tree_leader(@builtin(vertex_index) vid: u32, @builtin(instance_index) v: u
 }
 
 // The picked node's subtree in the selection's colour and width (group 1 is
-// the selection's style); every other instance is masked.
+// the selection's style); every other instance is masked. A highlight's
+// style (`style.shape_id == SELECTION_ROWS_SHAPE`, #651, SHADER_COMMON.md
+// §5.39) draws instead the three pieces of node `rows[i / 3]` of the row
+// set it highlights: `style.cap_half_px` holds (as bits) the set's `u32`
+// lane base in the pool, which the tree reads in place. A tree reads
+// neither lane otherwise.
 @vertex
 fn vs_tree_selected(@builtin(vertex_index) vid: u32, @builtin(instance_index) inst: u32) -> TreeVsOut {
+    if (style.shape_id == SELECTION_ROWS_SHAPE) {
+        let v = bitcast<u32>(tree_pool[bitcast<u32>(style.cap_half_px) + inst / 3u]);
+        if (v >= tree_params.nodes) {
+            var hidden: TreeVsOut;
+            hidden.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
+            return hidden;
+        }
+        return tree_out(tree_stroke(v, inst % 3u, TREE_LEADERS, vid), style.color_premul);
+    }
     if (!tree_in_selected(inst)) {
         var masked: TreeVsOut;
         masked.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);

@@ -30,6 +30,9 @@ pub struct SeriesLayers<'a> {
     /// The picked sample's patch of the surface, or a mesh's picked
     /// triangle, in the live highlight slot.
     pub selected_surface: Option<super::surface_mesh::ColumnSurfaceLayer<'a>>,
+    /// The patches of the rows a row set highlights (#651), under the
+    /// picked one.
+    pub highlighted_surface: Option<super::surface_mesh::ColumnSurfaceLayer<'a>>,
     /// A ternary series' region fill, drawn into the panel composite's
     /// stencil attachment before every series' fill and body
     /// (`issue_series_regions`), never by `issue_series_data`.
@@ -112,6 +115,7 @@ impl SeriesLayers<'_> {
             surface: None,
             floor: None,
             selected_surface: None,
+            highlighted_surface: None,
             region: None,
             polygon: None,
             bar: None,
@@ -682,6 +686,9 @@ pub(crate) fn set_segment_slots(
 pub(crate) fn issue_series_picked(pass: &mut wgpu::RenderPass<'_>, series: &SeriesLayers<'_>) {
     // The picked surface sample's patch (or a mesh's picked triangle, #210),
     // over whatever is in front of it (#49 D4): the live slot has no depth.
+    if let Some(patch) = &series.highlighted_surface {
+        super::surface_mesh::issue_surface_layer(pass, patch);
+    }
     if let Some(patch) = &series.selected_surface {
         super::surface_mesh::issue_surface_layer(pass, patch);
     }
@@ -718,9 +725,10 @@ pub(crate) fn issue_series_picked(pass: &mut wgpu::RenderPass<'_>, series: &Seri
             2,
             selection.pool_buffer.slice(selection.values.byte_range()),
         );
+        // One bin picked, or every bin a row set highlights (#651).
         pass.draw(
             0..BAR_SELECTION_VERTICES,
-            selection.instance..selection.instance + 1,
+            selection.instance..selection.instance.saturating_add(selection.instances),
         );
     }
 
@@ -763,6 +771,12 @@ pub(crate) fn issue_series_picked(pass: &mut wgpu::RenderPass<'_>, series: &Seri
             pass.set_bind_group(3, &view3d.bind_group, &[]);
         }
         pass.set_vertex_buffer(0, p.quad_vb.slice(..));
+        // The rings of the rows a series highlights (#651): one instance per
+        // row, every column read from the pool through group 1.
+        if let Some(rows) = p.highlight {
+            pass.draw(0..4, 0..rows);
+            continue;
+        }
         pass.set_vertex_buffer(1, p.pool_buffer.slice(p.x.byte_range()));
         pass.set_vertex_buffer(2, p.pool_buffer.slice(p.y.byte_range()));
         if let Some(c) = p.third {
@@ -836,8 +850,9 @@ fn draw_vector_layer(pass: &mut wgpu::RenderPass<'_>, v: &vector::ColumnVectorLa
                 pass.set_bind_group(3, &camera.bind_group, &[]);
             }
             pass.draw(0..vector::ARROW_VERTICES, 0..v.count);
-            // The picked edge over the edges (#669).
-            if let Some((pipeline, style_bg, instances)) = &v.selected {
+            // The highlighted edges (#651), then the picked edge over the
+            // edges (#669).
+            for (pipeline, style_bg, instances) in v.highlighted.iter().chain(&v.selected) {
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(1, style_bg, &[]);
                 pass.draw(0..vector::ARROW_VERTICES, instances.clone());

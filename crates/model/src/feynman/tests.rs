@@ -236,6 +236,7 @@ fn validation_refuses_broken_diagrams() {
         z_column: None,
         x_segment_column: None,
         y_segment_column: None,
+        highlight_rows: None,
         render_type: DataRenderType::Feynman(s_channel()),
     };
     let config = crate::defaults::config();
@@ -574,6 +575,7 @@ fn series(id: &str, diagram: FeynmanSeries) -> SeriesConfig {
         z_column: None,
         x_segment_column: None,
         y_segment_column: None,
+        highlight_rows: None,
         render_type: DataRenderType::Feynman(diagram),
     }
 }

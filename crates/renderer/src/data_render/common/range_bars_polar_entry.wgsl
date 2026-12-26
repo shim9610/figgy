@@ -28,7 +28,10 @@ fn fs_range_bars_polar(in: RangeVsOut) -> @location(0) vec4<f32> {
 }
 
 @vertex
-fn vs_range_bar_selection_polar(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> RangeVsOut {
+fn vs_range_bar_selection_polar(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> RangeVsOut {
+    // A highlight's style draws instance `i` at row `rows[i]` of its row
+    // set (#651, SHADER_COMMON.md §5.39).
+    let row = category_selection_row(i);
     let resolved = resolve_bar_style(category_base_style(), row);
     let bar = range_polar_bar(row, resolved);
     if (!bar.ends.valid) {
