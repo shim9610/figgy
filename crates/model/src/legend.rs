@@ -54,21 +54,24 @@ pub enum LegendEntryKind {
 }
 
 /// The compact legend character for a [`ScatterShape`]. Exact geometric
-/// glyphs are used only when the bundled Liberation Sans face covers them;
-/// pentagon/hexagon/octagon fall back to familiar marker-code letters.
+/// glyphs are used where a bundled face covers them: Liberation Sans has the
+/// filled triangles, and the open ones (`△ ▽ ◁ ▷`) draw from the bundled
+/// math face through the per-character fallback (#824), so an open and a
+/// filled triangle differ in the legend as they do in the chart.
+/// Pentagon/hexagon/octagon fall back to familiar marker-code letters.
 pub fn scatter_shape_char(shape: &ScatterShape) -> char {
     match shape {
         ScatterShape::Circle => '○',
         ScatterShape::CircleFilled => '●',
         ScatterShape::Square => '□',
         ScatterShape::SquareFilled => '■',
-        ScatterShape::Triangle => '▲',
+        ScatterShape::Triangle => '△',
         ScatterShape::TriangleFilled => '▲',
-        ScatterShape::TriangleDown => '▼',
+        ScatterShape::TriangleDown => '▽',
         ScatterShape::TriangleDownFilled => '▼',
-        ScatterShape::TriangleLeft => '◄',
+        ScatterShape::TriangleLeft => '◁',
         ScatterShape::TriangleLeftFilled => '◄',
-        ScatterShape::TriangleRight => '►',
+        ScatterShape::TriangleRight => '▷',
         ScatterShape::TriangleRightFilled => '►',
         ScatterShape::Diamond => '◊',
         ScatterShape::DiamondFilled => '♦',
@@ -372,19 +375,23 @@ fn swatch_symbol(color: Color, pattern: Option<crate::FillPattern>) -> Vec<RichS
 /// Line + point sample: rule — glyph — rule, the three fields summing to
 /// exactly [`SYMBOL_FIELD_EM`] so the combined mark is as long as a lone
 /// line mark.
+///
+/// The rules take the line's colour and the glyph the points' colour, so a
+/// series whose line and points differ shows both (#824).
 fn line_scatter_symbol_with_style(
     shape: &ScatterShape,
-    color: Color,
+    line_color: Color,
+    point_color: Color,
     style: LineStylePreset,
     band: Option<Color>,
     width_px: Option<f32>,
 ) -> Vec<RichSegment> {
     let glyph_em = 0.7;
     let rule_em = (SYMBOL_FIELD_EM - glyph_em) * 0.5;
-    let rule = |width_em| styled_rule(width_em, color, style, band, width_px);
+    let rule = |width_em| styled_rule(width_em, line_color, style, band, width_px);
     vec![
         rule(rule_em),
-        RichSegment::fielded(scatter_shape_char(shape), glyph_em, Some(color)),
+        RichSegment::fielded(scatter_shape_char(shape), glyph_em, Some(point_color)),
         rule(rule_em),
     ]
 }
@@ -416,6 +423,7 @@ pub fn symbol_segments(kind: &LegendEntryKind, color: Color) -> Vec<RichSegment>
         LegendEntryKind::Scatter => scatter_symbol(&ScatterShape::CircleFilled, color),
         LegendEntryKind::LineScatter => line_scatter_symbol_with_style(
             &ScatterShape::CircleFilled,
+            color,
             color,
             LineStylePreset::Solid,
             None,
@@ -668,6 +676,7 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
                 Some(scatter) => line_scatter_symbol_with_style(
                     &scatter.point_shape,
                     radar.color,
+                    radar.color,
                     LineStylePreset::Solid,
                     band,
                     Some(line.line_width),
@@ -692,6 +701,7 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
         }) => line_scatter_symbol_with_style(
             &scatter.point_shape,
             line.line_color,
+            scatter.point_color,
             line.line_style,
             line_fill_band(line),
             Some(line.line_width),
@@ -717,6 +727,7 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
                 (Some(scatter), Some(line)) => line_scatter_symbol_with_style(
                     &scatter.point_shape,
                     line.line_color,
+                    scatter.point_color,
                     line.line_style,
                     band,
                     Some(line.line_width),
@@ -1313,6 +1324,66 @@ mod tests {
     use crate::data_config::DataLineStyleConfig;
     use crate::line::LineStylePreset;
     use crate::text::TextAlign;
+
+    /// An open triangle's legend sign differs from the filled one's, in
+    /// every direction, as circles, squares and diamonds already did (#824).
+    #[test]
+    fn open_and_filled_shapes_have_their_own_signs() {
+        for (open, filled) in [
+            (ScatterShape::Triangle, ScatterShape::TriangleFilled),
+            (ScatterShape::TriangleDown, ScatterShape::TriangleDownFilled),
+            (ScatterShape::TriangleLeft, ScatterShape::TriangleLeftFilled),
+            (
+                ScatterShape::TriangleRight,
+                ScatterShape::TriangleRightFilled,
+            ),
+            (ScatterShape::Circle, ScatterShape::CircleFilled),
+            (ScatterShape::Square, ScatterShape::SquareFilled),
+            (ScatterShape::Diamond, ScatterShape::DiamondFilled),
+        ] {
+            assert_ne!(
+                scatter_shape_char(&open),
+                scatter_shape_char(&filled),
+                "{open:?} and {filled:?}"
+            );
+        }
+    }
+
+    /// A line with markers shows the line's colour on its rules and the
+    /// points' colour on its glyph, not one colour for both (#824).
+    #[test]
+    fn line_with_markers_keeps_both_colours() {
+        let (line, points) = (
+            Color::new(0.0, 0.0, 1.0, 1.0),
+            Color::new(1.0, 0.0, 0.0, 1.0),
+        );
+        let cfg = SeriesConfig {
+            render_type: DataRenderType::Xy(crate::data_config::XySeries {
+                scatter: Some(crate::data_config::DataScatterStyleConfig {
+                    point_color: points,
+                    point_shape: ScatterShape::Circle,
+                    point_size: 3.0,
+                    point_style_table: None,
+                    point_style_index_column: None,
+                    point_style_overrides: None,
+                    point_color_map: None,
+                    point_size_map: None,
+                }),
+                line: Some(DataLineStyleConfig {
+                    line_color: line,
+                    ..crate::defaults::data_line_style_config()
+                }),
+                errors: None,
+                stem: None,
+            }),
+            ..line_cfg(line)
+        };
+        let segs = series_symbol_segments(&cfg, None);
+        assert_eq!(segs.len(), 3);
+        assert_eq!(segs[0].color, Some(line), "left rule");
+        assert_eq!(segs[1].color, Some(points), "glyph");
+        assert_eq!(segs[2].color, Some(line), "right rule");
+    }
 
     fn line_cfg(color: Color) -> SeriesConfig {
         line_cfg_style(color, LineStylePreset::Solid)

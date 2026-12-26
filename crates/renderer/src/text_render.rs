@@ -656,15 +656,19 @@ fn fallback_font(ch: char, bold: bool, italic: bool) -> Option<FontRef<'static>>
 }
 
 /// The chain after the primary face: (a) runtime-registered faces, (b) the
-/// bundled Liberation Sans of the same style (with `font-sans`), (c) on
-/// native only, installed system faces. Anything resolvable on every target
-/// (registered, bundled) therefore resolves identically on native and wasm;
-/// installed system fonts are a native-only last resort, consistent with
-/// family resolution, which already consults system fonts on native. The
-/// registry and system face caches are locked one at a time, never nested.
+/// bundled Liberation Sans of the same style (with `font-sans`), (c) the
+/// bundled math face (with `font-math`), which holds the geometric shapes
+/// Liberation Sans lacks, such as the open triangles of legend marks
+/// (#824), (d) on native only, installed system faces. Anything resolvable
+/// on every target (registered, bundled) therefore resolves identically on
+/// native and wasm; installed system fonts are a native-only last resort,
+/// consistent with family resolution, which already consults system fonts
+/// on native. The registry and system face caches are locked one at a
+/// time, never nested.
 fn find_fallback(ch: char, bold: bool, italic: bool) -> Option<FontRef<'static>> {
     lookup_registered_fallback(ch, bold, italic)
         .or_else(|| embedded_font(bold, italic).filter(|face| draws(*face, ch)))
+        .or_else(|| math_font::bundled_math_font().filter(|face| draws(*face, ch)))
         .or_else(|| lookup_system_fallback(ch, bold, italic))
 }
 
@@ -3717,6 +3721,59 @@ mod tests {
             (31..=33).contains(&span),
             "rule ink must span the whole 32 px field, got {span}"
         );
+    }
+
+    /// Every legend sign of a marker shape draws from a bundled face, not
+    /// as `.notdef`: the open triangles, which Liberation Sans lacks, fall
+    /// back to the bundled math face (#824), and an open triangle inks less
+    /// than the filled one.
+    #[cfg(all(feature = "font-sans", feature = "font-math"))]
+    #[test]
+    fn legend_marker_signs_draw_from_a_bundled_face() {
+        use model::data_config::ScatterShape;
+        let math = math_font::bundled_math_font().unwrap();
+        let ink = |ch: char| {
+            let mut canvas = Canvas::new(32, 32).unwrap();
+            draw_plain_text(
+                &mut canvas,
+                &ch.to_string(),
+                (4.0, 24.0),
+                Color::BLACK,
+                "",
+                20.0,
+                false,
+                false,
+                FontPolicy::Standard,
+            )
+            .unwrap();
+            canvas
+                .into_rgba()
+                .chunks_exact(4)
+                .map(|px| u32::from(px[3]))
+                .sum::<u32>()
+        };
+        for (open, filled) in [
+            (ScatterShape::Triangle, ScatterShape::TriangleFilled),
+            (ScatterShape::TriangleDown, ScatterShape::TriangleDownFilled),
+            (ScatterShape::TriangleLeft, ScatterShape::TriangleLeftFilled),
+            (
+                ScatterShape::TriangleRight,
+                ScatterShape::TriangleRightFilled,
+            ),
+        ] {
+            let (o, f) = (
+                model::legend::scatter_shape_char(&open),
+                model::legend::scatter_shape_char(&filled),
+            );
+            let face = glyph_font(FontPolicy::Standard, "", false, false, o).unwrap();
+            assert!(draws(face, o), "{o} draws");
+            // Liberation Sans lacks the open sign and the math face has it,
+            // so with no registered face covering it (other tests in this
+            // process may register one) the chain ends at the math face.
+            assert!(!draws(embedded_font(false, false).unwrap(), o), "{o}");
+            assert!(draws(math, o), "{o} is in the math face");
+            assert!(ink(o) > 0 && ink(o) < ink(f), "{o} is open, {f} is filled");
+        }
     }
 
     // '\t' segments are table column separators: cells after the tab start
