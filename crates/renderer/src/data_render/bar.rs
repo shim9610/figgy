@@ -284,6 +284,10 @@ pub enum BarLayerKind {
     RangeBars,
     /// A range link series' links (#357).
     RangeLinks,
+    /// A ribbon series' links (#649), drawn by the ribbon module through
+    /// the category bar data layout.
+    #[cfg_attr(not(feature = "ribbon"), allow(dead_code))]
+    Ribbons,
 }
 
 /// Bars drawable from an `(edges, values)` pair.

@@ -845,7 +845,9 @@ impl<'a> EmitSource<'a> {
             ),
             BarLayerKind::Violins => (EmitEntry::Violins, VIOLIN_RECORDS),
             BarLayerKind::BoxPoints => (EmitEntry::BoxPoints, 1),
-            BarLayerKind::Histogram | BarLayerKind::RangeLinks => return None,
+            BarLayerKind::Histogram | BarLayerKind::RangeLinks | BarLayerKind::Ribbons => {
+                return None;
+            }
         };
         Some(Self::category_data(
             entry,
@@ -947,7 +949,9 @@ impl<'a> EmitSource<'a> {
                 (EmitEntry::BoxPlotSelection, BOX_HIGHLIGHT_RECORDS)
             }
             data_render::BarLayerKind::Violins => (EmitEntry::ViolinSelection, VIOLIN_RECORDS),
-            data_render::BarLayerKind::RangeLinks => return None,
+            data_render::BarLayerKind::RangeLinks | data_render::BarLayerKind::Ribbons => {
+                return None;
+            }
         };
         let (entry, per) = entry;
         // The body style, resolved as the body draws, and the highlight's
@@ -1300,9 +1304,12 @@ impl Renderer {
                 || !s.picked_molecule.is_empty()
                 || s.cartoon.is_some()
                 || !s.picked_cartoon.is_empty()
-                || s.selected_bars
-                    .iter()
-                    .any(|l| l.kind == data_render::BarLayerKind::RangeLinks)
+                || s.selected_bars.iter().any(|l| {
+                    matches!(
+                        l.kind,
+                        data_render::BarLayerKind::RangeLinks | data_render::BarLayerKind::Ribbons
+                    )
+                })
                 || !s.selected_fields.is_empty()
                 || s.scatter
                     .as_ref()

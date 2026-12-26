@@ -270,6 +270,57 @@ impl Renderer {
         Ok(())
     }
 
+    /// A ribbon series' links for the typed data pick (#649), at the pick's
+    /// display transform: the links of the draw, from the same group 3
+    /// (`ribbon_data`), and on a genomic axis the panel's start table.
+    #[cfg(feature = "ribbon")]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn ribbon_data_pick(
+        &mut self,
+        display_config: &Config,
+        ink_view: Option<&ChartView>,
+        request: GpuPickRequest,
+        cfg: &SeriesConfig,
+        paint_order: u32,
+        data_series: &mut Vec<crate::gpu_data_pick::GpuDataPickSeries>,
+    ) -> Result<()> {
+        let ribbon = ribbon_data(
+            &self.device,
+            &self.gpu_ledger,
+            &self.category_bar_data_bgl,
+            &self.per_point_style_map_bgl,
+            self.pool.buffer(),
+            display_config,
+            cfg,
+            request.display_scale,
+            |id| {
+                self.pool
+                    .handle_for(id)
+                    .ok_or_else(|| FiggyError::UnknownColumn { id: id.into() })
+            },
+        )?;
+        let genomic = if crate::renderer::device::ribbon_on_genomic_axis(cfg) {
+            Some(self.genomic_pick_starts(ink_view, display_config)?.ok_or(
+                FiggyError::internal("a ribbon along a genomic axis has a panel with one"),
+            )?)
+        } else {
+            None
+        };
+        if ribbon.count != 0 {
+            data_series.push(crate::gpu_data_pick::GpuDataPickSeries {
+                source_id: cfg.source_id.clone(),
+                series_id: cfg.series_id.clone(),
+                paint_order,
+                geometry: crate::gpu_data_pick::GpuDataPickGeometry::Ribbon {
+                    data: ribbon.data,
+                    rows: ribbon.count,
+                    genomic,
+                },
+            });
+        }
+        Ok(())
+    }
+
     /// A category bar series' bars for the typed data pick, at the pick's display transform.
     #[allow(clippy::too_many_arguments)]
     #[cfg(feature = "bar")]

@@ -51,6 +51,28 @@ pub(in crate::renderer) fn validate_renderer_series(
             validate_tri_mesh_series(pool, config, item, mesh)?;
             continue;
         }
+        // A ribbon reads only the columns it names (#649): its x and y
+        // columns stay empty.
+        if let Some(ribbon) = item.render_type.ribbon() {
+            for id in ribbon.columns() {
+                validate_registered_column(pool, id)?;
+            }
+            if ribbon.color_map.is_some() && config.series_chart(&item.series_id).colorbar.is_none()
+            {
+                return Err(FiggyError::InvalidSeriesConfig {
+                    series_id: item.series_id.clone(),
+                    kind: crate::RuleKind::RibbonColorbar,
+                });
+            }
+            if let Some(map) = &ribbon.size_map {
+                map.validate()
+                    .map_err(|reason| FiggyError::InvalidSeriesConfig {
+                        series_id: item.series_id.clone(),
+                        kind: reason.into_kind(),
+                    })?;
+            }
+            continue;
+        }
         validate_registered_column(pool, &item.x_column)?;
         if let Some(boxes) = item.render_type.box_plot() {
             // A box plot reads a record and ragged columns, not columns,

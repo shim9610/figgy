@@ -390,6 +390,7 @@ impl Renderer {
         let had_precise = self.pipelines.precise.each_ref().map(Option::is_some);
         let had_ternary = self.pipelines.ternary.each_ref().map(Option::is_some);
         let had_genomic = self.pipelines.genomic.each_ref().map(Option::is_some);
+        let had_ribbon = self.pipelines.ribbon.each_ref().map(Option::is_some);
         let had_view3d = self.pipelines.view3d.each_ref().map(Option::is_some);
         // The new set keeps the old one's shader set (#299).
         let set = self.pipelines.shaders.set;
@@ -433,6 +434,11 @@ impl Renderer {
         for kind in GenomicPipeline::ALL {
             if had_genomic[kind as usize] {
                 self.pipelines.ensure_genomic(kind, &layouts);
+            }
+        }
+        for kind in RibbonPipeline::ALL {
+            if had_ribbon[kind as usize] {
+                self.pipelines.ensure_ribbon(kind, &layouts);
             }
         }
         for kind in View3dPipeline::ALL {

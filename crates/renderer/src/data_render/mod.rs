@@ -45,6 +45,8 @@ pub mod cartoon;
 mod contour;
 pub mod lighting;
 pub mod molecule;
+#[cfg(feature = "ribbon")]
+pub(crate) mod ribbon;
 pub mod surface_mesh;
 pub mod ternary_region;
 pub mod tri_mesh;

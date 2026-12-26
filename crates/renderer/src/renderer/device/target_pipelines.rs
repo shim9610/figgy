@@ -30,6 +30,11 @@ pub(in crate::renderer) struct TargetPipelines {
     pub(in crate::renderer) genomic: [Option<wgpu::RenderPipeline>; GENOMIC_PIPELINES],
     /// The genomic kinds' single-lane variants, as `precise_lanes`.
     pub(in crate::renderer) genomic_lanes: [data_render::LaneVariants; GENOMIC_PIPELINES],
+    /// A ribbon series' pipelines (#649), indexed by [`RibbonPipeline`]:
+    /// the links and the picked link, plain and genomic. Each is created
+    /// by the first frame that draws it; never prewarmed. Empty without
+    /// the `ribbon` feature.
+    pub(in crate::renderer) ribbon: [Option<wgpu::RenderPipeline>; RIBBON_PIPELINES],
     /// A 3D chart's scatter and line entries (#132), indexed by
     /// [`View3dPipeline`]: the depth-tested draws, their ID picks and the
     /// picked rings, each the plain pipeline with the height's vertex slot
@@ -580,6 +585,28 @@ impl TargetPipelines {
                 self.sample_count,
                 data_render::SlotLanes::PAIRS,
             ));
+        }
+    }
+
+    /// Create the ribbon pipeline `kind` when it is missing (#649);
+    /// nothing without the `ribbon` feature, which draws no ribbon.
+    #[cfg_attr(not(feature = "ribbon"), allow(unused_variables))]
+    pub(in crate::renderer) fn ensure_ribbon(
+        &mut self,
+        kind: RibbonPipeline,
+        layouts: &PreciseLayouts<'_>,
+    ) {
+        #[cfg(feature = "ribbon")]
+        if self.ribbon[kind as usize].is_none() {
+            self.ribbon[kind as usize] = create_ribbon_pipeline(
+                kind,
+                layouts.device,
+                layouts.cache,
+                &mut self.shaders,
+                layouts.ribbon(),
+                layouts.surface_format,
+                self.sample_count,
+            );
         }
     }
 

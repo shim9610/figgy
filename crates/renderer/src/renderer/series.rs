@@ -85,7 +85,8 @@ pub(super) fn extract_line(rt: &DataRenderType) -> Option<Cow<'_, DataLineStyleC
         | DataRenderType::CategoryBars(_)
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
-        | DataRenderType::RangeLinks(_) => None,
+        | DataRenderType::RangeLinks(_)
+        | DataRenderType::Ribbon(_) => None,
         _ => None,
     }
 }
@@ -127,6 +128,7 @@ pub(super) fn extract_scatter(rt: &DataRenderType) -> Option<Cow<'_, DataScatter
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
         | DataRenderType::RangeLinks(_)
+        | DataRenderType::Ribbon(_)
         // Arrowheads are not markers either; they are drawn along the line
         // by the vector glyph (`DataRenderType::streamlines`).
         | DataRenderType::Streamlines(_) => None,
@@ -176,6 +178,7 @@ pub(super) fn extract_bar(rt: &DataRenderType) -> Option<&crate::data_config::Da
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
         | DataRenderType::RangeLinks(_)
+        | DataRenderType::Ribbon(_)
         | DataRenderType::Radar(_)
         | DataRenderType::Streamlines(_)
         | DataRenderType::Ternary(_)
@@ -221,6 +224,7 @@ pub(super) fn extract_field_fill(
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
         | DataRenderType::RangeLinks(_)
+        | DataRenderType::Ribbon(_)
         | DataRenderType::Radar(_)
         | DataRenderType::Streamlines(_)
         | DataRenderType::Ternary(_)
@@ -263,6 +267,7 @@ pub(crate) fn extract_contour(rt: &DataRenderType) -> Option<&crate::data_config
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
         | DataRenderType::RangeLinks(_)
+        | DataRenderType::Ribbon(_)
         | DataRenderType::Radar(_)
         | DataRenderType::Streamlines(_)
         | DataRenderType::Ternary(_)
@@ -300,6 +305,7 @@ pub(super) fn extract_vector(
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
         | DataRenderType::RangeLinks(_)
+        | DataRenderType::Ribbon(_)
         | DataRenderType::Radar(_)
         | DataRenderType::Streamlines(_)
         | DataRenderType::Ternary(_)
@@ -630,6 +636,19 @@ pub(super) fn series_draw_info_from_pool(
             rows: None,
             truncated: false,
         },
+        // One link per row where every column the ribbon reads has a
+        // value: its columns are index-aligned, so the shortest decides.
+        DataRenderType::Ribbon(ribbon) => {
+            let lengths = || ribbon.columns().map(|id| len(id));
+            let count = lengths().min().unwrap_or(0);
+            let truncated = lengths().any(|value| value > count);
+            SeriesDrawInfo {
+                drawn_count: count,
+                cols: None,
+                rows: None,
+                truncated,
+            }
+        }
         DataRenderType::RangeBars(_) => {
             let bars = series.render_type.range_bars();
             let lengths = || {
@@ -759,6 +778,7 @@ pub(super) fn extract_matrix(rt: &DataRenderType) -> Option<&crate::data_config:
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
         | DataRenderType::RangeLinks(_)
+        | DataRenderType::Ribbon(_)
         | DataRenderType::Radar(_)
         | DataRenderType::Streamlines(_)
         | DataRenderType::Ternary(_)
@@ -796,6 +816,7 @@ pub(super) fn extract_errorbar_style(rt: &DataRenderType) -> Option<&DataErrorBa
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
         | DataRenderType::RangeLinks(_)
+        | DataRenderType::Ribbon(_)
         | DataRenderType::Radar(_)
         | DataRenderType::Streamlines(_)
         | DataRenderType::Ternary(_)
@@ -823,6 +844,7 @@ pub(super) fn extract_err_y(rt: &DataRenderType) -> Option<&ErrorRef> {
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
         | DataRenderType::RangeLinks(_)
+        | DataRenderType::Ribbon(_)
         | DataRenderType::Radar(_)
         | DataRenderType::Streamlines(_)
         | DataRenderType::Ternary(_)
@@ -850,6 +872,7 @@ pub(super) fn extract_err_x(rt: &DataRenderType) -> Option<&ErrorRef> {
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
         | DataRenderType::RangeLinks(_)
+        | DataRenderType::Ribbon(_)
         | DataRenderType::Radar(_)
         | DataRenderType::Streamlines(_)
         | DataRenderType::Ternary(_)
@@ -1932,4 +1955,241 @@ pub(super) fn range_link_data<'c>(
         style_map,
     )?;
     Ok((data, count))
+}
+
+/// What a ribbon series draws with (#649): its group 3, its link count and
+/// its vertices per link.
+#[cfg(feature = "ribbon")]
+pub(super) struct RibbonData {
+    pub(super) data: data_render::CategoryBarData,
+    pub(super) count: u32,
+    pub(super) vertices: u32,
+}
+
+/// A ribbon series' group 3 (#649, SHADER_COMMON.md §5.32): the pool, a
+/// params uniform holding its link count and scale, and its lane table,
+/// written straight into the table's mapped buffer (`ribbon.wgsl`'s
+/// `RIBBON_LANE_*`): each end's column lane bases, the colour and size map
+/// columns, the flags, the pieces per curve, the curvature, the fixed
+/// lanes, the widths and outline in render pixels at `display_scale`, the
+/// colourbar's bounds and NaN colour, the size map, then the colourbar's
+/// stops (any number). Nothing per link is written: every link is rebuilt
+/// from the columns on every draw and pick. The links are the rows every
+/// column of the series has; a column past them is drawn only as far.
+///
+/// The pieces per curve are a display parameter chosen from the chart
+/// area at `display_scale` (`data_render::ribbon::ribbon_pieces`), the
+/// same for the draw, its highlight and its pick.
+#[cfg(feature = "ribbon")]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn ribbon_data(
+    device: &wgpu::Device,
+    ledger: &std::sync::Arc<crate::gpu_memory::GpuLedger>,
+    data_bgl: &wgpu::BindGroupLayout,
+    style_map_bgl: &wgpu::BindGroupLayout,
+    pool_buffer: &wgpu::Buffer,
+    config: &Config,
+    series: &SeriesConfig,
+    display_scale: f32,
+    mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+) -> Result<RibbonData> {
+    use data_render::ribbon::*;
+    let invalid = |kind: crate::RuleKind| FiggyError::InvalidSeriesConfig {
+        series_id: series.series_id.clone(),
+        kind,
+    };
+    let ribbon = series
+        .render_type
+        .ribbon()
+        .ok_or_else(|| invalid(crate::RuleKind::RibbonStartColumns))?;
+    ribbon
+        .validate()
+        .map_err(|reason| invalid(reason.into_kind()))?;
+    let mut count = usize::MAX;
+    let mut lane = |id: &str| -> Result<u32> {
+        let handle = lookup(id)?;
+        count = count.min(handle.len_values);
+        u32::try_from(handle.offset / 4).map_err(|_| FiggyError::GpuResourceLimit {
+            resource: "ribbon column lane",
+            requested: handle.offset / 4,
+            limit: u64::from(u32::MAX),
+        })
+    };
+    let mut lanes = [0u32; RIBBON_LANES];
+    for (k, end) in ribbon.ends().into_iter().enumerate() {
+        let base = if k == 0 {
+            RIBBON_LANE_SOURCE
+        } else {
+            RIBBON_LANE_TARGET
+        };
+        lanes[base + RIBBON_END_START] = lane(&end.start)?;
+        lanes[base + RIBBON_END_END] = match &end.end {
+            Some(id) => lane(id)?,
+            None => RIBBON_LANE_ABSENT,
+        };
+        lanes[base + RIBBON_END_SEGMENT] = match &end.segment {
+            Some(id) => lane(id)?,
+            None => RIBBON_LANE_ABSENT,
+        };
+        let fixed = RIBBON_LANE_FIXED + 2 * k;
+        lanes[base + RIBBON_END_LANE] = match &end.lane {
+            model::ribbon::RibbonLane::Column(id) => lane(id)?,
+            model::ribbon::RibbonLane::Fixed(value) => {
+                let (hi, lo) = crate::data::split_f64_to_f32_pair(*value);
+                lanes[fixed] = hi.to_bits();
+                lanes[fixed + 1] = lo.to_bits();
+                RIBBON_LANE_ABSENT
+            }
+            // #551: a lane this renderer does not know.
+            _ => {
+                return Err(FiggyError::internal(
+                    "a ribbon lane this renderer does not know",
+                ));
+            }
+        };
+    }
+    // The weight is read by the hover only, but it bounds the links too:
+    // every column of the series is index-aligned.
+    if let Some(weight) = &ribbon.weight {
+        lane(weight)?;
+    }
+    let polar = config.polar().is_some();
+    let mut flags = 0;
+    if ribbon.mode == model::ribbon::RibbonMode::Stroke {
+        flags |= RIBBON_FLAG_STROKE;
+    }
+    if ribbon.along == model::ribbon::RibbonAxis::Y {
+        flags |= RIBBON_FLAG_ALONG_Y;
+    }
+    if ribbon.arc_side == model::ribbon::ArcSide::Negative {
+        flags |= RIBBON_FLAG_ARC_NEGATIVE;
+    }
+    if polar {
+        flags |= RIBBON_FLAG_POLAR;
+    }
+    let mut stops: &[Color] = &[];
+    lanes[RIBBON_LANE_COLOR] = RIBBON_LANE_ABSENT;
+    lanes[RIBBON_LANE_SIZE] = RIBBON_LANE_ABSENT;
+    if let Some(map) = &ribbon.color_map {
+        let bar = config
+            .colorbar
+            .as_ref()
+            .ok_or_else(|| invalid(crate::RuleKind::RibbonColorbar))?;
+        let colorbar = crate::renderer::prepare::colorbar_gpu(bar);
+        lanes[RIBBON_LANE_COLOR] = lane(&map.column)?;
+        flags |= RIBBON_FLAG_COLOR_MAP;
+        if colorbar.log_z {
+            flags |= RIBBON_FLAG_LOG_Z;
+        }
+        for (base, pair) in [
+            (RIBBON_LANE_Z_MIN, colorbar.z_min),
+            (RIBBON_LANE_Z_MAX, colorbar.z_max),
+        ] {
+            for (k, v) in pair.into_iter().enumerate() {
+                lanes[base + k] = v.to_bits();
+            }
+        }
+        for (k, v) in colorbar.nan_color_premul.into_iter().enumerate() {
+            lanes[RIBBON_LANE_NAN_COLOR + k] = v.to_bits();
+        }
+        stops = bar.colormap.stops();
+    }
+    if let Some(map) = &ribbon.size_map {
+        lanes[RIBBON_LANE_SIZE] = lane(&map.column)?;
+        flags |= RIBBON_FLAG_SIZE_MAP;
+        if matches!(map.scale, SizeScale::Area) {
+            flags |= RIBBON_FLAG_SIZE_AREA;
+        }
+        for (base, value) in [
+            (RIBBON_LANE_SIZE_MIN, map.domain_min),
+            (RIBBON_LANE_SIZE_MAX, map.domain_max),
+        ] {
+            let (hi, lo) = crate::data::split_f64_to_f32_pair(value);
+            lanes[base] = hi.to_bits();
+            lanes[base + 1] = lo.to_bits();
+        }
+        lanes[RIBBON_LANE_SIZE_PX] = (map.min_px * display_scale).to_bits();
+        lanes[RIBBON_LANE_SIZE_PX + 1] = (map.max_px * display_scale).to_bits();
+    }
+    if let Some(outline) = &ribbon.outline {
+        flags |= RIBBON_FLAG_OUTLINE;
+        lanes[RIBBON_LANE_OUTLINE_WIDTH] = (outline.width * display_scale).to_bits();
+        let color = crate::renderer::style::premul_rgba(outline.color);
+        for (k, v) in color.into_iter().enumerate() {
+            lanes[RIBBON_LANE_OUTLINE_COLOR + k] = v.to_bits();
+        }
+    }
+    let (pieces, vertices) = ribbon_tessellation(config, ribbon, display_scale);
+    lanes[RIBBON_LANE_FLAGS] = flags;
+    lanes[RIBBON_LANE_PIECES] = pieces;
+    lanes[RIBBON_LANE_CURVATURE] = ribbon.effective_curvature(polar).to_bits();
+    lanes[RIBBON_LANE_WIDTH] = (ribbon.width * display_scale).to_bits();
+    let too_many = |requested: u64| FiggyError::GpuResourceLimit {
+        resource: "ribbon colour map stops",
+        requested,
+        limit: u64::from(u32::MAX),
+    };
+    lanes[RIBBON_LANE_STOP_COUNT] =
+        u32::try_from(stops.len()).map_err(|_| too_many(stops.len() as u64))?;
+    let lane_count = stops
+        .len()
+        .checked_mul(4)
+        .and_then(|n| n.checked_add(RIBBON_LANES))
+        .ok_or_else(|| too_many(u64::MAX))?;
+    let count = if count == usize::MAX { 0 } else { count };
+    let count = u32::try_from(count).map_err(|_| FiggyError::GpuResourceLimit {
+        resource: "ribbon links",
+        requested: count as u64,
+        limit: u64::from(u32::MAX),
+    })?;
+    let params = data_render::CategoryBarParamsGpu {
+        count,
+        scale: display_scale,
+        ..bytemuck::Zeroable::zeroed()
+    };
+    let style_map = data_render::create_bar_style_map_with_slots(device, style_map_bgl, &[], &[])?;
+    let data = data_render::create_category_bar_data_bind_group(
+        device,
+        ledger,
+        data_bgl,
+        pool_buffer,
+        &params,
+        lane_count,
+        |push| {
+            lanes.iter().for_each(|&lane| push(lane));
+            for stop in stops {
+                [stop.r, stop.g, stop.b, stop.a]
+                    .into_iter()
+                    .for_each(|v| push(v.to_bits()));
+            }
+            Ok(())
+        },
+        style_map,
+    )?;
+    Ok(RibbonData {
+        data,
+        count,
+        vertices,
+    })
+}
+
+/// A ribbon's pieces per curve and vertices per link on a chart of
+/// `config` at `display_scale` (#649): one answer for its draw, its
+/// highlight and its pick.
+#[cfg(feature = "ribbon")]
+pub(super) fn ribbon_tessellation(
+    config: &Config,
+    ribbon: &model::ribbon::RibbonSeries,
+    display_scale: f32,
+) -> (u32, u32) {
+    let area = &config.chart_area;
+    let pieces = data_render::ribbon::ribbon_pieces(
+        area.width as f32 * display_scale,
+        area.height as f32 * display_scale,
+    );
+    let polar_band = config.polar().is_some() && ribbon.mode == model::ribbon::RibbonMode::Band;
+    (
+        pieces,
+        data_render::ribbon::ribbon_vertices(pieces, polar_band),
+    )
 }

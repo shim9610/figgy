@@ -277,6 +277,18 @@ pub(super) fn build_fit_token_from_state(
             for id in read {
                 push_fit_column_stamp(pool, streaming_sources, &mut columns, FIT_ROLE_Y, id)?;
             }
+        } else if let Some(ribbon) = item.render_type.ribbon() {
+            // A ribbon reads only its ends' columns and its weight (#649):
+            // each stamps the token, as a box plot's members do.
+            columns
+                .try_reserve(ribbon.columns().count())
+                .map_err(|error| FiggyError::StateAllocationFailed {
+                    resource: "fit role-column stamps",
+                    reason: error.to_string(),
+                })?;
+            for id in ribbon.columns() {
+                push_fit_column_stamp(pool, streaming_sources, &mut columns, FIT_ROLE_Y, id)?;
+            }
         } else if !item.is_dataless() && item.render_type.range_links().is_none() {
             push_fit_column_stamp(
                 pool,
@@ -1504,6 +1516,26 @@ impl Renderer {
                         crate::data_config::CategoryBarDirection::Vertical => (position, value),
                         crate::data_config::CategoryBarDirection::Horizontal => (value, position),
                     };
+                    if x {
+                        x_extent.union(&along_x);
+                    }
+                    if y {
+                        y_extent.union(&along_y);
+                    }
+                }
+                // A ribbon fits its along axis to its ends' bounds and its
+                // lane axis to its lanes, as `Chart::auto_fit_layer_union`
+                // fits it (#649).
+                #[cfg(feature = "ribbon")]
+                for item in &state.series {
+                    if item.render_type.ribbon().is_none() {
+                        continue;
+                    }
+                    let (x, y) = state.config.series_fit_roles(layer, &item.series_id);
+                    if !(x || y) {
+                        continue;
+                    }
+                    let (along_x, along_y) = crate::chart::ribbon_extents(&self.pool, item)?;
                     if x {
                         x_extent.union(&along_x);
                     }

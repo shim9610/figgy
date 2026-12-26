@@ -277,6 +277,14 @@ impl PrepareContext<'_> {
                 kind: crate::RuleKind::StreamedRangeLinks,
             });
         }
+        // Nor to ribbons (#649, rule 8): a link reads every column it names
+        // by its pool lane.
+        if series.render_type.ribbon().is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedRibbon,
+            });
+        }
         // Nor to 3D charts: a surface and its floor read their grid from the
         // resident pool through the camera of the panel composite.
         if config.view_3d().is_some() {

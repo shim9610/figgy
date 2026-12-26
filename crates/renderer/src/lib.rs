@@ -405,6 +405,13 @@ pub use model::energy_levels::{
 // Triangle mesh fields (#210): the `DataRenderType::TriMesh` series, its
 // value location and look.
 pub use model::tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
+// Ribbons and arcs between intervals (#649): the `DataRenderType::Ribbon`
+// series, its ends and look; with the `ribbon` feature.
+#[cfg(feature = "ribbon")]
+pub use model::ribbon::{
+    ArcSide, MAX_RIBBON_STROKE_WIDTH, RibbonAxis, RibbonEnd, RibbonLane, RibbonMode, RibbonOutline,
+    RibbonSeries,
+};
 // Molecules on a 3D chart (#560): the `DataRenderType::Molecule` series,
 // its bonds and look.
 // Cartoons on a 3D chart (#562): the `DataRenderType::Cartoon` series,
