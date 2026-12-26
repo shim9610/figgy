@@ -1170,7 +1170,7 @@ fn oracle_pick_tree(@builtin(local_invocation_index) local_index: u32) {
             DataPickKernel::VectorEdge => r#"
 @compute @workgroup_size(64)
 fn oracle_pick_vector_edge(@builtin(local_invocation_index) local_index: u32) {
-    edge_zero_workgroup(local_index);
+    figgy_zero_workgroup(local_index);
     var best = edge_pick_invalid();
     var index = local_index;
     while (index < edge_count()) {

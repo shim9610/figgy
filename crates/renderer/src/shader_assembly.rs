@@ -804,27 +804,31 @@ pub fn module(name: &str) -> Option<String> {
         .map(|(_, assembled)| assembled.source())
 }
 
+/// Every assembly a pipeline can compile: [`MODULES`] and both
+/// assemblies of [`MODULES_BY_SET`] (#299), each under a name that says
+/// which it is. Test support: the shader checks walk it, so a new module
+/// is checked without being listed again.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn every_assembly() -> Vec<(&'static str, Assembled)> {
+    let mut all: Vec<(&'static str, Assembled)> = MODULES.to_vec();
+    for (name, by_set) in MODULES_BY_SET {
+        all.push((
+            Box::leak(format!("{name} (basic)").into_boxed_str()),
+            by_set.basic,
+        ));
+        all.push((
+            Box::leak(format!("{name} (full)").into_boxed_str()),
+            by_set.full,
+        ));
+    }
+    all
+}
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
 
-    /// Every assembly a pipeline can compile: [`super::MODULES`] and both
-    /// assemblies of [`super::MODULES_BY_SET`] (#299), each under a name
-    /// that says which it is.
-    fn every_assembly() -> Vec<(&'static str, super::Assembled)> {
-        let mut all: Vec<(&'static str, super::Assembled)> = super::MODULES.to_vec();
-        for (name, by_set) in super::MODULES_BY_SET {
-            all.push((
-                Box::leak(format!("{name} (basic)").into_boxed_str()),
-                by_set.basic,
-            ));
-            all.push((
-                Box::leak(format!("{name} (full)").into_boxed_str()),
-                by_set.full,
-            ));
-        }
-        all
-    }
+    use super::every_assembly;
 
     const FIELD_GRID: &str = "data_render/common/field_grid.wgsl";
     const PROJECTION: &str = "data_render/common/projection.wgsl";

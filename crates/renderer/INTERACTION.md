@@ -1035,6 +1035,7 @@ renderer.edit_chart(|chart| {
         text: renderer::text::RichText::plain("note", renderer::Color::BLACK, 12., ""),
         box_style: Some(Default::default()),
         align: Default::default(),
+        angle_degrees: None,
     }));
 })?;
 let frame = renderer.prepare((800, 520), 2.0)?;
