@@ -2374,7 +2374,7 @@ fn config_fields_are_classified() {
         label_place: _, // cross_place_edits(): Prefix
         title_place: _, // cross_place_edits(): Prefix
         crossing_label: _, // cross_place_edits(): Prefix, same pixels at the edge
-        category_order: _, // ssot_category_order_edits_*: rewrites the lane table, no upload
+        category_order: _, // ssot_category_order_edits_*: one shared pool table, no column upload
     } = model::internal::fields::axis_options(top_x);
     let model::internal::fields::LabelStyleFields {
         visible: _,
@@ -4355,12 +4355,12 @@ fn tile_matrix_fixture(config: &Config) -> (Renderer, ChartId) {
 }
 
 /// `AxisOptions::category_order` on either axis of a tile matrix (#648):
-/// a reorder moves cells, so the view revision bumps and the order table is
-/// written again, and no column is uploaded or allocated; the first frame
-/// after the edit equals a fresh render.
+/// a reorder moves cells, so the view revision bumps, the new order's one
+/// shared inverse table is written into the pool (#647) and no column is
+/// uploaded again; the first frame after the edit equals a fresh render.
 #[cfg(feature = "tile_matrix")]
 #[test]
-fn ssot_category_order_edits_rewrite_the_lane_table_without_upload() {
+fn ssot_category_order_edits_write_one_shared_table_without_column_upload() {
     use crate::config::Category;
     use std::sync::Arc;
     let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
@@ -4396,7 +4396,7 @@ fn ssot_category_order_edits_rewrite_the_lane_table_without_upload() {
     for (name, apply) in cases {
         let (mut r, id) = tile_matrix_fixture(&c);
         let (before, _) = frame(&mut r, id, true);
-        let memory = r.gpu_memory_usage();
+        let epochs = ["col", "row", "glyph"].map(|column| r.pool.allocation_epoch(column));
         let revisions = r.chart_states[&id].revisions;
         let mut next = c.clone();
         apply(&mut next);
@@ -4429,10 +4429,12 @@ fn ssot_category_order_edits_rewrite_the_lane_table_without_upload() {
             "an axis edit changed the series or data revision",
         );
         check(
-            r.gpu_memory_usage()
-                .creations_of(GpuResourceKind::ColumnPool)
-                == memory.creations_of(GpuResourceKind::ColumnPool),
-            "an axis edit allocated column memory",
+            ["col", "row", "glyph"].map(|column| r.pool.allocation_epoch(column)) == epochs,
+            "an axis edit uploaded a column again",
+        );
+        check(
+            r.pool.order_table_count() == 1,
+            "the pool does not hold exactly the new order's table",
         );
         let (again, _) = frame(&mut r, id, true);
         check(again == actual, "second frame changed after the first");

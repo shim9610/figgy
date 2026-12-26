@@ -658,8 +658,11 @@ pub struct AxisOptions {
     /// draws category `category_order[s]`, so a dendrogram's leaf order or a
     /// sort by frequency is a configuration edit and re-uploads no column.
     /// It names every category exactly once. Data, picks and the tick labels
-    /// follow it; `category_window` counts slots. Only tile matrix series
-    /// are drawn on an axis with an order, and it has no category groups.
+    /// follow it; `category_window` counts slots. Only tile matrix and
+    /// category bar series (#647) are drawn on an axis with an order, and
+    /// a tree whose leaf axis it is: leaf `r` stands in slot `r`, so the
+    /// tree has one leaf per category. It has no category groups. Docked tracks share it through their
+    /// link, and the renderer keeps one GPU table per order.
     /// `None` (the default, omitted from JSON) draws category `i` in slot
     /// `i`. Shared storage, like `categories`.
     #[cfg_attr(

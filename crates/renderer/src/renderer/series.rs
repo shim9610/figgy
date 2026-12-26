@@ -1238,8 +1238,9 @@ pub(super) fn category_bar_params<'c>(
     slots: crate::renderer::BarSlotScope<'_>,
     display_scale: f32,
     mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
-    min_of: impl Fn(&str) -> Option<f64>,
+    pool: &ColumnPool,
 ) -> Result<data_render::CategoryBarParamsGpu> {
+    let min_of = |id: &str| pool.slot(id).map(|slot| slot.min);
     use crate::data_config::{CategoryBarDirection, CategoryBarMode};
     let invalid = |reason: crate::RuleKind| FiggyError::InvalidSeriesConfig {
         series_id: series.series_id.clone(),
@@ -1311,6 +1312,12 @@ pub(super) fn category_bar_params<'c>(
     params.seed = crate::sketch::fnv1a(&series.series_id);
     params.slot_half = data_render::CATEGORY_SLOT_HALF;
     params.wedge = u32::from(config.polar().is_some());
+    // The category axis' shared inverse order table (#647); 0 for none.
+    let category_axis = match groups.direction {
+        CategoryBarDirection::Vertical => &config.bottom_x,
+        CategoryBarDirection::Horizontal => &config.left_y,
+    };
+    params.category_order = category_order_lane(pool, category_axis)?.unwrap_or(0);
     params.place(slots.of(&series.series_id))?;
     Ok(params)
 }
@@ -2060,6 +2067,29 @@ pub(super) fn range_link_data<'c>(
     Ok((data, count))
 }
 
+/// The pool lane base of `axis`' inverse category order table (#647), or
+/// `None` when the axis has no order. The
+/// table is made resident before anything draws or picks
+/// (`Renderer::ensure_category_orders`); a missing one is an internal
+/// error, never a draw in data order.
+#[cfg(any(feature = "bar", feature = "tile_matrix"))]
+pub(super) fn category_order_lane(
+    pool: &ColumnPool,
+    axis: &crate::config::AxisOptions,
+) -> Result<Option<u32>> {
+    let Some(order) = axis
+        .category_order
+        .as_ref()
+        .filter(|order| !order.is_empty() && axis.categories.is_some())
+    else {
+        return Ok(None);
+    };
+    let handle = pool.order_table(order).ok_or(FiggyError::internal(
+        "a category order's table is resident before it is read",
+    ))?;
+    crate::renderer::prepare::lane_u32(handle.offset / 4, "category order table lane").map(Some)
+}
+
 /// The counts a tile matrix series draws: its entries and the background
 /// cells drawn before them.
 #[cfg(feature = "tile_matrix")]
@@ -2082,15 +2112,14 @@ impl TileMatrixCounts {
 /// SHADER_COMMON.md §5.32), and its counts. Every pass builds it here, so
 /// they all see the same cells.
 ///
-/// The lane table's header holds the lane bases of the series' columns,
+/// The lane table is its header: the lane bases of the series' columns,
 /// each checked to hold one value per entry, the colour bar's bounds and
-/// the size map's domain, the gap and the categorical axes' category
-/// counts; after it come the inverse order tables of the axes with a
-/// `category_order` (slot of each category), so reordering an axis moves
-/// the cells without touching a column. The table is written straight into
-/// its mapped buffer. The inverse of an order is computed once per build
-/// into a transient table sized by the axis' categories (SSOT, not column
-/// data), as the order's validation does.
+/// the size map's domain, the gap, the categorical axes' category counts
+/// and the pool lane bases of their inverse order tables (#647), the one
+/// table per `category_order` the pool shares between every series and
+/// track drawn on it, so reordering an axis moves the cells without
+/// touching a column. The table is written straight into its mapped
+/// buffer.
 #[allow(clippy::too_many_arguments)]
 #[cfg(feature = "tile_matrix")]
 pub(super) fn tile_matrix_data(
@@ -2099,6 +2128,7 @@ pub(super) fn tile_matrix_data(
     data_bgl: &wgpu::BindGroupLayout,
     style_map_bgl: &wgpu::BindGroupLayout,
     pool_buffer: &wgpu::Buffer,
+    pool: &ColumnPool,
     config: &Config,
     series: &SeriesConfig,
     display_scale: f32,
@@ -2207,8 +2237,8 @@ pub(super) fn tile_matrix_data(
     }
     header[TILE_LANE_GAP] = (tiles.cell_gap[0].max(0.0) * display_scale).to_bits();
     header[TILE_LANE_GAP + 1] = (tiles.cell_gap[1].max(0.0) * display_scale).to_bits();
-    // The categorical axes: their category counts, and the inverse order
-    // tables after the header.
+    // The categorical axes: their category counts and the lane bases of
+    // their shared inverse order tables in the pool (#647).
     // An overlay's series reads the axes it scales by: its own or, linked,
     // its chart's; a subplot's series its subplot's.
     let overlay = match config.layer_of_series(&series.series_id) {
@@ -2216,25 +2246,15 @@ pub(super) fn tile_matrix_data(
         _ => None,
     };
     let (x_axis, y_axis) = config.series_chart(&series.series_id).scaling_axes(overlay);
-    let axes = [x_axis, y_axis];
-    let mut tables = 0usize;
     let mut categories = [0u32; 2];
-    for (k, axis) in axes.iter().enumerate() {
+    for (k, axis) in [x_axis, y_axis].into_iter().enumerate() {
         let Some(names) = axis.categories.as_deref() else {
             continue;
         };
         categories[k] = u32::try_from(names.len())
             .map_err(|_| too_many("tile matrix axis categories", names.len() as u64))?;
-        if axis.category_order.is_some() {
-            let offset = TILE_HEADER
-                .checked_add(tables)
-                .ok_or_else(|| too_many("tile matrix lane table", u64::MAX))?;
-            header[[TILE_LANE_X_ORDER, TILE_LANE_Y_ORDER][k]] = u32::try_from(offset)
-                .map_err(|_| too_many("tile matrix lane table", offset as u64))?;
-            tables = tables
-                .checked_add(names.len())
-                .ok_or_else(|| too_many("tile matrix lane table", u64::MAX))?;
-        }
+        header[[TILE_LANE_X_ORDER, TILE_LANE_Y_ORDER][k]] =
+            category_order_lane(pool, axis)?.unwrap_or(TILE_ABSENT);
     }
     header[TILE_LANE_X_CATEGORIES] = categories[0];
     header[TILE_LANE_Y_CATEGORIES] = categories[1];
@@ -2269,9 +2289,6 @@ pub(super) fn tile_matrix_data(
         }
     }
     header[TILE_LANE_BACKGROUND] = background;
-    let lane_count = TILE_HEADER
-        .checked_add(tables)
-        .ok_or_else(|| too_many("tile matrix lane table", u64::MAX))?;
     let mut params: data_render::CategoryBarParamsGpu = bytemuck::Zeroable::zeroed();
     params.count = count;
     params.scale = display_scale;
@@ -2289,33 +2306,9 @@ pub(super) fn tile_matrix_data(
         data_bgl,
         pool_buffer,
         &params,
-        lane_count,
+        TILE_HEADER,
         |push| {
             header.iter().for_each(|&word| push(word));
-            for axis in axes {
-                let Some(order) = axis.category_order.as_deref() else {
-                    continue;
-                };
-                if axis.categories.is_none() {
-                    continue;
-                }
-                // The slot of each category: the inverse of the order,
-                // which validation checked is a permutation.
-                let mut slots = Vec::new();
-                slots.try_reserve_exact(order.len()).map_err(|error| {
-                    FiggyError::StateAllocationFailed {
-                        resource: "tile matrix category order",
-                        reason: error.to_string(),
-                    }
-                })?;
-                slots.resize(order.len(), 0u32);
-                for (slot, &category) in order.iter().enumerate() {
-                    if let Some(entry) = slots.get_mut(category as usize) {
-                        *entry = slot as u32;
-                    }
-                }
-                slots.iter().for_each(|&slot| push(slot));
-            }
             Ok(())
         },
         style_map,

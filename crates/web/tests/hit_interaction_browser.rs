@@ -586,6 +586,104 @@ async fn a_docked_track_stands_beside_the_plot_and_drags_its_gap() {
     assert!(chart.set_subplot_dock(4, JsValue::NULL).is_err());
 }
 
+// #647: a category order through the JSON SSoT moves the parent's bars
+// and a docked track's bars into the order's slots: drawn through the
+// browser's WGSL compiler, picked on the order's slots (the bar of the
+// category in the bottom slot), exported at 1x and 2x, and written back.
+#[cfg(feature = "tracks")]
+#[wasm_bindgen_test(async)]
+async fn an_ordered_axis_moves_bars_and_a_docked_track_into_its_slots() {
+    use renderer::config::Category;
+    use renderer::data_config::{BarGroups, CategoryBarDirection};
+    use renderer::{CategoryBarSeries, CellRef, Color, DataRenderType, DockSide, SeriesConfig};
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
+    for (id, values) in [
+        ("row", [0.0, 1.0, 2.0, 3.0]),
+        ("value", [1.0, 2.0, 3.0, 4.0]),
+        ("count", [4.0, 3.0, 2.0, 1.0]),
+    ] {
+        chart.register_column_f64(id, &values).unwrap();
+    }
+    let mut config = chart_config(&mut chart);
+    config.chart_area = ChartArea(Rect {
+        x: 0,
+        y: 0,
+        width: 960,
+        height: 640,
+    });
+    config.left_y.out_margin = 200.0;
+    config.left_y.categories = Some(
+        (0..4)
+            .map(|i| Category::new(format!("g{i}"), format!("Gene {i}")))
+            .collect(),
+    );
+    config.left_y.category_order = Some(vec![2u32, 0, 3, 1].into());
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = 5.0;
+    config.picked_data = None;
+    config.set_bar_groups(Some(
+        BarGroups::new().with_direction(CategoryBarDirection::Horizontal),
+    ));
+    let mut strip = config.clone();
+    strip.left_y.category_order = None;
+    config.subplots = vec![
+        renderer::Subplot::docked(strip, CellRef::Parent, DockSide::Left, 60.0)
+            .with_series(vec!["track".into()]),
+    ];
+    chart
+        .set_config_json(&serde_json::to_string(&config).unwrap())
+        .unwrap();
+    let bars = |id: &str, value: &str, color: Color| {
+        SeriesConfig::new(
+            id,
+            value,
+            "row",
+            DataRenderType::CategoryBars(CategoryBarSeries::new(color)),
+        )
+    };
+    chart
+        .set_series_json(
+            &serde_json::to_string(&vec![
+                bars("heat", "value", Color::from_rgb8(255, 0, 0)),
+                bars("track", "count", Color::from_rgb8(0, 160, 0)),
+            ])
+            .unwrap(),
+        )
+        .unwrap();
+    chart.first_frame_ready().await.unwrap();
+    let written: serde_json::Value =
+        serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
+    assert_eq!(
+        written["left_y"]["category_order"],
+        serde_json::json!([2, 0, 3, 1])
+    );
+    // The track shares the order through its link.
+    assert_eq!(
+        written["subplots"][0]["config"]["left_y"]["category_order"],
+        serde_json::json!([2, 0, 3, 1])
+    );
+    // Slot s (bottom up) holds category order[s]: the bar of row 2 stands
+    // in the bottom slot, the bar of row 1 in the top one.
+    let cfg = chart_config(&mut chart);
+    let da = cfg.data_area().unwrap().0;
+    let slot_y = |s: f32| da.y as f32 + da.height as f32 * (1.0 - (s + 0.5) / 4.0);
+    for (slot, row) in [(0.0, 2), (3.0, 1)] {
+        let picked = support::value(
+            &chart
+                .pick_data(da.x as f32 + 4.0, slot_y(slot), 2.0)
+                .await
+                .unwrap(),
+        );
+        assert_eq!(picked["kind"], "histogram_bin", "{picked}");
+        assert_eq!(picked["series_id"], "heat", "{picked}");
+        assert_eq!(picked["bin_index"], row, "slot {slot}: {picked}");
+    }
+    for scale in [1.0f32, 2.0] {
+        let png = chart.export_png(scale).await.unwrap();
+        assert!(png.length() > 1000, "{scale}x");
+    }
+}
+
 // #205: on the base layer a subplot's frame is hit on its plot, dragged and
 // resized by whole pixels, placed anywhere by the frame API, and read back.
 #[wasm_bindgen_test(async)]

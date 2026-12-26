@@ -159,6 +159,10 @@ impl Renderer {
         items: &mut [ChartDrawItem<'_>],
     ) -> Result<PreparedFrame> {
         self.health.check()?;
+        // The category order tables the charts draw on (#647).
+        for item in items.iter() {
+            self.ensure_category_orders(item.chart.config())?;
+        }
         for item in items.iter_mut() {
             self.refresh_stale_view(item.view, item.chart)?;
             let series = item.series.iter().map(|series| series.config);
@@ -325,6 +329,8 @@ impl Renderer {
         // A chart linked to a map draws the view the link gives it (#699).
         for item in items.iter() {
             self.sync_chart_map_links(item.chart_id)?;
+            // The category order tables the chart draws on (#647).
+            self.ensure_registered_category_orders(item.chart_id)?;
         }
         for item in items.iter_mut() {
             self.refresh_stale_registered_view(item.view, item.chart_id)?;

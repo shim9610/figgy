@@ -72,7 +72,8 @@ pub(crate) const TILE_LANE_NAN: usize = 26;
 pub(crate) const TILE_LANE_BACKGROUND_COLOR: usize = 30;
 pub(crate) const TILE_LANE_X_CELLS: usize = 34;
 pub(crate) const TILE_LANE_Y_CELLS: usize = 35;
-/// Words of the header; the order tables follow it.
+/// Words of the header: the whole lane table. The order words hold the pool
+/// lane bases of the axes' shared inverse order tables (#647).
 pub(crate) const TILE_HEADER: usize = 36;
 
 /// A lane or order table that is not there.
