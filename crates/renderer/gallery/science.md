@@ -130,6 +130,30 @@ The same genes' mean log2 expression against log2 fold change, in the same class
 
 **Run:** `cargo run --locked --release -p figgy-renderer --example volcano_ma -- target/volcano-ma`
 
+## Single-cell embedding by cluster
+
+<a href="../examples/single_cell.rs"><img src="../assets/gallery-umap-clusters.png" alt="One million cells of a single-cell embedding coloured by cluster" width="760"></a>
+
+A synthetic single-cell embedding of 1,000,000 cells in 14 clusters (#653), every cell drawn. One scatter series over two `f32` coordinate columns (4 bytes a value in the pool): each cell's colour comes from its cluster code, a column that picks a slot of the series' point style table, and the cluster names sit at medians the host computes.
+
+**Code:** [single_cell.rs](../examples/single_cell.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), with the clusters' own colours
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example single_cell -- target/single-cell`
+
+## Single-cell embedding by expression
+
+<a href="../examples/single_cell.rs"><img src="../assets/gallery-umap-expression.png" alt="The same cells coloured by one gene's expression" width="760"></a>
+
+The same coordinate columns coloured by one gene's expression (log of one plus the counts) through the colourbar. Both views read the same registered columns.
+
+**Code:** [single_cell.rs](../examples/single_cell.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), with a custom grey-to-red colour map
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example single_cell -- target/single-cell`
+
 ## Oncoprint
 
 <a href="../examples/bio_matrices.rs"><img src="../assets/gallery-oncoprint.png" alt="Oncoprint of alterations in 12 genes across 48 tumours" width="760"></a>
