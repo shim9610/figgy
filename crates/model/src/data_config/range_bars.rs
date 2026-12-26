@@ -609,6 +609,69 @@ pub struct RangeBarSeries {
         serde(default = "crate::defaults::category_bar_series_labels")
     )]
     pub labels: CategoryBarSeriesLabels,
+    /// Sparse per-bar overrides (#796), each naming a bar by its row in the
+    /// series' columns. `None` (omitted from JSON) styles every bar alike.
+    /// Later overrides of one row layer over earlier ones; a row past the
+    /// data draws nothing. Any number of them.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub overrides: Option<Vec<RangeBarOverride>>,
+}
+
+/// One range bar's own look (#796). `None` fields keep the series' value;
+/// `style` replaces the series' style whole for this bar: material (a
+/// [`crate::Material::Hatch`] pattern for print), corner radius, outline,
+/// texture, gloss and the brightness of a picked bar.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct RangeBarOverride {
+    /// The bar's row in the series' columns.
+    pub row: u64,
+    /// The bar's fill, opaque, under [`RangeColor::Single`]; the series is
+    /// refused with it under another mode, whose direction, state and row
+    /// colours read as data. A whisker without its own colour takes it.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub color: Option<Color>,
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub style: Option<CategoryBarStyle>,
+}
+
+impl RangeBarOverride {
+    /// An override of the bar on `row` that changes nothing yet.
+    pub fn new(row: u64) -> Self {
+        Self {
+            row,
+            color: None,
+            style: None,
+        }
+    }
+
+    /// Sets [`Self::row`], for chained construction.
+    pub fn with_row(mut self, row: u64) -> Self {
+        self.row = row;
+        self
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Option<Color>) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::style`], for chained construction.
+    pub fn with_style(mut self, style: Option<CategoryBarStyle>) -> Self {
+        self.style = style;
+        self
+    }
 }
 
 impl RangeBarSeries {
@@ -625,6 +688,7 @@ impl RangeBarSeries {
             connector: None,
             slot_width: None,
             labels: crate::defaults::category_bar_series_labels(),
+            overrides: None,
         }
     }
 
@@ -679,6 +743,12 @@ impl RangeBarSeries {
     /// Sets [`Self::labels`], for chained construction.
     pub fn with_labels(mut self, labels: CategoryBarSeriesLabels) -> Self {
         self.labels = labels;
+        self
+    }
+
+    /// Sets [`Self::overrides`], for chained construction.
+    pub fn with_overrides(mut self, overrides: Option<Vec<RangeBarOverride>>) -> Self {
+        self.overrides = overrides;
         self
     }
 }
@@ -861,6 +931,20 @@ pub(crate) fn validate_range_bar_series(series: &SeriesConfig) -> Result<(), cra
         return Err(crate::RuleKind::RangeBarContrastInk);
     }
     validate_value_label_offsets(&labels.offsets, labels.text.len())?;
+    for o in bars.overrides.as_deref().unwrap_or_default() {
+        if let Some(color) = o.color {
+            if !valid_bar_color(color, true) {
+                return Err(crate::RuleKind::RangeBarColor);
+            }
+            // The other modes' colours read as data (#796).
+            if !matches!(bars.color_by, RangeColor::Single) {
+                return Err(crate::RuleKind::RangeBarOverrideColor);
+            }
+        }
+        if let Some(style) = &o.style {
+            style.validate_rule()?;
+        }
+    }
     Ok(())
 }
 

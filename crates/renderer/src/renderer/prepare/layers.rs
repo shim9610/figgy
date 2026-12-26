@@ -9,6 +9,8 @@ mod lines;
 mod markers;
 pub(in crate::renderer) use markers::{genomic_group0, genomic_segments};
 mod molecule;
+mod polygon;
+pub(in crate::renderer) use polygon::polygon_params;
 mod surface;
 mod vector;
 
@@ -315,6 +317,29 @@ impl PrepareContext<'_> {
                 });
                 continue;
             }
+            // A tree reads its tree column and distance column through its
+            // own group 3 (#646): no generic handle is looked up, and it
+            // draws nothing but its own layer. Resident and precise only.
+            if let Some(tree) = tree_series(rt) {
+                let layer = if primitives.tree && phase.is_none() {
+                    self.tree_layer(
+                        view,
+                        chart_config,
+                        pipelines,
+                        column_buffer,
+                        *series,
+                        tree,
+                        &mut lookup,
+                    )?
+                } else {
+                    None
+                };
+                out.push(data_render::SeriesLayers {
+                    tree: layer,
+                    ..data_render::SeriesLayers::empty()
+                });
+                continue;
+            }
             // Range links read no column (#357): they route from their
             // bars' group 3, so the generic handles are the bars' own. Bars
             // left out of this pass (their pipelines still compiling, #299)
@@ -333,6 +358,24 @@ impl PrepareContext<'_> {
                 },
                 None => cfg,
             };
+            // A polygon series' x column is its ragged vertex column
+            // (#650): its layers read the pool through their own group.
+            if rt.polygons().is_some() {
+                if !primitives.polygon {
+                    out.push(data_render::SeriesLayers::empty());
+                    continue;
+                }
+                out.push(self.polygon_layers(
+                    view,
+                    chart_config,
+                    series,
+                    pipelines,
+                    column_buffer,
+                    phase,
+                    &mut lookup,
+                )?);
+                continue;
+            }
             // A ribbon names no x or y column (#649): its columns are its
             // ends', read by its own group 3; the generic handles are its
             // source start's.
@@ -474,6 +517,7 @@ impl PrepareContext<'_> {
                 field,
                 mesh,
                 mesh_contour,
+                polygon: None,
                 bar,
                 violin,
                 category_bars,
@@ -484,6 +528,7 @@ impl PrepareContext<'_> {
                 stem,
                 line,
                 parallel,
+                tree: None,
                 line_extra,
                 scatter,
                 line_3d,

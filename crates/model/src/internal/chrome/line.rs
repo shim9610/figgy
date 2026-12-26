@@ -3,6 +3,7 @@
 //! shares.
 
 use super::*;
+use crate::config::{AxisPlace, CrossingLabel};
 
 /// One axis: its line and ticks, then its tick labels, every part moved by
 /// the detached-axis offset (`axis.line_offset`, perpendicular to the
@@ -158,6 +159,87 @@ pub struct LabelClearance<'a> {
     pub corners: [Option<CornerAxis<'a>>; 2],
 }
 
+/// `plot` moved across `side` so that its edge on `side` lies on the axis
+/// line at `cross` (#797): the frame an axis' ticks or labels stand in
+/// when [`AxisOptions::tick_place`] or [`AxisOptions::label_place`] is
+/// [`AxisPlace::Line`]. The move is the distance between the two snapped
+/// lines ([`axis_anchor`]), so a tick meets the moved line as it meets the
+/// edge line. `plot` itself without a crossing.
+pub(crate) fn plot_at_line(side: &Side, plot: &RectF, cross: Option<f32>) -> RectF {
+    let Some(t) = cross else {
+        return *plot;
+    };
+    let at = axis_anchor(side.clone(), plot, Some(t)).0;
+    let edge = axis_anchor(side.clone(), plot, None).0;
+    let mut moved = *plot;
+    match side {
+        Side::Top | Side::Bottom => moved.y += at.1 - edge.1,
+        Side::Left | Side::Right => moved.x += at.0 - edge.0,
+    }
+    moved
+}
+
+/// The frame `axis`' tick labels stand in and the crossing their break
+/// marks are read at: on the moved line with [`AxisPlace::Line`] (whose
+/// edge is then the line itself), else `plot` and `cross` (#797).
+fn label_frame(
+    axis: &AxisOptions,
+    side: &Side,
+    plot: &RectF,
+    cross: Option<f32>,
+) -> (RectF, Option<f32>) {
+    match (axis.label_place, cross) {
+        (AxisPlace::Line, Some(_)) => (plot_at_line(side, plot, cross), None),
+        _ => (*plot, cross),
+    }
+}
+
+/// The moved lines of the axes across `side` that a label standing on its
+/// own moved line keeps clear of (#797): each corner axis whose
+/// `cross_at` moved its line, as a strip the line's width across, and
+/// whether that axis keeps its own crossing label on its line. Both `None`
+/// unless `axis`' labels stand on its moved line.
+fn crossing_strips(
+    axis: &AxisOptions,
+    plot: &RectF,
+    clearance: &LabelClearance<'_>,
+) -> [Option<(RectF, bool)>; 2] {
+    if axis.label_place != AxisPlace::Line || clearance.cross.is_none() {
+        return [None, None];
+    }
+    clearance.corners.map(|corner| {
+        let corner = corner?;
+        corner.cross?;
+        if !corner.axis.line_visible {
+            return None;
+        }
+        let (a, b) = axis_anchor(corner.side.clone(), plot, corner.cross);
+        let half = corner.axis.line_width.max(1.0) * 0.5;
+        let keeps = corner.axis.label_place == AxisPlace::Line
+            && corner.axis.crossing_label == CrossingLabel::Keep;
+        Some((
+            RectF {
+                x: a.0.min(b.0) - half,
+                y: a.1.min(b.1) - half,
+                width: (b.0 - a.0).abs() + 2.0 * half,
+                height: (b.1 - a.1).abs() + 2.0 * half,
+            },
+            keeps,
+        ))
+    })
+}
+
+/// Where a kept crossing label moves (#797): past the other axis' line on
+/// the low side, by half its box and the visual gap: an x label left of a
+/// vertical line, a y label below a horizontal one.
+fn crossing_shift(side: &Side, rest: &RectF, font: f32) -> (f32, f32) {
+    let gap = visual_gap_for(font, font);
+    match side {
+        Side::Top | Side::Bottom => (-(rest.width * 0.5 + gap), 0.0),
+        Side::Left | Side::Right => (0.0, rest.height * 0.5 + gap),
+    }
+}
+
 impl LabelClearance<'static> {
     /// An axis with no axes across it, crossing at its edge at scale 1.
     pub(crate) const LONE: LabelClearance<'static> = LabelClearance {
@@ -204,16 +286,43 @@ pub(crate) fn emit_axis_tick_labels_clear_of(
     sink: &mut dyn Sink,
 ) {
     if let Some(categories) = &axis.categories {
-        emit_category_tick_labels(axis, categories, side, plot, measure, sink);
+        let (frame, _) = label_frame(axis, &side, plot, clearance.cross);
+        emit_category_tick_labels(axis, categories, side, &frame, measure, sink);
         return;
     }
     let majors = major_tick_values_of(axis, plan);
     let offset = axis_offset(side.clone(), axis.line_offset);
+    // The other axes' moved lines, which labels on this axis' moved line
+    // keep clear of (#797); a kept crossing label moves past its line.
+    let strips = crossing_strips(axis, plot, clearance);
+    let keep_crossing = axis.crossing_label == CrossingLabel::Keep;
+    let on_strip = |rest: &RectF| {
+        strips
+            .iter()
+            .flatten()
+            .any(|(strip, _)| boxes_touch((rest, axis.label_style.font_size), (strip, 0.0)))
+    };
+    // The label the other line runs through, kept: its box spans that
+    // line. Where both axes keep it, the x axis' label stands for both,
+    // so two labels never stack at the origin.
+    let kept_at_crossing = |rest: &RectF| {
+        keep_crossing
+            && strips.iter().flatten().any(|(strip, keeps)| match side {
+                Side::Top | Side::Bottom => {
+                    let x = strip.x + strip.width * 0.5;
+                    rest.x <= x && x <= rest.x + rest.width
+                }
+                Side::Left | Side::Right => {
+                    let y = strip.y + strip.height * 0.5;
+                    !keeps && rest.y <= y && y <= rest.y + rest.height
+                }
+            })
+    };
     // Each corner box with its axis' font, which its half of the visual
     // gap is read from.
     let corners = clearance.corners.map(|corner| {
         corner.and_then(|corner| {
-            corner_label_box(axis, &side, plot, corner, clearance.scale, measure)
+            corner_label_box(axis, &side, plot, clearance, corner, measure)
                 .map(|b| (b, corner.axis.label_style.font_size))
         })
     });
@@ -240,6 +349,9 @@ pub(crate) fn emit_axis_tick_labels_clear_of(
             &majors,
             plan,
             |_, _, rest| {
+                if on_strip(&rest) && !kept_at_crossing(&rest) {
+                    return;
+                }
                 count += 1;
                 yielding += usize::from(touching(&rest));
             },
@@ -256,7 +368,14 @@ pub(crate) fn emit_axis_tick_labels_clear_of(
         &majors,
         plan,
         |text, pos, rest| {
-            if yields && touching(&rest) {
+            let mut offset = offset;
+            if on_strip(&rest) {
+                if !kept_at_crossing(&rest) {
+                    return;
+                }
+                let (dx, dy) = crossing_shift(&side, &rest, font);
+                offset = (offset.0 + dx, offset.1 + dy);
+            } else if yields && touching(&rest) {
                 return;
             }
             place_tick_text(&text, pos, side.clone(), axis, measure, offset, sink);
@@ -295,6 +414,10 @@ pub(crate) fn each_kept_axis_tick_label(
 ) {
     let ls = &axis.label_style;
     let keep = ls.clearance == LabelClearanceMode::Keep;
+    // On the moved line (#797) the labels stand in the frame whose edge is
+    // that line, and its break marks lie on that edge.
+    let (frame, cross) = label_frame(axis, &side, plot, cross);
+    let plot = &frame;
     each_placed_axis_tick_label(
         axis,
         side.clone(),
@@ -384,10 +507,11 @@ fn corner_label_box(
     axis: &AxisOptions,
     side: &Side,
     plot: &RectF,
+    clearance: &LabelClearance<'_>,
     corner: CornerAxis<'_>,
-    scale: f32,
     measure: &dyn MeasureText,
 ) -> Option<RectF> {
+    let scale = clearance.scale;
     if axis.label_style.clearance == LabelClearanceMode::Keep
         || !yields_corner(axis, side, corner.axis)
     {
@@ -402,6 +526,28 @@ fn corner_label_box(
         Side::Top => -b.y,
         Side::Bottom => b.y + b.height,
     };
+    // Labels standing on this axis' moved line (#797) meet the labels
+    // across where they pass that line: the nearest of them on the line's
+    // outer side, the side this axis' labels stand on.
+    let line = match (axis.label_place, clearance.cross) {
+        (AxisPlace::Line, Some(_)) => {
+            let (a, _) = axis_anchor(side.clone(), plot, clearance.cross);
+            Some(match side {
+                Side::Left | Side::Right => a.0,
+                Side::Top | Side::Bottom => a.1,
+            })
+        }
+        _ => None,
+    };
+    let reach = |b: &RectF| match line {
+        None => Some(reach(b)),
+        Some(l) => match side {
+            Side::Left => (b.x + b.width * 0.5 < l - 1.0).then_some(b.x + b.width),
+            Side::Right => (b.x + b.width * 0.5 > l + 1.0).then_some(-b.x),
+            Side::Top => (b.y + b.height * 0.5 < l - 1.0).then_some(b.y + b.height),
+            Side::Bottom => (b.y + b.height * 0.5 > l + 1.0).then_some(-b.y),
+        },
+    };
     let mut nearest: Option<RectF> = None;
     each_kept_axis_tick_label(
         across,
@@ -413,7 +559,10 @@ fn corner_label_box(
         &majors,
         corner.plan,
         |_, _, rest| {
-            if nearest.is_none_or(|b| reach(&rest) > reach(&b)) {
+            let Some(r) = reach(&rest) else {
+                return;
+            };
+            if nearest.is_none_or(|b| reach(&b).is_none_or(|n| r > n)) {
                 nearest = Some(rest);
             }
         },
@@ -584,6 +733,12 @@ pub fn each_axis_stroke(
         .map(|v| (*v, axis.major_tick_length))
         .chain(minors.iter().map(|v| (*v, axis.minor_tick_length)));
     let map = crate::layout::BreakMap::of(axis, axis_len(&side, plot));
+    // The ticks stand on the moved line with `AxisPlace::Line` (#797).
+    let tick_plot = match axis.tick_place {
+        AxisPlace::Line => plot_at_line(&side, plot, cross),
+        _ => *plot,
+    };
+    let plot = &tick_plot;
     for (i, (value, length)) in ticks.enumerate() {
         // An extra tick without its mark (#772): majors come first.
         if i < majors.len() && extra_tick_at(axis, value).is_some_and(|tick| !tick.mark) {
@@ -2195,12 +2350,61 @@ mod label_clearance_tests {
                 "{name}: neighbours {tightest} px apart"
             );
         }
-        // The issue's axis keeps the stride of two majors (-9.2, -8.8, ...
-        // -4.4) and loses -4.0, the label after the cut that met -4.4.
-        // The issue's axis keeps the stride of two majors (-9.2, -8.8, ...
-        // -4.4) and loses -4.0, the label after the cut that met -4.4.
+        // The issue's axis keeps the stride of two majors (-9.2, -8.8, ...)
+        // and, since #791, -4.0 after the cut, which met -4.4: the piece
+        // before the cut has more labels, so it gives up -4.4.
         assert_eq!(tightest(&cases[5].1, Side::Left).1, 13);
         assert_eq!(tightest(&cases[0].1, Side::Bottom).1, 13);
+    }
+
+    /// #791: every piece of a broken axis that has room keeps a label. A
+    /// piece whose majors are all off the stride keeps its middle one, and
+    /// a label after a cut that meets the one before it stays when the
+    /// piece before has more labels.
+    #[test]
+    fn every_piece_of_a_broken_axis_keeps_a_label() {
+        let labels_after_cut = |cut: AxisBreak| {
+            let mut config = crate::defaults::config();
+            config.chart_area.0.width = 1100;
+            config.chart_area.0.height = 240;
+            let axis = &mut config.bottom_x;
+            axis.min = -9.3;
+            axis.max = -3.7;
+            axis.major_spacing = 0.2;
+            let mut breaks = crate::defaults::axis_breaks();
+            breaks.ranges = vec![cut];
+            breaks.gap_px = 8.0;
+            breaks.mark = BreakMark::None;
+            axis.breaks = Some(breaks);
+            let plot = data_area_rect(&config.data_area().unwrap());
+            let axis = &config.bottom_x;
+            let map = crate::layout::BreakMap::of(axis, plot.width);
+            let gap_end = plot.x + (map.knots()[0].end as f32) * plot.width;
+            let (tightest, _) = tightest(&config, Side::Bottom);
+            assert!(
+                tightest >= axis.label_style.font_size * 0.5 - 1e-3,
+                "{cut:?}: neighbours {tightest} px apart"
+            );
+            let plan = timestamp_tick_plan(axis, Side::Bottom, &plot, &Wide);
+            let majors = major_tick_values_of(axis, plan.as_ref());
+            let mut after = 0;
+            each_kept_axis_tick_label(
+                axis,
+                Side::Bottom,
+                &plot,
+                None,
+                1.0,
+                &Wide,
+                &majors,
+                plan.as_ref(),
+                |_, (x, _), _| after += usize::from(x > gap_end),
+            );
+            after
+        };
+        // The issue's axis: -4.0 meets -4.4 over the gap and stays.
+        assert_eq!(labels_after_cut(AxisBreak::new(-4.4, -4.1)), 1);
+        // Only -3.8 is left after the cut, off the stride of two majors.
+        assert_eq!(labels_after_cut(AxisBreak::new(-4.4, -3.9)), 1);
     }
 }
 

@@ -481,6 +481,12 @@ impl ChartCtx<'_> {
                 }
                 // A mesh colours by its value column (#210).
                 DataRenderType::TriMesh(mesh) => union(&mesh.values.column)?,
+                // A polygon series coloured by value (#650).
+                DataRenderType::Polygons(polygons) => {
+                    if let renderer::PolygonColor::Value { column } = &polygons.color_by {
+                        union(column)?;
+                    }
+                }
                 // A molecule coloured by value (#560).
                 DataRenderType::Molecule(molecule) => {
                     if let Some(value) = &molecule.value {
@@ -540,6 +546,8 @@ impl ChartCtx<'_> {
                 // A Feynman series maps no value (#234), nor does a
                 // monotonic one (#271).
                 DataRenderType::Feynman(_) | DataRenderType::MonotonicLine(_) => {}
+                // Nor does a tree (#646): its colours are its style.
+                DataRenderType::Tree(_) => {}
                 // An energy-level series' mapped transition values are SSOT
                 // (#203): each finite one widens the extent.
                 DataRenderType::EnergyLevels(levels) => {
@@ -1046,6 +1054,47 @@ impl ChartCtx<'_> {
             .get(index)
             .ok_or_else(|| web_error("not_found", format!("no subplot {index}")))?;
         to_js(&subplot.config.chart_area.0)
+    }
+
+    /// Dock subplot `index` to a side of another panel's plot (#647), or
+    /// undock it with `null`. A dock links the axis the track shares to
+    /// the panel it docks to, as `Subplot::docked` does; undocking keeps
+    /// the links and the frame where it was.
+    pub(crate) fn set_subplot_dock(&mut self, index: usize, dock: JsValue) -> Result<(), JsValue> {
+        let dock: Option<renderer::TrackDock> = if dock.is_null() || dock.is_undefined() {
+            None
+        } else {
+            Some(from_js(&dock, "dock").map_err(|_| {
+                web_error(
+                    "invalid_argument",
+                    "the dock must be { parent, side, gap?, thickness } or null",
+                )
+            })?)
+        };
+        let mut config = self.chart_config()?.clone();
+        check_subplot(index, config.subplots.len())?;
+        let subplot = config
+            .subplots
+            .get_mut(index)
+            .ok_or_else(|| web_error("not_found", format!("no subplot {index}")))?;
+        if let Some(dock) = dock {
+            if dock.side.shares_x() {
+                subplot.link_x = Some(dock.parent);
+            } else {
+                subplot.link_y = Some(dock.parent);
+            }
+        }
+        subplot.dock = dock;
+        self.replace_chart_config(config)
+    }
+
+    pub(crate) fn subplot_dock(&self, index: usize) -> Result<JsValue, JsValue> {
+        let subplots = &self.chart_config()?.subplots;
+        check_subplot(index, subplots.len())?;
+        let subplot = subplots
+            .get(index)
+            .ok_or_else(|| web_error("not_found", format!("no subplot {index}")))?;
+        to_js(&subplot.dock)
     }
 
     pub(crate) fn set_background(&mut self, color: JsValue) -> Result<(), JsValue> {

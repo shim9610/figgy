@@ -34,6 +34,9 @@ pub struct SeriesLayers<'a> {
     /// stencil attachment before every series' fill and body
     /// (`issue_series_regions`), never by `issue_series_data`.
     pub region: Option<super::ternary_region::ColumnTernaryRegionLayer<'a>>,
+    /// A polygon series' polygons (#650): filled areas, issued after the
+    /// field and mesh backdrops and before the bars.
+    pub polygon: Option<super::polygon::ColumnPolygonLayer<'a>>,
     /// Bars are area primitives, so they are issued before the stroked ones.
     pub bar: Option<ColumnBarLayer<'a>>,
     /// A box plot series' violins, under its boxes.
@@ -56,6 +59,9 @@ pub struct SeriesLayers<'a> {
     /// The rows of a parallel coordinates series (#141), drawn where a line
     /// is; its picked row is redrawn with the picked highlights.
     pub parallel: Option<ColumnParallelLayer<'a>>,
+    /// A tree series' wedges, edges and markers (#646), drawn where a line
+    /// is; its picked subtree is redrawn with the picked highlights.
+    pub tree: Option<ColumnTreeLayer<'a>>,
     /// Constellation star pass over the same polyline as `line` — drawn
     /// right after it, before `scatter`. `None` everywhere else.
     pub line_extra: Option<ColumnStarLayer<'a>>,
@@ -107,6 +113,7 @@ impl SeriesLayers<'_> {
             floor: None,
             selected_surface: None,
             region: None,
+            polygon: None,
             bar: None,
             violin: None,
             category_bars: None,
@@ -117,6 +124,7 @@ impl SeriesLayers<'_> {
             stem: None,
             line: None,
             parallel: None,
+            tree: None,
             line_extra: None,
             scatter: None,
             line_3d: None,
@@ -473,6 +481,11 @@ pub(crate) fn issue_series_data(pass: &mut wgpu::RenderPass<'_>, series: &Series
         super::tri_mesh::issue_tri_mesh_layer(pass, m);
     }
 
+    // Polygons (#650): filled areas over the backdrops, in polygon order.
+    if let Some(p) = series.polygon.as_ref() {
+        super::polygon::issue_polygon_layer(pass, p);
+    }
+
     // Bars next: they are filled areas, and the stroked primitives below must
     // land on top of them rather than under.
     if let Some(b) = series.bar.as_ref() {
@@ -568,6 +581,9 @@ pub(crate) fn issue_series_data(pass: &mut wgpu::RenderPass<'_>, series: &Series
     }
     if let Some(p) = series.parallel.as_ref() {
         draw_parallel_layer(pass, p);
+    }
+    if let Some(t) = series.tree.as_ref() {
+        draw_tree_layer(pass, t);
     }
     if let Some(s) = series.line_extra.as_ref() {
         // Constellation star pass: indirect draw — the instance count was
@@ -711,6 +727,9 @@ pub(crate) fn issue_series_picked(pass: &mut wgpu::RenderPass<'_>, series: &Seri
     // The picked row of a parallel coordinates series, over every row.
     if let Some(p) = series.parallel.as_ref() {
         draw_parallel_selection(pass, p);
+    }
+    if let Some(t) = series.tree.as_ref() {
+        draw_tree_selection(pass, t);
     }
 
     for selection in series.selected_fields.iter().filter(|layer| layer.drawable) {

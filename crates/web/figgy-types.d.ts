@@ -161,6 +161,7 @@ export type FiggyDataPick =
     | { kind: "value_label"; source_id: string | null; series_id: string; category_index: number; label_id: string; distance_px: number; part?: unknown }
     | { kind: "mesh_triangle"; source_id: string | null; series_id: string; triangle_index: number; vertex_index: number; distance_px: number }
     | { kind: "molecule_bond"; source_id: string | null; series_id: string; bond_index: number; distance_px: number }
+    | { kind: "polygon"; source_id: string | null; series_id: string; polygon_index: number; distance_px: number }
     | { kind: "feynman_vertex" | "feynman_propagator"; source_id: string | null; series_id: string; index: number; distance_px: number }
     | { kind: "feynman_label"; source_id: string | null; series_id: string; part: unknown; index: number; distance_px: number };
 
@@ -782,6 +783,14 @@ export interface FiggyAxisOptions {
     category_bands?: FiggyCategoryBands | null;
     /** Ticks at chosen values (#772); omitted when empty. */
     extra_ticks?: FiggyExtraTick[];
+    /** Where the ticks stand when `cross_at` moves the line (#797); omitted at "Edge". */
+    tick_place?: "Edge" | "Line";
+    /** Where the tick labels stand when `cross_at` moves the line (#797); omitted at "Edge". */
+    label_place?: "Edge" | "Line";
+    /** Where the title stands when `cross_at` moves the line (#797); omitted at "Edge". */
+    title_place?: "Edge" | "End";
+    /** The label at the other axis' moved line, with `label_place: "Line"` (#797); omitted at "Omit". */
+    crossing_label?: "Omit" | "Keep";
 }
 
 export interface FiggyColor {
@@ -906,6 +915,16 @@ export interface FiggySubplot {
     marker?: FiggyInsetMarker | null;
     text_scale?: FiggySubplotTextScale;
     anchor?: FiggyInsetAnchor | null;
+    /** A track docked to a side of another panel's plot (#647). */
+    dock?: FiggyTrackDock | null;
+}
+
+/** Where a docked track sits (#647): `gap` and `thickness` in logical pixels. */
+export interface FiggyTrackDock {
+    parent: FiggyCellRef;
+    side: "Left" | "Right" | "Top" | "Bottom";
+    gap?: number;
+    thickness: number;
 }
 
 export type FiggyDataRenderType =
@@ -938,7 +957,8 @@ export type FiggyDataRenderType =
     | { Feynman: FiggyFeynmanSeries }
     | { MonotonicLine: FiggyMonotonicLineSeries }
     | { Molecule: FiggyMoleculeSeries }
-    | { Cartoon: FiggyCartoonSeries };
+    | { Cartoon: FiggyCartoonSeries }
+    | { Polygons: FiggyPolygonSeries };
 
 export type FiggyAnnotationKind =
     | { ReferenceLine: { axis: FiggyAnnotationAxis; value: number; style: FiggyAnnotationLineStyle; label?: FiggyRichText | null; below?: boolean; } }
@@ -983,6 +1003,7 @@ export type FiggyPickedDataRef =
     | { kind: "value_label" } & { source_id?: string | null; series_id: string; category_index: number; part?: FiggyLabelPart | null; }
     | { kind: "mesh_triangle" } & { source_id?: string | null; series_id: string; triangle_index: number; }
     | { kind: "molecule_bond" } & { source_id?: string | null; series_id: string; bond_index: number; }
+    | { kind: "polygon" } & { source_id?: string | null; series_id: string; polygon_index: number; }
     | { kind: "feynman_vertex" } & { source_id?: string | null; series_id: string; vertex_index: number; }
     | { kind: "feynman_propagator" } & { source_id?: string | null; series_id: string; propagator_index: number; }
     | { kind: "feynman_label" } & { source_id?: string | null; series_id: string; part: FiggyFeynmanLabelPart; index: number; };
@@ -1227,6 +1248,8 @@ export interface FiggyBoxPlotOverride {
     color?: FiggyColor | null;
     style?: FiggyBoxPlotStyle | null;
     labels?: FiggyBoxPlotLabels | null;
+    /** This category's violin, both halves (#796): outline and fill. */
+    violin?: FiggyViolinStyle | null;
 }
 
 export interface FiggyBoxPlotSeries {
@@ -1638,6 +1661,15 @@ export interface FiggyRangeBarSeries {
     connector?: FiggyRangeConnector | null;
     slot_width?: number | null;
     labels?: FiggyCategoryBarSeriesLabels;
+    /** Per-bar overrides by row (#796); later ones layer over earlier ones. */
+    overrides?: FiggyRangeBarOverride[] | null;
+}
+
+/** One range bar's own look (#796). `color` needs `color_by` `Single`. */
+export interface FiggyRangeBarOverride {
+    row: number;
+    color?: FiggyColor | null;
+    style?: FiggyCategoryBarStyle | null;
 }
 
 export interface FiggyRangeLinkSeries {
@@ -1733,6 +1765,35 @@ export interface FiggyTriMeshSeries {
     fill?: FiggyFieldFillConfig | null;
     contour?: FiggyContourConfig | null;
     surface?: FiggySurfaceStyle | null;
+}
+
+/**
+ * Filled polygons (#650): the series' `x_column` is a ragged column
+ * (`registerRagged`) whose values are every vertex's x, one group per
+ * polygon; `y_column` holds every vertex's y. A NaN vertex starts another
+ * ring; rings fill by the even-odd rule.
+ */
+export interface FiggyPolygonSeries {
+    color: FiggyColor;
+    color_by?: FiggyPolygonColor;
+    fill_opacity?: number;
+    outline?: FiggyPolygonOutline | null;
+}
+
+export type FiggyPolygonColor =
+    | "Single"
+    | { Value: { column: string; } }
+    | { Category: { column: string; categories: FiggyPolygonCategory[]; } };
+
+export interface FiggyPolygonCategory {
+    name: string;
+    color: FiggyColor;
+}
+
+export interface FiggyPolygonOutline {
+    width_px: number;
+    color?: FiggyColor | null;
+    opacity?: number;
 }
 
 /** A molecule on a 3D chart (#560): atoms from the series' x, y and z columns. */

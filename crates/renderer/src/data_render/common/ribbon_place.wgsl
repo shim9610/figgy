@@ -1,5 +1,5 @@
 // The plain value placement of the ribbon fragment (`ribbon.wgsl`,
-// SHADER_COMMON.md §5.33): an end's bound is drawn where it is. The
+// SHADER_COMMON.md §5.36): an end's bound is drawn where it is. The
 // genomic ribbon module splices `ribbon_place_genomic.wgsl` in its place
 // (#645).
 

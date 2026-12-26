@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 132;
+pub const FRAGMENT_COUNT: usize = 135;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -114,6 +114,7 @@ fragment_table!(
     "data_render/cartoon/cartoon_input.wgsl",
     "data_render/common/arc_pair.wgsl",
     "data_render/common/arc_walk.wgsl",
+    "data_render/common/area_coverage.wgsl",
     "data_render/common/area_piece.wgsl",
     "data_render/common/arrow.wgsl",
     "data_render/common/axis_cuts.wgsl",
@@ -192,6 +193,7 @@ fragment_table!(
     "data_render/molecule/molecule_input.wgsl",
     "data_render/molecule/molecule_shared.wgsl",
     "data_render/parallel_columnar.wgsl",
+    "data_render/polygon.wgsl",
     "data_render/scatter_columnar.wgsl",
     "data_render/scatter_emit.wgsl",
     "data_render/scatter_entry.wgsl",
@@ -201,6 +203,7 @@ fragment_table!(
     "data_render/surface_mesh/surface_input_mesh.wgsl",
     "data_render/surface_mesh/surface_params.wgsl",
     "data_render/ternary_region.wgsl",
+    "data_render/tree_columnar.wgsl",
     "data_render/tile_matrix/tile_entry.wgsl",
     "data_render/tile_matrix/tile_input.wgsl",
     "data_render/tri_mesh/mesh_entry.wgsl",
@@ -451,6 +454,8 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "line_genomic",
         crate::data_render::LINE_GENOMIC_SHADER_BY_SET.full,
     ),
+    #[cfg(feature = "hierarchy")]
+    ("tree", crate::data_render::TREE_SHADER_BY_SET.full),
     (
         "line_emit",
         crate::data_render::LINE_EMIT_SHADER_BY_SET.full,
@@ -479,6 +484,7 @@ pub const MODULES: &[(&str, Assembled)] = &[
     ("bar_emit", crate::data_render::BAR_EMIT_SHADER_BY_SET.full),
     ("field", crate::data_render::FIELD_SHADER),
     ("tri_mesh", crate::data_render::tri_mesh::TRI_MESH_SHADER),
+    ("polygon", crate::data_render::polygon::POLYGON_SHADER),
     #[cfg(feature = "tile_matrix")]
     (
         "tile_matrix",
@@ -573,6 +579,8 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         "scatter_emit",
         crate::data_render::SCATTER_EMIT_SHADER_BY_SET,
     ),
+    #[cfg(feature = "hierarchy")]
+    ("tree", crate::data_render::TREE_SHADER_BY_SET),
     ("line", crate::data_render::LINE_SHADER_BY_SET),
     #[cfg(feature = "genomic")]
     (
@@ -620,6 +628,10 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     (
         "ternary_region",
         crate::data_render::ternary_region::TERNARY_REGION_SHADER_BY_SET,
+    ),
+    (
+        "polygon",
+        crate::data_render::polygon::POLYGON_SHADER_BY_SET,
     ),
     (
         "molecule",

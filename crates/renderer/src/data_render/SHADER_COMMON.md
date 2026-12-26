@@ -57,7 +57,7 @@ To change shared shader code:
 | `material.wgsl` (§5.9) | bar (category bars, box plots, range bars), radial, field (the polar cell outline, §5), surface mesh, triangle surface, the molecule and cartoon modules, the radial pick module |
 | `radial_sector.wgsl` (§5.12) | radial, bar (the rose wedge), field (the polar cell outline, §5), the radial pick module |
 | `bounded_shading.wgsl` (§5.9 bars) | bar (category bars, box plots, range bars) |
-| `category_bars.wgsl` (§2.4, §5.13) | bar (with `category_bars_entry.wgsl`), the bar emit (§5.30), the ribbon modules (§5.33, for its group 3 bindings) |
+| `category_bars.wgsl` (§2.4, §5.13) | bar (with `category_bars_entry.wgsl`), the bar emit (§5.30), the ribbon modules (§5.36, for its group 3 bindings) |
 | `box_plot.wgsl` (§2.5, §5.15) | bar (with `box_plot_entry.wgsl`), the bar emit (§5.30) |
 | `range_bars.wgsl` (§2.6, §5.18) | bar (with `range_bars_entry.wgsl` and `range_place.wgsl`), the bar emit (§5.30, with `range_place.wgsl`), the genomic range bar module (§5.31, with `range_place_genomic.wgsl` and `range_bars_entry.wgsl`) |
 | `range_links.wgsl` (§5.18) | bar |
@@ -74,7 +74,7 @@ To change shared shader code:
 | `cartoon/cartoon_input.wgsl` (§5.27) | the cartoon module (with `cartoon_entry.wgsl`) |
 | `vector_emit.wgsl` (§5.30) | the vector export's emit modules: marker, line, error bar and bar |
 | `genomic.wgsl` (§5.31) | the genomic scatter module (with `genomic_draw_binding.wgsl` and `scatter_genomic_entry.wgsl`), the genomic line module (with `genomic_draw_binding.wgsl` and `line_genomic_entry.wgsl`), the line arc module (with `genomic_draw_binding.wgsl` and `line_arc_genomic.wgsl`), the genomic range bar module (with `genomic_draw_binding.wgsl` and `range_place_genomic.wgsl`), the genomic ribbon module (with `genomic_draw_binding.wgsl` and `ribbon_place_genomic.wgsl`), the genomic nearest-datum pick module (with `gpu_pick/nearest_project_genomic.wgsl`) |
-| `ribbon.wgsl` (§5.33) | the ribbon module (with `ribbon_place.wgsl` and `ribbon_entry.wgsl`) and the genomic ribbon module (with `ribbon_place_genomic.wgsl` and `ribbon_entry.wgsl`) |
+| `ribbon.wgsl` (§5.36) | the ribbon module (with `ribbon_place.wgsl` and `ribbon_entry.wgsl`) and the genomic ribbon module (with `ribbon_place_genomic.wgsl` and `ribbon_entry.wgsl`) |
 
 The module lists are the `assembled!` invocations next to each pipeline
 (`data_render/<kind>.rs`, `gpu_contour.rs`, `gpu_extent.rs`,
@@ -1155,14 +1155,21 @@ One function shades every family:
 ```wgsl
 fn material_surface(m: Material, color: vec3<f32>, p: vec3<f32>, n: vec3<f32>,
     view: vec3<f32>, light: vec3<f32>, tangent: vec3<f32>, brush: vec2<f32>,
-    pixels: f32) -> vec3<f32>
+    pixels: f32, scale: f32) -> vec3<f32>
 ```
 
 - `p` is the object-space surface point. One object unit is `pixels`
   output pixels: the sector radius. The function turns `p` by the texture
   angle and scales it by the texture scale, so grain, paper, wood and hatch
   stay fixed to the object and fade (`material_band`) where the output
-  cannot resolve them.
+  cannot resolve them. `scale` is the output pixels per logical pixel (a
+  bar's and a sector's display scale, a surface's `display_scale`).
+- Hatch's stripes are at most `0.15 * pixels / scale` radians of the sine
+  apart per unit, a limit in logical pixels, so the screen and an export at
+  any scale show the same stripes (#790). A stripe darkens the fill by up
+  to 35 % of the texture strength, or, on a fill whose luminance is below
+  `MATERIAL_HATCH_DARK` (0.2), lightens it by as much towards white, where
+  darkening cannot show.
 - `n`, `view` and `light` are unit vectors: the surface normal, the
   direction to the viewer and the direction to the light. A sector passes
   its raymarched normal, the camera direction and `RadialStyle::light`.
@@ -3132,6 +3139,121 @@ the distance from the cursor to every entry's box, takes the nearest within
 reach and, at equal distance, the later entry, the one drawn on top. It
 reports `PickedData::Point` with the entry's index.
 
+### 5.33 Tree layout record (`data_render/tree_columnar.wgsl`, #646)
+
+A tree column (`Renderer::upsert_tree`) holds one row per node, in
+pre-order, each its parent's row or `TREE_ROOT`. Its one member is the
+layout record, written once at upload by `column_pool/tree_layout.rs`
+while it reads the host's parent source in row order with a stack sized
+by the tree's depth: nothing per node stays on the CPU (rule 2's
+exception for this record, approved on #646). Four `(hi, lo)` pairs per
+node:
+
+| Pair | First word | Second word |
+|---|---|---|
+| 0 | parent row (`TREE_ROOT` for a root) | edge count from its root |
+| 1 | last row of its subtree | leaves before it in pre-order |
+| 2 | `y` hi (f32 bits) | `y` lo (f32 bits) |
+| 3 | deepest edge count in its clade | 0 |
+
+`y` is in leaf slots: the `r`-th leaf in row order at `r`, an internal
+node at the midpoint of its first and last child. Pairs 0, 1 and 3 are
+integers (`u32` bits); pair 2 is a value pair as every column writes one.
+A subtree is the row range `v ..= end[v]`, and its last row is a leaf.
+
+**The readers.** `tree_node(v)` reads the four pairs through the lane
+helpers (`column_header_word`, `column_value_word`), so a record stored
+in one lane or two reads alike. `tree_distance(v)` reads the series'
+distance column (distance from the root or merge height, host data, rule
+1) at row `v`; `tree_depth(v, node)` is that distance or the edge count from
+pair 0, by `TreeParams.flags & TREE_DISTANCE`. `tree_point(depth, y)` places
+`(depth, y)` or `(y, depth)` by `TREE_DEPTH_ON_Y`.
+
+**Collapse.** The collapsed rows (strictly ascending, SSOT configuration
+copied once into a storage buffer) hide every row inside a collapsed
+node's range. `tree_hidden(v)` binary-searches the last entry before `v`
+and walks back while an entry's range could still hold `v`: at most the
+entries before `v`, measured and never capped (rule 10). A collapsed
+node draws a wedge over its leaf span out to its clade's deepest depth;
+on a distance tree that depth is the largest distance in its row range,
+read on every draw.
+
+**The pick.** `pick_tree` / `pick_reduce_tree` are the two-pass
+workgroup reduction of the parallel row pick (§5.23): a candidate is a
+point candidate (kind 0, `index0` the row) at the distance to the
+nearest edge piece (polar arc pieces as chords) or marker. Each
+workgroup zeroes its own `tree_pick_shared` (`figgy_zero_workgroup`).
+
+### 5.34 Exact area coverage (`common/area_coverage.wgsl`)
+
+`edge_cover(e, px)` returns the signed area that the straight edge
+`e = (x0, y0, x1, y1)` covers of the pixel square `[px, px + 1]²`: its part
+inside the pixel's row times the fraction of the row to its right, with
+`ramp_integral` integrating `clamp(u, 0, 1)` exactly. Summed over every
+edge of a closed path, it is the path's winding number integrated over the
+pixel: an exact antialiased coverage, the same at every export scale and
+sample count. The y axis may point either way; that flips every edge's
+sign together, so a caller takes the absolute value (non-zero) or folds
+the sum (even-odd, §5.35).
+
+The annotation marks (#603) sum a coverage tile's clipped edges; the
+polygon series (#650) sums every edge of its polygon. The fragment moved
+here from `annotation_marks.wgsl` unchanged, so the annotation layer draws
+the same pixels.
+
+### 5.35 Polygon series (group 2, bindings 0 to 3, #650)
+
+`polygon.wgsl` draws `DataRenderType::Polygons`. Polygon `p` is group `p`
+of a ragged column (§5.14): its values are the vertices' x, its offsets
+`u32` index lanes. The y column holds every vertex's y, index-aligned with
+the values. A vertex that `sample_valid` refuses (NaN, or outside a log or
+probability axis' domain) ends a ring; each ring closes from its last
+vertex to its first.
+
+| Binding | Contents |
+|---|---|
+| 0 | the column pool (`array<f32>`) |
+| 1 | `PolygonParams` (80 B, `polygon.rs::PolygonParamsGpu`) |
+| 2 | the colour map's params (`PointValueMapParamsGpu` layout) |
+| 3 | the colour stops: the colourbar's ramp (value colouring) or the category colours (category colouring), straight RGBA |
+
+**Draw.** One instance per polygon, six vertices: `polygon_quad` walks the
+polygon in the draw's pixel frame (`data_to_px`) for its box and grows it
+by the outline half width plus one pixel; fewer than three placed
+vertices hide the instance. The fragment's `polygon_shade` walks the edges
+once and returns the summed `edge_cover` (the winding integral), the
+distance to the nearest edge and the placed count. `polygon_even_odd`
+folds the winding `w` as `f = |w| mod 2`, coverage `1 - |1 - f|`, so
+a ring inside another is a hole, whatever the orientation. The outline is
+a stroke of half width `look.y` centred on every edge (round joins, from
+the distance), drawn over the fill in the same fragment. Instances draw in
+polygon order (painter's order); nothing is stored.
+
+**Colour.** `color.y` selects single (the series colour), value (row `p`
+of the value column through `ramp_t`/`ramp_segment`/`ramp_blend`, NaN to
+`nan_color`) or category (row `p` rounded; an index without a stop, or
+NaN, takes the series colour). Rows past `color.w` take the fallback.
+
+**Selection.** `vs_polygon_selection`/`fs_polygon_selection` draw the
+picked polygon's instance with the data selection uniform (group 1
+binding 4): a stroke of the outline half width plus half the highlight
+width, in the highlight colour.
+
+**Pick.** `pick_polygon` runs one invocation per polygon over 64-lane
+workgroups (`figgy_zero_workgroup`, §workgroup init): the cursor (the
+query's NDC over `pixel_to_ndc`) is shaded as the fragment shades its
+pixel. A visible fill answers distance 0 where its even-odd coverage is
+above one half; an edge answers within the query's pick distance of the
+drawn outline (or of the fill's boundary), with the distance past it. The
+nearest wins, a tie goes to the higher polygon; `pick_reduce_polygon`
+folds the partials. The single-workgroup oracle in `gpu_data_pick.rs`
+pins the parallel kernel.
+
+**Cost.** A fragment walks its polygon's edges, so a draw costs the sum
+over visible polygons of their box pixels times their edges. It grows
+with the data and is the host's to budget (rule 10); the renderer caps
+nothing.
+
 ## Checklist
 
 When shared shader code changes:
@@ -3149,7 +3271,7 @@ When shared shader code changes:
 - [ ] `cargo test -p figgy-renderer` passes (the shader compile test in
       `src/shader_compile_tests.rs` needs a GPU adapter).
 
-### 5.33 Ribbons and arcs (`common/ribbon.wgsl`, #649)
+### 5.36 Ribbons and arcs (`common/ribbon.wgsl`, #649)
 
 A ribbon series (`DataRenderType::Ribbon`) draws one link per row: a band
 between a source and a target interval, or a stroke between their

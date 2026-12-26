@@ -682,6 +682,11 @@ pub(crate) fn recolor_series(series: &mut SeriesConfig, c: Color) {
         DataRenderType::BoxPlot(BoxSeries { color, .. }) => {
             *color = c;
         }
+        // The series colour joins the cycle; a value or category colouring
+        // still colours its polygons (#650).
+        DataRenderType::Polygons(polygons) => {
+            polygons.color = c;
+        }
         // The series fill joins the cycle; direction and state colours
         // stay, since they carry the bars' meaning.
         DataRenderType::RangeBars(RangeBarSeries { color, .. }) => {
@@ -717,6 +722,10 @@ pub(crate) fn recolor_series(series: &mut SeriesConfig, c: Color) {
         // draws from the colourbar.
         DataRenderType::Parallel(ParallelSeries { line, .. }) => {
             line.line_color = c;
+        }
+        // A tree's edges join the cycle (#646).
+        DataRenderType::Tree(tree) => {
+            tree.line.line_color = c;
         }
         // Each channel of a monotonic group joins the cycle (#271).
         DataRenderType::MonotonicLine(series) => {

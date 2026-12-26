@@ -129,6 +129,7 @@ impl DataRenderType {
             | DataRenderType::Ribbon(_)
             | DataRenderType::EnergyLevels(_)
             | DataRenderType::TriMesh(_)
+            | DataRenderType::Polygons(_)
             | DataRenderType::Molecule(_)
             | DataRenderType::Cartoon(_)
             | DataRenderType::Feynman(_)
@@ -142,6 +143,8 @@ impl DataRenderType {
             | DataRenderType::Ternary(_)
             // Nor has a parallel chart.
             | DataRenderType::Parallel(_)
+            // A tree's edges join its nodes, not samples in order (#646).
+            | DataRenderType::Tree(_) => false,
             | DataRenderType::TileMatrix(_) => false,
         }
     }

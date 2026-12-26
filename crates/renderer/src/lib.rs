@@ -160,6 +160,8 @@ pub use ::model::default;
 /// Genomic coordinate axes (#645): the segment table a `bottom_x` or
 /// `left_y` places data on, by segment and position.
 pub use ::model::genomic;
+/// Trees and dendrograms (#646): the tree series a tree column draws.
+pub use ::model::hierarchy;
 /// The chart chrome's placement, from the model (#160): where every grid
 /// line, axis, tick and tick label goes. The renderer's machinery, public
 /// for its own tests (`test-internals`).
@@ -235,7 +237,8 @@ pub use data_config::{
 // and errors. The rest of `data_render` is the renderer's machinery.
 pub use data_render::{
     AllocError, BOX_PLOT_RECORD, BatchSource, ColumnHandle, ColumnPool, DefragPolicy, GrowthPolicy,
-    MAX_RECORD_FIELDS, RaggedSource, RecordSchema, RecordSource, TriangleSource,
+    MAX_RECORD_FIELDS, RaggedSource, RecordSchema, RecordSource, TREE_ROOT, TreeSource,
+    TriangleSource,
 };
 // Where a paint call draws: the target's size and the host's clip (#581).
 pub use data_render::PaintTarget;
@@ -412,6 +415,8 @@ pub use model::ribbon::{
     ArcSide, MAX_RIBBON_STROKE_WIDTH, RibbonAxis, RibbonEnd, RibbonLane, RibbonMode, RibbonOutline,
     RibbonSeries,
 };
+// Polygon series (#650): many filled polygons from a ragged vertex column.
+pub use model::polygon::{PolygonCategory, PolygonColor, PolygonOutline, PolygonSeries};
 // Molecules on a 3D chart (#560): the `DataRenderType::Molecule` series,
 // its bonds and look.
 // Cartoons on a 3D chart (#562): the `DataRenderType::Cartoon` series,
@@ -449,8 +454,8 @@ pub use model::internal::{ExpandedPanel, Expansion};
 pub use model::{
     Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationElement, AnnotationHandle,
     AnnotationKind, AnnotationLayer, AnnotationLineStyle, AnnotationSpace, ArrowStyle, AxisMap,
-    AxisSpace, BoxStyle, CellRef, InsetAnchor, InsetMarker, LayerRef, NoteAlign, OverlayLayer,
-    PixelSpace, ShapeStyle, Subplot, SubplotTextScale,
+    AxisSpace, BoxStyle, CellRef, DockSide, InsetAnchor, InsetMarker, LayerRef, NoteAlign,
+    OverlayLayer, PixelSpace, ShapeStyle, Subplot, SubplotTextScale, TrackDock,
 };
 pub mod decoration;
 

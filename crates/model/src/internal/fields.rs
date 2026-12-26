@@ -66,6 +66,8 @@ pub fn config(value: &crate::config::Config) -> ConfigFields<'_> {
         background,
         layout_state,
         snap_to_guides,
+        // Derived for resolved panels only (#647), never document state.
+        docked_bands: _,
     } = value;
     ConfigFields {
         chart_area,
@@ -145,6 +147,8 @@ pub fn config_mut(value: &mut crate::config::Config) -> ConfigFieldsMut<'_> {
         background,
         layout_state,
         snap_to_guides,
+        // Derived for resolved panels only (#647), never document state.
+        docked_bands: _,
     } = value;
     ConfigFieldsMut {
         chart_area,
@@ -203,6 +207,10 @@ pub struct AxisOptionsFields<'a> {
     pub category_bands: &'a Option<CategoryBands>,
     pub genomic: &'a Option<crate::genomic::GenomicAxis>,
     pub extra_ticks: &'a Vec<crate::config::ExtraTick>,
+    pub tick_place: &'a crate::config::AxisPlace,
+    pub label_place: &'a crate::config::AxisPlace,
+    pub title_place: &'a crate::config::AxisTitlePlace,
+    pub crossing_label: &'a crate::config::CrossingLabel,
 }
 
 /// Borrow every field of `value`.
@@ -236,6 +244,10 @@ pub fn axis_options(value: &crate::config::AxisOptions) -> AxisOptionsFields<'_>
         category_bands,
         genomic,
         extra_ticks,
+        tick_place,
+        label_place,
+        title_place,
+        crossing_label,
     } = value;
     AxisOptionsFields {
         scale,
@@ -266,6 +278,10 @@ pub fn axis_options(value: &crate::config::AxisOptions) -> AxisOptionsFields<'_>
         category_bands,
         genomic,
         extra_ticks,
+        tick_place,
+        label_place,
+        title_place,
+        crossing_label,
     }
 }
 
@@ -300,6 +316,10 @@ pub struct AxisOptionsFieldsMut<'a> {
     pub category_bands: &'a mut Option<CategoryBands>,
     pub genomic: &'a mut Option<crate::genomic::GenomicAxis>,
     pub extra_ticks: &'a mut Vec<crate::config::ExtraTick>,
+    pub tick_place: &'a mut crate::config::AxisPlace,
+    pub label_place: &'a mut crate::config::AxisPlace,
+    pub title_place: &'a mut crate::config::AxisTitlePlace,
+    pub crossing_label: &'a mut crate::config::CrossingLabel,
 }
 
 /// Mutably borrow every field of `value`.
@@ -333,6 +353,10 @@ pub fn axis_options_mut(value: &mut crate::config::AxisOptions) -> AxisOptionsFi
         category_bands,
         genomic,
         extra_ticks,
+        tick_place,
+        label_place,
+        title_place,
+        crossing_label,
     } = value;
     AxisOptionsFieldsMut {
         scale,
@@ -363,6 +387,10 @@ pub fn axis_options_mut(value: &mut crate::config::AxisOptions) -> AxisOptionsFi
         category_bands,
         genomic,
         extra_ticks,
+        tick_place,
+        label_place,
+        title_place,
+        crossing_label,
     }
 }
 
@@ -1612,6 +1640,7 @@ pub struct SubplotFields<'a> {
     pub marker: &'a Option<crate::layer::InsetMarker>,
     pub text_scale: &'a crate::layer::SubplotTextScale,
     pub anchor: &'a Option<crate::layer::InsetAnchor>,
+    pub dock: &'a Option<crate::layer::TrackDock>,
 }
 
 /// Borrow every field of `value`.
@@ -1624,6 +1653,7 @@ pub fn subplot(value: &crate::layer::Subplot) -> SubplotFields<'_> {
         marker,
         text_scale,
         anchor,
+        dock,
     } = value;
     SubplotFields {
         config,
@@ -1633,6 +1663,7 @@ pub fn subplot(value: &crate::layer::Subplot) -> SubplotFields<'_> {
         marker,
         text_scale,
         anchor,
+        dock,
     }
 }
 
@@ -1747,6 +1778,7 @@ pub struct SubplotFieldsMut<'a> {
     pub marker: &'a mut Option<crate::layer::InsetMarker>,
     pub text_scale: &'a mut crate::layer::SubplotTextScale,
     pub anchor: &'a mut Option<crate::layer::InsetAnchor>,
+    pub dock: &'a mut Option<crate::layer::TrackDock>,
 }
 
 /// Mutably borrow every field of `value`.
@@ -1759,6 +1791,7 @@ pub fn subplot_mut(value: &mut crate::layer::Subplot) -> SubplotFieldsMut<'_> {
         marker,
         text_scale,
         anchor,
+        dock,
     } = value;
     SubplotFieldsMut {
         config,
@@ -1768,6 +1801,7 @@ pub fn subplot_mut(value: &mut crate::layer::Subplot) -> SubplotFieldsMut<'_> {
         marker,
         text_scale,
         anchor,
+        dock,
     }
 }
 

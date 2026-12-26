@@ -149,6 +149,21 @@ fn all_shader_compilation_times_and_entry_coverage() {
                 renderer.pipelines.ensure_ribbon(kind, &layouts);
             }
         }
+        // The polygon pipelines (#650), created only when a panel draws a
+        // polygon series (the highlight when one is selected).
+        for pass in data_render::polygon::PolygonPass::ALL {
+            renderer.pipelines.ensure_polygon_pass(
+                &device,
+                renderer.pipeline_cache.as_ref(),
+                [
+                    &renderer.transform_bgl,
+                    &renderer.data_selection_bgl,
+                    &renderer.polygon_bgl,
+                ],
+                wgpu::TextureFormat::Rgba8Unorm,
+                pass,
+            );
+        }
         // The annotation marks (#603), created by the first frame that
         // draws an annotation on the target.
         renderer.pipelines.ensure_marks(
@@ -272,6 +287,8 @@ fn all_shader_compilation_times_and_entry_coverage() {
                     | "pick_reduce_data"
                     | "pick_reduce_parallel"
                     | "pick_reduce_tri_mesh"
+                    | "pick_tree"
+                    | "pick_reduce_tree"
                     | "scan_block"
             )
         ) {

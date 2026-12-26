@@ -101,6 +101,58 @@ pub(in crate::renderer) struct PreparedAreaLayer {
     pub(in crate::renderer) segment: Option<ColumnHandle>,
 }
 
+/// A tree series' layers and its picked subtree's redraw (#646).
+pub(in crate::renderer) struct PreparedTreeLayer {
+    pub(in crate::renderer) edges: wgpu::RenderPipeline,
+    pub(in crate::renderer) dots: wgpu::RenderPipeline,
+    pub(in crate::renderer) wedges: wgpu::RenderPipeline,
+    pub(in crate::renderer) transform_bg: wgpu::BindGroup,
+    pub(in crate::renderer) style_bg: wgpu::BindGroup,
+    pub(in crate::renderer) data: data_render::TreeData,
+    pub(in crate::renderer) vertices: u32,
+    pub(in crate::renderer) wedge_vertices: u32,
+    pub(in crate::renderer) selected: Option<(wgpu::RenderPipeline, wgpu::BindGroup)>,
+}
+
+impl PreparedTreeLayer {
+    pub(super) fn own(layer: data_render::ColumnTreeLayer<'_>) -> Self {
+        Self {
+            edges: layer.pipelines.edges.clone(),
+            dots: layer.pipelines.dots.clone(),
+            wedges: layer.pipelines.wedges.clone(),
+            transform_bg: layer.transform_bg.clone(),
+            style_bg: layer.style_bg.clone(),
+            data: layer.data,
+            vertices: layer.vertices,
+            wedge_vertices: layer.wedge_vertices,
+            selected: layer
+                .selected
+                .map(|selected| (selected.pipeline.clone(), selected.style_bg)),
+        }
+    }
+
+    pub(super) fn borrow(&self) -> data_render::ColumnTreeLayer<'_> {
+        data_render::ColumnTreeLayer {
+            pipelines: data_render::TreePipelines {
+                edges: &self.edges,
+                dots: &self.dots,
+                wedges: &self.wedges,
+            },
+            transform_bg: &self.transform_bg,
+            style_bg: &self.style_bg,
+            data: self.data.clone(),
+            vertices: self.vertices,
+            wedge_vertices: self.wedge_vertices,
+            selected: self.selected.as_ref().map(|(pipeline, style_bg)| {
+                data_render::TreeSelection {
+                    pipeline,
+                    style_bg: style_bg.clone(),
+                }
+            }),
+        }
+    }
+}
+
 /// A parallel coordinates series' rows and its picked row's redraw (#141).
 pub(in crate::renderer) struct PreparedParallelLayer {
     pub(in crate::renderer) pipeline: wgpu::RenderPipeline,
@@ -400,6 +452,42 @@ impl PreparedTriMeshLayer {
             field_bg: self.field_bg.clone(),
             charge: std::borrow::Cow::Borrowed(&self.charge),
             triangles: self.triangles,
+        }
+    }
+}
+
+/// Owned polygon layer (#650): a refcounted clone of the series' group 2.
+pub(in crate::renderer) struct PreparedPolygonLayer {
+    pub(in crate::renderer) pipeline: wgpu::RenderPipeline,
+    pub(in crate::renderer) transform_bg: wgpu::BindGroup,
+    pub(in crate::renderer) polygon_bg: wgpu::BindGroup,
+    pub(in crate::renderer) charge: crate::gpu_memory::SharedCharge,
+    pub(in crate::renderer) polygons: u32,
+}
+
+impl PreparedPolygonLayer {
+    pub(super) fn own(layer: data_render::polygon::ColumnPolygonLayer<'_>) -> Self {
+        Self {
+            pipeline: layer.pipeline.clone(),
+            transform_bg: layer.transform_bg.clone(),
+            polygon_bg: layer.polygon_bg,
+            charge: layer.charge.into_owned(),
+            polygons: layer.polygons,
+        }
+    }
+
+    /// Borrowed for a draw, through `transform` when a panel piece of a
+    /// broken axis draws it.
+    pub(super) fn borrow<'a>(
+        &'a self,
+        transform: Option<&'a wgpu::BindGroup>,
+    ) -> data_render::polygon::ColumnPolygonLayer<'a> {
+        data_render::polygon::ColumnPolygonLayer {
+            pipeline: &self.pipeline,
+            transform_bg: transform.unwrap_or(&self.transform_bg),
+            polygon_bg: self.polygon_bg.clone(),
+            charge: std::borrow::Cow::Borrowed(&self.charge),
+            polygons: self.polygons,
         }
     }
 }

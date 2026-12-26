@@ -390,6 +390,12 @@ fn samples() -> Vec<(String, &'static str, Value)> {
             bond_index: 2,
             distance_px: 0.0,
         },
+        renderer::PickedData::Polygon {
+            source_id: None,
+            series_id: "cells".into(),
+            polygon_index: 3,
+            distance_px: 0.0,
+        },
     ];
     for (index, picked) in picks.iter().enumerate() {
         push(

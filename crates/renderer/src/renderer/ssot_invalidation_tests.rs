@@ -1115,6 +1115,60 @@ fn extra_tick_edits() -> Vec<Edit> {
     cases
 }
 
+/// `baseline` with the bottom and left lines moved into the plot by
+/// `cross_at` (#797), so the places of their ticks, labels and titles can
+/// move with them.
+fn baseline_with_crossed_axes() -> Config {
+    let mut c = baseline();
+    let mid = |a: &crate::config::AxisOptions| (a.min + a.max) * 0.5;
+    c.bottom_x.cross_at = Some(mid(&c.left_y));
+    c.left_y.cross_at = Some(mid(&c.bottom_x));
+    c
+}
+
+/// Where a moved line's ticks, labels and title stand (#797): chrome only,
+/// the data area stays where the margins put it.
+fn cross_place_edits() -> Vec<Edit> {
+    use crate::config::{AxisPlace, AxisTitlePlace, CrossingLabel};
+    let mut cases = Vec::new();
+    for (name, apply, pixels) in [
+        (
+            "bottom_x.tick_place",
+            (|c: &mut Config| c.bottom_x.tick_place = AxisPlace::Line) as fn(&mut Config),
+            Pixels::Changed,
+        ),
+        (
+            "left_y.label_place",
+            |c| c.left_y.label_place = AxisPlace::Line,
+            Pixels::Changed,
+        ),
+        (
+            "bottom_x.title_place",
+            |c| c.bottom_x.title_place = AxisTitlePlace::End,
+            Pixels::Changed,
+        ),
+        // Labels at the edge have no crossing label to keep: the raster is
+        // redone (the axis changed) and draws the same pixels.
+        (
+            "left_y.crossing_label",
+            |c| c.left_y.crossing_label = CrossingLabel::Keep,
+            Pixels::Unchanged,
+        ),
+    ] {
+        cases.push(Edit {
+            name,
+            apply,
+            work: Work::Prefix,
+            differs: true,
+            raster: true,
+            annotation: false,
+            pixels,
+            streams: false,
+        });
+    }
+    cases
+}
+
 /// `c` with every axis bounded inside `(0, 1)`, so any of them can take a
 /// probability scale (#209): `max` 1.0 is outside the domain.
 fn in_unit_interval(mut c: Config) -> Config {
@@ -1614,6 +1668,95 @@ fn baseline_with_subplot() -> Config {
     c
 }
 
+/// Docking the subplot (#647) moves its frame beside the parent's plot and
+/// the parent's decorations on that side past it: geometry for both.
+fn dock_edits() -> Vec<Edit> {
+    // A build without tracks refuses a dock (FeatureDisabled).
+    if cfg!(not(feature = "tracks")) {
+        return Vec::new();
+    }
+    vec![Edit {
+        name: "subplots[0].dock (None -> Left of Parent)",
+        apply: |c| {
+            c.subplots[0].link_y = Some(crate::CellRef::Parent);
+            c.subplots[0].dock = Some(crate::TrackDock::new(
+                crate::CellRef::Parent,
+                crate::DockSide::Left,
+                30.0,
+            ));
+        },
+        work: Work::Packed,
+        differs: true,
+        raster: true,
+        annotation: false,
+        pixels: Pixels::Changed,
+        streams: false,
+    }]
+}
+
+/// [`baseline_with_subplot`] with the subplot docked left of the parent's
+/// plot (#647).
+fn baseline_with_track() -> Config {
+    let mut c = baseline_with_subplot();
+    c.subplots[0].link_y = Some(crate::CellRef::Parent);
+    c.subplots[0].dock = Some(crate::TrackDock::new(
+        crate::CellRef::Parent,
+        crate::DockSide::Left,
+        30.0,
+    ));
+    // Stored as a registered chart holds it: linked and placed, so an edit
+    // of the dock is not read as an edit of the linked range.
+    c.sync_subplot_links(None);
+    c
+}
+
+/// A docked track's gap and thickness (#647) move its frame and the
+/// parent's decorations on its side, a derived shift that the parent's
+/// stored config never holds; undocking keeps the frame and puts the
+/// parent's decorations back.
+fn track_edits() -> Vec<Edit> {
+    if cfg!(not(feature = "tracks")) {
+        return Vec::new();
+    }
+    fn case(name: &'static str, apply: fn(&mut Config)) -> Edit {
+        Edit {
+            name,
+            apply,
+            work: Work::Packed,
+            differs: true,
+            raster: true,
+            annotation: false,
+            pixels: Pixels::Changed,
+            streams: false,
+        }
+    }
+    vec![
+        case("subplots[0].dock.thickness", |c| {
+            if let Some(dock) = c.subplots[0].dock.as_mut() {
+                dock.thickness = 50.0;
+            }
+        }),
+        case("subplots[0].dock.gap", |c| {
+            if let Some(dock) = c.subplots[0].dock.as_mut() {
+                dock.gap = 8.0;
+            }
+        }),
+        case("subplots[0].dock.side (Left -> Right)", |c| {
+            if let Some(dock) = c.subplots[0].dock.as_mut() {
+                dock.side = crate::DockSide::Right;
+            }
+        }),
+        // Undocked, the track keeps the frame it was placed in, so no data
+        // moves: only the parent's decorations come back to its plot.
+        Edit {
+            work: Work::Prefix,
+            ..case("subplots[0].dock (Left -> None)", |c| {
+                c.subplots[0].dock = None
+            })
+        },
+    ]
+}
+
 /// [`baseline_with_subplot`] with the subplot's cell half as wide as the
 /// parent chart, so its text is drawn below its stored sizes (#292).
 fn baseline_with_small_subplot() -> Config {
@@ -2002,10 +2145,13 @@ fn matrix(resident: bool, cache: bool) {
         (baseline_with_overlay_x(), overlay_x_edits()),
         (baseline_with_subplot(), subplot_edits()),
         (baseline_with_small_subplot(), subplot_text_scale_edits()),
+        (baseline_with_subplot(), dock_edits()),
+        (baseline_with_track(), track_edits()),
         (baseline_with_annotations(), annotation_edits()),
         (baseline_with_categories(), category_edits()),
         (baseline_with_log_axes(), log_tick_edits()),
         (baseline(), extra_tick_edits()),
+        (baseline_with_crossed_axes(), cross_place_edits()),
         (baseline_with_log_axes(), log_unit_edits()),
         (baseline_with_crowded_corner(), label_clearance_edits()),
         (baseline_with_breaks(), break_edits()),
@@ -2224,6 +2370,10 @@ fn config_fields_are_classified() {
         category_bands: _, // category_edits(): bottom Changed, top Unchanged
         genomic: _, // genomic_axis_edits(): segments/order/gap rewrite the start table, no upload
         extra_ticks: _, // extra_tick_edits(): Prefix
+        tick_place: _, // cross_place_edits(): Prefix
+        label_place: _, // cross_place_edits(): Prefix
+        title_place: _, // cross_place_edits(): Prefix
+        crossing_label: _, // cross_place_edits(): Prefix, same pixels at the edge
         category_order: _, // ssot_category_order_edits_*: rewrites the lane table, no upload
     } = model::internal::fields::axis_options(top_x);
     let model::internal::fields::LabelStyleFields {
@@ -2327,6 +2477,9 @@ fn config_fields_are_classified() {
         // Owns the inset's placement (#392); drawn only through the frame it
         // derives, subplots[0].config.chart_area (geometry Packed).
         anchor: _,
+        // Owns a track's placement (#647): dock_edits() and track_edits(),
+        // geometry Packed for the track and the parent's decorations.
+        dock: _,
     } = model::internal::fields::subplot(&subplots.first().cloned().unwrap_or_default());
     let _ = baseline_with_subplot();
 }

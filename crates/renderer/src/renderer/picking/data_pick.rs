@@ -23,8 +23,12 @@ pub(super) enum DataPickRoute {
     #[cfg(feature = "tile_matrix")]
     TileMatrix,
     Parallel,
+    /// A tree series' nodes (#646).
+    Tree,
     Vector,
     Mesh,
+    /// A polygon series' polygons (#650).
+    Polygon,
     /// A field or contour; a series that draws neither (a line, a
     /// scatter) answers through the point pick only.
     Field,
@@ -57,10 +61,14 @@ impl DataPickRoute {
         // Without the `parallel` feature no series is a parallel one (#620).
         if cfg!(feature = "parallel") && primitives.parallel {
             Self::Parallel
+        } else if primitives.tree {
+            Self::Tree
         } else if primitives.vector {
             Self::Vector
         } else if primitives.mesh || primitives.mesh_contour {
             Self::Mesh
+        } else if primitives.polygon {
+            Self::Polygon
         } else {
             Self::Field
         }
@@ -90,8 +98,10 @@ impl DataPickRoute {
             #[cfg(feature = "tile_matrix")]
             Self::TileMatrix => Set::EMPTY.with(K::TileMatrix),
             Self::Parallel => Set::EMPTY.with(K::Parallel),
+            Self::Tree => Set::EMPTY.with(K::Tree),
             Self::Vector => Set::EMPTY.with(K::VectorCell),
             Self::Mesh => Set::EMPTY.with(K::TriMesh),
+            Self::Polygon => Set::EMPTY.with(K::Polygon),
             Self::Field if primitives.field || primitives.contour => {
                 Set::EMPTY.with(K::FieldContour).with(K::FieldCell)
             }
@@ -723,6 +733,9 @@ impl Renderer {
                 DataPickRoute::Parallel => {
                     self.parallel_data_pick(&display_config, cfg, paint_order, &mut data_series)?;
                 }
+                DataPickRoute::Tree => {
+                    self.tree_data_pick(request, cfg, paint_order, &mut data_series)?;
+                }
                 DataPickRoute::Vector => {
                     self.vector_data_pick(&config, request, cfg, paint_order, &mut data_series)?;
                 }
@@ -734,6 +747,9 @@ impl Renderer {
                     primitives,
                     &mut data_series,
                 )?,
+                DataPickRoute::Polygon => {
+                    self.polygon_data_pick(request, cfg, paint_order, &mut data_series)?;
+                }
                 DataPickRoute::Field => self.field_data_pick(
                     &config,
                     &display_config,

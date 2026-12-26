@@ -27,8 +27,8 @@ pub use annotation::{
     MeasuredText, NoteAlign, PixelSpace, ShapeStyle,
 };
 pub use layer::{
-    AnnotationLayer, CellRef, InsetAnchor, InsetMarker, LayerRef, OverlayLayer, Subplot,
-    SubplotTextScale,
+    AnnotationLayer, CellRef, DockSide, InsetAnchor, InsetMarker, LayerRef, OverlayLayer, Subplot,
+    SubplotTextScale, TrackDock,
 };
 pub mod format;
 pub mod genomic;
@@ -123,6 +123,7 @@ pub mod boxplot {
 pub mod cartoon;
 pub mod energy_levels;
 pub mod feynman;
+pub mod hierarchy;
 /// The series, selection and style types of the legacy chart documents,
 /// kept as readers for documents written before 0.13 (#496).
 pub mod legacy;
@@ -130,6 +131,7 @@ pub mod molecule;
 pub mod parallel;
 pub mod polar;
 pub mod ribbon;
+pub mod polygon;
 pub mod ternary;
 pub mod tri_mesh;
 pub mod view3d;
@@ -144,6 +146,7 @@ pub use feynman::{
     FeynmanVertex, MomentumArrow, MomentumSide, ParticleLine, Propagator, TimeDirection,
     VertexMarker, VertexRole, Wiggle,
 };
+pub use hierarchy::{TreeAxis, TreeDepth, TreeNodeSet, TreeNodes, TreeSeries, TreeShape};
 pub use molecule::{
     MoleculeBonds, MoleculeColor, MoleculeRepresentation, MoleculeSeries, MoleculeStyle,
 };
@@ -156,6 +159,7 @@ pub use ribbon::{
     ArcSide, MAX_RIBBON_STROKE_WIDTH, RibbonAxis, RibbonEnd, RibbonLane, RibbonMode, RibbonOutline,
     RibbonSeries,
 };
+pub use polygon::{PolygonCategory, PolygonColor, PolygonOutline, PolygonSeries};
 pub use tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
 pub mod radar;
 pub use radar::{MIN_RADAR_CATEGORIES, RadarChart};

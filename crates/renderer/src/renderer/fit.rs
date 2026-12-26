@@ -299,6 +299,19 @@ pub(super) fn build_fit_token_from_state(
             for id in ribbon.columns() {
                 push_fit_column_stamp(pool, streaming_sources, &mut columns, FIT_ROLE_Y, id)?;
             }
+        } else if let Some(tree) = item.render_type.tree() {
+            // A tree reads its tree column and, unless it is a cladogram,
+            // its distance column (#646): each stamps the token.
+            push_fit_column_stamp(
+                pool,
+                streaming_sources,
+                &mut columns,
+                FIT_ROLE_Y,
+                tree.tree_column(item),
+            )?;
+            if let Some(distance) = tree.distance_column(item) {
+                push_fit_column_stamp(pool, streaming_sources, &mut columns, FIT_ROLE_X, distance)?;
+            }
         } else if let Some(tiles) = item.render_type.tile_matrix() {
             // A tile matrix reads its entries' column and row indices, or in
             // dense form only the length of its first value column, which
@@ -1655,6 +1668,27 @@ impl Renderer {
                     };
                     if state.config.series_fit_roles(layer, &item.series_id).1 {
                         y_extent.union(&own_y);
+                    }
+                }
+                // A polygon series fits from its vertex columns' statistics
+                // (#650): its ragged column's finite x values and its y
+                // column's, every registered vertex.
+                for item in &state.series {
+                    if item.render_type.polygons().is_none() {
+                        continue;
+                    }
+                    let (x, y) = state.config.series_fit_roles(layer, &item.series_id);
+                    if x {
+                        x_extent.union(&crate::chart::Chart::ragged_extent(
+                            &self.pool,
+                            &item.x_column,
+                        )?);
+                    }
+                    if y {
+                        y_extent.union(&crate::chart::Chart::slot_extent(
+                            &self.pool,
+                            &item.y_column,
+                        )?);
                     }
                 }
                 // A triangle mesh fits from its vertex columns' statistics

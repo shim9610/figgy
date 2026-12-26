@@ -78,7 +78,7 @@ GPU 컬럼 풀에 올리지 않는 비상주(스트리밍) 컬럼 등록, 원본
 - **활성 레이어 키** `active_layer`는 `"Base"`(기본), `{ "Overlay": 0 }`, `"Annotations"`, `{ "Subplot": 0 }`, `{ "SubplotOverlay": [0, 0] }` 중 하나다. 데이터와 장식의 그림은 바꾸지 않고 히트 맵 등록과 선택 표시, `autoFitAll`이 맞출 축에만 영향을 준다. 범위 밖의 `Overlay`·`Subplot` 인덱스와 서브플롯 인덱스가 범위 밖인 `SubplotOverlay`는 `"Base"`로, 서브플롯은 있지만 그 오버레이가 없는 `SubplotOverlay`는 해당 `{ "Subplot": i }`로 저장한다. `setActiveLayer(layer)` / `activeLayer()`가 이 키만 바꾸고 읽는다. `setActiveLayer`는 저장된 값을 객체로 돌려준다(저수준 `FiggyChart`와 `<figgy-chart>` 모두). `autoFitAll(pad)`는 활성 레이어의 축만 맞춘다. `"Base"`와 `"Annotations"`는 부모의 `bottom_x`·`left_y`를, `{ "Subplot": i }`는 서브플롯 `i`의 `bottom_x`·`left_y`를, `{ "Overlay": n }`과 `{ "SubplotOverlay": [i, n] }`은 그 오버레이 자기 축을 맞춘다. `y_axis`(오버레이의 `link_y`가 켜져 있으면 따르는 부모 Y 축)와, `link_x`가 꺼져 있으면 `x_axis`도 맞춘다. 각 축은 그 축에 그려지는 시리즈로 맞추므로 기본 설정의 오버레이 시리즈는 자기 차트의 X 축에는 들어가고 `left_y`에는 들어가지 않는다. 링크된 축(서브플롯과 오버레이의 `link_x`, `link_y`)은 X와 Y를 따로 따져 링크 묶음 전체의 시리즈로 맞추고 묶음 전체를 움직인다. 자세한 규칙은 [WASM 가이드의 범위 맞춤](https://github.com/shim9610/figgy/blob/master/crates/renderer/WASM.md#5-빌드-산출물cratesweb--pkg)을 참고한다. `"Annotations"`이면 포인터 처리(`FiggyChart`와 `FiggyBoundedChart`의 `hitTest`, `onPress`)가 주석 항목을 가장 먼저 검사해 `annotation_<n>`을 반환하고, 다른 값이면 클릭이 주석을 통과한다. 원형 차트에는 오버레이와 서브플롯이 없으므로 `Overlay`·`Subplot`·`SubplotOverlay` 값을 `"Base"`로 읽고 저장하며, 값이 바뀌면 `decorations.selected`를 지운다.
 - **주석 레이어 키** `annotations`는 `{ "visible": true, "items": [...] }`이며 빈 `items`는 생략한다. 각 항목은 `{ "id": "mean", "visible": true, "kind": { "ReferenceLine": { "axis": "Y", "value": 0.5, "style": { "color": {...}, "width": 1.5, "style": "Dash" }, "label": <RichText | null> } } }` 형태이고(`ReferenceLine`의 `below: true`는 선을 데이터 아래에 그리며 라벨은 위에 남는다, #771; 기본값 `false`는 생략) `id`가 빈 문자열이거나 `visible`이 `true`면 그 키를 생략한다. `kind`는 `ReferenceLine` / `Span { axis, from, to, fill }` / `Text { anchor, text, box_style, align }` / `Arrow { from, to, style, text }` / `Rect { from, to, style }` / `Ellipse { from, to, style }` / `Polygon { vertices, style }`(도형 주석, #138; `style`은 `ShapeStyle { fill, border, below }`로 기본값은 생략) 중 하나이며, 앵커는 `{ "Data": { "x": 1.0, "y": 2.0 } }` 또는 `{ "Ratio": { "x": 0.5, "y": 0.5 } }`다. 값이나 앵커를 배치할 수 없는 항목은 오류 없이 건너뛰고, 저수준 `FiggyChart.annotationWarnings()`(원형 차트는 `FiggyBoundedChart.annotationWarnings()`)가 `[{ "id": "mean", "index": 0, "reason": "OutOfRange" }]` 형식의 배열로 알린다(`id`는 id가 없는 항목이면 `null`). `reason`은 `NonFinite`(NaN·무한대), `NoValueAxis`(값 축이 없는 원형 차트나 극좌표 차트의 `Data` 앵커·축 값), `OutOfRange`(축 범위나 패널 밖, 로그축의 0 이하 값), `EmptyText`(빈 텍스트) 중 하나다. `Text`의 `align`(#258)은 글상자의 어느 점(`"TopLeft"`, `"Top"`, …, `"BottomRight"`)을 앵커에 맞출지 정하며, 기본값 `"TopLeft"`이면 생략한다. `Ratio` 앵커 `(1, 1)`과 `"BottomRight"`이면 플롯의 오른쪽 아래 모서리에 놓인다. `addCornerNote(text, corner)`는 `RichText` 객체 `text`를 가진 글상자를 `corner`(`FiggyNoteAlign`: `"TopLeft"`, `"Top"`, …, `"BottomRight"`)에 추가하고 그 id를 돌려준다. 메모는 자기 글(예: 차트 값의 단위)을 직접 가지는 평범한 `Text` 주석이다. `FiggyChart`의 `annotationWarnings()`와 주석 조회 메서드(`annotations()`, `hitAnnotation` 등)는 마지막으로 그린 프레임을 기준으로 하므로, `addAnnotation` / `setAnnotation` / `removeAnnotation`으로 바꾼 항목은 다음 `frame()`이 그린 뒤에 반영된다. `FiggyBoundedChart`는 편집 호출 안에서 바로 반영한다. 자세한 내용은 [주석 레이어 메서드](../renderer/WASM.md#annotation-layer)를 참고한다.
 - **오버레이 키** `overlays`는 `OverlayLayer` 배열이며 비어 있으면 생략한다. 각 항목은 `{ "y_axis": AxisOptions, "link_x": false, "x_axis": AxisOptions, "link_y": true, "series": ["id", ...], "legend": Legend }` 형태로, `series`는 비어 있으면, `legend`는 `null`이면, `link_x`는 `true`(기본)이면, `link_y`는 `false`(기본)이면, `x_axis`는 기본 X 축 옵션이면 생략하고 `y_axis`는 항상 쓴다(빠지면 기본 Y 축 옵션으로 읽는다). 이 키들이 없는 예전 문서는 그대로 읽히고, 다시 저장해도 같은 JSON이 된다. 한 시리즈 id는 최대 한 오버레이에만 적을 수 있고, 적지 않은 시리즈는 기본 레이어에 속한다. 기본 설정에서는 오버레이의 `y_axis`가 그 오버레이 시리즈의 Y 범위·스케일·방향을 정하고, X 축은 부모와 함께 쓴다. `link_x`가 `false`이면 오버레이 자기 `x_axis`가 X를 정하고 위쪽에 그려지며, `link_y`가 `true`이면 부모의 `left_y`가 Y를 정하고 오버레이는 Y 축을 그리지 않는다. 연결한 쪽의 자기 축도 문서에 남으므로 연결을 끄면 다시 쓰인다. 데이터 영역은 부모와 함께 쓴다. 스트리밍 소스 시리즈는 오버레이에 넣을 수 없다. 주석은 부모 축 기준으로 기본 레이어에 한 번 그린다.
-- **서브플롯 키** `subplots`는 같은 문서에 그리는 차트 배열이며 비어 있으면 생략한다. 각 항목은 `{ "config": Config, "series": ["id", ...], "link_x": "Parent", "link_y": { "Subplot": 0 }, "marker": { ... } }` 형태로, `config`는 자기 `chart_area`(부모와 같은 표면 좌표)와 축 4개, 제목, 범례, `overlays`를 가진 완전한 차트다(그 안의 `subplots`는 비어 있어야 하고 `annotations`는 기본값이어야 한다). `series`는 비어 있으면, `link_x` / `link_y` / `marker`는 `null`이면 생략한다. 링크가 없으면 축은 그 차트 자신의 것이고, 링크가 있으면 `bottom_x` / `left_y`의 범위·스케일·방향·눈금 간격이 대상(`"Parent"` 또는 더 앞 번호의 `{ "Subplot": j }`)을 따른다. 한 시리즈 id는 서브플롯 하나에만 적을 수 있고, 부모의 오버레이에 적은 id는 서브플롯에 적을 수 없다. 스트리밍 소스 시리즈는 서브플롯에 넣을 수 없다. 문서 출력과 캔버스는 모든 차트 영역의 합집합을 덮는다. `chart_area`는 문서 어디에나 둘 수 있다(#205). 다른 차트의 플롯 안에 두면 인셋이 되어 그 차트 위에 그려지고, 패널이 겹친 자리에서는 위에 그려진 패널이 포인터를 받는다. `marker`(#205)는 인셋이 확대하는 창을 부모에 표시한다. `{ "window": [[x0, x1], [y0, y1]], "line": { "color": { ... }, "width": 1.0, ... }, "connectors": true }` 형태이고 모든 키에 기본값이 있어 `{}`만으로 켠다. `window`를 생략하면 인셋의 축에서 유도하고, `line`은 주석 선 스타일, `connectors`는 창 모서리에서 인셋 플롯으로 가는 연결선을 그릴지다. figgy-model 0.12.1 이하는 `marker`를 무시한다. `anchor`(#392)는 인셋이 부모 플롯 안에 놓인 자리 `{ "parent": "Parent", "frame": [[left, right], [top, bottom]] }`이며, `frame`은 부모 데이터 영역에 대한 비율이고 `parent`는 `"Parent"` 또는 `{ "Subplot": j }`다. 키가 있으면 이 값이 배치를 정하고, 부모 플롯이 움직일 때마다 `chart_area`를 여기서 다시 정한다. 없으면(기본값, 생략) `chart_area`가 배치를 정한다. 부모 플롯을 처음 움직이는 호출이 `anchor`를 쓰므로, 이 키가 없는 인셋도 그때 키가 생긴다. 필드 의미는 [설정 레퍼런스](../renderer/CONFIG.md#subplot-configsubplots-1)에 있다. `text_scale`(#292)은 `"Auto"`(기본값, 생략) 또는 `"Fixed"`다. `"Auto"`이면 서브플롯의 글자(차트 제목, 축 제목, 눈금 라벨, 범례, 색상 막대 라벨과 제목, 범주 묶음 머리글, 값 라벨)를 저장된 크기에 배율을 곱해 그린다. 배율은 셀 너비 / 부모 차트 너비와 셀 높이 / 부모 차트 높이 가운데 작은 값의 세제곱근을 0.5~1로 제한한 값이며, 그릴 때마다 `chart_area`에서 계산하고 문서에는 쓰지 않는다. `"Fixed"`이면 저장된 크기 그대로 그린다. 이 키가 없는 문서는 `"Auto"`로 읽히고 다시 저장해도 키가 생기지 않는다. figgy-model 0.12.1 이하는 `text_scale`을 무시하고 저장된 크기로 그린다.
+- **서브플롯 키** `subplots`는 같은 문서에 그리는 차트 배열이며 비어 있으면 생략한다. 각 항목은 `{ "config": Config, "series": ["id", ...], "link_x": "Parent", "link_y": { "Subplot": 0 }, "marker": { ... } }` 형태로, `config`는 자기 `chart_area`(부모와 같은 표면 좌표)와 축 4개, 제목, 범례, `overlays`를 가진 완전한 차트다(그 안의 `subplots`는 비어 있어야 하고 `annotations`는 기본값이어야 한다). `series`는 비어 있으면, `link_x` / `link_y` / `marker`는 `null`이면 생략한다. 링크가 없으면 축은 그 차트 자신의 것이고, 링크가 있으면 `bottom_x` / `left_y`의 범위·스케일·방향·눈금 간격이 대상(`"Parent"` 또는 더 앞 번호의 `{ "Subplot": j }`)을 따른다. 한 시리즈 id는 서브플롯 하나에만 적을 수 있고, 부모의 오버레이에 적은 id는 서브플롯에 적을 수 없다. 스트리밍 소스 시리즈는 서브플롯에 넣을 수 없다. 문서 출력과 캔버스는 모든 차트 영역의 합집합을 덮는다. `chart_area`는 문서 어디에나 둘 수 있다(#205). 다른 차트의 플롯 안에 두면 인셋이 되어 그 차트 위에 그려지고, 패널이 겹친 자리에서는 위에 그려진 패널이 포인터를 받는다. `marker`(#205)는 인셋이 확대하는 창을 부모에 표시한다. `{ "window": [[x0, x1], [y0, y1]], "line": { "color": { ... }, "width": 1.0, ... }, "connectors": true }` 형태이고 모든 키에 기본값이 있어 `{}`만으로 켠다. `window`를 생략하면 인셋의 축에서 유도하고, `line`은 주석 선 스타일, `connectors`는 창 모서리에서 인셋 플롯으로 가는 연결선을 그릴지다. figgy-model 0.12.1 이하는 `marker`를 무시한다. `anchor`(#392)는 인셋이 부모 플롯 안에 놓인 자리 `{ "parent": "Parent", "frame": [[left, right], [top, bottom]] }`이며, `frame`은 부모 데이터 영역에 대한 비율이고 `parent`는 `"Parent"` 또는 `{ "Subplot": j }`다. 키가 있으면 이 값이 배치를 정하고, 부모 플롯이 움직일 때마다 `chart_area`를 여기서 다시 정한다. 없으면(기본값, 생략) `chart_area`가 배치를 정한다. 부모 플롯을 처음 움직이는 호출이 `anchor`를 쓰므로, 이 키가 없는 인셋도 그때 키가 생긴다. 필드 의미는 [설정 레퍼런스](../renderer/CONFIG.md#subplot-configsubplots-1)에 있다. `text_scale`(#292)은 `"Auto"`(기본값, 생략) 또는 `"Fixed"`다. `"Auto"`이면 서브플롯의 글자(차트 제목, 축 제목, 눈금 라벨, 범례, 색상 막대 라벨과 제목, 범주 묶음 머리글, 값 라벨)를 저장된 크기에 배율을 곱해 그린다. 배율은 셀 너비 / 부모 차트 너비와 셀 높이 / 부모 차트 높이 가운데 작은 값의 세제곱근을 0.5~1로 제한한 값이며, 그릴 때마다 `chart_area`에서 계산하고 문서에는 쓰지 않는다. `"Fixed"`이면 저장된 크기 그대로 그린다. 이 키가 없는 문서는 `"Auto"`로 읽히고 다시 저장해도 키가 생기지 않는다. figgy-model 0.12.1 이하는 `text_scale`을 무시하고 저장된 크기로 그린다. `dock`(#647)은 서브플롯을 다른 패널의 플롯 한쪽 변에 붙은 주석 트랙으로 만든다. `{ "parent": "Parent", "side": "Left", "gap": 4.0, "thickness": 24.0 }` 형태이며 `parent`는 `"Parent"` 또는 더 앞 번호의 `{ "Subplot": j }`, `side`는 `"Left"` / `"Right"` / `"Top"` / `"Bottom"`, `gap`(기본값 0, 0이면 생략)과 `thickness`(8 이상)는 논리 픽셀이다. `Left`·`Right`이면 `link_y`, `Top`·`Bottom`이면 `link_x`가 같은 `parent`를 가리켜야 하고 `anchor`는 없어야 한다. 키가 있으면 트랙의 `chart_area`는 부모 플롯에서 다시 정하며, 같은 변의 트랙은 서브플롯 순서대로 바깥쪽으로 쌓인다. 없으면(기본값, 생략) 지금까지와 같다. 이 키가 없는 문서는 그대로 읽히고 다시 저장해도 키가 생기지 않는다.
 - **오프셋 스펙트럼 키** `line_offsets`는 `None`이면 생략한다. `{ "line_offsets": { "series": ["T300", "T325"], "step_y": 0.5, "step_x": 6.0 } }`가 전체 형태이며 `step_x`는 `0.0`이면 생략한다(빠진 키는 기본값 `0.0`과 빈 목록으로 읽는다). `series`에 적은 순서가 쌓는 순서이고, `k`번째 시리즈는 y로 `k * step_y`, x로 `k * step_x`만큼 밀려 그려진다. 간격은 데이터 단위이며 로그 축에서는 데케이드 단위다. 선 종류(`Line`, `ScatterLine`, `LineScatterErrorbarX/Y/XY`) 시리즈만, id마다 한 번씩 개수 제한 없이 적을 수 있고, 기본 레이어나 오버레이의 시리즈여야 한다. 서브플롯은 자기 `config` 안에 따로 `line_offsets`를 둔다. 모르는 id, 다른 종류의 시리즈, 유한하지 않은 간격, 극좌표 차트, 구성원과 다른 시리즈를 잇는 `ToSeries` 채우기, 스트리밍 소스 시리즈는 `setConfig` / `setSeries`가 오류로 거부한다. 밀린 양은 그릴 때만 적용하므로 `pickPoint` / `pickData`, `selectionDetails`, `stepSelection`은 컬럼에 든 원래 값과 인덱스를 보고하고, `autoFitAll`은 밀린 위치까지 범위에 넣는다. 필드 의미는 [설정 레퍼런스](../renderer/CONFIG.md#lineoffsets-configline_offsets-1)에 있다.
 
 다음 직렬화 예에서는 선택 키 20개를 생략했다. `series.source_id`, 선 스타일의 선택 키 3개(`fill` / `fill_color` / `interpolation`), 스타일 매핑 키 6개, 연속 값 매핑 키 2개(`point_color_map` / `point_size_map`), 개별 스타일 키 7개, `picked_point.source_id`가 해당한다.
@@ -159,7 +159,7 @@ GPU 컬럼 풀에 올리지 않는 비상주(스트리밍) 컬럼 등록, 원본
 | `line_style` (LineStylePreset) | `"Solid"` `"Dash"` `"Dot"` `"DashDot"` `"DashDotDot"` `"ShortDash"` `"ShortDot"` `"ShortDashDot"` `"LongDash"` `"LongDashDot"` `"LongDashDotDot"` |
 | `corner` (LegendCorner) | `"TopLeft"` `"TopRight"` `"BottomLeft"` `"BottomRight"` |
 | `point_shape` (ScatterShape) | `"Circle"` `"Square"` `"Triangle"` `"Diamond"` `"Cross"` `"CircleFilled"` `"SquareFilled"` `"TriangleFilled"` `"DiamondFilled"` `"TriangleDown"` `"TriangleLeft"` `"TriangleRight"` `"Plus"` `"Pentagon"` `"Hexagon"` `"Octagon"` `"Star"` `"TriangleDownFilled"` `"TriangleLeftFilled"` `"TriangleRightFilled"` `"PlusFilled"` `"CrossFilled"` `"PentagonFilled"` `"HexagonFilled"` `"OctagonFilled"` `"StarFilled"` |
-| `render_type` (DataRenderType, 태그) | `"Scatter"` `"Line"` `"ScatterLine"` `"ScatterErrorbarX"` `"ScatterErrorbarY"` `"ScatterErrorbarXY"` `"LineScatterErrorbarX"` `"LineScatterErrorbarY"` `"LineScatterErrorbarXY"` `"Histogram"` `"Heatmap"` `"Contour"` `"HeatmapContour"` `"Vector"` `"CategoryBars"` `"BoxPlot"` `"RangeBars"` `"RangeLinks"` `"Radar"` `"Ternary"` `"Streamlines"` `"RgbImage"` `"Parallel"` `"EnergyLevels"` `"TriMesh"` `"Feynman"` `"MonotonicLine"` `"Molecule"` `"Cartoon"` |
+| `render_type` (DataRenderType, 태그) | `"Scatter"` `"Line"` `"ScatterLine"` `"ScatterErrorbarX"` `"ScatterErrorbarY"` `"ScatterErrorbarXY"` `"LineScatterErrorbarX"` `"LineScatterErrorbarY"` `"LineScatterErrorbarXY"` `"Histogram"` `"Heatmap"` `"Contour"` `"HeatmapContour"` `"Vector"` `"CategoryBars"` `"BoxPlot"` `"RangeBars"` `"RangeLinks"` `"Radar"` `"Ternary"` `"Streamlines"` `"RgbImage"` `"Parallel"` `"EnergyLevels"` `"TriMesh"` `"Feynman"` `"MonotonicLine"` `"Molecule"` `"Cartoon"` `"Tree"` |
 | `err_x` / `err_y` (ErrorRef, 태그) | `"Symmetric"` (`{column}`) / `"Asymmetric"` (`{lower, upper}`) |
 | `side` (Side) | `"Top"` `"Bottom"` `"Left"` `"Right"` |
 | `align` (BarAlign, 색상 막대) | `"Start"` `"Center"` `"End"` |
@@ -260,6 +260,7 @@ JavaScript 타임스탬프에는 `"unit": "Milliseconds"`를 사용한다. 한�
 - 범주의 `rich_label`(#203)은 일반 `label` 대신 그리는 서식 있는 텍스트다. 키가 없으면 `label`을 그린다. 예: `{ "id": "3P*", "label": "3P*", "rich_label": { "segments": [...], ... } }`(TeX 수식으로 만든 항 기호 등).
 - 축의 `category_bands`(#357)는 범주형 `bottom_x`·`left_y`의 범주 하나 건너 하나(둘째 범주부터: 1, 3, 5, …)의 칸 뒤에 플롯을 가로지르는 띠를 그린다. 예: `"category_bands": { "fill": { "r": 0.97, "g": 0.97, "b": 0.98, "a": 1.0 }, "every": "Alternate" }`. 격자와 데이터 아래에 그리고, 범주 개수 상한은 없다. `fill`의 각 채널은 0~1이어야 한다(`category_bands_fill`). 수치 축과 `top_x`·`right_y`에서는 아무것도 그리지 않는다. 키가 없으면(기본값, 생략) 띠가 없다.
 - 축의 `extra_ticks`(#772)는 지정한 값의 눈금 목록이다. 예: `"extra_ticks": [{ "value": -10, "text": <RichText> }, { "value": 7.3, "grid": false }]`. `text`가 없으면 축 형식으로 값을 쓰고, 빈 텍스트면 그 라벨을 숨긴다. `mark`·`grid`는 기본값 `true`이며 생략한다. 자동 눈금과 같은 값이면 그 눈금을 대신하고, 지정 눈금의 라벨은 항상 남는다. 선형·로그 축만 받으며 범주형·유전체·확률·웹 메르카토르·타임스탬프 축과 컬러바는 거부한다(`extra_ticks_axis`). 비어 있으면 생략한다.
+- 축의 `tick_place`·`label_place`(값 `"Edge"`, `"Line"`), `title_place`(`"Edge"`, `"End"`), `crossing_label`(`"Omit"`, `"Keep"`)(#797)은 `cross_at`이 옮긴 축선을 눈금, 라벨, 제목이 따라가게 한다. 예: `"bottom_x": { "cross_at": 0, "tick_place": "Line", "label_place": "Line", "title_place": "End" }`. `"Line"`이면 눈금이나 라벨이 옮긴 축선 바깥쪽에 서고, `"End"`이면 제목이 축선의 먼 끝에 회전 없이 선다. 다른 축의 옮긴 축선이 지나가는 라벨은 빠지며, `crossing_label: "Keep"`이면 그 축선 너머 낮은 쪽에 그린다(두 축 모두 `"Keep"`이면 x축 라벨 하나). 여백은 그대로라 데이터 영역은 움직이지 않는다. 기본값(`"Edge"`, `"Omit"`)은 생략하며 `getConfig`도 쓰지 않는다.
 - 축의 `category_groups`(#203)는 범주형 `bottom_x`·`top_x`의 이웃한 범주 묶음에 다는 그룹 머리글이다. 예: `"category_groups": { "groups": [{ "label": { ... }, "first": "1S", "last": "1F*", "bracket": true }] }`. `first`·`last`는 그 축의 범주 id여야 하고, 묶음은 축 순서대로 겹치지 않아야 하며 개수 상한은 없다. `offset`(생략하면 `[0, 0]`)은 머리글을 드래그한 거리다. 수치 축과 y축은 이 키를 거부한다.
 - 축의 `category_window`(#205)는 범주형 축이 보여 주는 칸의 범위 `[from, to]`다(범주 `i`의 칸은 `i - 0.5..i + 0.5`). 키가 없으면 모든 칸을 보여 주고, 그때 `getConfig`도 이 키를 쓰지 않는다. `set_x_range` / `set_y_range`와 뷰 상태는 범주형 축에서 `min` / `max` 대신 이 값을 쓰며, `auto_fit_*`은 범주형 축을 바꾸지 않는다. 수치 축에서는 무시한다. 라벨이 겹치는 범주형 축은 라벨을 숨기지 않고 여러 줄로 엇갈려 그린다(#205).
 - 차트의 `plot_background`(#203)는 데이터 영역과 격자 아래를 채우는 색이다. 키가 없으면 투명하다. 부모 데이터 영역 안에 놓는 인셋 서브플롯에 지정해 부모의 격자와 데이터가 비치지 않게 한다.
@@ -1273,6 +1274,13 @@ and, when its position names a category, `category_id` and
 `category_label`. `stepSelection(dx, dy)` walks the points and the box
 plot series with points.
 
+A box override can carry its own `violin` style (#796), omitted when
+unset: `{ "fill": …, "outline": true, "outline_width": 3.0,
+"outline_color": … }` styles that category's violin, both halves. Its
+outline replaces the box style's outline on the violin, and its `fill`
+(omitted: the override's `color`, then the half's own fill) wins over the
+override's `color`. The box keeps the override's `style`.
+
 <a id="rangebars-render_type"></a>
 
 ## `RangeBars` render_type
@@ -1331,6 +1339,17 @@ past the progress split or the plot background. Only range bar labels take
 `contrast_ink` (a category bar series refuses it with `contrast_ink_series`).
 A timeline's `left_y` names `"category_bands": { "fill": { … }, "every":
 "Alternate" }`, a band behind every other row (see the axis keys).
+
+`overrides` (#796, omitted when unset) restyles single bars by their row:
+`[{ "row": 1, "color": …, "style": { "material": "Hatch", … } }]`. `color`
+sets that bar's fill and needs `color_by` `"Single"` (a direction, state or
+row colour reads as data, so another mode refuses it with
+`range_bar_override_color`); `style` replaces the series' style whole for
+that bar (material, so `"Hatch"` for print, corner radius, outline,
+texture, gloss, emphasis). Later overrides of one row layer over earlier
+ones, a row past the data draws nothing, and any number of them is
+accepted. The bar's position, ends, pick and `selectionDetails()` stay as
+they were.
 
 ## `RangeLinks` render_type
 
@@ -1709,6 +1728,66 @@ the series names its vertex heights in `"z_column"` (rejected when absent),
 box floor. A pick answers the triangle the pixel shows, or a floor contour,
 and the picked triangle's `selectionDetails()` also carries `z` (the three
 vertex heights).
+
+<a id="tree-render_type"></a>
+
+## `Tree` render_type
+
+A tree series ([#646](https://github.com/shim9610/figgy/issues/646)) draws
+a rooted tree or a forest: a phylogram, a cladogram or a clustering
+dendrogram. Register its topology with `registerTree(id, Uint32Array)`: one
+row per node in pre-order (every node before its children), each the row of
+its parent or `0xFFFFFFFF` for a root. The series names that tree column in
+its leaf-axis slot (`y_column` when `depth_axis` is `"X"`, the default;
+`x_column` when it is `"Y"`) and, in the depth-axis slot, an ordinary
+column holding each node's distance from the root or, for a dendrogram,
+its merge height. With `"depth": "Topology"` the depth is the node's edge
+count from its root and the distance slot may be `""`.
+
+The host computes the data (the topology, the distances, the leaf order);
+the renderer only places it: the `r`-th leaf in row order sits at `r` on
+the leaf axis, so a heatmap whose rows follow the same order lines up with
+the leaves, and an internal node sits at the midpoint of its first and
+last child. Nothing is reordered.
+
+```json
+{
+  "series_id": "phylo",
+  "x_column": "distance",
+  "y_column": "nodes",
+  "render_type": {
+    "Tree": {
+      "line": { "line_style": "Solid", "line_color": { "r": 0.1, "g": 0.1, "b": 0.1, "a": 1.0 }, "line_width": 1.5 },
+      "shape": "Elbow",
+      "align_tips": true,
+      "nodes": { "on": "Internal", "radius_px": 3.0 },
+      "collapsed": [4],
+      "wedge_color": { "r": 0.2, "g": 0.4, "b": 0.8, "a": 0.4 }
+    }
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `line` | The edges' stroke: solid, linear, no fill. |
+| `shape` | `"Elbow"` (default): along the leaf axis at the parent's depth, then along the depth axis. `"Slanted"`: straight from the parent. |
+| `depth` | `"Distance"` (default): the distance column's value. `"Topology"`: the edge count from the root. |
+| `depth_axis` | `"X"` (default): depth along `bottom_x`. `"Y"`: depth along `left_y` (a dendrogram on its leaves, or a circular tree on a polar chart). |
+| `align_tips` | Extends each leaf to the deepest tip, in the same stroke. |
+| `nodes` | Dots: `on` (`"All"`, `"Leaves"` or `"Internal"`), `radius_px` and an optional `color`. |
+| `collapsed` | Rows of collapsed nodes, strictly ascending: each draws a wedge over its leaves out to its clade's deepest node in place of its clade. Positions do not move. A row past the tree is an error. |
+| `wedge_color` | The wedges' fill; the line colour, faded, when absent. |
+
+On a polar chart with `"depth_axis": "Y"` the leaves run round the angle
+axis (give it one category per leaf) and the depth along the radius; the
+elbows' leaf-axis legs are arcs. A pick answers the node whose edge or dot
+is nearest as a `"point"` (`point_index` the row); the picked node's whole
+subtree is redrawn in the selection's colour. `selectionDetails()` carries
+`index` (the row) and `distance` (the distance column's value, `null` for
+a cladogram without one); `stepSelection(dx, 0)` walks the rows in
+pre-order. Streamed tree columns are refused, and the vector SVG export
+refuses tree series.
 
 <a id="monotonicline-render_type"></a>
 

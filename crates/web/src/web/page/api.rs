@@ -706,6 +706,28 @@ impl FiggyPage {
         self.renderer.web_remove_triangles(id)
     }
 
+    /// Register or replace the tree column `id` (#646): one row per node,
+    /// in pre-order (every node before its children, a subtree's rows
+    /// contiguous), each the row of its parent or `0xFFFFFFFF` (`u32::MAX`)
+    /// for a root. A tree series names this column in its leaf-axis slot.
+    ///
+    /// Parents out of pre-order, an empty array or a first row that is not
+    /// a root are errors and nothing is registered. wasm-bindgen copies the
+    /// JS array into wasm memory for the call; the renderer reads it once
+    /// while it lays the tree out and drops it when the call returns.
+    /// Resident only, as `registerRecord`.
+    #[wasm_bindgen(js_name = registerTree)]
+    pub fn register_tree(&mut self, id: &str, parents: js_sys::Uint32Array) -> Result<(), JsValue> {
+        self.renderer.web_register_tree(id, parents)
+    }
+
+    /// Unregister the tree column `id` and free its GPU memory. Returns
+    /// `true` when it existed.
+    #[wasm_bindgen(js_name = removeTree)]
+    pub fn remove_tree(&mut self, id: &str) -> Result<bool, JsValue> {
+        self.renderer.web_remove_tree(id)
+    }
+
     /// Unregister a page column (#722). Every series of every chart that
     /// reads it is removed too, so no chart can point at freed data.
     /// Auto-managed legends remove the corresponding rows; freely edited
@@ -717,6 +739,21 @@ impl FiggyPage {
     #[wasm_bindgen(js_name = removeColumn)]
     pub fn remove_column(&mut self, id: &str) -> Result<bool, JsValue> {
         self.remove_page_column(id)
+    }
+
+    /// Unregister several page columns in one step (#794), with
+    /// `removeColumn`'s cascade and legend edits: the renderer plans the
+    /// pool once and visits each chart once, where one `removeColumn` per
+    /// id repeats that work for every id. An id twice, a record member or a
+    /// streamed source refuses the whole call and nothing changes; an id
+    /// that is not registered is skipped. Returns how many were removed.
+    #[wasm_bindgen(js_name = removeColumns)]
+    pub fn remove_columns(&mut self, ids: Vec<String>) -> Result<u32, JsValue> {
+        let mut refs: Vec<&str> = Vec::new();
+        refs.try_reserve_exact(ids.len()).map_err(js_err)?;
+        refs.extend(ids.iter().map(String::as_str));
+        let removed = self.remove_page_columns(&refs)?;
+        u32::try_from(removed).map_err(js_err)
     }
 
     /// Load the bundled demo (sine + RC charge curves) — lets a frontend
@@ -1429,6 +1466,34 @@ impl FiggyPage {
     #[wasm_bindgen(js_name = themeNames, unchecked_return_type = "string[]")]
     pub fn theme_names(&mut self) -> js_sys::Array {
         self.renderer.web_theme_names()
+    }
+
+    /// Dock subplot `index` to a side of another panel's plot as a track
+    /// (#647): an annotation strip, a bar track or a dendrogram beside a
+    /// heatmap. `dock` is `{ parent, side, gap?, thickness }`: `parent`
+    /// `"Parent"` or `{ Subplot: j }` with `j < index`, `side` `"Left"`,
+    /// `"Right"`, `"Top"` or `"Bottom"`, `gap` and `thickness` logical
+    /// pixels. The track's frame then follows that plot on every move and
+    /// resize, tracks on one side stack outward in subplot order, and the
+    /// parent's axis on that side is drawn past them. The shared axis is
+    /// linked to the parent (`link_y` on the left and right, `link_x` on
+    /// the top and bottom). `null` undocks it, keeping its links and frame.
+    /// JS: `chart.setSubplotDock(1, { parent: "Parent", side: "Top", thickness: 12 });`
+    #[wasm_bindgen(js_name = setSubplotDock)]
+    pub fn set_subplot_dock(
+        &mut self,
+        chart: &str,
+        index: usize,
+        #[wasm_bindgen(unchecked_param_type = "FiggyTrackDock | null")] dock: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?.set_subplot_dock(index, dock)
+    }
+
+    /// Subplot `index`'s dock, the shape `setSubplotDock` takes, or `null`
+    /// for a subplot placed by its frame or anchor.
+    #[wasm_bindgen(js_name = subplotDock, unchecked_return_type = "FiggyTrackDock | null")]
+    pub fn subplot_dock(&mut self, chart: &str, index: usize) -> Result<JsValue, JsValue> {
+        self.chart(chart)?.subplot_dock(index)
     }
 
     /// Fill subplot `index`'s plot with a colour (`{ r, g, b, a }`) or leave

@@ -35,6 +35,10 @@ pub(super) const EXPLICIT_ZERO_ENTRIES: &[&str] = &[
     "pick_reduce_data",
     "pick_reduce_parallel",
     "pick_reduce_tri_mesh",
+    "pick_polygon",
+    "pick_reduce_polygon",
+    "pick_tree",
+    "pick_reduce_tree",
     "pick_tile_matrix",
     "pick_reduce_tile_matrix",
     "scan_block",
@@ -114,6 +118,23 @@ mod tests {
         Case {
             source: crate::data_render::tri_mesh::TRI_MESH_SHADER,
             array: "mesh_pick_shared",
+            width: 64,
+            poison: "DataPickCandidate(1u, 2u, 3u, 4u, 5u, 6u, 7.0, 8u)",
+            bits: "v.valid | v.paint_order | v.kind | v.index0 | v.index1 | v.index2 | bitcast<u32>(v.distance_px) | v.primitive_order",
+        },
+        // The polygon pick (#650), in the polygon module.
+        Case {
+            source: crate::data_render::polygon::POLYGON_SHADER,
+            array: "polygon_pick_shared",
+            width: 64,
+            poison: "DataPickCandidate(1u, 2u, 3u, 4u, 5u, 6u, 7.0, 8u)",
+            bits: "v.valid | v.paint_order | v.kind | v.index0 | v.index1 | v.index2 | bitcast<u32>(v.distance_px) | v.primitive_order",
+        },
+        // The tree pick (#646), in the tree module.
+        #[cfg(feature = "hierarchy")]
+        Case {
+            source: crate::data_render::TREE_SHADER_BY_SET.full,
+            array: "tree_pick_shared",
             width: 64,
             poison: "DataPickCandidate(1u, 2u, 3u, 4u, 5u, 6u, 7.0, 8u)",
             bits: "v.valid | v.paint_order | v.kind | v.index0 | v.index1 | v.index2 | bitcast<u32>(v.distance_px) | v.primitive_order",

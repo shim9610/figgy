@@ -46,7 +46,7 @@ page. `page.radial(id)` returns the radial chart's object, called
 `FiggyBoundedChart`. On the wasm page itself a chart call takes the chart id
 first (`page.setConfig(id, config)`), and a radial chart's calls are named
 `radial…` (`page.radialGetDocument(id)`). Column calls (`registerColumnF32`,
-`removeColumn`, the uploads) take no chart id: they act on the page's pool.
+`removeColumn`, `removeColumns`, the uploads) take no chart id: they act on the page's pool.
 
 A long call (an export, a pick, `selectionDetails`, `autoFitAll`, a prewarm,
 `releaseUnusedGpuMemory`) does not hold the page while it waits for the GPU:
@@ -201,7 +201,7 @@ to reach through `element.kernel`: the annotation layer
 (`annotations`, `addAnnotation`, `setAnnotation`, `removeAnnotation`,
 `dragAnnotation`, `hitAnnotation`, ...), `setCategoricalDocument`,
 `setBoxplotDocument` and `setRadarDocument`, `registerRecord`,
-`registerRagged` and `registerTriangles`, `decorationBounds`,
+`registerRagged`, `registerTriangles` and `registerTree`, `decorationBounds`,
 `autoFitSubplot`, `zoomView`, `pressFeynman`, `pressRangeLink` and
 `pressEnergyLabel`, all through its busy gate. It holds the snap modifier
 itself while Alt (Option) is down on a pointer event; `setSnapModifier(true)`

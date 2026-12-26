@@ -16,9 +16,9 @@ pub use geometry::{
     point_on_rect_side, value_in_cut,
 };
 pub(crate) use geometry::{
-    LEGEND_BORDER_WIDTH, LEGEND_INSET, axis_cross, axis_offset, chart_title_placement_in,
-    drawn_colorbar_options, placed_colorbar_rect, screen_offset_to_axis_title, span_fraction,
-    visible_colorbar_rect,
+    LEGEND_BORDER_WIDTH, LEGEND_INSET, axis_cross, axis_offset, axis_title_offset_to_screen,
+    chart_title_placement_in, drawn_colorbar_options, placed_colorbar_rect,
+    screen_offset_to_axis_title, span_fraction, visible_colorbar_rect,
 };
 pub use nudge::{Element, NudgeReject, NudgeResult};
 pub use rect::{ChartArea, DataArea, Rect, RectF, inset_paint_order, inset_parent};
@@ -49,6 +49,14 @@ pub enum Side {
     Left,
     Right,
 }
+
+/// The dock sides in the order of `Config::docked_bands` (#647).
+pub(crate) const DOCK_SIDES: [crate::layer::DockSide; 4] = [
+    crate::layer::DockSide::Top,
+    crate::layer::DockSide::Bottom,
+    crate::layer::DockSide::Left,
+    crate::layer::DockSide::Right,
+];
 
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -459,6 +467,9 @@ fn axis_dims_feasible(axis: &AxisOptions) -> Result<(), LayoutError> {
 }
 
 // Invariant tests (data_area / margins / validate).
+
+#[cfg(all(test, feature = "tracks"))]
+mod dock_tests;
 
 #[cfg(test)]
 mod inset_order_tests {

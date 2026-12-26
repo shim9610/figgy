@@ -176,6 +176,12 @@ impl PreciseNeeds {
                 // a point is picked (#141).
                 needs.add(K::LineParallel, primitives.parallel);
                 needs.add(K::LineParallelSelection, primitives.parallel && typed_point);
+                // A tree's edges, markers and wedges, and the picked
+                // subtree's redraw (#646).
+                needs.add(K::Tree, primitives.tree);
+                needs.add(K::TreeDot, primitives.tree);
+                needs.add(K::TreeWedge, primitives.tree);
+                needs.add(K::TreeSelection, primitives.tree && typed_point);
                 needs.add(K::Scatter, primitives.scatter && planar_series);
                 needs.add(K::Bar, primitives.bar);
                 needs.add(K::CategoryBar, primitives.category_bars);
@@ -661,6 +667,21 @@ pub(in crate::renderer) fn items_pipeline_labels(
                 };
                 for pass in data_render::cartoon::CartoonPass::ALL {
                     if super::draws_cartoon_pass(&single, pass) {
+                        each(pass.label());
+                    }
+                }
+            }
+            // A polygon series (#650): the passes `ensure_polygon_pipelines`
+            // creates for it.
+            if render_type.polygons().is_some() {
+                let single = PanelDraw {
+                    view: item.view,
+                    chart_config: config,
+                    series: std::slice::from_ref(series),
+                    bar_slots: BarSlotScope::Panel,
+                };
+                for pass in data_render::polygon::PolygonPass::ALL {
+                    if super::draws_polygon_pass(&single, pass) {
                         each(pass.label());
                     }
                 }

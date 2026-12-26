@@ -1,4 +1,4 @@
-// Ribbon input layer of the ribbon module (#649, SHADER_COMMON.md §5.33):
+// Ribbon input layer of the ribbon module (#649, SHADER_COMMON.md §5.36):
 // the links of a `DataRenderType::Ribbon` series, each a filled band
 // between two intervals or a stroke between their midpoints.
 //

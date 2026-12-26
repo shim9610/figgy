@@ -1875,24 +1875,10 @@ impl crate::config::Config {
     /// (#205). A pointer there belongs to that subplot, whatever the active
     /// layer. `None` when no inset holds it.
     pub fn nested_subplot_at(&self, x: f32, y: f32) -> Option<usize> {
-        use crate::layout::{Rect, inset_paint_order, inset_parent};
-        let empty = Rect {
-            x: 0,
-            y: 0,
-            width: 0,
-            height: 0,
-        };
-        // Panel 0 is this chart, panel `i + 1` subplot `i`.
-        let rects = |index: usize| {
-            let config = match index {
-                0 => self,
-                _ => &self.subplots[index - 1].config,
-            };
-            (
-                config.chart_area.0,
-                config.data_area().map_or(empty, |d| d.0),
-            )
-        };
+        use crate::layout::{inset_paint_order, inset_parent};
+        // Panel 0 is this chart, panel `i + 1` subplot `i`, each with its
+        // frame as drawn: a docked track's derived one (#647).
+        let rects = |index: usize| self.panel_rects(index);
         let count = self.subplots.len() + 1;
         let root = |mut index: usize| {
             while let Some(parent) = inset_parent(count, rects, index) {
@@ -1922,23 +1908,9 @@ impl crate::config::Config {
     /// A pointer there belongs to that subplot on the base layer, inside the
     /// parent chart or outside it. `None` when no frame holds it.
     pub fn subplot_at(&self, x: f32, y: f32) -> Option<usize> {
-        use crate::layout::{Rect, inset_paint_order, inset_parent};
-        let empty = Rect {
-            x: 0,
-            y: 0,
-            width: 0,
-            height: 0,
-        };
-        let rects = |index: usize| {
-            let config = match index {
-                0 => self,
-                _ => &self.subplots[index - 1].config,
-            };
-            (
-                config.chart_area.0,
-                config.data_area().map_or(empty, |d| d.0),
-            )
-        };
+        use crate::layout::{inset_paint_order, inset_parent};
+        // Each panel's frame as drawn: a docked track's derived one (#647).
+        let rects = |index: usize| self.panel_rects(index);
         let holds = |index: usize| {
             let area = rects(index).0;
             x >= area.x as f32
@@ -1969,23 +1941,8 @@ impl crate::config::Config {
     /// panel of its own and is not listed; it still takes the pointer on the
     /// base layer ([`Self::subplot_at`]).
     pub fn insets(&self) -> impl Iterator<Item = usize> + '_ {
-        use crate::layout::{Rect, inset_paint_order};
-        let empty = Rect {
-            x: 0,
-            y: 0,
-            width: 0,
-            height: 0,
-        };
-        let rects = move |index: usize| {
-            let config = match index {
-                0 => self,
-                _ => &self.subplots[index - 1].config,
-            };
-            (
-                config.chart_area.0,
-                config.data_area().map_or(empty, |d| d.0),
-            )
-        };
+        use crate::layout::inset_paint_order;
+        let rects = move |index: usize| self.panel_rects(index);
         inset_paint_order(self.subplots.len() + 1, rects)
             .filter(|&index| index != 0)
             .map(|index| index - 1)

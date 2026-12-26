@@ -518,6 +518,14 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
         }
         // An image's colours are its data: no mark stands for them.
         DataRenderType::RgbImage(_) => blank_symbol(),
+        // A polygon series reads as a filled swatch of its colour, or the
+        // colourbar's ramp when a value colours it (#650).
+        DataRenderType::Polygons(polygons) => match polygons.color_by {
+            crate::polygon::PolygonColor::Value { .. } => {
+                colormap.map_or_else(blank_symbol, colormap_symbol)
+            }
+            _ => scatter_symbol(&ScatterShape::SquareFilled, polygons.color),
+        },
         // A level reads as its stroke (#203).
         DataRenderType::EnergyLevels(levels) => line_symbol(
             levels.style.level.color,
@@ -581,6 +589,13 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
             line.line_style,
             None,
             Some(line.line_width),
+        ),
+        // A tree reads as its edges' line (#646).
+        DataRenderType::Tree(tree) => line_symbol(
+            tree.line.line_color,
+            tree.line.line_style,
+            None,
+            Some(tree.line.line_width),
         ),
         // A category bar is a filled swatch like a histogram bar.
         DataRenderType::CategoryBars(CategoryBarSeries { color, .. }) => {

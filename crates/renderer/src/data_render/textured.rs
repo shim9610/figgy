@@ -452,6 +452,9 @@ pub(crate) struct ShaderModules {
     /// ribbon drawn along a genomic axis.
     #[cfg(all(feature = "ribbon", feature = "genomic"))]
     ribbon_genomic: Option<wgpu::ShaderModule>,
+    /// The tree module (#646), compiled the first time a tree is drawn.
+    #[cfg(feature = "hierarchy")]
+    tree: Option<wgpu::ShaderModule>,
 }
 
 impl ShaderModules {
@@ -478,6 +481,43 @@ impl ShaderModules {
             ribbon: None,
             #[cfg(all(feature = "ribbon", feature = "genomic"))]
             ribbon_genomic: None,
+            #[cfg(feature = "hierarchy")]
+            tree: None,
+        }
+    }
+
+    /// Take every module `other` compiled that this set has not, both of
+    /// the same shader set: an export's modules (#795), compiled for its
+    /// own target's pipelines, serve the screen and the next export. A
+    /// module does not depend on a target's format or sample count.
+    pub(crate) fn adopt(&mut self, other: &Self) {
+        if self.set != other.set {
+            return;
+        }
+        let fill = |mine: &mut Option<wgpu::ShaderModule>, theirs: &Option<wgpu::ShaderModule>| {
+            if mine.is_none() {
+                mine.clone_from(theirs);
+            }
+        };
+        fill(&mut self.line, &other.line);
+        fill(&mut self.scatter, &other.scatter);
+        fill(&mut self.errorbar, &other.errorbar);
+        fill(&mut self.bar, &other.bar);
+        fill(&mut self.field, &other.field);
+        for (mine, theirs) in self.vectors.iter_mut().zip(&other.vectors) {
+            fill(mine, theirs);
+        }
+        #[cfg(feature = "genomic")]
+        {
+            fill(&mut self.scatter_genomic, &other.scatter_genomic);
+            fill(&mut self.line_genomic, &other.line_genomic);
+            fill(&mut self.range_bar_genomic, &other.range_bar_genomic);
+        }
+        #[cfg(feature = "ribbon")]
+        fill(&mut self.ribbon, &other.ribbon);
+        #[cfg(all(feature = "ribbon", feature = "genomic"))]
+        {
+            fill(&mut self.ribbon_genomic, &other.ribbon_genomic);
         }
     }
 
@@ -586,6 +626,23 @@ impl ShaderModules {
                             .of(set)
                             .source()
                             .into(),
+                    ),
+                },
+            )
+        })
+    }
+
+    /// The tree module (#646), compiled if missing.
+    #[cfg(feature = "hierarchy")]
+    pub(crate) fn tree(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.tree.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some("figgy tree shader"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        super::TREE_SHADER_BY_SET.of(set).source().into(),
                     ),
                 },
             )
@@ -960,20 +1017,21 @@ pub(crate) fn browser_on_demand_compute_source(
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn browser_every_render_source(
     set: ShaderSet,
-) -> [crate::browser_compile::RenderSource<'static>; 18] {
+) -> [crate::browser_compile::RenderSource<'static>; 19] {
     let [a, b, c, d, e, f, g] = browser_render_sources(set);
-    let [h, i, j, k, l, m, n, o, p, q, r] = browser_on_demand_sources(set);
-    [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r]
+    let [h, i, j, k, l, m, n, o, p, q, r, s] = browser_on_demand_sources(set);
+    [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s]
 }
 
 /// The modules compiled on demand (#299): vector, 3D surface, ternary
 /// region, molecule (#560), cartoon (#562) and the 3D lighting pass
 /// (#564), whose two assemblies (a single-sample and a multisampled
-/// target's) carry different labels, so a target schedules only its own.
+/// target's) carry different labels, so a target schedules only its own,
+/// and the polygon module (#650).
 #[cfg(target_arch = "wasm32")]
 fn browser_on_demand_sources(
     set: ShaderSet,
-) -> [crate::browser_compile::RenderSource<'static>; 11] {
+) -> [crate::browser_compile::RenderSource<'static>; 12] {
     use super::cartoon::CartoonPass;
     use super::molecule::MoleculePass;
     const CARTOON: [(&str, &str); 2] = [
@@ -1080,6 +1138,22 @@ fn browser_on_demand_sources(
         (LIGHTING_SHADER_SINGLE.source().into(), &LIGHTING);
     let lighting_msaa: crate::browser_compile::RenderSource<'static> =
         (LIGHTING_SHADER_MULTI.source().into(), &LIGHTING_MSAA);
+    use super::polygon::PolygonPass;
+    const POLYGON: [(&str, &str); 2] = [
+        ("polygon", PolygonPass::Fill.label()),
+        ("selected polygon", PolygonPass::Selection.label()),
+    ];
+    let polygon: crate::browser_compile::RenderSource<'static> = (
+        super::polygon::POLYGON_SHADER_BY_SET
+            .of(set)
+            .source()
+            .into(),
+        if cfg!(feature = "polygon") {
+            &POLYGON
+        } else {
+            &[]
+        },
+    );
     [
         a,
         b,
@@ -1092,6 +1166,7 @@ fn browser_on_demand_sources(
         cartoon,
         lighting,
         lighting_msaa,
+        polygon,
     ]
 }
 

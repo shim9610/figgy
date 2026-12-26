@@ -33,7 +33,13 @@
 //! bars on a linear and on a genomic x, as in `value_label_measure.rs`, as
 //! are `ribbon-bands`, `ribbon-genomic`, `ribbon-chords` and `ribbon-arcs`
 //! (#649), 1,000 ribbons each.
+//! `cells` (#650) is 2,000 hexagonal polygons coloured by category with an
+//! outline, as in `value_label_measure.rs`.
 //! `tiles` (#648) is an oncoprint tile matrix of 40 samples by 10 genes.
+//! `tree` (#646) is a balanced binary tree of 512 leaves (1,023 nodes)
+//! drawn as elbow edges.
+//! With `FIGGY_MEASURE_EXPORTS` set at build time (#795), every scene's
+//! line adds two PNG exports and a PDF export after the first pick.
 
 use renderer::config::{Category, TickVisibility};
 use renderer::data_config::{
@@ -268,6 +274,7 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
         "tiles" => tiles(config),
         "candles" | "candles-inked" => candles(name, config),
         "hexbin" => hexbin(config),
+        "cells" => cells(config),
         "xy" => xy(config),
         "points-linear" | "points-probability" | "points-mercator" | "points-genomic" => {
             points(name, config)
@@ -279,6 +286,7 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
         "ribbon-bands" | "ribbon-genomic" | "ribbon-chords" | "ribbon-arcs" => {
             ribbon_scene(name, config)
         }
+        "tree" => tree_scene(config),
         "line" => {
             config.bottom_x.min = 0.0;
             config.bottom_x.max = 100.0;
@@ -439,6 +447,46 @@ fn hexbin(mut config: Config) -> (Config, Vec<SeriesConfig>) {
                     .with_opacity(1.0),
             )),
         ),
+    );
+    (config, vec![series])
+}
+
+/// The `tree` scene's tree (#646): a balanced binary tree of 512 leaves
+/// (1,023 nodes) in pre-order, each node's distance its edge count.
+fn tree_columns() -> (Vec<u32>, Vec<f64>) {
+    fn grow(parent: u32, depth: u32, parents: &mut Vec<u32>, distances: &mut Vec<f64>) {
+        let row = parents.len() as u32;
+        parents.push(parent);
+        distances.push(f64::from(depth));
+        if depth < 9 {
+            grow(row, depth + 1, parents, distances);
+            grow(row, depth + 1, parents, distances);
+        }
+    }
+    let (mut parents, mut distances) = (Vec::new(), Vec::new());
+    grow(renderer::TREE_ROOT, 0, &mut parents, &mut distances);
+    (parents, distances)
+}
+
+/// The `tree` scene (#646): the tree's elbow edges, depth along x.
+fn tree_scene(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    config.bottom_x.min = -0.5;
+    config.bottom_x.max = 10.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = -0.5;
+        axis.max = 511.5;
+    }
+    let line = renderer::data_config::DataLineStyleConfig::new()
+        .with_line_style(renderer::line::LineStylePreset::Solid)
+        .with_line_color(Color::from_rgb8(200, 40, 40))
+        .with_line_width(1.0)
+        .with_fill(None)
+        .with_interpolation(renderer::data_config::LineInterpolation::Linear);
+    let series = SeriesConfig::new(
+        "tree",
+        "tree.distance",
+        "tree.nodes",
+        DataRenderType::Tree(renderer::hierarchy::TreeSeries::new(line)),
     );
     (config, vec![series])
 }
@@ -715,6 +763,64 @@ fn genomic_scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) 
     (config, vec![segment(series, "gene.seg")])
 }
 
+/// The `cells` scene's polygons (#650), as `value_label_measure.rs`
+/// uploads them: the ragged x values and offsets, the y column and a
+/// category per cell.
+fn cells_columns() -> (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>) {
+    let (mut xs, mut ys, mut offsets, mut cat) = (Vec::new(), Vec::new(), vec![0.0], Vec::new());
+    for k in 0..2000usize {
+        let (cx, cy) = ((k % 50) as f64 + 0.5, (k / 50) as f64 + 0.5);
+        let ring = |xs: &mut Vec<f64>, ys: &mut Vec<f64>, radius: f64| {
+            for v in 0..6 {
+                let a = std::f64::consts::TAU * v as f64 / 6.0;
+                xs.push(cx + radius * a.cos());
+                ys.push(cy + radius * a.sin());
+            }
+        };
+        ring(&mut xs, &mut ys, 0.48);
+        if k % 5 == 0 {
+            xs.push(f64::NAN);
+            ys.push(f64::NAN);
+            ring(&mut xs, &mut ys, 0.2);
+        }
+        offsets.push(xs.len() as f64);
+        cat.push((k * 7 % 8) as f64);
+    }
+    (xs, offsets, ys, cat)
+}
+
+fn cells(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = 50.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = 0.0;
+        axis.max = 40.0;
+    }
+    let categories: std::sync::Arc<[renderer::PolygonCategory]> = (0..8)
+        .map(|k| {
+            renderer::PolygonCategory::new(
+                format!("type {k}"),
+                Color::from_rgb8(40 + 25 * k as u8, 200 - 20 * k as u8, 120),
+            )
+        })
+        .collect();
+    let series = SeriesConfig::new(
+        "cells",
+        "cells.x",
+        "cells.y",
+        DataRenderType::Polygons(
+            renderer::PolygonSeries::new(Color::from_rgb8(90, 90, 90))
+                .with_color_by(renderer::PolygonColor::Category {
+                    column: "cells.cat".into(),
+                    categories,
+                })
+                .with_fill_opacity(0.8)
+                .with_outline(Some(renderer::PolygonOutline::new(1.0))),
+        ),
+    );
+    (config, vec![series])
+}
+
 /// The `tiles` scene's columns (#648): 200 entries over 40 samples and 10
 /// genes, three glyphs.
 fn tile_columns() -> Vec<(&'static str, Vec<f64>)> {
@@ -810,6 +916,19 @@ async fn first_frame_and_first_pick() {
     {
         chart.register_column_f64(id, &values).unwrap();
     }
+    if name == "cells" {
+        let (xs, offsets, ys, cat) = cells_columns();
+        chart.register_ragged("cells.x", &xs, &offsets).unwrap();
+        chart.register_column_f64("cells.y", &ys).unwrap();
+        chart.register_column_f64("cells.cat", &cat).unwrap();
+    }
+    if name == "tree" {
+        let (parents, distances) = tree_columns();
+        chart.register_tree("tree.nodes", &parents).unwrap();
+        chart
+            .register_column_f64("tree.distance", &distances)
+            .unwrap();
+    }
     if name == "hexbin" {
         for (k, (id, values)) in hex_columns().into_iter().enumerate() {
             if lanes == "f32" || (lanes == "mixed" && k % 2 == 1) {
@@ -882,6 +1001,25 @@ async fn first_frame_and_first_pick() {
         chart.auto_fit_all(0.05).await.unwrap();
         let later = now() - started;
         fit = format!(" first_fit_ms={first:.1} later_fit_ms={later:.1}");
+    }
+    // The PNG and PDF exports after the screen drew (#795), where
+    // `FIGGY_MEASURE_EXPORTS` is set at build time: the first builds the
+    // export's pipelines, the later one builds them again over the
+    // modules the first kept.
+    if option_env!("FIGGY_MEASURE_EXPORTS").is_some() {
+        let mut times = Vec::new();
+        for _ in 0..2 {
+            let started = now();
+            chart.export_png(1.0).await.unwrap();
+            times.push(now() - started);
+        }
+        let started = now();
+        chart.export_pdf(1.0).await.unwrap();
+        times.push(now() - started);
+        fit += &format!(
+            " first_png_ms={:.1} later_png_ms={:.1} pdf_ms={:.1}",
+            times[0], times[1], times[2]
+        );
     }
     let status = chart.gpu_memory_status().unwrap();
     let pool = js_sys::Reflect::get(&status, &"pool".into()).unwrap();

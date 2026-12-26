@@ -592,6 +592,14 @@ A `TriMesh` series ([#210](https://github.com/shim9610/figgy/issues/210), [guide
 - Pick: on a flat chart a one-workgroup compute scan over every triangle (`pick_tri_mesh`, `GpuDataPickGeometry::TriMesh`) answers the triangle under the cursor, or a contour over it; on a 3D chart the 1×1 ID pass writes kind 2 for the surface and the floor-contour word for its levels. Both read the draw's own group 2 snapshot.
 - The CPU keeps only the pool's scalar statistics of the index column (count, smallest and largest index); registration checks the largest index against the vertex count. Streamed sources are refused with an explicit error.
 
+### Polygon series on the GPU
+
+A `Polygons` series ([#650](https://github.com/shim9610/figgy/issues/650)) reads a ragged column (the vertices' x as its values, one group per polygon, `u32` offsets), the y column and, for a value or category colouring, one row per polygon (SHADER_COMMON §5.35).
+- Group 2 is the polygon layout: the pool, `PolygonParams` (lane bases, counts, opacities, the outline half width) and the colour map's params and stops. The stops are the colourbar's ramp or the category colours, uploaded by the value-map cache (`ensure_polygon_color_map`, keyed by the colourbar and the category table), never per polygon.
+- Draw: one instance per polygon, six vertices, no vertex buffer (`POLYGON_SHADER_BY_SET`). The vertex stage walks the polygon for its pixel box; the fragment walks its edges once for the exact even-odd area coverage (`common/area_coverage.wgsl`, shared with the annotation marks) and the nearest-edge distance of the outline. Precise draw style only, like the field and the mesh. The highlight is the same instance drawn by the selection pipeline over a `ColumnFieldSelectionLayer`.
+- Pick: `pick_polygon`, one invocation per polygon over `ceil(N / 64)` workgroups, folded by `pick_reduce_polygon` (`GpuDataPickGeometry::Polygon`); it builds its own group 2 with the neutral colour map, from the same pool columns.
+- The CPU keeps only the pool's scalar statistics; registration checks that the y column holds every ragged value and the colour column one row per group. Auto-fit reads the ragged values' and the y column's statistics. Streamed sources are refused with `StreamedPolygons` (rule 8). Nothing per polygon or per vertex is copied or stored.
+
 ### Nearest-datum pick
 
 `ChartMut::pick_nearest` ([#381](https://github.com/shim9610/figgy/issues/381)) answers every series' datum nearest to the cursor and the nearest of them, with no pick reach and without reading any style.
