@@ -2049,3 +2049,78 @@ fn overlays_and_subplots_fit_their_own_stacks() {
         .unwrap();
     }
 }
+
+/// The stripes a row of `img` crosses inside `bar` (export pixels): runs of
+/// pixels whose summed channels differ from the bar's most common colour by
+/// more than `threshold`.
+fn stripes(img: &RasterImage, bar: (u32, u32, u32, u32), threshold: i32) -> usize {
+    let y = (bar.1 + bar.3) / 2;
+    let row: Vec<i32> = (bar.0 + 2..bar.2.saturating_sub(1))
+        .map(|x| pixel(img, x, y)[..3].iter().map(|&c| i32::from(c)).sum())
+        .collect();
+    let mut counts = std::collections::BTreeMap::<i32, usize>::new();
+    for &v in &row {
+        *counts.entry(v).or_default() += 1;
+    }
+    let base = counts
+        .iter()
+        .max_by_key(|(_, n)| **n)
+        .map(|(v, _)| *v)
+        .unwrap();
+    let mut runs = 0;
+    let mut inside = false;
+    for &v in &row {
+        let marked = (v - base).abs() > threshold;
+        if marked && !inside {
+            runs += 1;
+        }
+        inside = marked;
+    }
+    runs
+}
+
+/// Hatched bars (#790): the stripes keep their spacing in logical pixels at
+/// every export scale, so a 2x export shows as many stripes as the screen,
+/// and a black fill shows them too.
+#[test]
+fn hatch_stripes_keep_their_spacing_at_every_scale_and_show_on_black() {
+    let mut r = renderer(&ONE, &TWO);
+    let direction = CategoryBarDirection::Horizontal;
+    let chart = chart(CategoryBarMode::Grouped, direction, (0.0, 25.0));
+    let black = Color::rgb(0.0, 0.0, 0.0);
+    for color in [RED, black] {
+        let mut series = [bars("one", color, direction)];
+        let DataRenderType::CategoryBars(CategoryBarSeries { style, .. }) =
+            &mut series[0].render_type
+        else {
+            unreachable!()
+        };
+        style.material = Material::Hatch;
+        style.texture_strength = 1.0;
+        let mut counts = Vec::new();
+        for scale in [1.0f32, 2.0, 3.0] {
+            let img = r
+                .export_rgba(
+                    renderer::ExportSource::chart(&chart, &series),
+                    renderer::ExportOptions::panel(scale),
+                )
+                .block_on()
+                .unwrap();
+            // Category b's bar (value 20): the long one.
+            let region = slot(&chart, direction, 1, scale);
+            let bar = bbox(&img, region, |p| p[3] == 255 && p[..3] != [255, 255, 255])
+                .expect("the hatched bar");
+            counts.push(stripes(&img, bar, 24));
+        }
+        assert!(
+            counts[0] >= 8,
+            "{color:?}: the hatch shows stripes at 1x: {counts:?}"
+        );
+        for &n in &counts[1..] {
+            assert!(
+                n.abs_diff(counts[0]) <= 1,
+                "{color:?}: stripes at 1x, 2x and 3x: {counts:?}"
+            );
+        }
+    }
+}

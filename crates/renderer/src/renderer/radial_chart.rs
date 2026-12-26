@@ -593,7 +593,8 @@ impl RadialChartMut<'_> {
 
     /// The chart at logical `size` as an SVG document: the slices as one
     /// image at `options.scale`, the title, labels, leader lines and
-    /// annotations as text and paths.
+    /// annotations as text and paths. [`crate::VectorData::Marks`] fails
+    /// with [`FiggyError::VectorDataUnsupported`] (#792).
     pub async fn export_svg(
         &mut self,
         size: (u32, u32),

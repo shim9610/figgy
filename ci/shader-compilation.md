@@ -3277,6 +3277,80 @@ after a branch on a fragment input (uniform control flow), which naga, the
 validator of the WGSL tests, does not check. The derivative is now taken
 before any branch; the numbers above are after that fix.
 
+## Export fixes (#790, #792, #795)
+
+`material_surface` and `material_texture` (`common/material.wgsl`) take the
+display scale, so Hatch's stripe limit reads the unit in logical pixels, and
+a stripe lightens a fill darker than luminance 0.2 (`MATERIAL_HATCH_DARK`).
+A bar passes its `effects.y`, a sector its formerly reserved `effects.x`
+(now the display scale), a surface `SurfaceParams.display_scale` (a former
+padding word; the uniform stays 80 bytes). No binding, bind group layout,
+entry point or pipeline is added or removed; the prewarm contract is
+regenerated (source keys only). On the Rust side the bar emit compiles only
+the entries an export's layers use (was: all 13 with the first bar layer),
+and an export builds its pipelines over the renderer's shader modules and
+keeps the modules it compiled.
+
+WGSL bytes of the assembled modules that change (every other module is
+unchanged):
+
+| Module | Basic set | Full set |
+|---|---:|---:|
+| `bar` | 289,650 → 290,357 | 307,041 → 307,748 |
+| `bar_emit` | 223,847 → 224,554 | 241,238 → 241,945 |
+| `bar_range_genomic` | 176,281 → 176,988 | 193,672 → 194,379 |
+| `field` | 140,567 → 141,262 | 163,487 → 164,182 |
+| `surface` | 100,188 → 100,981 | 123,108 → 123,901 |
+| `tri_surface` | 104,204 → 104,997 | 127,124 → 127,917 |
+| `molecule` | 60,409 → 61,056 | 77,800 → 78,447 |
+| `cartoon` | 64,868 → 65,515 | 82,259 → 82,906 |
+| `radial` (own assembly) | +707 | |
+
+Scenes: `bars-flat` with `FIGGY_MEASURE_MARKS` (flat rounded bars, the
+bar module and the bar emit) of `crates/renderer/tests/value_label_measure.rs`,
+`pie` of `radial_measure.rs`; in the browser `bars-labels` of
+`crates/web/tests/value_label_timing.rs`, built with the new
+`FIGGY_MEASURE_EXPORTS` (two PNG exports and a PDF export after the screen
+drew), and `pie` of `radial_timing.rs`. Before is integration/0.20 at
+7ddc6d6a; after is this change. Measured on 2026-12-26 (lavapipe, Mesa
+25.2.8, `MESA_SHADER_CACHE_DISABLE=true`, release, each run in a fresh
+process; headed Chromium with SwiftShader under Xvfb, each run in a fresh
+browser), before and after alternating, median (min–max).
+
+lavapipe, 3 runs a side:
+
+| Scene | First frame | Later frame | First pick | Peak RSS at the end |
+|---|---:|---:|---:|---:|
+| Bars, before | 0.445 s (0.444–0.506) | 0.394 s (0.393–0.398) | 0.293 s (0.290–0.306) | 202 MiB (200–202) |
+| Bars, after | 0.451 s (0.450–0.459) | 0.388 s (0.384–0.444) | 0.297 s (0.296–0.377) | 174 MiB (174–175) |
+| Pie, before | 1.686 s (1.675–1.782) | 0.016 s (0.015–0.018) | 0.053 s (0.053–0.056) | 188 MiB (188–188) |
+| Pie, after | 1.682 s (1.675–1.710) | 0.015 s (0.014–0.016) | 0.054 s (0.052–0.054) | 189 MiB (188–189) |
+
+The bars' SVG export with marks, lavapipe: the first export 0.448 s
+(0.427–0.487) before, 0.198 s (0.193–0.199) after; a later one 0.074 s
+(0.073–0.082) before, 0.054 s (0.051–0.054) after; the PDF export with
+marks 0.087 s (0.077–0.104) before, 0.054 s (0.053–0.059) after. The
+first export compiles one of the bar emit's 13 entries (the category
+bars'). The peak RSS at the end falls by 28 MiB for the same
+reason. The files are byte for byte the same (42,701 B SVG, 13,129 B PDF).
+
+Chromium + SwiftShader, bars 6 runs a side (three in each order), pie 3:
+
+| Scene | First frame | Later frame | First pick | First PNG export | Later PNG export | PDF export |
+|---|---:|---:|---:|---:|---:|---:|
+| Bars, before | 2127 ms (1543–2618) | 117 ms (108–166) | 1207 ms (468–1684) | 1476 ms (1272–1760) | 255 ms (217–1272) | 282 ms (256–311) |
+| Bars, after | 2087 ms (1454–2630) | 132 ms (107–141) | 879 ms (509–1617) | 1575 ms (1342–1747) | 242 ms (187–281) | 291 ms (248–318) |
+| Pie, before | 10013 ms (9478–11225) | 1278 ms (1224–1650) | 2.9 ms (2.8–2.9) | | | |
+| Pie, after | 10974 ms (9668–11437) | 1428 ms (1284–1532) | 3.8 ms (2.7–5.5) | | | |
+
+Every median is inside the other side's range. The first three bar runs
+put the after side's first frame at 2431 against 1559 ms, past the before
+side's range; three more in the opposite order closed it (the first frame
+and the first pick trade places with the picker's warm-up on both sides).
+In the browser the PNG export does not get faster: the screen had already
+compiled the modules the export reuses, and the export's pipelines are
+still created per export; keeping them is #795's approved design.
+
 ## Tile matrix marker orientation (#660)
 
 A tile matrix marker glyph flips its cell offset to the marker shapes' y-up
