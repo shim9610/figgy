@@ -209,6 +209,18 @@ impl Renderer {
             &transform_buffer,
         );
 
+        #[cfg(feature = "genomic")]
+        let mut genomic = None;
+        #[cfg(feature = "genomic")]
+        data_render::GenomicStarts::refresh(
+            &mut genomic,
+            &self.device,
+            &self.queue,
+            &self.gpu_ledger,
+            &transform_buffer,
+            config,
+        )?;
+
         Ok(ChartView {
             grid_texture: grid.texture,
             grid_bind_group: grid.bind_group,
@@ -229,6 +241,8 @@ impl Renderer {
             },
             transform_buffer,
             transform_bg,
+            #[cfg(feature = "genomic")]
+            genomic,
             content_revision: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             stream_revision: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             panel_rect,
@@ -593,6 +607,17 @@ impl Renderer {
         scale: f32,
     ) -> Result<()> {
         let (w, h) = checked_panel_raster_size(self.caps, config, panel_rect)?;
+        // The start table follows the configuration whatever the raster
+        // does: an unchanged table is an identity check (#645).
+        #[cfg(feature = "genomic")]
+        data_render::GenomicStarts::refresh(
+            &mut view.genomic,
+            &self.device,
+            &self.queue,
+            &self.gpu_ledger,
+            &view.transform_buffer,
+            config,
+        )?;
         let key = PanelRasterKey::new(config, selection, font_generation, panel_rect, scale);
         if view.raster_key.as_ref() == Some(&key) {
             // Same raster: the revisions still advance so a token prepared

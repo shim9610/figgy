@@ -400,10 +400,18 @@ fn bar_quad(edge_lo: vec2<f32>, edge_hi: vec2<f32>, value: vec2<f32>, resolved: 
 }
 
 fn bar_vertex(in: VsIn, resolved: ResolvedBarStyle) -> VsOut {
-    let q = bar_quad(in.edge_lo, in.edge_hi, in.value, resolved, in.vi / 6u);
+    let seg = in.vi / 6u;
+    let q = bar_quad(in.edge_lo, in.edge_hi, in.value, resolved, seg);
+    // A side under a pixel is drawn one pixel wide, its colour weighed by
+    // its width (#765): a body's sides (narrowed by the width ratio or the
+    // gap) and a border's width, across x for the left and right borders
+    // and across y for the low and high ones, not its length. The vector
+    // export keeps the bare quad.
+    let across = vec2<bool>(seg != 3u && seg != 4u, seg == 0u || seg >= 3u);
+    let fl = rect_floor(q.rect, 1.0 / transform.pixel_to_ndc, across);
     var out: VsOut;
-    out.color_premul = q.color;
-    out.pos = bar_quad_corner(q.rect, in.vi);
+    out.color_premul = q.color * fl.weight;
+    out.pos = bar_quad_corner(fl.rect, in.vi);
     return out;
 }
 

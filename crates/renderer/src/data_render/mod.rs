@@ -18,6 +18,10 @@ mod textured;
 pub use textured::*;
 mod transform;
 pub use transform::*;
+#[cfg(feature = "genomic")]
+mod genomic;
+#[cfg(feature = "genomic")]
+pub use genomic::*;
 mod style;
 pub use style::*;
 mod value_map;

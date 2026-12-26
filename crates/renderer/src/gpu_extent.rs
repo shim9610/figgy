@@ -930,16 +930,17 @@ impl GpuErrorbarExtentEngine {
     }
 
     /// Reduce a `Data`-scaled point vector series: every finite anchor plus
-    /// its tip `anchor + factor * (u, v)`. `columns` is `[x, y, u, v]`; the
-    /// components ride in the x-upper / y-upper slots and the factor in the
-    /// reserved params word.
+    /// its tail `anchor + tail * (u, v)` and tip `anchor + tip * (u, v)`,
+    /// the factors its pivot shifts (#712). `columns` is `[x, y, u, v]`;
+    /// the components ride in the x-upper / y-upper slots, the tip's factor
+    /// in the reserved params word and the tail's in the x-lower offset.
     pub(crate) fn begin_vector_tips(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         pool_buffer: &wgpu::Buffer,
         columns: [ColumnHandle; 4],
-        factor: f32,
+        (tail, tip): (f32, f32),
     ) -> Result<GpuSeriesExtentTicket, GpuExtentError> {
         let [x, y, u, v] = columns;
         let x = checked_range(pool_buffer, &x, x.len_values, "x")?;
@@ -953,12 +954,14 @@ impl GpuErrorbarExtentEngine {
             });
         }
         let params = ParamsGpu {
-            offsets_0: [x.offset, y.offset, 0, u.offset],
+            // The tail's factor takes the x lower offset word, which the
+            // tips mode does not read (`tail_factor`).
+            offsets_0: [x.offset, y.offset, tail.to_bits(), u.offset],
             offsets_1: [
                 0,
                 v.offset,
                 GpuSeriesExtentMode::VectorTips as u32,
-                factor.to_bits(),
+                tip.to_bits(),
             ],
             lengths_0: [x.len, y.len, 0, u.len],
             lengths_1: [0, v.len, input_len, 0],

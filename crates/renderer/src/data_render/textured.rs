@@ -430,6 +430,10 @@ pub(crate) struct ShaderModules {
     /// [`vector::VectorInput`] order: points, grid, the streamline
     /// arrowheads' path and a 3D chart's arrows (#211).
     vectors: [Option<wgpu::ShaderModule>; 4],
+    /// The genomic scatter module (#645), compiled by the first genomic
+    /// chart's markers.
+    #[cfg(feature = "genomic")]
+    scatter_genomic: Option<wgpu::ShaderModule>,
 }
 
 impl ShaderModules {
@@ -444,6 +448,8 @@ impl ShaderModules {
             bar: None,
             field: None,
             vectors: [None, None, None, None],
+            #[cfg(feature = "genomic")]
+            scatter_genomic: None,
         }
     }
 
@@ -457,6 +463,23 @@ impl ShaderModules {
         let (device, set) = (&self.device, self.set);
         self.scatter
             .get_or_insert_with(|| Self::compile_scatter(device, set))
+    }
+
+    /// The genomic scatter module (#645), compiled if missing.
+    #[cfg(feature = "genomic")]
+    pub(crate) fn scatter_genomic(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.scatter_genomic.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some("figgy scatter genomic shader"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        super::SCATTER_GENOMIC_SHADER_BY_SET.of(set).source().into(),
+                    ),
+                },
+            )
+        })
     }
 
     pub(crate) fn errorbar(&mut self) -> &wgpu::ShaderModule {

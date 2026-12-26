@@ -163,14 +163,104 @@ pub fn prune_numeric_labels(
         })
         .unwrap_or(index)
     };
+    // On the unbroken walk the stride is tested on the labels it keeps,
+    // which the cut leaves out of the list (#769): grid neighbours must
+    // stand apart, and a pair that meets only across a cut keeps the
+    // stride and loses the label after the cut instead, so one label
+    // beside the gap goes rather than every other label of the axis.
+    let stride = match grid {
+        None => stride,
+        Some(_) => grid_label_stride(
+            labels.len(),
+            ls.font_size,
+            |index| grid_index(index, labels[index].value),
+            |index| labels[index].bounds,
+        ),
+    };
+    let gap = ls.font_size * 0.5;
+    let mut previous: Option<RectF> = None;
     labels
         .into_iter()
         .filter(|label| kept(ladder, label))
         .enumerate()
         .filter_map(|(index, label)| {
-            (grid_index(index, label.value) % stride == 0).then_some(label)
+            if grid_index(index, label.value) % stride != 0 {
+                return None;
+            }
+            if grid.is_some() && previous.is_some_and(|a| !boxes_clear(a, label.bounds, gap)) {
+                return None;
+            }
+            previous = Some(label.bounds);
+            Some(label)
         })
         .collect()
+}
+
+/// Whether boxes `a` and `b` stand `gap` clear of each other, either
+/// across or along the screen.
+fn boxes_clear(a: RectF, b: RectF, gap: f32) -> bool {
+    let apart = |a: (f32, f32), b: (f32, f32)| b.0 >= a.1 + gap || a.0 >= b.1 + gap;
+    apart((a.x, a.x + a.width), (b.x, b.x + b.width))
+        || apart((a.y, a.y + a.height), (b.y, b.y + b.height))
+}
+
+/// The stride after `stride` in the 1, 2, 5, 10, 20, 50... progression:
+/// regular multiples avoid alternating crowded and sparse labels.
+fn next_stride(stride: usize) -> usize {
+    let decade = 10usize.pow(stride.ilog10());
+    match stride / decade {
+        1 => 2 * decade,
+        2 => 5 * decade,
+        _ => 10 * decade,
+    }
+}
+
+/// [`label_stride`] on a broken axis's unbroken walk (#769): of `count`
+/// labels, the ones whose step on the walk (`step(index)`, ascending) is a
+/// multiple of the stride are kept, and every two kept labels that are
+/// neighbours on the walk, with every step between them drawn, keep half
+/// an em of `font_size` clear. Two kept labels with a cut between them
+/// are not tested: the caller drops the later one when they meet. A
+/// stride that would keep no label is never chosen.
+fn grid_label_stride(
+    count: usize,
+    font_size: f32,
+    step: impl Fn(usize) -> usize,
+    bounds: impl Fn(usize) -> RectF,
+) -> usize {
+    let gap = font_size * 0.5;
+    let mut stride = 1;
+    loop {
+        // (index, step, box) of the previous kept label.
+        let mut previous: Option<(usize, usize, RectF)> = None;
+        let mut kept = 0usize;
+        let fits = (0..count)
+            .filter(|&index| step(index) % stride == 0)
+            .all(|index| {
+                kept += 1;
+                let (k, b) = (step(index), bounds(index));
+                // Neighbours on the walk with every step between them
+                // drawn: no cut lies between.
+                let fits = previous.is_none_or(|(i, j, a)| {
+                    k.checked_sub(j) != Some(stride)
+                        || index - i != stride
+                        || boxes_clear(a, b, gap)
+                });
+                previous = Some((index, k, b));
+                fits
+            });
+        if fits || kept <= 1 {
+            return stride;
+        }
+        // A cut can take the walk's first step, so a coarser stride may
+        // keep no label at all: stay at this one, whose meeting pairs the
+        // caller thins, rather than leave the axis bare.
+        let next = next_stride(stride);
+        if !(0..count).any(|index| step(index) % next == 0) {
+            return stride;
+        }
+        stride = next;
+    }
 }
 
 /// The stride an axis keeps every `stride`-th of its `count` labels by:
@@ -196,13 +286,7 @@ pub fn label_stride(count: usize, font_size: f32, bounds: impl Fn(usize) -> Rect
         if fits {
             return stride;
         }
-        // Regular 1/2/5 multiples avoid alternating crowded and sparse labels.
-        let decade = 10usize.pow(stride.ilog10());
-        stride = match stride / decade {
-            1 => 2 * decade,
-            2 => 5 * decade,
-            _ => 10 * decade,
-        };
+        stride = next_stride(stride);
     }
 }
 
@@ -258,22 +342,78 @@ pub(crate) fn each_measured_category_tick_label(
     side: Side,
     measure: &dyn MeasureText,
     position: impl Fn(f64) -> (f32, f32),
-    mut each: impl FnMut(TickText<'_>, (f32, f32), MeasuredTick),
+    each: impl FnMut(TickText<'_>, (f32, f32), MeasuredTick),
 ) {
+    // Only the categories centred in the axis' window are named (#205).
+    let (from, to) = axis.data_range();
+    let first = (from.ceil().max(0.0) as usize).min(categories.len());
+    let end = ((to.floor() + 1.0).max(0.0) as usize).min(categories.len());
+    // A category's rich label (#203) is drawn, and measured, in place of
+    // its plain one.
+    let labels = || {
+        categories[first..end]
+            .iter()
+            .zip(first..)
+            .map(|(category, index)| {
+                let text = match &category.rich_label {
+                    Some(rich) => TickText::Power(rich),
+                    None => TickText::Plain(category.label.as_str()),
+                };
+                (text, index as f64)
+            })
+    };
+    each_measured_staggered_label(axis, side, measure, position, labels, each);
+}
+
+/// Every segment name of a genomic axis (#645) with its position, at the
+/// segment's midpoint, in drawing order, measured, placed and staggered as
+/// [`each_measured_category_tick_label`] names categories: every drawn
+/// segment whose midpoint lies in the axis' range is named.
+#[cfg(feature = "genomic")]
+pub(crate) fn each_measured_genomic_tick_label(
+    axis: &AxisOptions,
+    genomic: &crate::genomic::GenomicAxis,
+    side: Side,
+    measure: &dyn MeasureText,
+    position: impl Fn(f64) -> (f32, f32),
+    each: impl FnMut(TickText<'_>, (f32, f32), MeasuredTick),
+) {
+    let (from, to) = axis.data_range();
+    let (low, high) = (from.min(to), from.max(to));
+    let labels = || {
+        genomic
+            .labels()
+            .filter(move |&(_, middle)| (low..=high).contains(&middle))
+            .map(|(name, middle)| (TickText::Plain(name), middle))
+    };
+    each_measured_staggered_label(axis, side, measure, position, labels, each);
+}
+
+/// The labels `labels` hands out (each time it is called, the same labels
+/// in the same order), measured and placed at their values like plain
+/// numeric labels in the axis' label style, and staggered over the fewest
+/// rows that keep each row clear (`stagger_rows`), each row one label's
+/// extent (plus a quarter em) further from the axis. An empty label keeps
+/// its slot and draws nothing. Each label is measured once per call
+/// (#450): its box goes into a scratch list the row count, the row step
+/// and the walk read, dropped when the call returns.
+fn each_measured_staggered_label<'t, I>(
+    axis: &AxisOptions,
+    side: Side,
+    measure: &dyn MeasureText,
+    position: impl Fn(f64) -> (f32, f32),
+    labels: impl Fn() -> I,
+    mut each: impl FnMut(TickText<'_>, (f32, f32), MeasuredTick),
+) where
+    I: Iterator<Item = (TickText<'t>, f64)>,
+{
     let ls = &axis.label_style;
     if !(ls.visible && ls.label_visible) {
         return;
     }
-    // A category's rich label (#203) is drawn, and measured, in place of
-    // its plain one.
-    let text_of = |index: usize| match &categories[index].rich_label {
-        Some(rich) => TickText::Power(rich),
-        None => TickText::Plain(categories[index].label.as_str()),
-    };
     let row = tick_row_extents(axis, measure);
-    let placed = |index: usize| {
-        let text = text_of(index);
-        let position = position(index as f64);
+    let placed = |(text, value): (TickText<'_>, f64)| {
+        let position = position(value);
         let metrics = match &text {
             TickText::Plain(plain) => measure.measure_plain(plain, &ls.label_font, ls.font_size),
             TickText::Power(rich) => measure.measure_rich(rich),
@@ -292,19 +432,15 @@ pub(crate) fn each_measured_category_tick_label(
         };
         (empty, position, label_rect(origin, metrics), metrics)
     };
-    // Only the categories centred in the axis' window are named (#205).
-    let (from, to) = axis.data_range();
-    let first = (from.ceil().max(0.0) as usize).min(categories.len());
-    let end = ((to.floor() + 1.0).max(0.0) as usize).min(categories.len());
-    if first >= end {
-        return;
-    }
     // Each named label's box, measured once (#450): the row search
     // compares a label with the one `rows` on for every candidate row
     // count, which measured both again each time.
     let boxes: Vec<(bool, (f32, f32), RectF, crate::text::TextExtents)> =
-        (first..end).map(placed).collect();
-    let rows = stagger_rows(end - first, ls.font_size, |k| boxes[k].2);
+        labels().map(placed).collect();
+    if boxes.is_empty() {
+        return;
+    }
+    let rows = stagger_rows(boxes.len(), ls.font_size, |k| boxes[k].2);
     // One row's step away from the axis: the largest extent across it.
     let horizontal = matches!(side, Side::Top | Side::Bottom);
     let step = if rows > 1 {
@@ -323,19 +459,19 @@ pub(crate) fn each_measured_category_tick_label(
     } else {
         0.0
     };
-    for (index, &(empty, position, bounds, extents)) in (first..end).zip(&boxes) {
+    for (k, ((text, _), &(empty, position, bounds, extents))) in labels().zip(&boxes).enumerate() {
         let finite = [bounds.x, bounds.y, bounds.width, bounds.height]
             .into_iter()
             .all(f32::is_finite);
         if !empty && finite {
-            let away = ((index - first) % rows) as f32 * step;
+            let away = (k % rows) as f32 * step;
             let position = match side {
                 Side::Bottom => (position.0, position.1 + away),
                 Side::Top => (position.0, position.1 - away),
                 Side::Left => (position.0 - away, position.1),
                 Side::Right => (position.0 + away, position.1),
             };
-            each(text_of(index), position, MeasuredTick { extents, row });
+            each(text, position, MeasuredTick { extents, row });
         }
     }
 }
@@ -634,6 +770,19 @@ pub(crate) fn each_placed_axis_tick_label(
         each_measured_category_tick_label(
             axis,
             categories,
+            side.clone(),
+            measure,
+            |value| value_to_screen(value, axis, side.clone(), plot),
+            |text, at, measured| each(text, at, measured.placement(at, side.clone(), axis)),
+        );
+        return;
+    }
+    // A genomic axis names its segments at their midpoints (#645).
+    #[cfg(feature = "genomic")]
+    if let Some(genomic) = &axis.genomic {
+        each_measured_genomic_tick_label(
+            axis,
+            genomic,
             side.clone(),
             measure,
             |value| value_to_screen(value, axis, side.clone(), plot),

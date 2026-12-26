@@ -2183,7 +2183,8 @@ fn a_3d_arrow_reads_its_height_and_z_component() {
 
 /// The z fit spans a 3D arrow's anchor heights and, in `Data` mode, the
 /// bound `[z_min + f·w_min, z_max + f·w_max]` of its tips (D7), ordered
-/// for a negative factor; `Pixels` arrows fit their anchors only.
+/// for a negative factor, both ends shifted by the pivot (#712); `Pixels`
+/// arrows fit their anchors only.
 #[test]
 fn the_z_fit_spans_the_arrow_tips() {
     use renderer::data_config::{VectorPivot, VectorScale};
@@ -2191,20 +2192,31 @@ fn the_z_fit_spans_the_arrow_tips() {
     let anchors = [[0.5, 0.5, 0.2], [0.5, 0.5, 0.6], [0.5, 0.5, 0.4]];
     let vectors = [[0.0, 0.0, -1.0], [0.0, 0.0, 2.0], [0.0, 0.0, 0.5]];
     upload_arrows(&mut r, &anchors, &vectors);
-    for (scale, want) in [
-        (VectorScale::Data { factor: 0.125 }, (0.075, 0.85)),
-        (VectorScale::Data { factor: -0.125 }, (-0.05, 0.725)),
-        (VectorScale::Pixels { px_per_unit: 40.0 }, (0.2, 0.6)),
+    let data = VectorScale::Data { factor: 0.125 };
+    let pixels = VectorScale::Pixels { px_per_unit: 40.0 };
+    for (scale, pivot, want) in [
+        (data.clone(), VectorPivot::Tail, (0.075, 0.85)),
+        (
+            VectorScale::Data { factor: -0.125 },
+            VectorPivot::Tail,
+            (-0.05, 0.725),
+        ),
+        (pixels.clone(), VectorPivot::Tail, (0.2, 0.6)),
+        // A middle pivot centres each arrow on its anchor and a tip pivot
+        // ends it there (#712); a pixel-scaled arrow still fits its anchors.
+        (data.clone(), VectorPivot::Middle, (0.075, 0.725)),
+        (data, VectorPivot::Tip, (-0.05, 0.725)),
+        (pixels, VectorPivot::Tip, (0.2, 0.6)),
     ] {
         let mut chart = Chart::new(chart_3d());
-        let series = [arrows_3d(scale.clone(), VectorPivot::Tail)];
+        let series = [arrows_3d(scale.clone(), pivot)];
         chart
             .auto_fit_view_3d_z(&r, renderer::LayerRef::Base, &series, 0.0)
             .unwrap();
         let z = &chart.config().right_y;
         assert!(
             (z.min - want.0).abs() < 1e-9 && (z.max - want.1).abs() < 1e-9,
-            "{scale:?}: {} {}",
+            "{scale:?} {pivot:?}: {} {}",
             z.min,
             z.max
         );

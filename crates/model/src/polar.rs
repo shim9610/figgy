@@ -437,11 +437,33 @@ impl PolarOptions {
     /// A categorical axis with `n` categories puts category `i` at `i / n`
     /// of the full turn from `zero_angle_degrees`, or at `i / n` of the
     /// sector from its start; its window is then `[0, n]` in category
-    /// values.
+    /// values. A genomic axis (#645) winds its drawn extent likewise: the
+    /// drawn segments and the gap after each, the last included.
     pub fn angle_map(&self, angle_axis: &AxisOptions) -> AngleMap {
         let zero = self.zero_angle_degrees.to_radians();
         let unit = self.angle_unit.radians_per_unit();
         let direction = self.direction();
+        // A genomic angle axis (#645) winds its drawn extent, the gap after
+        // the last segment included, once round the circle or the sector.
+        if let Some(extent) = angle_axis
+            .genomic
+            .as_ref()
+            .map(|genomic| genomic.layout().extent())
+            .filter(|extent| extent.is_finite() && *extent > 0.0)
+        {
+            return match self.sector {
+                None => AngleMap {
+                    zero_radians: zero,
+                    radians_per_value: direction * std::f64::consts::TAU / extent,
+                    window: None,
+                },
+                Some([start, end]) => AngleMap {
+                    zero_radians: zero + direction * start * unit,
+                    radians_per_value: direction * (end - start) * unit / extent,
+                    window: Some([0.0, extent]),
+                },
+            };
+        }
         match angle_axis.category_count() {
             None => AngleMap {
                 zero_radians: zero,

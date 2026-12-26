@@ -305,6 +305,12 @@ impl ChartCtx<'_> {
             .cloned();
         let size_column = size_map.as_ref().map(|map| map.column.clone());
         let three_d = self.chart_config()?.drawn_z_column(&series).is_some();
+        // The segment tables a genomic point's names come from (#645): the
+        // `Arc`s of the document's tables, not their segments.
+        let genomic_axes = self
+            .chart_config()?
+            .genomic_axes_of(&series)
+            .map(|axis| axis.cloned());
         let mut samples = vec![
             (series.x_column, *point_index),
             (series.y_column, *point_index),
@@ -343,8 +349,33 @@ impl ChartCtx<'_> {
         if let Some(z) = &height {
             samples.push((z.clone(), *point_index));
         }
+        // A point on a genomic axis (#645) reports the segment each of its
+        // axes names: its index and, from the axis' table, its name.
+        let segments = [&series.x_segment_column, &series.y_segment_column].map(|column| {
+            column.as_ref().map(|column| {
+                samples.push((column.clone(), *point_index));
+                samples.len() - 1
+            })
+        });
+        let segments_read = segments.iter().flatten().count();
         let values = self.renderer.web_read_selection_samples(known, &samples)?;
-        let mut last = values.len();
+        for ((at, axis), (index_key, name_key)) in segments.into_iter().zip(genomic_axes).zip([
+            ("x_segment", "x_segment_name"),
+            ("y_segment", "y_segment_name"),
+        ]) {
+            let Some(at) = at else {
+                continue;
+            };
+            result[index_key] = serde_json::json!(values[at]);
+            let name = axis
+                .as_ref()
+                .zip(Some(values[at]))
+                .filter(|(_, v)| *v >= 0.0 && v.fract() == 0.0)
+                .and_then(|(axis, v)| axis.segments.get(v as usize))
+                .map(|segment| segment.name.as_str());
+            result[name_key] = serde_json::json!(name);
+        }
+        let mut last = values.len() - segments_read;
         if height.is_some() {
             last -= 1;
             result["z"] = serde_json::json!(values[last]);
