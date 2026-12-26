@@ -38,8 +38,10 @@
 //! dashed line of 4,096 samples filled to a baseline on a linear x and on a
 //! genomic x of four segments; `genes-linear` and `genes-genomic` 1,000
 //! horizontal range bars with whiskers on four tracks, on the same two x
-//! axes; `genes-polar` (#666) the genomic genes without whiskers on a
-//! polar chart, as annular sectors. `ribbon-bands`, `ribbon-genomic`, `ribbon-chords` and
+//! axes; `track-compressed` (#670) the genomic track with two kept
+//! intervals in each segment and the rest squeezed; `genes-polar` (#666)
+//! the genomic genes without whiskers on a polar chart, as annular
+//! sectors. `ribbon-bands`, `ribbon-genomic`, `ribbon-chords` and
 //! `ribbon-arcs` (#649) are 1,000 ribbons: bands between two lanes on a
 //! linear and on a genomic x, chords on a polar chart, and dashed arcs
 //! over one lane.
@@ -729,21 +731,85 @@ fn ribbon_scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
 
 /// A coverage track or gene models (#645) on a linear x over 0..10 or on a
 /// genomic x of four segments of 2.5 (the same drawn coordinates).
+/// The `flow-sankey` scene's links (#678): each node of stages 0-2 sends
+/// 20 links to nodes of the next stage.
+#[cfg(feature = "ribbon")]
+fn flow_columns() -> (Vec<u32>, Vec<u32>, Vec<f64>) {
+    let (mut from, mut to, mut weight) = (Vec::new(), Vec::new(), Vec::new());
+    for stage in 0..3u32 {
+        for node in 0..50u32 {
+            for k in 0..20u32 {
+                from.push(stage * 50 + node);
+                to.push((stage + 1) * 50 + (node * 7 + k * 3) % 50);
+                weight.push(1.0 + f64::from((node + k) % 5));
+            }
+        }
+    }
+    (from, to, weight)
+}
+
+/// A Sankey of [`flow_columns`] (#678): links in their source's colour,
+/// named nodes.
+#[cfg(feature = "ribbon")]
+fn flow_scene(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::{FlowColor, FlowLayout, FlowNode, FlowPart, RibbonSeries, SankeyLayout};
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = 3.2;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = 0.0;
+        axis.max = 700.0;
+    }
+    let nodes: Vec<FlowNode> = (0..200u32)
+        .map(|k| FlowNode::new(Color::from_rgb8((k * 37 % 255) as u8, 90, 160)).with_stage(k / 50))
+        .collect();
+    let mut links = RibbonSeries::flow_links("flow", "nodes", Color::from_rgb8(40, 90, 200));
+    if let Some(flow) = links.flow.as_mut()
+        && let FlowPart::Links { color, .. } = &mut flow.part
+    {
+        *color = FlowColor::Source;
+    }
+    let names = (0..200).map(|k| format!("n{k}")).collect();
+    let node_series =
+        RibbonSeries::flow_nodes("flow", nodes, FlowLayout::Sankey(SankeyLayout::new()))
+            .with_flow_names(names);
+    (
+        config,
+        vec![
+            SeriesConfig::of_kind("links", "", "", DataRenderType::Ribbon(links)),
+            SeriesConfig::of_kind("nodes", "", "", DataRenderType::Ribbon(node_series)),
+        ],
+    )
+}
+
 fn genomic_scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
     use renderer::data_config::{DataLineStyleConfig, RangeBarSeries, XySeries};
     use renderer::genomic::{GenomicAxis, GenomicSegment};
     use renderer::line::LineStylePreset;
+    let compressed = name.ends_with("-compressed");
     // `genes-polar` (#666): the genomic genes as annular sectors.
     let polar = name == "genes-polar";
-    let genomic = name.ends_with("-genomic") || polar;
+    let genomic = name.ends_with("-genomic") || compressed || polar;
     config.bottom_x.min = 0.0;
     config.bottom_x.max = 10.0;
     if genomic {
-        let axis = GenomicAxis::new(
+        let mut axis = GenomicAxis::new(
             (1..=4)
                 .map(|i| GenomicSegment::new(format!("chr{i}"), 2.5))
                 .collect::<Vec<_>>(),
         );
+        // #670: two kept intervals in each segment, the rest squeezed.
+        if compressed {
+            use renderer::genomic::{GenomicCompression, GenomicInterval};
+            let keep: Vec<GenomicInterval> = (0..4u32)
+                .flat_map(|s| {
+                    [
+                        GenomicInterval::new(s, 0.2, 0.8),
+                        GenomicInterval::new(s, 1.4, 2.0),
+                    ]
+                })
+                .collect();
+            axis = axis.with_compress(Some(GenomicCompression::new(keep)));
+        }
         (config.bottom_x.min, config.bottom_x.max) = axis.full_range();
         config.bottom_x.genomic = Some(axis);
     }
@@ -1173,13 +1239,14 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
         "edges" => edges_scene(base_config()),
         "cells" => cells(base_config()),
         "polygon-ring" => polygon_ring(base_config()),
-        "track-linear" | "track-genomic" | "genes-linear" | "genes-genomic" | "genes-polar" => {
-            genomic_scene(name, base_config())
-        }
+        "track-linear" | "track-genomic" | "track-compressed" | "genes-linear"
+        | "genes-genomic" | "genes-polar" => genomic_scene(name, base_config()),
         #[cfg(feature = "ribbon")]
         "ribbon-bands" | "ribbon-genomic" | "ribbon-chords" | "ribbon-arcs" => {
             ribbon_scene(name, base_config())
         }
+        #[cfg(feature = "ribbon")]
+        "flow-sankey" => flow_scene(base_config()),
         "fish" => fish_scene(base_config()),
         "tree" | "tree-colors" | "tree-leaders" => {
             tree_scene(base_config(), name == "tree-colors", name == "tree-leaders")
@@ -1695,6 +1762,20 @@ fn first_frame_and_first_pick() {
         }
         let rows: Vec<f64> = (0..HEX_ROWS).map(|r| r as f64).collect();
         r.add_column("hy.rect", &rows).unwrap();
+    }
+    // #678: 4,000 links between 4 stages of 50 nodes.
+    #[cfg(feature = "ribbon")]
+    if name == "flow-sankey" {
+        let (from, to, weight) = flow_columns();
+        r.upsert_flow(
+            "flow",
+            &renderer::FlowSource {
+                from: &from,
+                to: &to,
+                weight: &weight,
+            },
+        )
+        .unwrap();
     }
     if name == "contours-mercator" {
         for (id, values) in contour_columns() {

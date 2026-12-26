@@ -1162,6 +1162,7 @@ dependencies = [
  "figgy-geo",
  "figgy-model",
  "figgy-renderer",
+ "flate2",
  "futures-channel",
  "js-sys",
  "png",

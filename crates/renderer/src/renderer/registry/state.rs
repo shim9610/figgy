@@ -162,6 +162,18 @@ pub(in crate::renderer) fn genomic_geometry_equal(left: &AxisOptions, right: &Ax
         (Some(a), Some(b)) => {
             a.order == b.order
                 && a.gap_fraction.to_bits() == b.gap_fraction.to_bits()
+                // Stacked rows (#668): the segments each row draws; the
+                // row names are tick text.
+                && match (&a.rows, &b.rows) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => {
+                        a.len() == b.len()
+                            && a.iter().zip(b.iter()).all(|(a, b)| a.segments == b.segments)
+                    }
+                    _ => false,
+                }
+                // A compressed display (#670) moves the data too.
+                && a.compress == b.compress
                 && a.segments.len() == b.segments.len()
                 && a.segments
                     .iter()

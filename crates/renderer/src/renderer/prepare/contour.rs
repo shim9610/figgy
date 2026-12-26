@@ -567,6 +567,10 @@ impl PrepareContext<'_> {
             z_min: [0.0, 0.0],
             z_max: [0.0, 0.0],
             image: [0; 4],
+            cell: [0; 4],
+            cell_px: [0.0; 4],
+            border_color: [0.0; 4],
+            outline_color: [0.0; 4],
         };
 
         // What the labels are baked from. `spacing_px` is not in here: it is a

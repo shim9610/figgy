@@ -159,6 +159,7 @@ pub(crate) fn axis_options_y() -> AxisOptions {
 pub(crate) fn axis_title_options() -> AxisTitleOptions {
     AxisTitleOptions {
         text: RichText {
+            line_height_em: None,
             segments: Vec::new(),
             color: Color::BLACK,
             font_size: 22.0,
@@ -198,6 +199,7 @@ pub(crate) fn chart_area() -> ChartArea {
 pub(crate) fn chart_title_options() -> ChartTitleOptions {
     ChartTitleOptions {
         text: RichText {
+            line_height_em: None,
             segments: Vec::new(),
             color: Color::BLACK,
             font_size: 28.0,
@@ -370,6 +372,7 @@ pub(crate) fn legend() -> Legend {
     Legend {
         visible: false,
         content: RichText {
+            line_height_em: None,
             segments: Vec::new(),
             color: Color::BLACK,
             font_size: 14.0,

@@ -207,6 +207,9 @@ rule_kinds! {
         GenomicSegmentLength => "a genomic segment's length must be finite and positive",
         GenomicOrder => "a genomic axis order names each segment of the table at most once",
         GenomicGapFraction => "a genomic axis gap fraction must lie in 0..1",
+        GenomicRows => "a genomic axis' rows each draw at least one segment, each segment in at most one row, and replace its order; only bottom_x of a rectangular chart has rows",
+        GenomicCompress => "a genomic axis' kept intervals are sorted by segment and start, each non-empty inside its segment and none overlapping, with at least one, and a squeezed fraction in 0..1",
+        GenomicRowLine => "a line or fill is not drawn on a genomic axis with rows",
         GenomicAxisPlacement => "only bottom_x and left_y of a rectangular chart, or the angle axis of a polar chart, can be genomic",
         GenomicAxisScale => "a genomic axis is linear, with no categories, breaks or unit",
         GenomicSegmentColumnMissing => "a series on a genomic axis names a segment column for it",
@@ -232,6 +235,7 @@ rule_kinds! {
         CategoryOrderSeries => "only tile matrix, category bar and tree series are drawn on an axis with a category order (a tree's on its leaf axis)",
         CategoryOrderGroups => "an axis with a category order has no category groups",
         StreamedTileMatrix => "tile matrix series require GPU-resident columns; streamed sources are not supported",
+        StreamedHeatmapCellStyle => "a heat map's cell borders, gaps and outlines require GPU-resident columns; streamed sources are not supported",
         AxisUnitTimestamp => "an axis with timestamp labels cannot have a unit",
         AxisUnitCategorical => "a categorical axis cannot have a unit",
         SeriesIdEmpty => "series_id must not be empty",
@@ -289,6 +293,16 @@ rule_kinds! {
         RibbonAxisBreaks => "ribbons are not drawn on an axis with breaks: a curve across a cut has no defined shape",
         RibbonColorbar => "a ribbon colour map needs Config.colorbar",
         RibbonGenomicLane => "a ribbon's lanes are not on a genomic axis: only the axis its intervals run along may be genomic",
+        FlowParts => "a flow series draws bands: no stroke, size map, colour map, weight, segment or lane column, and its ends name no column",
+        FlowColumn => "a flow series names its flow column, and a flow links series its node series",
+        FlowLayoutRange => "a flow layout's node width is in (0, 1], its gap fraction in 0..1, a chord's radii finite with the inner below the outer, and every node colour channel in 0..=1",
+        FlowLabels => "a flow node series' names are one line each of at most 160 characters, with an offset per name, drawn beside or inside a node in the axis' label colour",
+        FlowNodesSeries => "a flow links series names a flow node series of the same chart over the same flow column",
+        FlowChartKind => "a chord layout is drawn on a polar chart and a Sankey layout on a rectangular one, neither on a genomic axis",
+        FlowEmpty => "a flow column needs at least one link",
+        FlowSourcesLength => "a flow column's from, to and weight sources have the same length",
+        FlowSourcesWritten => "the flow sources must write every value once",
+        FlowLayoutAllocation => "the flow layout's node totals could not be allocated",
         PolygonFillOpacity => "a polygon series' fill_opacity is in 0..=1",
         PolygonOutlineWidth => "a polygon outline's width_px is finite and positive",
         PolygonOutlineOpacity => "a polygon outline's opacity is in 0..=1",
@@ -386,6 +400,8 @@ rule_kinds! {
         StreamedSizeLegend => "a size legend is not drawn on a streamed chart; streamed sources are not supported",
         StreamedAxisPlace => "ticks, labels and titles on a moved axis line are not drawn on a streamed chart; streamed sources are not supported",
         StreamedTickNumbers => "log bases other than 10 and plain number separators, signs, affixes and elapsed time are not drawn on a streamed chart; streamed sources are not supported",
+        TextLineSpacing => "a text's line height must be 0.8 to 4 font sizes, a swatch outline 0.01 to 1 em wide in a colour of finite components in 0..1, and a swatch pattern valid",
+        RadialLegend => "a radial chart's legend has no offsets of its own (its position is in decorations) and a padding that is finite and not negative",
         BreakCategorical => "a categorical axis cannot be broken",
         BreakCount => "an axis can cut out at most three ranges",
         BreakRange => "a cut range needs finite bounds with from < to",
@@ -411,6 +427,8 @@ rule_kinds! {
         StemsWithoutMarkers => "stems are drawn with markers",
         FieldNothingDrawn => "a field draws a fill, contour lines or both",
         FieldSurfaceWithoutFill => "a surface look needs the field's fill",
+        HeatmapCellStyle => "a heat map's cell border and outline are 0..=64 logical pixels wide, its gaps 0..=64, its colours have every channel in 0..=1, and its gap and outline lists are strictly increasing",
+        HeatmapCellStyleLattice => "cell borders, gaps and outlines are drawn on a flat-shaded heat map of rectangular cells on a flat, rectangular chart",
         XyWireNothingDrawn => "an xy series draws markers or a line",
         StreamlineArrows => "streamline arrows need a finite spacing_px > 0, finite non-negative head_length_px and head_width_px, and spacing_px >= head_length_px",
         StreamlineInterpolation => "streamlines are polylines: the line interpolation must be Linear",
@@ -437,6 +455,7 @@ rule_kinds! {
         VectorScale => "vector scale must be finite and non-zero",
         PointSizeMapDomain => "point size map domain must be finite with domain_min < domain_max",
         PointSizeMapPixels => "point size map min_px and max_px must be finite, non-negative and min_px <= max_px",
+        MarkerOutlineWidth => "a marker's outline width is finite and non-negative",
         ContourLabelSpacing => "contour label spacing_px must be finite and greater than zero",
         ContourLabelAnchors => "contour label anchors exceed the supported maximum of 1024",
         ValueLabelOffsetCount => "value label offsets need one entry per category",
@@ -602,6 +621,7 @@ rule_kinds! {
         TextAngleChart => "tick label angles are drawn on a rectangular chart and its colourbar, axis title angles on a rectangular chart's own axes",
         AnnotationArrowHead => "annotation arrow head must be 0..256 logical pixels",
         AnnotationPolygon => "annotation polygon needs at least three vertices",
+        AnnotationImage => "an annotation image must be a PNG file",
         AnnotationPattern => "an annotation shape's fill pattern needs a spacing of 2..64 and a line width of 0.25..spacing logical pixels, and a finite 0..1 colour",
         AnnotationTable => "an annotation table needs a side on its axis (Bottom or Top for X, Left or Right for Y), an offset of 0..4096, a font size of 6..160 and a line gap of 0..1024 logical pixels, finite 0..1 colours, one cell per position in every line, and single-line labels and cells of at most 160 characters",
         AnnotationColor => "annotation colors must be finite 0..1 RGBA",
@@ -650,6 +670,7 @@ rule_kinds! {
         StreamedLineFillOrStep => "line fill and step interpolation require GPU-resident columns; streamed sources are not supported",
         Streamed3d => "3D chart series require GPU-resident columns; streamed sources are not supported",
         StreamedPointMaps => "point colour and size maps require GPU-resident columns; streamed sources are not supported",
+        StreamedMarkerPaint => "marker outlines, grounds and ticks are not drawn from streamed sources",
         StreamedFieldExecutor => "streamed field requires the bounded tile executor",
         StreamedLineArcPrefix => "streamed line requires a prepared canonical arc prefix",
         StreamedPrimitiveColumns => "streamed primitive has no supplied columns",
@@ -765,6 +786,7 @@ rule_kinds! {
         StreamedEnergyLevels => "energy-level series are DataLess (SSOT only); streamed displays do not draw them",
         StreamedFeynman => "Feynman series are DataLess (SSOT only); streamed displays do not draw them",
         StreamedRibbon => "ribbon series require GPU-resident columns; streamed sources are not supported",
+        StreamedFlow => "flow columns require GPU-resident columns; streamed sources are not supported",
     }
     fielded {
         /// A packed lane of a streamed view pick could not be read.
@@ -920,6 +942,15 @@ rule_kinds! {
         TreeNotPreOrder { row: u64 },
         /// A tree column has more nodes than its layout record can index.
         TreeNodesOverflow { max: u64, count: u64 },
+        /// A flow link names a node that is not an integer in
+        /// `0..u32::MAX` (#678).
+        FlowNodeIndex { row: u64 },
+        /// A flow link's weight is negative or not finite (#678).
+        FlowWeight { row: u64 },
+        /// A flow column has more links than its layout record can index.
+        FlowLinksOverflow { max: u64, count: u64 },
+        /// A flow node series lists fewer nodes than its flow column names.
+        FlowNodeCount { nodes: u64, needed: u64 },
         /// A collapsed row names no node of the series' tree (#646).
         TreeCollapsedRow { row: u64, nodes: u64 },
         /// A tree's leaf axis has a category order, and the tree has not
@@ -1197,6 +1228,21 @@ impl RuleKind {
             Self::TreeNodesOverflow { max, count } => write!(
                 f,
                 "a tree column holds at most {max} nodes; it was given {count}"
+            ),
+            Self::FlowNodeIndex { row } => write!(
+                f,
+                "flow link {row} names a node that is not an integer in 0..u32::MAX"
+            ),
+            Self::FlowWeight { row } => {
+                write!(f, "flow link {row}'s weight is negative or not finite")
+            }
+            Self::FlowLinksOverflow { max, count } => write!(
+                f,
+                "a flow column holds at most {max} links; it was given {count}"
+            ),
+            Self::FlowNodeCount { nodes, needed } => write!(
+                f,
+                "the flow node series lists {nodes} nodes but its flow column names {needed}"
             ),
             Self::TreeCollapsedRow { row, nodes } => write!(
                 f,
@@ -1843,6 +1889,14 @@ mod tests {
                 "a genomic axis gap fraction must lie in 0..1",
             ),
             (
+                RuleKind::GenomicRows,
+                "a genomic axis' rows each draw at least one segment, each segment in at most one row, and replace its order; only bottom_x of a rectangular chart has rows",
+            ),
+            (
+                RuleKind::GenomicRowLine,
+                "a line or fill is not drawn on a genomic axis with rows",
+            ),
+            (
                 RuleKind::GenomicAxisPlacement,
                 "only bottom_x and left_y of a rectangular chart, or the angle axis of a polar chart, can be genomic",
             ),
@@ -2410,6 +2464,14 @@ mod tests {
                 "log bases other than 10 and plain number separators, signs, affixes and elapsed time are not drawn on a streamed chart; streamed sources are not supported",
             ),
             (
+                RuleKind::TextLineSpacing,
+                "a text's line height must be 0.8 to 4 font sizes, a swatch outline 0.01 to 1 em wide in a colour of finite components in 0..1, and a swatch pattern valid",
+            ),
+            (
+                RuleKind::RadialLegend,
+                "a radial chart's legend has no offsets of its own (its position is in decorations) and a padding that is finite and not negative",
+            ),
+            (
                 RuleKind::BreakCategorical,
                 "a categorical axis cannot be broken",
             ),
@@ -2502,6 +2564,18 @@ mod tests {
             (
                 RuleKind::FieldSurfaceWithoutFill,
                 "a surface look needs the field's fill",
+            ),
+            (
+                RuleKind::StreamedHeatmapCellStyle,
+                "a heat map's cell borders, gaps and outlines require GPU-resident columns; streamed sources are not supported",
+            ),
+            (
+                RuleKind::HeatmapCellStyle,
+                "a heat map's cell border and outline are 0..=64 logical pixels wide, its gaps 0..=64, its colours have every channel in 0..=1, and its gap and outline lists are strictly increasing",
+            ),
+            (
+                RuleKind::HeatmapCellStyleLattice,
+                "cell borders, gaps and outlines are drawn on a flat-shaded heat map of rectangular cells on a flat, rectangular chart",
             ),
             (
                 RuleKind::XyWireNothingDrawn,
@@ -2603,6 +2677,10 @@ mod tests {
             (
                 RuleKind::PointSizeMapPixels,
                 "point size map min_px and max_px must be finite, non-negative and min_px <= max_px",
+            ),
+            (
+                RuleKind::MarkerOutlineWidth,
+                "a marker's outline width is finite and non-negative",
             ),
             (
                 RuleKind::ContourLabelSpacing,
@@ -3232,6 +3310,10 @@ mod tests {
                 "annotation polygon needs at least three vertices",
             ),
             (
+                RuleKind::AnnotationImage,
+                "an annotation image must be a PNG file",
+            ),
+            (
                 RuleKind::AnnotationPattern,
                 "an annotation shape's fill pattern needs a spacing of 2..64 and a line width of 0.25..spacing logical pixels, and a finite 0..1 colour",
             ),
@@ -3404,6 +3486,10 @@ mod tests {
             (
                 RuleKind::StreamedPointMaps,
                 "point colour and size maps require GPU-resident columns; streamed sources are not supported",
+            ),
+            (
+                RuleKind::StreamedMarkerPaint,
+                "marker outlines, grounds and ticks are not drawn from streamed sources",
             ),
             (
                 RuleKind::StreamedFieldExecutor,
@@ -3874,6 +3960,47 @@ mod tests {
                 RuleKind::StreamedRibbon,
                 "ribbon series require GPU-resident columns; streamed sources are not supported",
             ),
+            (
+                RuleKind::FlowParts,
+                "a flow series draws bands: no stroke, size map, colour map, weight, segment or lane column, and its ends name no column",
+            ),
+            (
+                RuleKind::FlowColumn,
+                "a flow series names its flow column, and a flow links series its node series",
+            ),
+            (
+                RuleKind::FlowLayoutRange,
+                "a flow layout's node width is in (0, 1], its gap fraction in 0..1, a chord's radii finite with the inner below the outer, and every node colour channel in 0..=1",
+            ),
+            (
+                RuleKind::FlowLabels,
+                "a flow node series' names are one line each of at most 160 characters, with an offset per name, drawn beside or inside a node in the axis' label colour",
+            ),
+            (
+                RuleKind::FlowNodesSeries,
+                "a flow links series names a flow node series of the same chart over the same flow column",
+            ),
+            (
+                RuleKind::FlowChartKind,
+                "a chord layout is drawn on a polar chart and a Sankey layout on a rectangular one, neither on a genomic axis",
+            ),
+            (RuleKind::FlowEmpty, "a flow column needs at least one link"),
+            (
+                RuleKind::FlowSourcesLength,
+                "a flow column's from, to and weight sources have the same length",
+            ),
+            (
+                RuleKind::FlowSourcesWritten,
+                "the flow sources must write every value once",
+            ),
+            (
+                RuleKind::FlowLayoutAllocation,
+                "the flow layout's node totals could not be allocated",
+            ),
+            (
+                RuleKind::StreamedFlow,
+                "flow columns require GPU-resident columns; streamed sources are not supported",
+            ),
         ];
         for (kind, sentence) in pinned {
             assert_eq!(kind.to_string(), *sentence, "{}", kind.code());
@@ -4177,6 +4304,25 @@ mod tests {
             (
                 RuleKind::TreeNodesOverflow { max: 10, count: 11 },
                 "a tree column holds at most 10 nodes; it was given 11",
+            ),
+            (
+                RuleKind::FlowNodeIndex { row: 3 },
+                "flow link 3 names a node that is not an integer in 0..u32::MAX",
+            ),
+            (
+                RuleKind::FlowWeight { row: 4 },
+                "flow link 4's weight is negative or not finite",
+            ),
+            (
+                RuleKind::FlowLinksOverflow { max: 10, count: 11 },
+                "a flow column holds at most 10 links; it was given 11",
+            ),
+            (
+                RuleKind::FlowNodeCount {
+                    nodes: 2,
+                    needed: 5,
+                },
+                "the flow node series lists 2 nodes but its flow column names 5",
             ),
             (
                 RuleKind::TreeCollapsedRow { row: 12, nodes: 5 },

@@ -233,6 +233,36 @@ async fn a_vector_export_writes_vector_data_marks_on_request() {
     assert_eq!(support::code(&error).as_deref(), Some("invalid_argument"));
 }
 
+/// The PDF `pdf`'s deflated streams, inflated and joined; streams that do
+/// not inflate (embedded font programs are stored as they are) are left out.
+fn inflated_streams(pdf: &[u8]) -> Vec<u8> {
+    use std::io::Read as _;
+    let find = |from: usize, needle: &[u8]| {
+        pdf[from..]
+            .windows(needle.len())
+            .position(|w| w == needle)
+            .map(|at| from + at)
+    };
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(start) = find(at, b"stream\n") {
+        let body = start + b"stream\n".len();
+        let Some(end) = find(body, b"\nendstream") else {
+            break;
+        };
+        let mut inflated = Vec::new();
+        if flate2::read::ZlibDecoder::new(&pdf[body..end])
+            .read_to_end(&mut inflated)
+            .is_ok()
+        {
+            out.extend_from_slice(&inflated);
+            out.push(b'\n');
+        }
+        at = end + b"\nendstream".len();
+    }
+    out
+}
+
 /// An SVG or PDF export with text as text (#793) writes the labels as
 /// `<text>` runs or PDF text with embedded subsets and a ToUnicode map;
 /// an unknown text mode is refused.
@@ -258,12 +288,19 @@ async fn a_vector_export_writes_text_as_text_on_request() {
             .unwrap(),
     )
     .to_vec();
-    let has = |needle: &[u8]| pdf.windows(needle.len()).any(|w| w == needle);
+    let has = |bytes: &[u8], needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
     assert!(
-        has(b"/ToUnicode") && has(b" Tj"),
-        "the PDF's labels are text"
+        has(&pdf, b"/ToUnicode"),
+        "the PDF's faces map their codes to text"
     );
-    assert!(!has(b"/Subtype /Image"), "with the data marks as paths");
+    // The content streams are deflated: the labels' `Tj` text shows are
+    // read in the inflated content.
+    let content = inflated_streams(&pdf);
+    assert!(has(&content, b" Tj"), "the PDF's labels are text");
+    assert!(
+        !has(&pdf, b"/Subtype /Image"),
+        "with the data marks as paths"
+    );
     let error = run_export_vector(&mut page, "a", "svg", 1.0, false, "glyphs")
         .await
         .unwrap_err();

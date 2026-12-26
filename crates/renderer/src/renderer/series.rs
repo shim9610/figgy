@@ -2555,14 +2555,16 @@ pub(super) struct RibbonData {
 /// same for the draw, its highlight and its pick.
 #[cfg(feature = "ribbon")]
 #[allow(clippy::too_many_arguments)]
-pub(super) fn ribbon_data(
+pub(super) fn ribbon_data<'s>(
     device: &wgpu::Device,
     ledger: &std::sync::Arc<crate::gpu_memory::GpuLedger>,
     data_bgl: &wgpu::BindGroupLayout,
     style_map_bgl: &wgpu::BindGroupLayout,
     pool_buffer: &wgpu::Buffer,
+    pool: &ColumnPool,
     config: &Config,
-    series: &SeriesConfig,
+    series: &'s SeriesConfig,
+    chart_series: &dyn Fn(&str) -> Option<&'s SeriesConfig>,
     display_scale: f32,
     mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
 ) -> Result<RibbonData> {
@@ -2589,7 +2591,17 @@ pub(super) fn ribbon_data(
         })
     };
     let mut lanes = [0u32; RIBBON_LANES];
-    for (k, end) in ribbon.ends().into_iter().enumerate() {
+    // A flow series (#678, #677): its ends come from the flow column's
+    // record and the node series' places.
+    let flow = match &ribbon.flow {
+        Some(flow) => Some(flow_input(pool, series, flow, chart_series)?),
+        None => None,
+    };
+    let ends = match flow {
+        Some(_) => None,
+        None => Some(ribbon.ends()),
+    };
+    for (k, end) in ends.into_iter().flatten().enumerate() {
         let base = if k == 0 {
             RIBBON_LANE_SOURCE
         } else {
@@ -2627,12 +2639,21 @@ pub(super) fn ribbon_data(
         lane(weight)?;
     }
     let polar = config.polar().is_some();
+    // One turn of a polar angle axis, in its unit: what a chord fills.
+    let turn = crate::data_render::ribbon::polar_turn(config);
     let mut flags = 0;
     if ribbon.mode == model::ribbon::RibbonMode::Stroke {
         flags |= RIBBON_FLAG_STROKE;
     }
-    if ribbon.along == model::ribbon::RibbonAxis::Y {
+    let along_y = match &flow {
+        Some(flow) => matches!(flow.layout, model::ribbon::FlowLayout::Sankey(_)),
+        None => ribbon.along == model::ribbon::RibbonAxis::Y,
+    };
+    if along_y {
         flags |= RIBBON_FLAG_ALONG_Y;
+    }
+    if flow.as_ref().is_some_and(|flow| flow.draws_nodes) {
+        flags |= RIBBON_FLAG_FLOW_NODES;
     }
     if ribbon.arc_side == model::ribbon::ArcSide::Negative {
         flags |= RIBBON_FLAG_ARC_NEGATIVE;
@@ -2704,11 +2725,47 @@ pub(super) fn ribbon_data(
     };
     lanes[RIBBON_LANE_STOP_COUNT] =
         u32::try_from(stops.len()).map_err(|_| too_many(stops.len() as u64))?;
-    let lane_count = stops
+    let stop_lanes = stops
         .len()
         .checked_mul(4)
         .and_then(|n| n.checked_add(RIBBON_LANES))
         .ok_or_else(|| too_many(u64::MAX))?;
+    let mut lane_count = stop_lanes;
+    if let Some(flow) = &flow {
+        let node_lanes = flow
+            .nodes
+            .len()
+            .checked_mul(RIBBON_FLOW_NODE_WORDS)
+            .ok_or_else(|| too_many(u64::MAX))?;
+        lane_count = lane_count
+            .checked_add(node_lanes)
+            .ok_or_else(|| too_many(u64::MAX))?;
+        let words = |value: usize, resource: &'static str| {
+            u32::try_from(value).map_err(|_| FiggyError::GpuResourceLimit {
+                resource,
+                requested: value as u64,
+                limit: u64::from(u32::MAX),
+            })
+        };
+        lanes[RIBBON_LANE_FLOW_RECORD] =
+            u32::try_from(flow.record.offset / 4).map_err(|_| FiggyError::GpuResourceLimit {
+                resource: "ribbon column lane",
+                requested: flow.record.offset / 4,
+                limit: u64::from(u32::MAX),
+            })?;
+        lanes[RIBBON_LANE_FLOW_NODES] = words(stop_lanes, "ribbon flow node table")?;
+        lanes[RIBBON_LANE_FLOW_NODE_COUNT] = words(flow.nodes.len(), "ribbon flow nodes")?;
+        lanes[RIBBON_LANE_FLOW_COLOR] = flow.color;
+        lanes[RIBBON_LANE_FLOW_SCALE] =
+            (FlowPlaces::new(&flow.stats, flow.nodes, flow.layout, turn).scale() as f32).to_bits();
+        // A node series draws one box per node; a links series as many
+        // links as the record holds, bounded by its other columns.
+        count = if flow.draws_nodes {
+            flow.nodes.len()
+        } else {
+            count.min(flow.links)
+        };
+    }
     let count = if count == usize::MAX { 0 } else { count };
     let count = u32::try_from(count).map_err(|_| FiggyError::GpuResourceLimit {
         resource: "ribbon links",
@@ -2735,6 +2792,13 @@ pub(super) fn ribbon_data(
                     .into_iter()
                     .for_each(|v| push(v.to_bits()));
             }
+            if let Some(flow) = &flow {
+                let places = FlowPlaces::new(&flow.stats, flow.nodes, flow.layout, turn);
+                for (place, node) in places.places().zip(flow.nodes.iter()) {
+                    let color = crate::renderer::style::premul_rgba(node.color);
+                    push_flow_node(&place, color, &mut |v| push(v));
+                }
+            }
             Ok(())
         },
         style_map,
@@ -2743,6 +2807,76 @@ pub(super) fn ribbon_data(
         data,
         count,
         vertices,
+    })
+}
+
+/// What a flow series draws from (#678, #677): its column's stats and
+/// record, and the node series' nodes and layout (its own for a node
+/// series, the named node series' for a links series).
+#[cfg(feature = "ribbon")]
+struct FlowInput<'a> {
+    stats: data_render::column_pool::FlowStats,
+    links: usize,
+    record: ColumnHandle,
+    nodes: &'a [model::ribbon::FlowNode],
+    layout: &'a model::ribbon::FlowLayout,
+    draws_nodes: bool,
+    color: u32,
+}
+
+#[cfg(feature = "ribbon")]
+fn flow_input<'a>(
+    pool: &ColumnPool,
+    series: &'a SeriesConfig,
+    flow: &'a model::ribbon::RibbonFlow,
+    chart_series: &dyn Fn(&str) -> Option<&'a SeriesConfig>,
+) -> Result<FlowInput<'a>> {
+    use model::ribbon::{FlowColor, FlowPart};
+    let invalid = |kind: crate::RuleKind| FiggyError::InvalidSeriesConfig {
+        series_id: series.series_id.clone(),
+        kind,
+    };
+    let resident = pool
+        .flow(&flow.column)
+        .ok_or_else(|| FiggyError::UnknownColumn {
+            id: flow.column.clone(),
+        })?;
+    let record = resident.record().ok_or_else(|| FiggyError::UnknownColumn {
+        id: flow.column.clone(),
+    })?;
+    let stats = resident.stats().clone();
+    let (nodes, layout, draws_nodes, color) = match &flow.part {
+        FlowPart::Nodes { nodes, layout, .. } => (nodes, layout, true, 0),
+        FlowPart::Links { nodes, color } => {
+            let (nodes, layout) = chart_series(nodes)
+                .and_then(|node_series| node_series.render_type.ribbon())
+                .and_then(|ribbon| ribbon.flow_node_part())
+                .ok_or_else(|| invalid(crate::RuleKind::FlowNodesSeries))?;
+            let color = match color {
+                FlowColor::Source => data_render::ribbon::RIBBON_FLOW_COLOR_SOURCE,
+                FlowColor::Target => data_render::ribbon::RIBBON_FLOW_COLOR_TARGET,
+                _ => 0,
+            };
+            (nodes, layout, false, color)
+        }
+        // #551: a part this renderer does not know.
+        #[allow(unreachable_patterns)]
+        _ => return Err(invalid(crate::RuleKind::FlowParts)),
+    };
+    if nodes.len() < stats.nodes as usize {
+        return Err(invalid(crate::RuleKind::FlowNodeCount {
+            nodes: nodes.len() as u64,
+            needed: u64::from(stats.nodes),
+        }));
+    }
+    Ok(FlowInput {
+        links: stats.links as usize,
+        stats,
+        record,
+        nodes,
+        layout,
+        draws_nodes,
+        color,
     })
 }
 
@@ -2760,7 +2894,10 @@ pub(super) fn ribbon_tessellation(
         area.width as f32 * display_scale,
         area.height as f32 * display_scale,
     );
-    let polar_band = config.polar().is_some() && ribbon.mode == model::ribbon::RibbonMode::Band;
+    // A flow node's box has no caps (#678).
+    let polar_band = config.polar().is_some()
+        && ribbon.mode == model::ribbon::RibbonMode::Band
+        && ribbon.flow_node_part().is_none();
     (
         pieces,
         data_render::ribbon::ribbon_vertices(pieces, polar_band),

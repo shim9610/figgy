@@ -229,6 +229,29 @@ impl Renderer {
             )?;
             return Ok(Some(data));
         }
+        // A flow node series' names (#678) read its ribbon group 3.
+        #[cfg(feature = "ribbon")]
+        if primitives.ribbon
+            && cfg
+                .render_type
+                .ribbon()
+                .is_some_and(|ribbon| ribbon.flow_labels().is_some())
+        {
+            let ribbon = crate::renderer::series::ribbon_data(
+                &self.device,
+                &self.gpu_ledger,
+                &self.category_bar_data_bgl,
+                &self.per_point_style_map_bgl,
+                self.pool.buffer(),
+                &self.pool,
+                display_config,
+                cfg,
+                &|id| series.iter().find(|s| s.series_id == id),
+                scale,
+                |id| lookup(&self.pool, id),
+            )?;
+            return Ok(Some(ribbon.data));
+        }
         if primitives.line && cfg.render_type.radar().is_some() {
             let pool_buffer = self.pool.buffer().clone();
             let (_, preparation) = self.preparation_parts();
@@ -718,6 +741,7 @@ impl Renderer {
                     &display_config,
                     ink_view,
                     request,
+                    &series,
                     cfg,
                     paint_order,
                     &mut data_series,
@@ -1117,10 +1141,31 @@ fn series_data_pick_kernels(
         use crate::gpu_data_pick::{DataPickKernel as K, DataPickKernelSet as Set};
         needed = Set::EMPTY.with(K::RibbonGenomic);
     }
+    // A heat map with a cell style picks its cells through its own entry
+    // (#827), so a plain heat map's kernel compiles none of it.
+    if primitives.field
+        && crate::renderer::series::extract_field_fill(&cfg.render_type)
+            .is_some_and(|fill| fill.has_cell_style())
+    {
+        use crate::gpu_data_pick::{DataPickKernel as K, DataPickKernelSet as Set};
+        needed = Set::EMPTY.with(K::FieldContour).with(K::FieldCellStyle);
+    }
+    // A flow series (#678) picks through the flow ribbon module.
+    #[cfg(feature = "ribbon")]
+    if primitives.ribbon && crate::renderer::device::ribbon_is_flow(cfg) {
+        use crate::gpu_data_pick::{DataPickKernel as K, DataPickKernelSet as Set};
+        needed = Set::EMPTY.with(K::RibbonFlow);
+    }
+    // A flow node series' names (#678) sit on its ribbon nodes.
     let placed = primitives.category_bars
         || primitives.box_plot
         || primitives.range_bars
-        || (primitives.line && cfg.render_type.radar().is_some());
+        || (primitives.line && cfg.render_type.radar().is_some())
+        || (primitives.ribbon
+            && cfg
+                .render_type
+                .ribbon()
+                .is_some_and(|r| r.flow_labels().is_some()));
     // Each label kind has its own kernel (#626).
     if placed
         && labelled(cfg)

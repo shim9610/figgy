@@ -75,7 +75,7 @@ To change shared shader code:
 | `vector_emit.wgsl` (§5.30) | the vector export's emit modules: marker, line, error bar, bar and field |
 | `genomic.wgsl` (§5.31) | the genomic scatter module (with `genomic_draw_binding.wgsl` and `scatter_genomic_entry.wgsl`), the genomic line module (with `genomic_draw_binding.wgsl` and `line_genomic_entry.wgsl`), the line arc module (with `genomic_draw_binding.wgsl` and `line_arc_genomic.wgsl`), the genomic range bar module (with `genomic_draw_binding.wgsl` and `range_place_genomic.wgsl`), the genomic nearest-datum pick module (with `gpu_pick/nearest_project_genomic.wgsl`) |
 | `highlight_rows.wgsl` (§5.38) | the scatter highlight module (with `scatter_highlight_input.wgsl` and `scatter_highlight_entry.wgsl`), the genomic scatter highlight module (with `scatter_highlight_input.wgsl` and `scatter_genomic_highlight_entry.wgsl`), bar (the histogram highlight entries in `bar_entry.wgsl`), the monotonic highlight module (with `monotonic_highlight_entry.wgsl`) |
-| `selection_rows.wgsl` (§5.39) | bar (the category bar, box plot, range bar, range link and violin selection entries), the genomic range bar module, the ribbon modules (plain and genomic) |
+| `selection_rows.wgsl` (§5.39) | bar (the category bar, box plot, range bar, range link and violin selection entries), the genomic range bar module, the ribbon modules (plain, genomic and flow) |
 | `ribbon.wgsl` (§5.36) | the ribbon module (with `ribbon_place.wgsl` and `ribbon_entry.wgsl`) and the genomic ribbon module (with `ribbon_place_genomic.wgsl` and `ribbon_entry.wgsl`) |
 
 The module lists are the `assembled!` invocations next to each pipeline
@@ -586,7 +586,7 @@ A compiler that inlines every call (Chromium's SwiftShader, lavapipe) compiles e
 
 `level_colors`(binding 5)는 앵커 셰이더에서 읽지 않지만 바인드 그룹 배치를 맞추기 위해 공통 블록에 둔다. WGSL은 사용하지 않는 전역 선언을 허용한다.
 
-대응하는 CPU 정의는 `field.rs::GridColumnGpu`(8바이트), `field.rs::FieldParamsGpu`(80바이트), `create_field_data_bind_group_layout`이다.
+대응하는 CPU 정의는 `field.rs::GridColumnGpu`(8바이트), `field.rs::FieldParamsGpu`(144바이트), `create_field_data_bind_group_layout`이다.
 
 The fit reduction (`gpu_errorbar.wgsl`) splices the pair arithmetic fragment rather than the whole grid block, so the GPU fit bounds and the drawn field use the same rounding.
 
@@ -678,6 +678,25 @@ stays a rival and never answers, so a border cell is a whole hexagon. The
 selection outline is `width_px` inside the nearest of the six bisectors
 (`hex_edge_distance_px`, the bisector's lattice-metric normal scaled into
 pixels). Nothing per cell is stored; the lookup is O(1) per fragment.
+
+**Cell style** (`FIELD_CELL_STYLE`, #827). A rectangular heat map's
+border, gaps and outlined cells are drawn by their own entries,
+`fs_field_cell_style` (`PrecisePipeline::FieldCellStyle`) and
+`pick_field_cell_style` (`DataPickKernel::FieldCellStyle`), so a plain heat
+map's `fs_main`, `field_cell_sample` and `pick_field_cell` stay as they
+were. `field_cell_box` locates the cell's indices along x and y (`xi`,
+`yi`) and its edges in axis `t` (`edges`, from `CellHit.lo_t` and
+`hi_t`). The lists follow the grid's columns in the same `GridColumn`
+table from entry `FieldParams.cell.x`: the gap indices along x, then along
+y (each in `base`), then the outlined cells (`base` = x, `len` = y), each
+strictly increasing and binary-searched (`field_cell_list_has`,
+`field_cell_outlined`). `field_cell_edge_px` gives the pixel distance to
+the cell's four visible edges, an edge with a gap moved in by half the
+gap's width (`cell_px.y`); a negative distance is in a gap.
+`field_cell_style` leaves a gap clear, lays the border (`cell_px.x`, centred
+on the visible edges) and then the outline (`cell_px.z`, inside them) over
+the fill, premultiplied; the cell style's pick asks `field_cell_in_gap` at
+the same pixel centre, so a gap picks nothing. Nothing per cell is stored.
 
 **Colour images** (`FIELD_RGB`, `DataRenderType::RgbImage`, #139, and
 `DataRenderType::ChannelImage`, #662). The drawn channels' grids share one
@@ -1922,7 +1941,8 @@ module.
 ### 5.17 Value labels (group 1, bindings 4 to 7)
 
 The value label of each category of a `CategoryBars`, `BoxPlot` or `Radar`
-series, and of each row of a `RangeBars` series: `labels.text[i]` (SSOT configuration; the renderer never formats a
+series, of each row of a `RangeBars` series and of each node of a flow
+node series (#678, its names): `labels.text[i]` (SSOT configuration; the renderer never formats a
 value) baked into the series' label atlas by the contour labels' builder
 (`ContourLabelAtlasInput::for_value_labels`: the value axis' tick label
 face and size at the render scale, its colour or white inside a dark bar,
@@ -1952,7 +1972,7 @@ the members.
 | Member (binding 4, and binding 7's cells) | Meaning |
 |---|---|
 | `atlas` | the atlas geometry (§5.16) |
-| `shape` | `(kind, labels, rank, count)`: `VALUE_LABEL_KIND_BARS` (0), `_BOXES` (1), `_RADAR` (2) or `_RANGE` (3), and the label count: one per category in axis order, as many as the axis has categories and `labels.text` has strings, or for range bars one per string (a label per row), any number; each block of binding 7 holds that many cells. For a radar series `rank` and `count` are its rank among the members of its label group (the panel's radar series that draw value labels, in series order) and their count (`RadarLabelGroup`, #272): binding 7 holds `count` blocks, block `rank` this series'. `0` and `1` for the other kinds |
+| `shape` | `(kind, labels, rank, count)`: `VALUE_LABEL_KIND_BARS` (0), `_BOXES` (1), `_RADAR` (2), `_RANGE` (3) or `_FLOW` (4, a flow node series' names, §5.36), and the label count: one per category in axis order, as many as the axis has categories and `labels.text` has strings, or for range bars and flow nodes one per string (a label per row or node), any number; each block of binding 7 holds that many cells. For a radar series `rank` and `count` are its rank among the members of its label group (the panel's radar series that draw value labels, in series order) and their count (`RadarLabelGroup`, #272): binding 7 holds `count` blocks, block `rank` this series'. `0` and `1` for the other kinds |
 | `metrics` | `(gap, baseline, font size, scale)`: the gap between the anchor and the label (bars 6, boxes 10 logical px at the render scale; radar `max(4 logical px, 0.25 em)` past the vertex's marker), the text baseline's height above the content's bottom edge, the font size, all in render pixels, and render pixels per logical pixel |
 | `selection_color`, `selection` | the selection box: the model's `SELECTION_COLOR` premultiplied, and `(SELECTION_STROKE_WIDTH, SELECTION_PADDING, contrast, 0)` at the render scale, `contrast` 1 when the labels draw in contrast ink |
 | `radar` | a radar series' `(visual gap, 0, ray x, ray y)`: the visual gap two labels keep (the model's `visual_gap_for` of the label font, 2 px at 18 px, #272) in render pixels, and the radius axis' ray, a unit vector y down |
@@ -3028,6 +3048,21 @@ to 3 with the output at 3, the parameters at 4, the category group's 8 to
 highlight binds the bar's body style as group 1, so it resolves the colours
 the body shows, and reads the ring from binding 12.
 
+A highlighted row set (#651, §5.39) is written as its picked rows are, by
+the same entries, one instance per row of the set. The marker emit's rings
+and the histogram bin outlines take the parameter flag `EMIT_ROWS`: lane
+base 7 is the row set's `u32` column and lane base 6 the rows the draw has,
+so instance `i` writes row `rows[i]` (`emit_row`) and a row past the draw's
+writes nothing (`emit_row_drawn`), as `highlight_rows.wgsl` draws them; the
+layer binds the ring's or outline's style as a plain style group in place
+of the highlight layout. The category, range bar, box and violin highlight
+emits read the rows from their ring's style at binding 12
+(`SELECTION_ROWS_SHAPE`, `emit_ring_row`, `emit_ring_rows_hold`), as their
+draws read their own style (`selection_rows.wgsl`), and the heat map cell
+emit reads them from the selection it binds (`DATA_SELECTION_KIND_CELL_ROWS`,
+the cell `rows[i]` as `y · x_cells + x`), as `vs_field_selection` does.
+Nothing per row is copied: the rows are the host's row set, read in place.
+
 The fragment holds what every emit shares: group 3 bindings 2 to 5 (the
 pool, the output chunk, the parameters and a dashed line's arc pairs; 0 and
 1 are the draw module's own value map where it has one), the parameter
@@ -3138,11 +3173,40 @@ write_starts` from `GenomicAxis::starts` into mapped memory:
 |---|---|
 | 0 | x segment count (u32 bits), 1.0 |
 | 1 | y segment count (u32 bits), NaN |
-| 2 .. 2 + x count | the x axis' starts as `(hi, lo)`, by table index |
-| 2 + x count .. | the y axis' starts, by table index |
+| 2 | x and y kept record counts (u32 bits), #670 |
+| 3 .. 3 + x count | the x axis' starts as `(hi, lo)`, by table index |
+| 3 + x count .. | the y axis' starts, by table index |
+| after both | the x axis' kept records, then the y axis', 4 pairs each |
 
 A hidden segment's start is NaN, so its rows are invalid samples. An axis
-with a count of 0 is not genomic. The NaN and the 1.0 live in the table
+with a count of 0 is not genomic. On a stacked axis (`GenomicAxis::rows`,
+#668) a segment's start is its place in its own row; nothing else
+changes on the GPU.
+
+**Compression (#670).** A compressed axis (`GenomicAxis::compress`)
+writes kept records after the starts, sorted by segment and start:
+`(segment bits, scale)`, the kept interval's start and end, and where its
+end is drawn from its segment's start, each a `(hi, lo)` pair (32 B a
+record). A position is placed from the record's end, `v - end` exactly in
+the kept interval and scaled past it, so the inlined body costs two pair
+additions. Each compressed segment leads with a zero-length record at 0
+for the span before its first kept interval; `scale` is the squeezed
+span after a record (drawn width over length, `f32`, appearance only).
+`genomic_compress` finds the last record of the row's segment at or
+before its position by binary search (log2 of the record count per call,
+no bound) and places the position at full scale inside the kept interval
+or by `scale` past it; a segment with no record, and every axis with no
+records (`n` 0, read from the header, uniform across a draw), skip it.
+The search is reached only with the override constant
+`GENOMIC_COMPRESSED` on: a chart with a compressed axis creates its
+genomic pipelines with it (`GENOMIC_COMPRESSED_CONSTANTS`, the
+`*Compressed` pipeline kinds), every other chart without, so their
+pipelines compile none of it (compiled in, it slowed every genomic draw
+on lavapipe by about a tenth).
+The same placement serves every genomic module, so lines, fills, markers,
+range bars, ribbons, picks and the dash arc scan follow the compression.
+CPU twins: `GenomicAxis::compress_position` and `expand_position`.
+The NaN and the 1.0 live in the table
 because a browser refuses a NaN constant in WGSL and because the 1.0 must
 not be known to the compiler (below).
 
@@ -3610,6 +3674,48 @@ table as group 0 and rebinds the plain transform before the reduction.
 link's band ring (`DataSelectionsConfig::outline_width_px` wide, outside its
 edges) or its widened stroke in the highlight colour, as one instance.
 
+**Flows (#678 Sankey, #677 chord).** A flow series (`RibbonSeries::flow`)
+draws through the third ribbon module, `ribbon_flow`, which splices
+`ribbon_place_flow.wgsl` in place of the plain placement; the plain and
+genomic placements answer its hooks (`ribbon_ends_from_flow`,
+`ribbon_flow_nodes`, `ribbon_flow_end_values`, `ribbon_flow_color`) with
+constants, so their modules fold the flow branches away. Code that only
+a flow node draws (its box, `ribbon_flow_node_cross`, and its outline
+edge, `ribbon_edge_at`) lives in the flow placement too, with a trivial
+twin in the others: behind a constant `false` in `ribbon.wgsl` lavapipe
+still inlined the polar cap walk it calls and the chord scene's peak
+memory rose by a fifth. Its ends come
+from its flow column's layout record (`column_pool/flow_layout.rs`, four
+pairs per link: the nodes as `u32` bits, the weight, the offset in the
+source's outflow and in the target's inflow, written once at upload) and
+the node table the CPU writes after the colour stops from the column's
+node totals and the node series' layout (`data_render/ribbon.rs::
+FlowPlaces`), `RIBBON_FLOW_NODE_WORDS` (18) words per node:
+
+| Words | Contents |
+|---|---|
+| 0, 1 | the node's start on the along axis, `(hi, lo)` |
+| 2, 3 | its size on the along axis |
+| 4, 5 | the lane its outgoing links leave from |
+| 6, 7 | the lane its incoming links arrive at |
+| 8 .. 11 | its box's two lanes |
+| 12, 13 | where its inflow starts past its start (a chord's outflow) |
+| 14 .. 17 | its colour, premultiplied |
+
+A flow series' ends' entries (words 0 .. 8) hold instead the record's
+lane base (0), the node table's first word (1), the node count (2), the
+colour source (3: series, source node, target node) and the weight-to-
+length factor (4, `f32`: 1 on a Sankey layout, angle units per weight on a
+chord, which fills one turn of the angle axis). A links series draws a
+band per record row between its two places, stacked down from a Sankey
+node's top or from a chord sector's start; a node series
+(`RIBBON_FLAG_FLOW_NODES`) draws one box per node between its two box
+lanes along its interval, without caps (a polar box follows the circle on
+both lanes). Both pick as their rows through `DataPickKernel::RibbonFlow`.
+A node series' names are its value labels (§5.17,
+`VALUE_LABEL_KIND_FLOW`): `value_label_flow` reads the node table from
+the same group 3, through its own copies of the entries it needs
+(`VALUE_LABEL_FLOW_*`, asserted equal to the ribbon's in Rust).
 ### 5.37 Fill patterns (`common/fill_pattern.wgsl`, #790)
 
 `fill_pattern_apply(base, p, scale, pattern, color)` draws a model

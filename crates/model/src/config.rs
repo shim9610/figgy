@@ -90,6 +90,7 @@ impl ChartTitleOptions {
     pub fn from_legacy_plain(title: &str, font: &str, label_size: f32, color: Color) -> Self {
         Self {
             text: RichText {
+                line_height_em: None,
                 segments: title.chars().map(crate::text::RichSegment::plain).collect(),
                 color,
                 font_size: label_size * 1.5,

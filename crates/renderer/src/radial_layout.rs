@@ -1121,6 +1121,32 @@ fn emit_title(chart: &RadialChart, f: &Frame, sink: &mut dyn Sink) {
     );
 }
 
+/// The legend (#825), in its corner of the canvas below the title band and
+/// moved by its offset in `decorations`: the shared legend box
+/// ([`model::select::emit_legend_in`]). A legend that reaches past the
+/// canvas runs off it; the canvas clips it.
+fn emit_legend(chart: &RadialChart, f: &Frame, sink: &mut dyn Sink) {
+    let Some(legend) = &chart.legend else {
+        return;
+    };
+    let offset = chart.decorations.effective_offset(&DecorationId::Legend);
+    let below_title = RectF {
+        x: f.canvas.x,
+        y: f.canvas.y + f.band,
+        width: f.canvas.width,
+        height: f.canvas.height - f.band,
+    };
+    model::select::emit_legend_in(
+        legend,
+        below_title,
+        (offset[0], offset[1]),
+        &FrameMeasure { scale: f.scale },
+        sink,
+        // The radial frame places in logical pixels; its sink scales them.
+        1.0,
+    );
+}
+
 /// The one placement of decoration `id` of `chart` on a canvas of logical
 /// `size` at `scale`, in logical pixels: the plot area (a rectangle that
 /// paints nothing), the title, or a slice label with its leader line. The
@@ -1144,6 +1170,7 @@ pub(super) fn emit_decoration(
     match id {
         DecorationId::DataArea => sink.rect(Slot::Above, f.area, None, None),
         DecorationId::ChartTitle => emit_title(chart, &f, sink),
+        DecorationId::Legend => emit_legend(chart, &f, sink),
         DecorationId::RadialLabel(t) => {
             let Ok(c) = circle(chart, f.area, t.group) else {
                 return false;
@@ -1205,6 +1232,8 @@ impl RadialDecoration {
         let base = match self.id {
             DecorationId::DataArea => self.automatic,
             _ => {
+                // The legend is its box; a title or a label its text.
+                let boxed = self.id == DecorationId::Legend;
                 let mut text: Option<RectF> = None;
                 emit_decoration(
                     chart,
@@ -1212,9 +1241,12 @@ impl RadialDecoration {
                     self.scale,
                     &self.id,
                     &mut Parts(&mut |part| {
-                        if let DrawnPart::Text(r) = part {
-                            text = Some(text.map_or(r, |u| model::internal::sink::union(u, r)));
-                        }
+                        let r = match part {
+                            DrawnPart::Text(r) => r,
+                            DrawnPart::Rect(r) if boxed => r,
+                            _ => return,
+                        };
+                        text = Some(text.map_or(r, |u| model::internal::sink::union(u, r)));
                     }),
                 );
                 let shown = intersection(
@@ -1546,9 +1578,15 @@ pub(super) fn layout(
             }
         }
     }
-    if let Some(paint) = paint {
+    if let Some(paint) = paint.as_deref_mut() {
         emit_split_connectors(chart, &out.sectors, out.groups[1], scale, paint);
     }
+    // The legend over the labels and the connectors, and hit before them
+    // (#825).
+    if let Some(paint) = paint {
+        emit_legend(chart, &f, paint);
+    }
+    register(&mut out.decorations, DecorationId::Legend);
     if let Some(raster) = raster {
         raster
             .finish()

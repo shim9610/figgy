@@ -148,7 +148,7 @@ pub(in crate::gpu_pick) fn query_params(
             series.ternary.as_ref().map_or(0, |c| c.len),
         ],
         size_domain: series.size_domain,
-        size_px: [series.size_px[0], series.size_px[1], 0.0, 0.0],
+        size_px: series.size_px,
         // A square cap's corner reaches √2 times the half extent past the
         // centreline on either axis.
         line_px: [

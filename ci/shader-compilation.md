@@ -4352,6 +4352,72 @@ Peak memory moves by at most 2 MiB, inside the spread.
 | Hexbin, before | 2.07 s (1.95–2.07) | 0.26 s (0.25–0.31) | 0.89 s (0.87–0.92) | 439 MiB (436–442) |
 | Hexbin, after | 2.01 s (1.98–2.02) | 0.26 s (0.25–0.29) | 0.89 s (0.88–0.95) | 438 MiB (436–438) |
 
+## Marker outlines (#821, #822)
+
+The marker fragment (`common/marker.wgsl`) composites the fill or ground
+and the outline from one distance (`marker_paint`) and reads the stroke's
+half-width per draw instead of the constant `STROKE_HALF_PX`; the quad
+margin grows with a wide outline (`marker_quad_margin`, equal to the old
+margin at the default stroke); the tick adds one distance case. The scatter
+style slot grows from 32 to 64 bytes and the override from 48 to 80, the
+mapped vertex output gains four flat locations, vector-emit records grow
+from three to five `vec4`s and the marker outline table gains a slot. No
+binding, bind group layout, entry point or pipeline is added or removed;
+the prewarm contract is regenerated (source keys only). Module sizes (WGSL
+bytes, basic and full sets) that change:
+
+| Module | Basic set | Full set |
+|---|---:|---:|
+| `scatter` | 82,371 → 89,643 | 99,762 → 107,034 |
+| `scatter_genomic` | 73,380 → 80,538 | 90,771 → 97,929 |
+| `scatter_emit` | 82,799 → 91,360 | 100,190 → 108,751 |
+| `bar` | 293,950 → 297,436 | 311,341 → 314,827 |
+| `bar_emit` | 228,147 → 232,652 | 245,538 → 250,043 |
+| `bar_letter` | 201,400 → 204,858 | 218,791 → 222,249 |
+| `bar_range_genomic` | 180,581 → 183,859 | 197,972 → 201,250 |
+| `tile_matrix` | 59,189 → 62,270 | 76,580 → 79,661 |
+| `vector_edges` | 75,340 → 78,256 | 92,731 → 95,647 |
+| `pick_marker` | 116,632 → 120,508 | 134,023 → 137,899 |
+| `pick_marker_line` | 160,973 → 164,849 | 178,364 → 182,240 |
+| `line_emit`, `errorbar_emit` | +116 | +116 |
+| `pick_gate`, `pick_line`, `pick_vector`, `pick_nearest*` | +300 | +300 |
+
+Scenes `points-linear` (1,000 markers, with the SVG and PDF exports with
+data marks) and `box-plots` of `crates/renderer/tests/value_label_measure.rs`
+and `crates/web/tests/value_label_timing.rs`. Before is integration/0.20 at
+cf958652; after is this change. Measured on 2026-12-26: lavapipe (Mesa
+25.2.8, `MESA_SHADER_CACHE_DISABLE=true`, release, each run in a fresh
+process, sides interleaved); headed Chromium with SwiftShader under Xvfb
+(release wasm, each run in a fresh browser, sides interleaved). Medians
+(min–max).
+
+lavapipe, 3 runs a side:
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame | Peak RSS at the end |
+|---|---:|---:|---:|---:|---:|
+| Points, before | 0.298 s (0.268–0.311) | 0.025 s (0.022–0.028) | 0.319 s (0.307–0.347) | 126 MiB | 183 MiB (183–184) |
+| Points, after | 0.303 s (0.299–0.303) | 0.023 s (0.021–0.027) | 0.316 s (0.310–0.350) | 128 MiB (127–128) | 186 MiB (186–187) |
+| Box plots, before | 0.746 s (0.742–1.011) | 0.025 s (0.024–0.038) | 0.519 s (0.511–0.546) | 146 MiB | 188 MiB |
+| Box plots, after | 0.749 s (0.745–0.869) | 0.030 s (0.029–0.038) | 0.552 s (0.497–0.569) | 147 MiB | 189 MiB (189–190) |
+
+The points scene's first SVG export with marks (which compiles the marker
+emit): 0.303 s (0.270–0.311) before, 0.303 s (0.273–0.326) after; the PDF
+export 0.035 s (0.034–0.045) and 0.041 s (0.037–0.041). The files are the
+same size (SVG 81,168 B, PDF 66,696 B): the default markers write the same
+marks.
+
+Chromium + SwiftShader, `points-linear`, 6 runs a side (two sets of three):
+
+| Side | First frame | Later frame | First pick |
+|---|---:|---:|---:|
+| Before | 798 ms (733–1069) | 138 ms (93–241) | 384 ms (249–478) |
+| After | 827 ms (728–1142) | 162 ms (98–327) | 387 ms (309–507) |
+
+Every median is inside the other side's range. Peak memory grows by 1–3 MiB
+on lavapipe, the size of the larger modules. The GPU process's memory was
+not sampled in this run (no sampler in this container session); the final
+0.20 run's SwiftShader capture covers it.
+
 ## Residue letters and sequence logos (#672, #671)
 
 Three modules change and one is added; no binding or bind group layout
@@ -4749,6 +4815,121 @@ after; min–max over the variants): polar range bar draw 94–119 ms
 typed pick 52–61 ms (rectangular 77–440); the genomic polar draw
 100–176 ms, its picked bar 59–129 ms, its pick 57–62 ms; each new module
 16–34 ms.
+## Flow layout, stacked rows and compressed introns (#678, #668, #670)
+
+Before = integration/0.20 at 4848167a (ribbons, #649), after = this
+branch at 25f0a9f7, before its merge with the 0.20 batch (#817), so the
+numbers show these changes only. No binding or bind group layout is
+added.
+
+**What compiles.** The flow layout (#678) adds a third ribbon module,
+`ribbon_flow` (`ribbon_place_flow.wgsl` in place of the plain end
+placement), compiled when a chart first draws or picks a flow, with two
+render pipelines (draw, picked highlight) and its pick kernel. The node
+names are value labels of a new kind in the bar module: two pipelines
+(`ValueLabelFlow`, `ValueLabelFlowSelection`), which the full prewarm
+creates as it does every value label kind, and a pick kernel
+(`pick_value_labels_flow`). Stacked rows (#668) add no shader code. The
+compression (#670) adds `genomic_compress` to `common/genomic.wgsl`,
+reached only with the override `GENOMIC_COMPRESSED` on; every genomic
+pipeline kind has a compressed form from the same module (ten genomic
+draw kinds, two genomic ribbon kinds, two typed pick kernels, the nearest
+pick and the dash scan's `seg_init_genomic`). A compressed form is
+created only by a chart whose genomic axis compresses, one per kind that
+chart draws (the `track-compressed` scene: stroke, fill, dash scan and
+nearest pick), and never prewarmed;
+`compressed_genomic_pipelines_are_created_only_for_a_compressed_axis`
+checks that a chart without one creates none.
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| bar | 290,357 | 294,813 | 307,748 | 312,204 |
+| ribbon | 152,546 | 153,827 | 169,937 | 171,218 |
+| ribbon_flow (new) | | 160,556 | | 177,947 |
+| ribbon_genomic | 156,915 | 161,528 | 174,306 | 178,919 |
+| scatter_genomic | 73,380 | 76,712 | 90,771 | 94,103 |
+| line_genomic | 86,248 | 89,580 | 103,639 | 106,971 |
+| bar_range_genomic | 176,988 | 180,320 | 194,379 | 197,711 |
+| line_arc | 51,505 | 54,837 | 68,896 | 72,228 |
+| pick_nearest_genomic | 51,082 | 54,414 | 68,473 | 71,805 |
+
+Every other module is byte for byte the size it was.
+
+**Two regressions found and fixed while measuring.** (1) With
+`genomic_compress` compiled into every genomic pipeline behind a uniform
+branch (`n > 0`), lavapipe drew every genomic chart about a tenth slower
+even with no axis compressed: `track-genomic`, five alternating runs,
+first frame 0.771 s before and 0.893 s after (medians), later frame
+0.476 s and 0.533 s. With the search switched off by a constant, two
+alternating runs gave 0.65–0.68 s and 0.39–0.41 s on both sides, hence
+the compressed pipeline forms. (2) The flow node box and outline edge
+sat in `common/ribbon.wgsl` behind `ribbon_flow_nodes()`, a constant
+`false` outside the flow module; lavapipe still inlined the polar cap
+walk they call before folding it, and `ribbon-chords` peaked at 240 MiB
+(after the first frame) instead of 199 MiB. They are now hooks of the end
+placement fragments (`ribbon_edge_at`, `ribbon_flow_node_cross`): 198 MiB
+below.
+
+Scenes of `crates/renderer/tests/value_label_measure.rs` and
+`crates/web/tests/value_label_timing.rs`: the earlier ones as described
+above (#645, #649, #752), `bars-flat`, `radar-labels` and `box-plots`
+for the bar module; new: `track-compressed`, the `track-genomic` line on
+an axis keeping two intervals of each segment, and `flow-sankey`, a
+Sankey of 200 named nodes in four stages and 3,000 links in their
+source's colour. Lavapipe (Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`,
+release, 480 × 360), before and after alternating, each in a fresh
+process, medians (min–max) of five runs, measured on 2026-12-26. The
+container was busy during this run (the `track-linear` control spans
+0.68–1.07 s for one binary), so the times overlap throughout; the peak
+memory, which does not vary with load, is the comparison to read.
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame | RSS at the end |
+|---|---:|---:|---:|---:|---:|
+| `track-linear`, before | 0.827 s (0.684–0.895) | 0.558 s (0.422–0.800) | 0.671 s (0.347–0.725) | 139 MiB (139–139) | 169 MiB (168–169) |
+| `track-linear`, after | 0.882 s (0.831–1.065) | 0.563 s (0.427–0.689) | 0.761 s (0.442–0.930) | 138 MiB (138–139) | 170 MiB (169–170) |
+| `track-genomic`, before | 0.992 s (0.731–1.265) | 0.546 s (0.421–0.672) | 0.483 s (0.342–0.546) | 142 MiB (141–142) | 168 MiB (168–170) |
+| `track-genomic`, after | 1.002 s (0.734–1.231) | 0.656 s (0.441–0.854) | 0.573 s (0.328–1.218) | 142 MiB (142–143) | 171 MiB (170–171) |
+| `track-compressed`, after | 1.052 s (0.958–1.439) | 0.650 s (0.518–0.708) | 0.548 s (0.378–0.622) | 144 MiB (144–145) | 173 MiB (172–174) |
+| `genes-genomic`, before | 1.301 s (0.902–1.564) | 0.842 s (0.682–1.473) | 0.626 s (0.480–0.944) | 142 MiB (141–142) | 178 MiB (177–180) |
+| `genes-genomic`, after | 1.059 s (0.764–1.275) | 1.024 s (0.689–1.245) | 0.723 s (0.459–0.956) | 144 MiB (144–144) | 181 MiB (180–181) |
+| `bars-flat`, before | 0.829 s (0.623–1.454) | 0.666 s (0.547–0.932) | 0.570 s (0.442–0.915) | 139 MiB (138–139) | 168 MiB (168–169) |
+| `bars-flat`, after | 1.144 s (0.740–1.240) | 0.779 s (0.570–0.919) | 0.586 s (0.463–0.846) | 139 MiB (138–139) | 168 MiB (168–169) |
+| `radar-labels`, before | 3.834 s (2.839–5.283) | 3.497 s (2.534–4.667) | 2.365 s (1.785–2.953) | 190 MiB (188–190) | 228 MiB (227–229) |
+| `radar-labels`, after | 4.019 s (2.786–4.294) | 3.209 s (3.039–3.724) | 2.025 s (1.911–2.477) | 190 MiB (189–190) | 228 MiB (226–230) |
+| `box-plots`, before | 1.279 s (0.856–1.501) | 0.881 s (0.756–1.364) | 0.847 s (0.614–1.053) | 146 MiB (146–146) | 189 MiB (189–189) |
+| `box-plots`, after | 1.110 s (0.949–1.715) | 0.959 s (0.797–1.185) | 0.858 s (0.754–0.992) | 146 MiB (145–147) | 189 MiB (188–190) |
+| `ribbon-bands`, before | 0.829 s (0.748–0.921) | 0.600 s (0.515–0.820) | 0.643 s (0.498–0.854) | 160 MiB (160–160) | 190 MiB (190–190) |
+| `ribbon-bands`, after | 0.955 s (0.619–0.992) | 0.592 s (0.560–1.000) | 0.630 s (0.495–0.771) | 160 MiB (160–161) | 190 MiB (190–191) |
+| `ribbon-genomic`, before | 0.734 s (0.702–1.157) | 0.660 s (0.574–0.880) | 0.695 s (0.636–0.837) | 161 MiB (161–162) | 192 MiB (192–192) |
+| `ribbon-genomic`, after | 0.848 s (0.710–1.089) | 0.721 s (0.596–0.963) | 0.643 s (0.550–0.687) | 163 MiB (163–163) | 194 MiB (194–194) |
+| `ribbon-chords`, before | 1.448 s (1.311–1.681) | 1.316 s (1.243–1.871) | 1.641 s (1.376–2.326) | 198 MiB (197–198) | 253 MiB (253–254) |
+| `ribbon-chords`, after | 1.788 s (1.342–1.982) | 1.543 s (1.216–1.906) | 1.519 s (1.390–2.383) | 198 MiB (198–199) | 254 MiB (254–255) |
+| `flow-sankey`, after | 1.103 s (0.855–1.282) | 0.828 s (0.681–1.203) | 0.997 s (0.987–1.233) | 154 MiB (153–154) | 186 MiB (186–187) |
+
+Chromium with SwiftShader (headed under Xvfb, `--use-angle=vulkan
+--enable-unsafe-swiftshader`, 800 × 500), the GPU process's peak RSS
+sampled every 0.1 s, medians (min–max) of three runs alternating. For
+`ribbon-chords` a third build, this branch merged with the 0.20 batch
+(#817), separates the batch's own effect.
+
+| Scene | First frame | Later frame | First pick | GPU process peak RSS |
+|---|---:|---:|---:|---:|
+| `track-genomic`, before | 2611 ms (2597–2657) | 681 ms (679–752) | 1062 ms (1006–1175) | 436 MiB (430–436) |
+| `track-genomic`, after (merged) | 2638 ms (2568–2716) | 690 ms (620–716) | 1193 ms (1132–1226) | 437 MiB (435–443) |
+| `track-compressed`, after (merged) | 2799 ms (2666–2825) | 663 ms (642–708) | 1474 ms (1218–1593) | 445 MiB (443–450) |
+| `ribbon-chords`, before | 4261 ms (4231–4334) | 2515 ms (2489–2647) | 5672 ms (5449–5772) | 569 MiB (565–577) |
+| `ribbon-chords`, after | 4094 ms (3920–4695) | 2568 ms (2548–2606) | 5904 ms (5803–6133) | 554 MiB (552–557) |
+| `ribbon-chords`, after (merged) | 4306 ms (3834–4423) | 2584 ms (2297–2923) | 5862 ms (5839–6934) | 578 MiB (571–588) |
+
+Reading: a genomic chart without a compressed axis compiles and draws as
+before; its first pick on SwiftShader is within the spread
+(pick_nearest_genomic is 3.3 KB larger in WGSL, the override off). A
+compressed axis costs its own pipelines once: on SwiftShader about
++160 ms first frame and +280 ms first pick over the same chart
+uncompressed, +8 MiB peak. The chord scene's first pick on SwiftShader is
+232 ms (4%) slower after this branch alone, outside the before spread:
+the ribbon module carries the flow hooks (+1.3 KB of WGSL). That is the
+one regression left; the maintainer accepted it on 2026-12-26.
 
 ## Fish and Muller plots (#674)
 
@@ -4827,3 +5008,166 @@ The fish module costs about what the polygon module does, once, when a
 chart first draws a fish series. A fish band's vertex walks its clone's
 depth at four times and its fragment shades two cubic edges; the browser
 later frame is that work over 8,372 bands on a software rasterizer.
+
+## Highlighted rows in the vector export (#651)
+
+The SVG and PDF exports with `VectorData::Marks` write a highlighted row
+set through the emit entries that write picked rows (`SHADER_COMMON.md`
+§5.30). Only the export's emit modules change; no draw module, pipeline,
+bind group layout or binding changes, and the pipeline count is the same.
+Source growth: `common/vector_emit.wgsl` +990 bytes (in every emit module),
+`bar_emit.wgsl` +1,643, `field_emit.wgsl` +808, `scatter_emit.wgsl` +154.
+
+Lavapipe, `all_shader_compilation_times_and_entry_coverage`, median of three
+runs before and after (range in brackets), in ms:
+
+| Emit module or entry | Before | After |
+|---|---:|---:|
+| marker emit module | 8.3 [6.5–10.2] | 7.6 [6.2–11.6] |
+| `vector_emit_markers` | 70.7 [52.9–81.8] | 68.5 [50.4–128.9] |
+| line emit module | 8.7 [6.2–13.2] | 8.5 [6.0–12.9] |
+| error bar emit module | 5.8 [4.9–6.7] | 6.1 [4.5–11.4] |
+| field emit module | 12.8 [11.3–17.5] | 14.2 [10.9–17.3] |
+| `vector_emit_field_selection` | 46.3 [24.3–77.7] | 42.4 [25.6–56.3] |
+| bar emit module | 25.3 [19.0–30.4] | 20.7 [19.2–22.6] |
+| `vector_emit_bar_selection` | 166.6 [58.4–306.9] | 166.7 [58.9–421.8] |
+| `vector_emit_category_bar_selection` | 67.9 [47.3–90.4] | 65.2 [50.2–84.8] |
+| `vector_emit_range_bar_selection` | 94.0 [50.3–168.8] | 90.7 [51.1–167.1] |
+| `vector_emit_box_plot_selection` | 105.4 [52.0–218.7] | 102.4 [52.4–164.2] |
+| `vector_emit_violin_selection` | 122.6 [63.4–251.6] | 119.0 [61.1–170.0] |
+| All 25 emit modules and entries | 2,026.7 | 1,977.7 |
+
+Every change is inside the run-to-run spread. The emits compile only when a
+document is exported with marks, so no frame, first pick or prewarm reads
+them. Chromium with SwiftShader is left for the single full run at the end
+of 0.20.
+
+## Picture annotations (#830)
+
+`annotation_marks.wgsl` gains piece kind 3, a picture sampled from its
+chain of box-filtered levels in the layer's atlas (`image_sample` and three
+small helpers). No module, pipeline, binding or bind group layout is
+added; the marks pipeline keeps its two variants (single-sample and the
+target's multisampled one). The module grows from 5,394 to 8,084 bytes,
+about a third of that comments.
+
+Compile times, before (the WGSL of 3f611a98) and after, median of three
+runs (min–max). Lavapipe (Mesa, shader cache off) from
+`all_shader_compilation_times_and_entry_coverage`, the module's four
+compiles and the pipeline's four variants per run; SwiftShader from
+`ci/shader_compile.cjs` over the module and its two pipelines alone
+(Chromium, `--use-angle=vulkan --enable-unsafe-swiftshader`):
+
+| Item | before | after |
+|---|---:|---:|
+| lavapipe, module | 1.16 ms (0.88–1.62) | 1.59 ms (1.29–1.97) |
+| lavapipe, pipeline | 4.07 ms (3.01–6.29) | 5.41 ms (4.55–7.10) |
+| SwiftShader, module | 2.1 ms (1.8–9.6) | 2.9 ms (2.6–3.0) |
+| SwiftShader, pipeline 1x | 20.3 ms (20.2–25.2) | 24.6 ms (18.7–28.3) |
+| SwiftShader, pipeline 4x | 12.7 ms (11.2–30.8) | 18.0 ms (14.1–19.4) |
+
+The pipeline compiles 1.3 ms (lavapipe) to 5 ms (SwiftShader) longer, once
+per target, for the new fragment branch.
+
+Frames, from `cargo run --release -p figgy-renderer --example
+annotation_pan_bench` on lavapipe (shader cache off) at 1920 × 1080 (60
+items, no picture, so this is what every annotated chart pays), the
+before and after binaries alternating, six runs a side, median (min–max):
+
+| Measure | before | after |
+|---|---:|---:|
+| Pan frame with the layer | 33.67 ms (31.75–42.53) | 33.78 ms (32.51–36.40) |
+| Pan frame without annotations | 26.78 ms (25.88–32.38) | 26.38 ms (24.97–27.09) |
+| First annotated frame (view, prepare, paint, compiles) | 353.3 ms (314.7–410.8) | 381.8 ms (361.1–440.9) |
+| Peak RSS of the run | 256.5 MiB (247–257) | 258 MiB (257–260) |
+
+The pan frames are unchanged. The first annotated frame's medians differ
+by 28 ms with ranges that overlap by most of their width; the compile
+itself accounts for about 1.3 ms of it on lavapipe. A pick is unchanged:
+the annotation hit map is the CPU map, and the GPU pick pass draws no
+annotation. The SwiftShader browser frames were not measured; the compile
+table above is the browser side.
+
+A picture's own cost is outside this table: decoding the file and
+building its levels when the atlas is built (once, not per pan or zoom),
+and its atlas block, at most 1.5 × width × height × 4 bytes of GPU memory.
+
+## Heat map cell style (#827)
+
+A heat map's cell border, gaps after listed rows and columns and outlined
+cells are drawn by their own fragment entry `fs_field_cell_style`
+(`PrecisePipeline::FieldCellStyle`) and picked by their own compute entry
+`pick_field_cell_style` (`DataPickKernel::FieldCellStyle`), both in the
+`field` module and both created only when a heat map with a cell style is
+drawn or picked. `fs_main`, `field_cell_sample` and `pick_field_cell`, which
+a plain heat map uses, are unchanged; the cell style locates its cell
+again in `field_cell_box`. `FieldParams` (`common/field_grid.wgsl`) grows
+from 80 to 144 bytes (the list offsets and counts, the three widths and the
+two colours); the lists ride in the grid table after the grid's columns. No
+binding or bind group layout is added. The prewarm contract is
+regenerated.
+
+A first version drew the style in `fs_main` and tested gaps in
+`pick_field_cell`. Plain heat maps then paid for it: lavapipe's first frame
+0.764 → 0.843 s, and on SwiftShader the first pick 1.0 → 4.5 s (part of that
+was a stale contract skipping the field module's prewarm). Both entries
+were split off and `field_cell_sample` restored before the numbers below.
+
+WGSL bytes of the assembled modules that change (the others are
+byte-identical):
+
+| Module | Basic set | Full set |
+|---|---:|---:|
+| `field` | 146,873 → 154,018 | 169,793 → 176,938 |
+| `field_emit` (vector marks) | 146,739 → 147,507 | 169,659 → 170,427 |
+| `contour_anchor` | 72,352 → 73,120 | 95,272 → 96,040 |
+| `surface` | 105,521 → 106,289 | 128,441 → 129,209 |
+| `tri_mesh` | 114,575 → 115,343 | 137,495 → 138,263 |
+| `tri_surface` | 109,537 → 110,305 | 132,457 → 133,225 |
+
+The cell style's functions and entries live in `field_entry.wgsl` (#792),
+which only the `field` module splices; the other modules carry the 768
+bytes of `FieldParams`' new fields and the flag. Sizes are on
+integration/0.20 at bf668cbe; the timings below were taken on a7947e5c,
+before #663, #662 and #792 moved the field entries, with the same code.
+
+Pipelines: one more precise kind (`FieldCellStyle`, 59 in all) and one more data pick kernel (`FieldCellStyle`, 37 in all);
+neither new one is created for a chart without a cell style.
+
+A flat heat map from f64 columns with no cell style (the cost where the
+feature is not used): scene `heatmap` of
+`crates/renderer/tests/column_lanes_measure.rs` (64 × 64 cells) and scene
+`heatmap-cells` of `crates/web/tests/value_label_timing.rs` (200 × 150; it
+was named `heatmap` when measured, before #663 took that name); and in the
+browser `heatmap-styled`
+(the same with a 1 px white border, a 3 px gap after every tenth column and
+row and 50 outlined cells at 2 px). Before is integration/0.20 at a7947e5c,
+after is this change, each with its own contract; each run in a fresh
+process or browser. Measured on 2026-12-26 (lavapipe, Mesa 25.2.8,
+`MESA_SHADER_CACHE_DISABLE=true`, release; headed Chromium with SwiftShader
+under Xvfb, the GPU process's RSS sampled every 0.1 s). Medians (min–max).
+
+lavapipe, `heatmap`, 5 runs a side, alternating:
+
+| | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| before | 0.717 s (0.689–0.737) | 0.042 s (0.041–0.045) | 1.273 s (1.133–1.551) | 162 MiB (162–162) |
+| after | 0.727 s (0.701–0.832) | 0.043 s (0.041–0.049) | 1.231 s (1.120–1.554) | 164 MiB (163–164) |
+
+The first pick is bimodal on both sides (about 1.15 s or 1.5 s). The 2 MiB
+peak is the larger `field` module (+7,144 bytes, 5%; the cell style's helpers were in `field_columnar.wgsl` then).
+
+Chromium + SwiftShader, 3 runs a side:
+
+| Scene | First frame | Later frame | Picker warm-up | First pick | GPU process peak |
+|---|---:|---:|---:|---:|---:|
+| `heatmap-cells`, before | 3308 ms (3051–3469) | 773 ms (624–933) | 4 ms (4–6) | 1120 ms (914–1617) | 471 MiB (471–477) |
+| `heatmap-cells`, after | 2554 ms (2544–3061) | 537 ms (513–664) | 4 ms (3–8) | 871 ms (607–1072) | 470 MiB (470–472) |
+| `heatmap-styled`, after | 4166 ms (3683–4577) | 1210 ms (1107–1268) | 4 ms (3–5) | 1779 ms (1551–2017) | 588 MiB (585–590) |
+
+The plain heat map's medians lie inside the other side's range (earlier
+before runs on the same day: first frame 2.56–3.30 s, first pick
+0.89–1.22 s). A styled heat map compiles its own draw pipeline and pick
+kernel (the first frame and first pick above) and costs about twice the
+plain later frame on SwiftShader: each fragment locates its cell a second
+time and binary-searches the gap and outline lists.

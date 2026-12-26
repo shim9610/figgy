@@ -88,8 +88,10 @@ impl TargetPipelines {
             // genomic chart never waits for them.
             #[cfg(feature = "genomic")]
             if kind == PrecisePipeline::ErrorbarMapped && feature.is_none() {
+                // The compressed kinds (#670) only for a chart with a
+                // compressed axis, never in a prewarm.
                 for kind in GenomicPipeline::ALL {
-                    if self.genomic[kind as usize].is_none() {
+                    if !kind.compressed() && self.genomic[kind as usize].is_none() {
                         prewarm_step!(kind.stage(), || self.ensure_genomic(kind, &layouts));
                     }
                 }

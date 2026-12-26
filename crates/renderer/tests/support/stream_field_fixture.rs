@@ -171,6 +171,10 @@ pub(super) fn fixture_data(case: Fixture) -> SourceFixture {
         z_min: [1_000_000_000.0, 0.0],
         z_max: [1_000_000_000.0, 1.0],
         image: [0; 4],
+        cell: [0; 4],
+        cell_px: [0.0; 4],
+        border_color: [0.0; 4],
+        outline_color: [0.0; 4],
     };
     SourceFixture {
         transform,

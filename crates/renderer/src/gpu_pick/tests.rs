@@ -229,6 +229,8 @@ fn scatter_descriptor(
             base_shape_id: 5,
             style_map: None,
             size_map: None,
+            outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+            outlined: false,
         }),
         line_width_px: None,
         line_closed: false,
@@ -557,12 +559,16 @@ fn streamed_exact_matches_resident_at_seams_with_global_styles_and_ties() {
     let slots = [ScatterStyleSlotGpu {
         color_premul: [0.0; 4],
         meta: [2.0, 1.0, 6.0, 0.0],
+        outline_premul: [0.0; 4],
+        ground_premul: [0.0; 4],
     }];
     let overrides = [ScatterStyleOverrideGpu {
         point_index: 5,
         _pad: [0; 3],
         color_premul: [0.0; 4],
         meta: [8.0, 2.0, 6.0, 0.0],
+        outline_premul: [0.0; 4],
+        ground_premul: [0.0; 4],
     }];
     let descriptor = |order: usize, scatter: bool| GpuPickSeriesDescriptor {
         source_id: Some("stream-source".into()),
@@ -584,6 +590,8 @@ fn streamed_exact_matches_resident_at_seams_with_global_styles_and_ties() {
                 },
             }),
             size_map: None,
+            outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+            outlined: false,
         }),
         line_width_px: Some(2.0),
         line_closed: false,
@@ -847,6 +855,8 @@ fn streamed_gates_keep_boundary_segment_and_exclude_unowned_halo() {
                 base_shape_id: 5,
                 style_map: None,
                 size_map: None,
+                outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                outlined: false,
             }),
             line_width_px: line.then_some(0.0),
             line_closed: false,
@@ -1221,6 +1231,8 @@ fn exact_gpu_scatter_style_mapping_matches_cpu_exhaustive_picker() {
                 (STYLE_MASK_RADIUS | STYLE_MASK_SHAPE) as f32,
                 0.0,
             ],
+            outline_premul: [0.0; 4],
+            ground_premul: [0.0; 4],
         },
         ScatterStyleSlotGpu {
             color_premul: [0.0; 4],
@@ -1230,6 +1242,8 @@ fn exact_gpu_scatter_style_mapping_matches_cpu_exhaustive_picker() {
                 (STYLE_MASK_RADIUS | STYLE_MASK_SHAPE) as f32,
                 0.0,
             ],
+            outline_premul: [0.0; 4],
+            ground_premul: [0.0; 4],
         },
     ];
     let overrides = [ScatterStyleOverrideGpu {
@@ -1242,6 +1256,8 @@ fn exact_gpu_scatter_style_mapping_matches_cpu_exhaustive_picker() {
             (STYLE_MASK_RADIUS | STYLE_MASK_SHAPE) as f32,
             0.0,
         ],
+        outline_premul: [0.0; 4],
+        ground_premul: [0.0; 4],
     }];
     let mut engine = GpuPickEngine::new(device, queue).unwrap();
     engine
@@ -1267,6 +1283,8 @@ fn exact_gpu_scatter_style_mapping_matches_cpu_exhaustive_picker() {
                         },
                     }),
                     size_map: None,
+                    outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                    outlined: false,
                 }),
                 line_width_px: None,
                 line_closed: false,
@@ -1379,6 +1397,8 @@ fn size_map_radius_parity_between_cpu_and_gpu_pickers() {
                         max_px: size_map.max_px,
                         area: false,
                     }),
+                    outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                    outlined: false,
                 }),
                 line_width_px: None,
                 line_closed: false,
@@ -1462,6 +1482,8 @@ fn display_scale_applies_once_to_pick_geometry_but_not_pick_distance() {
     let mapped_slots = [ScatterStyleSlotGpu {
         color_premul: [0.0; 4],
         meta: [6.0, 0.0, STYLE_MASK_RADIUS as f32, 0.0],
+        outline_premul: [0.0; 4],
+        ground_premul: [0.0; 4],
     }];
     let mapped_overrides = [ScatterStyleOverrideGpu {
         point_index: 0,
@@ -1473,6 +1495,8 @@ fn display_scale_applies_once_to_pick_geometry_but_not_pick_distance() {
             STYLE_MASK_SHAPE as f32,
             0.0,
         ],
+        outline_premul: [0.0; 4],
+        ground_premul: [0.0; 4],
     }];
     let mut engine = GpuPickEngine::new(device, queue).unwrap();
     engine
@@ -1488,6 +1512,8 @@ fn display_scale_applies_once_to_pick_geometry_but_not_pick_distance() {
                     base_shape_id: crate::data_render::shape_id(&ScatterShape::Circle),
                     style_map: None,
                     size_map: None,
+                    outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                    outlined: false,
                 }),
                 line_width_px: None,
                 line_closed: false,
@@ -1527,6 +1553,8 @@ fn display_scale_applies_once_to_pick_geometry_but_not_pick_distance() {
                         },
                     }),
                     size_map: None,
+                    outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                    outlined: false,
                 }),
                 line_width_px: None,
                 line_closed: false,
@@ -1570,22 +1598,23 @@ fn display_scale_applies_once_to_pick_geometry_but_not_pick_distance() {
 
     for display_scale in [0.5, 1.0, 2.0] {
         // The base marker is an outline circle: a stroke of half-width
-        // `STROKE_HALF` (physical pixels, unscaled) centred on the scaled
-        // radius, hollow inside.
+        // `STROKE_HALF` logical pixels, scaled by the display like the
+        // radius (#822), centred on the scaled radius, hollow inside.
+        let stroke_half = STROKE_HALF * display_scale;
         let base_radius = 4.0 * display_scale;
         let on_stroke_inside = query_from_config(
             &config,
-            [20.0 + base_radius - STROKE_HALF + 0.25, 50.0],
+            [20.0 + base_radius - stroke_half + 0.25, 50.0],
             0.0,
         );
         let on_stroke_outside = query_from_config(
             &config,
-            [20.0 + base_radius + STROKE_HALF - 0.25, 50.0],
+            [20.0 + base_radius + stroke_half - 0.25, 50.0],
             0.0,
         );
         let base_outside = query_from_config(
             &config,
-            [20.0 + base_radius + STROKE_HALF + 0.25, 50.0],
+            [20.0 + base_radius + stroke_half + 0.25, 50.0],
             0.0,
         );
         for hit in [on_stroke_inside, on_stroke_outside] {
@@ -1597,7 +1626,7 @@ fn display_scale_applies_once_to_pick_geometry_but_not_pick_distance() {
             );
         }
         assert!(resolve_pick_scaled(&engine, &pool, base_outside, display_scale).is_none());
-        if base_radius > STROKE_HALF + 0.5 {
+        if base_radius > stroke_half + 0.5 {
             let hollow = query_from_config(&config, [20.0, 50.0], 0.0);
             assert!(
                 resolve_pick_scaled(&engine, &pool, hollow, display_scale).is_none(),
@@ -1612,7 +1641,7 @@ fn display_scale_applies_once_to_pick_geometry_but_not_pick_distance() {
         let mapped_inside = query_from_config(&config, [100.0, 50.0 - mapped_radius + 0.25], 0.0);
         let mapped_outside = query_from_config(
             &config,
-            [100.0, 50.0 - mapped_radius - STROKE_HALF - 0.25],
+            [100.0, 50.0 - mapped_radius - stroke_half - 0.25],
             0.0,
         );
         assert_eq!(
@@ -1635,7 +1664,7 @@ fn display_scale_applies_once_to_pick_geometry_but_not_pick_distance() {
         assert!(resolve_pick_scaled(&engine, &pool, line_outside, display_scale).is_none());
 
         let physical_gap = 2.5;
-        let edge = base_radius + STROKE_HALF;
+        let edge = base_radius + stroke_half;
         let max_distance_miss = query_from_config(&config, [20.0 + edge + physical_gap, 50.0], 2.0);
         let max_distance_hit = query_from_config(&config, [20.0 + edge + physical_gap, 50.0], 3.0);
         assert!(resolve_pick_scaled(&engine, &pool, max_distance_miss, display_scale).is_none());
@@ -1882,6 +1911,8 @@ fn two_dimensional_gate_dispatch_returns_the_original_index() {
                     base_shape_id: 5,
                     style_map: None,
                     size_map: None,
+                    outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                    outlined: false,
                 }),
                 line_width_px: None,
                 line_closed: false,
@@ -1980,6 +2011,8 @@ fn overlapping_tickets_resolve_after_registry_engine_and_pool_drop() {
                     base_shape_id: 5,
                     style_map: None,
                     size_map: None,
+                    outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                    outlined: false,
                 }),
                 line_width_px: None,
                 line_closed: false,
@@ -2102,6 +2135,8 @@ fn exact_gpu_log_inverted_and_nonfinite_semantics_match_cpu_picker() {
                     base_shape_id: crate::data_render::shape_id(&ScatterShape::CircleFilled),
                     style_map: None,
                     size_map: None,
+                    outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                    outlined: false,
                 }),
                 line_width_px: None,
                 line_closed: false,
@@ -2449,6 +2484,8 @@ fn exact_gpu_equal_distance_ties_match_cpu_series_and_primitive_order() {
                     base_shape_id: crate::data_render::shape_id(&ScatterShape::CircleFilled),
                     style_map: None,
                     size_map: None,
+                    outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                    outlined: false,
                 }),
                 line_width_px: Some(0.0),
                 line_closed: false,
@@ -2495,6 +2532,8 @@ fn exact_gpu_equal_distance_ties_match_cpu_series_and_primitive_order() {
                     base_shape_id: crate::data_render::shape_id(&ScatterShape::CircleFilled),
                     style_map: None,
                     size_map: None,
+                    outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                    outlined: false,
                 }),
                 line_width_px: None,
                 line_closed: false,
@@ -2564,6 +2603,8 @@ fn exact_gpu_f64_residual_selects_point_index() {
                     base_shape_id: crate::data_render::shape_id(&ScatterShape::CircleFilled),
                     style_map: None,
                     size_map: None,
+                    outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                    outlined: false,
                 }),
                 line_width_px: None,
                 line_closed: false,
@@ -3164,10 +3205,14 @@ fn relocation_rebind_keeps_gate_storage_and_refreshes_all_column_bases() {
         ScatterStyleSlotGpu {
             color_premul: [0.0; 4],
             meta: [0.0, 0.0, STYLE_MASK_RADIUS as f32, 0.0],
+            outline_premul: [0.0; 4],
+            ground_premul: [0.0; 4],
         },
         ScatterStyleSlotGpu {
             color_premul: [0.0; 4],
             meta: [3.0, 0.0, STYLE_MASK_RADIUS as f32, 0.0],
+            outline_premul: [0.0; 4],
+            ground_premul: [0.0; 4],
         },
     ];
     let mut engine = GpuPickEngine::new(device.clone(), queue.clone()).unwrap();
@@ -3194,6 +3239,8 @@ fn relocation_rebind_keeps_gate_storage_and_refreshes_all_column_bases() {
                         },
                     }),
                     size_map: None,
+                    outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                    outlined: false,
                 }),
                 line_width_px: None,
                 line_closed: false,
@@ -3368,12 +3415,16 @@ fn style_cross_product_extent_is_conservative() {
             style_slots: &[ScatterStyleSlotGpu {
                 color_premul: [0.0; 4],
                 meta: [10.0, 0.0, STYLE_MASK_RADIUS as f32, 0.0],
+                outline_premul: [0.0; 4],
+                ground_premul: [0.0; 4],
             }],
             style_overrides: &[ScatterStyleOverrideGpu {
                 point_index: 7,
                 _pad: [0; 3],
                 color_premul: [0.0; 4],
                 meta: [0.0, 2.0, STYLE_MASK_SHAPE as f32, 0.0],
+                outline_premul: [0.0; 4],
+                ground_premul: [0.0; 4],
             }],
             style_meta: ScatterStyleMapMeta {
                 style_count: 1,
@@ -3383,6 +3434,8 @@ fn style_cross_product_extent_is_conservative() {
             },
         }),
         size_map: None,
+        outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+        outlined: false,
     };
     let extent = style_max_extent("s", &scatter).unwrap();
     assert_eq!(extent, 10.0 * MAX_SHAPE_SCALE);

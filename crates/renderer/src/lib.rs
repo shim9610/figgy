@@ -24,6 +24,8 @@ macro_rules! kind_call {
 pub(crate) use kind_call;
 
 mod annotation;
+#[cfg(feature = "annotation-image")]
+mod annotation_image;
 mod annotation_marks;
 pub mod axis_render;
 #[cfg(target_arch = "wasm32")]
@@ -238,8 +240,8 @@ pub use data_config::{
 // and errors. The rest of `data_render` is the renderer's machinery.
 pub use data_render::{
     AllocError, BOX_PLOT_RECORD, BatchSource, ColumnHandle, ColumnPool, DefragPolicy, FishSource,
-    GrowthPolicy, MAX_RECORD_FIELDS, RaggedSource, RecordSchema, RecordSource, RowSetSource,
-    TREE_ROOT, TreeSource, TriangleSource,
+    FlowSource, FlowStats, GrowthPolicy, MAX_RECORD_FIELDS, RaggedSource, RecordSchema,
+    RecordSource, RowSetSource, TREE_ROOT, TreeSource, TriangleSource,
 };
 // Where a paint call draws: the target's size and the host's clip (#581).
 pub use data_render::PaintTarget;
@@ -414,8 +416,9 @@ pub use model::tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
 // series, its ends and look; with the `ribbon` feature.
 #[cfg(feature = "ribbon")]
 pub use model::ribbon::{
-    ArcSide, MAX_RIBBON_STROKE_WIDTH, RibbonAxis, RibbonEnd, RibbonLane, RibbonMode, RibbonOutline,
-    RibbonSeries,
+    ArcSide, ChordLayout, FlowColor, FlowLayout, FlowNode, FlowPart, MAX_RIBBON_STROKE_WIDTH,
+    RibbonAxis, RibbonEnd, RibbonFlow, RibbonLane, RibbonMode, RibbonOutline, RibbonSeries,
+    SankeyLayout,
 };
 // Polygon series (#650): many filled polygons from a ragged vertex column.
 pub use model::polygon::{PolygonCategory, PolygonColor, PolygonOutline, PolygonSeries};

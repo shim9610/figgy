@@ -20,7 +20,8 @@
 //   `radius * u + arm * v` in the marker's y-up frame.
 // - then one record of `VECTOR_EMIT_RECORD_VEC4S` vec4s per point of the
 //   dispatch: `(ndc.x, ndc.y, radius, slot word)`, the premultiplied colour,
-//   `(arm, ring stroke, 0, 0)`.
+//   `(arm, ring stroke, stroke half-width, MARKER_* flags)`, the outline
+//   colour and the ground (#821, #822).
 
 // The lane bases (`common/vector_emit.wgsl`): x, y, the style index, the
 // colour and size values.
@@ -44,7 +45,12 @@ fn vector_emit_markers(@builtin(global_invocation_id) id: vec3<u32>) {
     if (i >= emit_params.count) {
         return;
     }
-    let inst = emit_params.first + i;
+    // A highlight's ring is its row set's row (`emit_row`, #651).
+    let inst = emit_row(emit_params.first + i);
+    if (!emit_row_drawn(inst)) {
+        emit_none(i);
+        return;
+    }
     let tf = transform;
     let xv = emit_read_pair(emit_base(EMIT_X), inst);
     let yv = emit_read_pair(emit_base(EMIT_Y), inst);
@@ -76,7 +82,8 @@ fn vector_emit_markers(@builtin(global_invocation_id) id: vec3<u32>) {
     if ((flags & EMIT_RING) != 0u) {
         // `fs_pick_ring`: a circle `cap_half_px` outside the drawn marker,
         // stroked `max(line_width_px, 0.5)` wide in the ring's colour.
-        let radius = max(ring_marker_extent_px(resolved.shape_id, resolved.radius_px, inst) + style.cap_half_px, 0.0);
+        let outlined = (resolved.flags & MARKER_OUTLINED) != 0u || (style.primitive_flags & RING_OUTLINED) != 0u;
+        let radius = max(ring_marker_extent_px(resolved.shape_id, resolved.radius_px, resolved.half, outlined, inst) + style.cap_half_px, 0.0);
         emit_record(
             i,
             vec3<f32>(ndc, radius),
@@ -92,11 +99,12 @@ fn vector_emit_markers(@builtin(global_invocation_id) id: vec3<u32>) {
     // `sd_plus_filled` (`common/marker.wgsl`) sizes them; the parity test
     // (`tests/vector_marks.rs`) draws both.
     let arm = max(visual_r * 0.32, STROKE_HALF_PX);
-    emit_record(
+    emit_marker_record(
         i,
         vec3<f32>(ndc, visual_r),
         emit_slot_word(resolved.shape_id),
         resolved.color_premul,
-        vec4<f32>(arm, 0.0, 0.0, 0.0),
+        vec4<f32>(arm, 0.0, resolved.half, 0.0),
+        MarkerPaint(resolved.color_premul, resolved.outline_premul, resolved.ground_premul, resolved.half, resolved.flags),
     );
 }

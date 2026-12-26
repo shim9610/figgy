@@ -86,7 +86,8 @@ impl PreciseNeeds {
                     } else {
                         GenomicPipeline::AreaY
                     };
-                    needs.genomic[kind as usize] |= fill;
+                    let compressed = crate::data_render::genomic_compressed(item.chart_config);
+                    needs.genomic[kind.on(compressed) as usize] |= fill;
                 } else {
                     needs.add(K::Area, fill);
                 }
@@ -125,10 +126,15 @@ impl PreciseNeeds {
                 // a height column draws through the 3D entries when the
                 // panel has a camera, and through the planar ones otherwise.
                 let planar_series = !(camera && series.config.z_column.is_some());
-                needs.add(
-                    K::Field,
-                    primitives.field && (planar || !draws_surface(&series.config.render_type)),
-                );
+                // A heat map with a cell style draws through its own entry
+                // (#827); a plain one keeps the plain field pipeline.
+                let field =
+                    primitives.field && (planar || !draws_surface(&series.config.render_type));
+                let cell_style =
+                    crate::renderer::series::extract_field_fill(&series.config.render_type)
+                        .is_some_and(|fill| fill.has_cell_style());
+                needs.add(K::Field, field && !cell_style);
+                needs.add(K::FieldCellStyle, field && cell_style);
                 // A contour is the field quad through a different fragment entry
                 // point, so it needs no line pipeline at all any more.
                 // A series with a label snapshot draws through the labelled
@@ -352,24 +358,28 @@ impl PreciseNeeds {
                 }
                 // A series on a genomic axis draws through the genomic
                 // entries (#645).
+                let compressed = crate::data_render::genomic_compressed(item.chart_config);
                 if series_on_genomic_axis(series.config) {
                     let mapped = series.style.scatter_map.is_some();
                     let ring = typed_point;
                     let genomic = &mut needs.genomic;
-                    genomic[GenomicPipeline::Scatter as usize] |= primitives.scatter && !mapped;
-                    genomic[GenomicPipeline::ScatterMapped as usize] |=
+                    genomic[GenomicPipeline::Scatter.on(compressed) as usize] |=
+                        primitives.scatter && !mapped;
+                    genomic[GenomicPipeline::ScatterMapped.on(compressed) as usize] |=
                         primitives.scatter && mapped;
                     // A line-only series' anchors ring through the same
                     // entries as markers do.
                     let anchors = primitives.scatter || primitives.line;
-                    genomic[GenomicPipeline::Ring as usize] |= anchors && !mapped && ring;
-                    genomic[GenomicPipeline::RingMapped as usize] |= anchors && mapped && ring;
+                    genomic[GenomicPipeline::Ring.on(compressed) as usize] |=
+                        anchors && !mapped && ring;
+                    genomic[GenomicPipeline::RingMapped.on(compressed) as usize] |=
+                        anchors && mapped && ring;
                     let line = if series.config.x_segment_column.is_some() {
                         GenomicPipeline::LineX
                     } else {
                         GenomicPipeline::LineY
                     };
-                    genomic[line as usize] |= primitives.line;
+                    genomic[line.on(compressed) as usize] |= primitives.line;
                     let polar = item.chart_config.polar().is_some();
                     let (bars, selection) = if polar {
                         (
@@ -382,16 +392,18 @@ impl PreciseNeeds {
                             GenomicPipeline::RangeBarSelection,
                         )
                     };
-                    genomic[bars as usize] |= primitives.range_bars;
-                    genomic[selection as usize] |= primitives.range_bars && outlined;
+                    genomic[bars.on(compressed) as usize] |= primitives.range_bars;
+                    genomic[selection.on(compressed) as usize] |= primitives.range_bars && outlined;
                 }
                 // A ribbon draws through its own module (#649), the genomic
                 // one along a genomic axis; its highlight when a link is
                 // picked.
                 if primitives.ribbon {
-                    let genomic = ribbon_on_genomic_axis(series.config);
-                    needs.ribbon[RibbonPipeline::of(false, genomic) as usize] = true;
-                    needs.ribbon[RibbonPipeline::of(true, genomic) as usize] |=
+                    needs.ribbon
+                        [RibbonPipeline::for_series(false, series.config, compressed) as usize] =
+                        true;
+                    needs.ribbon
+                        [RibbonPipeline::for_series(true, series.config, compressed) as usize] |=
                         typed_bin || series.config.highlight_rows.is_some();
                 }
                 needs.add(
@@ -483,6 +495,17 @@ pub(in crate::renderer) fn series_on_genomic_axis(
 ) -> bool {
     cfg!(feature = "genomic")
         && (series.x_segment_column.is_some() || series.y_segment_column.is_some())
+}
+
+/// Whether `series` is a ribbon series placed by a flow (#678): it draws
+/// through the flow ribbon module.
+#[cfg_attr(not(feature = "ribbon"), allow(dead_code))]
+pub(in crate::renderer) fn ribbon_is_flow(series: &crate::data_config::SeriesConfig) -> bool {
+    cfg!(feature = "ribbon")
+        && series
+            .render_type
+            .ribbon()
+            .is_some_and(|ribbon| ribbon.flow.is_some())
 }
 
 /// Whether `series` is a ribbon whose intervals run along a genomic axis

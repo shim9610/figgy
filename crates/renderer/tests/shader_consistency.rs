@@ -901,14 +901,25 @@ const ASSEMBLED_ALTERNATIVES: &[(&[&str], &[&str])] = &[
         &["range_place"],
     ),
     // The ribbon end placement (#649): the ribbon module splices the plain
-    // one, the genomic ribbon module the genomic one, before the ribbon
-    // entries.
+    // one, the genomic ribbon module the genomic one and the flow ribbon
+    // module the flow one (#678), before the ribbon entries; the plain
+    // and genomic ones answer the flow hooks with constants, so their
+    // modules inline no flow node geometry.
     (
         &[
             "data_render/common/ribbon_place.wgsl",
             "data_render/common/ribbon_place_genomic.wgsl",
+            "data_render/common/ribbon_place_flow.wgsl",
         ],
-        &["ribbon_place"],
+        &[
+            "ribbon_place",
+            "ribbon_ends_from_flow",
+            "ribbon_flow_color",
+            "ribbon_flow_end_values",
+            "ribbon_flow_nodes",
+            "ribbon_edge_at",
+            "ribbon_flow_node_cross",
+        ],
     ),
     // The shader sets' interfaces (#299): each full fragment and its
     // basic twin, of which `assembled_by_set!` splices one into each
@@ -1038,7 +1049,7 @@ const ASSEMBLED_ALTERNATIVES: &[(&[&str], &[&str])] = &[
         &["preview_texel"],
     ),
     // Not a paste: each workgroup entry zeroes its own `var<workgroup>` array
-    // before computing, so the nine bodies differ by design (the contract is
+    // before computing, so the bodies differ by design (the contract is
     // in `workgroup_init.rs`, the per-shader zeroing in each module).
     (
         &[
@@ -1050,6 +1061,7 @@ const ASSEMBLED_ALTERNATIVES: &[(&[&str], &[&str])] = &[
             "data_render/tree_columnar.wgsl",
             "data_render/tile_matrix/tile_entry.wgsl",
             "data_render/tri_mesh/mesh_entry.wgsl",
+            "data_render/vector/edge_entry.wgsl",
             "gpu_errorbar.wgsl",
             "gpu_pick/core.wgsl",
         ],

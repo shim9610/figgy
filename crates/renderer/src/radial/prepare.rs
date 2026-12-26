@@ -363,6 +363,8 @@ pub(super) struct FrameKey {
     label_color: crate::Color,
     background: crate::Color,
     inner_label_fallback: model::radial::InnerLabelFallback,
+    /// The legend box and its text, drawn into the label raster (#825).
+    legend: Option<model::legend::Legend>,
 }
 /// A decoration selection as the frame sees it.
 fn frame_selection(selected: &Option<model::DecorationId>) -> Option<&model::DecorationId> {
@@ -396,6 +398,7 @@ impl FrameKey {
             label_color,
             background,
             inner_label_fallback,
+            legend,
         } = model::internal::fields::radial_chart(chart);
         let model::internal::fields::DecorationLayoutFields {
             data_area,
@@ -419,6 +422,7 @@ impl FrameKey {
             label_color: *label_color,
             background: *background,
             inner_label_fallback: *inner_label_fallback,
+            legend: legend.clone(),
         }
     }
     /// `*self == Self::of(chart)` without building the key: the per-frame
@@ -444,6 +448,7 @@ impl FrameKey {
             label_color,
             background,
             inner_label_fallback,
+            legend,
         } = model::internal::fields::radial_chart(chart);
         let model::internal::fields::DecorationLayoutFields {
             data_area,
@@ -466,6 +471,7 @@ impl FrameKey {
             && self.label_color == *label_color
             && self.background == *background
             && self.inner_label_fallback == *inner_label_fallback
+            && self.legend == *legend
     }
 }
 /// The key of a frame's label raster: its [`FrameKey`] with what only the
@@ -532,6 +538,7 @@ mod frame_key_tests {
             label_color: _,
             background: _,
             inner_label_fallback: _,
+            legend: _,
         } = model::internal::fields::radial_chart(&base());
         type Edit = fn(&mut RadialChart);
         let reaching: &[(&str, Edit)] = &[
@@ -572,6 +579,14 @@ mod frame_key_tests {
             ("font_family", |c| c.font_family = "Dewdrop Pen".into()),
             ("font_size", |c| c.font_size = 20.),
             ("label_color", |c| c.label_color = crate::Color::BLACK),
+            ("legend", |c| {
+                let content = model::legend::radial_legend_content(c);
+                c.legend = Some(
+                    model::legend::Legend::new()
+                        .with_visible(true)
+                        .with_content(content),
+                )
+            }),
             ("background", |c| c.background = crate::Color::BLACK),
             ("inner_label_fallback", |c| {
                 c.inner_label_fallback = model::radial::InnerLabelFallback::Outside

@@ -1136,6 +1136,9 @@ mod tests {
                     mode: FillMode::Continuous,
                     shading: Shading::Interpolated,
                     opacity: 1.0,
+                    cell_border: None,
+                    cell_gaps: None,
+                    outlined_cells: None,
                 }),
                 contour: None,
                 surface,
@@ -1358,6 +1361,9 @@ mod tests {
             series_id: "volume".into(),
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
                 scatter: Some(DataScatterStyleConfig {
+                    outline_color: None,
+                    outline_width: None,
+                    ground: None,
                     point_color: Color::BLACK,
                     point_shape: ScatterShape::CircleFilled,
                     point_size: 3.0,
@@ -1548,6 +1554,9 @@ mod tests {
         let scatter = SeriesConfig {
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
                 scatter: Some(DataScatterStyleConfig {
+                    outline_color: None,
+                    outline_width: None,
+                    ground: None,
                     point_color: Color::BLACK,
                     point_shape: ScatterShape::CircleFilled,
                     point_size: 3.0,

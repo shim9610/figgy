@@ -45,9 +45,9 @@ impl PrepareContext<'_> {
             drawable: scratch.drawable,
             vertices: data_render::FIELD_VERTICES,
             instances: 0..rows.count(),
-            // The field emit writes a picked cell's outline only; a
-            // highlighted row set refuses the vector export (#651, #792).
-            emit_cell: matches!(rows, CellRows::Picked { .. }).then_some(selection),
+            // The field emit writes a picked cell's outline, or each cell
+            // of a highlighted row set (#651, #792).
+            emit_cell: Some(selection),
         });
         Ok(())
     }

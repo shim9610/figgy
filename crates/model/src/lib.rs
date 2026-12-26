@@ -92,7 +92,7 @@ pub use select::{
     OverlayLegendElement, OverlayXAxisElement, OverlayXAxisLabelElement, OverlayXAxisTitleElement,
     Selectable, SelectionBox, SelectionGeometry, SelectionOutline, SubplotElement,
 };
-pub use text::{MeasureText, TextAlign, TextExtents};
+pub use text::{MeasureText, SwatchOutline, TextAlign, TextExtents};
 
 pub mod material;
 pub use material::{FillPattern, FillPatternKind, Material};
@@ -165,8 +165,9 @@ pub use polar::{
 };
 pub use polygon::{PolygonCategory, PolygonColor, PolygonOutline, PolygonSeries};
 pub use ribbon::{
-    ArcSide, MAX_RIBBON_STROKE_WIDTH, RibbonAxis, RibbonEnd, RibbonLane, RibbonMode, RibbonOutline,
-    RibbonSeries,
+    ArcSide, ChordLayout, FlowColor, FlowLayout, FlowNode, FlowPart, MAX_RIBBON_STROKE_WIDTH,
+    RibbonAxis, RibbonEnd, RibbonFlow, RibbonLane, RibbonMode, RibbonOutline, RibbonSeries,
+    SankeyLayout,
 };
 pub use tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
 pub mod radar;

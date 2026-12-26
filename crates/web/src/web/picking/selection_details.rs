@@ -109,7 +109,9 @@ impl ChartCtx<'_> {
             // link, read back from the GPU columns the draw used: each end's
             // start, end, segment and lane, its weight and its mapped
             // colour and size values. Never a flow total: that is the
-            // host's to derive.
+            // host's to derive. A flow series (#678) reports its link's
+            // nodes and weight, or its node's name and the totals the
+            // renderer laid it out from.
             #[cfg(feature = "ribbon")]
             PickedDataRef::HistogramBin { bin_index, .. }
                 if series.render_type.ribbon().is_some() =>
@@ -608,6 +610,9 @@ impl ChartCtx<'_> {
                 "internal: the guard matched a ribbon series",
             ));
         };
+        if let Some(flow) = &ribbon.flow {
+            return self.flow_details(known, flow, bin_index, result);
+        }
         let [source, target] = ribbon.ends();
         fn lane<'a>(end: &'static str, lane: &'a RibbonLane) -> Option<(&'static str, &'a str)> {
             match lane {
@@ -653,6 +658,63 @@ impl ChartCtx<'_> {
             if let RibbonLane::Fixed(value) = end.lane {
                 result[name] = serde_json::json!(value.is_finite().then_some(value));
             }
+        }
+        Ok(())
+    }
+
+    /// The pick details of a flow series (#678, #677): a link's nodes and
+    /// weight, read back from its layout record on the GPU, or a node's
+    /// name and the inflow and outflow its size was laid out from.
+    #[cfg(feature = "ribbon")]
+    fn flow_details(
+        &self,
+        known: &mut SelectionReads,
+        flow: &renderer::RibbonFlow,
+        bin_index: &usize,
+        result: &mut serde_json::Value,
+    ) -> Result<(), JsValue> {
+        let column = self
+            .renderer
+            .pool()
+            .flow(flow.column.as_str())
+            .ok_or_else(|| web_error("stale", "selected flow column no longer exists"))?;
+        result["index"] = serde_json::json!(bin_index);
+        match &flow.part {
+            renderer::FlowPart::Links { .. } => {
+                let record = column
+                    .record()
+                    .ok_or_else(|| web_error("stale", "selected flow column no longer exists"))?;
+                // Four pairs per link (SHADER_COMMON.md §5.36).
+                let first = bin_index
+                    .checked_mul(4)
+                    .ok_or_else(|| web_error("stale", "selected link is outside the flow"))?;
+                // Pair 0 holds the two nodes as `u32` bits, pair 1 the
+                // weight as a `(hi, lo)` pair.
+                let nodes = self.renderer.web_read_handle_lanes(
+                    known,
+                    &[(record, first)],
+                    |[f0, f1, f2, f3, t0, t1, t2, t3]| {
+                        (
+                            u32::from_le_bytes([f0, f1, f2, f3]),
+                            u32::from_le_bytes([t0, t1, t2, t3]),
+                        )
+                    },
+                )?;
+                let weight = self
+                    .renderer
+                    .web_read_handle_samples(known, &[(record, first + 1)])?;
+                result["from"] = serde_json::json!(nodes[0].0);
+                result["to"] = serde_json::json!(nodes[0].1);
+                result["weight"] = serde_json::json!(weight[0].is_finite().then_some(weight[0]));
+            }
+            renderer::FlowPart::Nodes { labels, .. } => {
+                let (inflow, outflow) = column.stats().node_totals(*bin_index);
+                result["name"] = serde_json::json!(labels.text.get(*bin_index));
+                result["inflow"] = serde_json::json!(inflow);
+                result["outflow"] = serde_json::json!(outflow);
+            }
+            // #551: a part this build does not know.
+            _ => {}
         }
         Ok(())
     }

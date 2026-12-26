@@ -1141,3 +1141,47 @@ pub fn check_highlight_scales(
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// The document `chart` and `series` draw with each `(series, rows)` of
+/// `sets` highlighted through a row set (#651) instead of picked: the
+/// chart keeps its selection's look without refs, and the series named
+/// highlight their rows (row set `linked-<series>`). With `chart`'s refs
+/// the same rows in the same order, both documents draw alike.
+pub fn linked_rows(
+    r: &mut Renderer,
+    chart: &Chart,
+    series: &[SeriesConfig],
+    sets: &[(&str, &[u32])],
+) -> (Chart, Vec<SeriesConfig>) {
+    use ::renderer::config::DataSelectionsConfig;
+    for (id, rows) in sets {
+        r.upsert_row_set(
+            &format!("linked-{id}"),
+            &::renderer::RowSetSource {
+                rows: &rows.to_vec(),
+            },
+        )
+        .expect("row set");
+    }
+    let mut linked = Chart::new(chart.config().clone());
+    linked.config_mut().picked_data = Some(
+        chart
+            .config()
+            .picked_data
+            .clone()
+            .unwrap_or_else(DataSelectionsConfig::new)
+            .with_refs(Vec::new()),
+    );
+    let series = series
+        .iter()
+        .map(|s| {
+            if sets.iter().any(|(id, _)| s.series_id == *id) {
+                s.clone()
+                    .with_highlight_rows(Some(format!("linked-{}", s.series_id).into()))
+            } else {
+                s.clone()
+            }
+        })
+        .collect();
+    (linked, series)
+}

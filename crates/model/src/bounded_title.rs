@@ -143,6 +143,7 @@ impl BoundedTitleOptions {
         Self {
             visible: true,
             text: RichText {
+                line_height_em: None,
                 segments: title.chars().map(RichSegment::plain).collect(),
                 color,
                 font_size: size,

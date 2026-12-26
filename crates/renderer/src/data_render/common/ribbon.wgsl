@@ -196,6 +196,9 @@ struct RibbonEndValues {
 /// column the interval is the point `start` (a stroke's end). A missing or
 /// non-finite value, or a segment past the table, leaves it invalid.
 fn ribbon_end_values(which: u32, row: u32) -> RibbonEndValues {
+    if (ribbon_ends_from_flow()) {
+        return ribbon_flow_end_values(which, row);
+    }
     var out: RibbonEndValues;
     out.valid = false;
     let base = select(RIBBON_LANE_SOURCE, RIBBON_LANE_TARGET, which == 1u);
@@ -423,7 +426,7 @@ fn ribbon_width_px(row: u32) -> f32 {
 /// (the colourbar's NaN colour for a missing one), or `base`.
 fn ribbon_color(row: u32, base: vec4<f32>) -> vec4<f32> {
     if (!ribbon_has(RIBBON_FLAG_COLOR_MAP)) {
-        return base;
+        return ribbon_flow_color(row, base);
     }
     // The map's column is always given with the flag; a missing value
     // places nowhere (`ramp_t` < 0).
@@ -479,7 +482,7 @@ fn ribbon_outline_width() -> f32 {
 /// band two caps of `K / 4` quads. Must match `data_render/ribbon.rs`.
 fn ribbon_vertices() -> u32 {
     var quads = ribbon_pieces();
-    if (ribbon_has(RIBBON_FLAG_POLAR) && !ribbon_has(RIBBON_FLAG_STROKE)) {
+    if (ribbon_has(RIBBON_FLAG_POLAR) && !ribbon_has(RIBBON_FLAG_STROKE) && !ribbon_flow_nodes()) {
         quads = quads + 2u * ribbon_cap_pieces();
     }
     return 6u * quads;
@@ -534,7 +537,12 @@ fn ribbon_band_vertex(vi: u32, row: u32, link: RibbonLink, grow: f32, color: vec
     let quad = vi / 6u;
     let corner = ribbon_quad_corner(vi);
     var cross: RibbonCross;
-    if (quad < k) {
+    if (ribbon_flow_nodes()) {
+        // A flow node's box (#678), from the flow placement's hook: the
+        // other modules' hook is empty, so their vertex inlines no node
+        // geometry.
+        cross = ribbon_flow_node_cross(link, quad, corner, k);
+    } else if (quad < k) {
         let u = f32(quad + corner.x) / f32(k);
         let ca = ribbon_curve(link, link.a0, link.a1);
         let cb = ribbon_curve(link, link.b0, link.b1);
@@ -650,8 +658,9 @@ fn ribbon_crosses(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> bool {
 /// Inner points per polar cap in a band's outline (none on a rectangular
 /// chart, whose ends are straight).
 fn ribbon_cap_inner() -> u32 {
-    return select(0u, ribbon_cap_pieces() - 1u, ribbon_has(RIBBON_FLAG_POLAR));
+    return select(0u, ribbon_cap_pieces() - 1u, ribbon_has(RIBBON_FLAG_POLAR) && !ribbon_flow_nodes());
 }
+
 
 /// Point `j` of a band's outline, walked once around: the `a` edge forward,
 /// the target's cap (polar) or the straight end, the `b` edge back, then
@@ -662,14 +671,14 @@ fn ribbon_outline_point(link: RibbonLink, ca: RibbonCurve, cb: RibbonCurve, j: u
     let m = ribbon_cap_inner();
     let kc = f32(ribbon_cap_pieces());
     if (j <= k) {
-        return ribbon_curve_at(ca, f32(j) / f32(k));
+        return ribbon_edge_at(link, ca, 0u, f32(j) / f32(k));
     }
     if (j <= k + m) {
         // The target's interval from the `a` edge's end to the `b` edge's.
         return ribbon_cap_point(link.dst_end, f32(j - k) / kc);
     }
     if (j <= 2u * k + m + 1u) {
-        return ribbon_curve_at(cb, 1.0 - f32(j - k - m - 1u) / f32(k));
+        return ribbon_edge_at(link, cb, 1u, 1.0 - f32(j - k - m - 1u) / f32(k));
     }
     // The source's interval from the `b` edge's start back to the `a`
     // edge's.
@@ -710,7 +719,7 @@ fn ribbon_pick_distance(row: u32, cursor: vec2<f32>, limit: f32) -> f32 {
     let cb = ribbon_curve(link, link.b0, link.b1);
     // The control polygons bound the curves. A polar band's caps follow
     // the circle, which they do not bound: its outline is walked whole.
-    if (!ribbon_has(RIBBON_FLAG_POLAR)) {
+    if (!ribbon_has(RIBBON_FLAG_POLAR) && !ribbon_flow_nodes()) {
         let lo = min(min(min(ca.p0, ca.p1), min(ca.p2, ca.p3)), min(min(cb.p0, cb.p1), min(cb.p2, cb.p3)));
         let hi = max(max(max(ca.p0, ca.p1), max(ca.p2, ca.p3)), max(max(cb.p0, cb.p1), max(cb.p2, cb.p3)));
         if (any(cursor < lo - limit) || any(cursor > hi + limit)) {

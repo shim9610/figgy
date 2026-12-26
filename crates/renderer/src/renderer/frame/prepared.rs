@@ -378,6 +378,7 @@ impl PreparedSeries {
                     instances: layer.instances,
                     category: layer.category,
                     emit_styles: layer.emit_styles,
+                    emit_rows: layer.emit_rows,
                     vertices: layer.vertices,
                 })
                 .collect(),
@@ -419,6 +420,7 @@ impl PreparedSeries {
                     view3d: layer.view3d,
                     segments: layer.segments,
                     highlight: layer.highlight,
+                    emit_rows: layer.emit_rows,
                 })
                 .collect(),
             energy_levels: layers
@@ -582,6 +584,7 @@ impl PreparedSeries {
                     // The draw reads none; the vector export reads the
                     // prepared layer's.
                     emit_styles: None,
+                    emit_rows: None,
                     vertices: layer.vertices,
                 })
                 .collect(),
@@ -624,6 +627,9 @@ impl PreparedSeries {
                     view3d: layer.view3d.clone(),
                     segments: layer.segments,
                     highlight: layer.highlight,
+                    // The draw reads none; the vector export reads the
+                    // prepared layer's.
+                    emit_rows: None,
                 })
                 .collect(),
             energy_levels: self.energy_levels.as_ref().map(|(pipeline, bind_group)| {

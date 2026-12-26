@@ -18,6 +18,7 @@ pub(crate) mod capture;
 #[path = "workgroup_init.rs"]
 mod workgroup_init;
 pub(crate) use workgroup_init::compilation_options as workgroup_options;
+pub(crate) use workgroup_init::genomic_compilation_options as genomic_workgroup_options;
 
 #[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) fn source_key(source: &str) -> String {

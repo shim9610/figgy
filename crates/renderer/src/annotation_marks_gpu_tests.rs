@@ -241,6 +241,7 @@ fn the_marks_draw_what_the_canvas_drew_at_1x_and_2x() {
             &config,
             None,
             crate::layout::SnapGuides::NONE,
+            scale,
         );
         let selected = Some(1);
         request.selected = selected;
@@ -300,6 +301,7 @@ fn a_pan_rewrites_the_marks_in_place_without_baking_text() {
             config,
             None,
             crate::layout::SnapGuides::NONE,
+            1.0,
         );
         crate::annotation::place_marks(&request, marks, gpu, reuse, &mut |_| Ok(())).unwrap();
     };
@@ -332,4 +334,115 @@ fn a_pan_rewrites_the_marks_in_place_without_baking_text() {
         pieces_before, marks.above.pieces,
         "the pan moved the data-anchored marks"
     );
+}
+
+/// A picture (#830): the GPU samples the same reduced level the canvas
+/// paints from, within the layer's tolerance, for a picture shown larger
+/// than its pixels and one shown far smaller; and a pan keeps the atlas,
+/// so the file is decoded once, not per frame.
+#[cfg(feature = "annotation-image")]
+#[test]
+fn pictures_draw_what_the_canvas_draws_and_a_pan_keeps_them() {
+    let Some((device, queue)) = crate::data_render::shared_device() else {
+        return;
+    };
+    let ledger = Arc::new(GpuLedger::new());
+    let bindings = MarkBindings::new(&device, &ledger);
+    let pipeline =
+        create_mark_pipeline(&device, None, &bindings, wgpu::TextureFormat::Rgba8Unorm, 1);
+    let gpu = MarkGpu {
+        device: &device,
+        queue: &queue,
+        ledger: &ledger,
+        bindings: &bindings,
+        max_texture_dimension: device.limits().max_texture_dimension_2d,
+    };
+    let png = |side: u32, at: &dyn Fn(u32, u32) -> [u8; 4]| -> Arc<[u8]> {
+        let mut rgba = Vec::new();
+        for y in 0..side {
+            for x in 0..side {
+                rgba.extend_from_slice(&at(x, y));
+            }
+        }
+        let image = crate::RasterImage {
+            width: side,
+            height: side,
+            rgba,
+        };
+        Arc::from(crate::encode_png(&image).unwrap())
+    };
+    let gradient = png(24, &|x, y| [(x * 10) as u8, (y * 10) as u8, 128, 255]);
+    let checks = png(300, &|x, y| {
+        let v = if (x / 3 + y / 3) % 2 == 0 { 30 } else { 220 };
+        [v, v, v, if x < 150 { 255 } else { 128 }]
+    });
+    let mut config = crate::default::default_config();
+    let ratio = |x: f32, y: f32| Anchor::Ratio { x, y };
+    config.annotations.items = vec![
+        Annotation::new(AnnotationKind::Image {
+            from: ratio(0.05, 0.1),
+            to: ratio(0.5, 0.8),
+            image: gradient,
+        }),
+        Annotation::new(AnnotationKind::Image {
+            from: Anchor::Data { x: 0.6, y: 0.2 },
+            to: Anchor::Data { x: 0.9, y: 0.6 },
+            image: checks,
+        }),
+    ];
+    for scale in [1.0f32, 2.0] {
+        let scaled = config.scaled(scale);
+        let request = crate::renderer::annotation_request_for_config(
+            &scaled,
+            None,
+            crate::layout::SnapGuides::NONE,
+            scale,
+        );
+        let raster = crate::annotation::rasterize(&request).unwrap();
+        let mut marks = LayerMarks::default();
+        crate::annotation::place_marks(&request, &mut marks, gpu, false, &mut |_| Ok(())).unwrap();
+        let canvas = raster.overlay.expect("the pictures are above");
+        let gpu_rgba = draw(&device, &queue, &pipeline, marks.draws().1, request.size);
+        save(
+            &format!("marks-pictures-{scale}x-canvas"),
+            &canvas,
+            request.size,
+        );
+        save(
+            &format!("marks-pictures-{scale}x-gpu"),
+            &gpu_rgba,
+            request.size,
+        );
+        let (mean, high, covered) = difference(&canvas, &gpu_rgba);
+        eprintln!("pictures {scale}x: mean {mean:.4} p99.5 {high:.4} over {covered} px");
+        assert!(covered > 10_000, "{scale}x: the pictures cover pixels");
+        assert!(mean < 0.006, "{scale}x: mean {mean}");
+        assert!(high < 0.26, "{scale}x: 99.5th percentile {high}");
+    }
+    // A pan moves the data-anchored picture and keeps the atlas.
+    let mut marks = LayerMarks::default();
+    let place = |config: &Config, marks: &mut LayerMarks| {
+        let request = crate::renderer::annotation_request_for_config(
+            config,
+            None,
+            crate::layout::SnapGuides::NONE,
+            1.0,
+        );
+        crate::annotation::place_marks(&request, marks, gpu, true, &mut |_| Ok(())).unwrap();
+    };
+    place(&config, &mut marks);
+    let atlas = marks
+        .cells
+        .atlas
+        .clone()
+        .expect("the pictures are in the atlas");
+    let pieces_before = marks.above.pieces.clone();
+    let mut chart = crate::Chart::new(config);
+    chart.set_x_range(0.05, 1.05);
+    place(chart.config(), &mut marks);
+    assert!(
+        Arc::ptr_eq(&atlas, marks.cells.atlas.as_ref().unwrap()),
+        "a pan decoded the pictures again"
+    );
+    assert_ne!(pieces_before, marks.above.pieces, "the picture moved");
 }
