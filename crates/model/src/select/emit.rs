@@ -26,7 +26,8 @@ pub fn emit_element(
     match element {
         Element::ChartTitle => emit_chart_title(cfg, measure, sink),
         Element::AxisTitle(side) => emit_axis_title(cfg, side, measure, sink),
-        Element::Legend => emit_legend(cfg, measure, sink),
+        // The hit map has no display scale, as for the axis parts below.
+        Element::Legend => emit_legend(cfg, measure, sink, 1.0),
         Element::ColorBar => emit_colorbar_strip(cfg, measure, sink),
         Element::ColorBarTitle => emit_colorbar_title(cfg, measure, sink),
         Element::DataArea => emit_data_area(cfg, sink),
@@ -270,8 +271,15 @@ fn axis_title_at_line_end(
 
 /// The legend box in one corner of the data area: the box with its fill and
 /// border, then the content, whose first baseline sits `ascent` below the
-/// padded top-left corner.
-fn emit_legend(cfg: &Config, measure: &dyn MeasureText, sink: &mut dyn Sink) {
+/// padded top-left corner. The border is one logical pixel wide: `scale` is
+/// the display or export scale `cfg`'s pixels carry, so a 2x export draws
+/// it two pixels wide, as the size legend's (#860).
+pub(crate) fn emit_legend(
+    cfg: &Config,
+    measure: &dyn MeasureText,
+    sink: &mut dyn Sink,
+    scale: f32,
+) {
     let lg = &cfg.legend;
     if !lg.visible || lg.content.segments.is_empty() {
         return;
@@ -287,7 +295,7 @@ fn emit_legend(cfg: &Config, measure: &dyn MeasureText, sink: &mut dyn Sink) {
         Some(lg.bg_color),
         Some(Border {
             color: lg.border_color,
-            width: LEGEND_BORDER_WIDTH,
+            width: LEGEND_BORDER_WIDTH * scale,
             tag: "legend_box",
         }),
     );
