@@ -1273,6 +1273,13 @@ and, when its position names a category, `category_id` and
 `category_label`. `stepSelection(dx, dy)` walks the points and the box
 plot series with points.
 
+A box override can carry its own `violin` style (#796), omitted when
+unset: `{ "fill": …, "outline": true, "outline_width": 3.0,
+"outline_color": … }` styles that category's violin, both halves. Its
+outline replaces the box style's outline on the violin, and its `fill`
+(omitted: the override's `color`, then the half's own fill) wins over the
+override's `color`. The box keeps the override's `style`.
+
 <a id="rangebars-render_type"></a>
 
 ## `RangeBars` render_type
@@ -1331,6 +1338,17 @@ past the progress split or the plot background. Only range bar labels take
 `contrast_ink` (a category bar series refuses it with `contrast_ink_series`).
 A timeline's `left_y` names `"category_bands": { "fill": { … }, "every":
 "Alternate" }`, a band behind every other row (see the axis keys).
+
+`overrides` (#796, omitted when unset) restyles single bars by their row:
+`[{ "row": 1, "color": …, "style": { "material": "Hatch", … } }]`. `color`
+sets that bar's fill and needs `color_by` `"Single"` (a direction, state or
+row colour reads as data, so another mode refuses it with
+`range_bar_override_color`); `style` replaces the series' style whole for
+that bar (material, so `"Hatch"` for print, corner radius, outline,
+texture, gloss, emphasis). Later overrides of one row layer over earlier
+ones, a row past the data draws nothing, and any number of them is
+accepted. The bar's position, ends, pick and `selectionDetails()` stay as
+they were.
 
 ## `RangeLinks` render_type
 

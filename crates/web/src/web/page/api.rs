@@ -719,6 +719,21 @@ impl FiggyPage {
         self.remove_page_column(id)
     }
 
+    /// Unregister several page columns in one step (#794), with
+    /// `removeColumn`'s cascade and legend edits: the renderer plans the
+    /// pool once and visits each chart once, where one `removeColumn` per
+    /// id repeats that work for every id. An id twice, a record member or a
+    /// streamed source refuses the whole call and nothing changes; an id
+    /// that is not registered is skipped. Returns how many were removed.
+    #[wasm_bindgen(js_name = removeColumns)]
+    pub fn remove_columns(&mut self, ids: Vec<String>) -> Result<u32, JsValue> {
+        let mut refs: Vec<&str> = Vec::new();
+        refs.try_reserve_exact(ids.len()).map_err(js_err)?;
+        refs.extend(ids.iter().map(String::as_str));
+        let removed = self.remove_page_columns(&refs)?;
+        u32::try_from(removed).map_err(js_err)
+    }
+
     /// Load the bundled demo (sine + RC charge curves) — lets a frontend
     /// see a real chart without wiring data first. Repeated calls replace
     /// the demo registrations and keep the same series declarations. A

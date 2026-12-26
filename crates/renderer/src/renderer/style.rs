@@ -536,9 +536,6 @@ pub(super) fn category_bar_style_map(
     bars: &crate::data_config::CategoryBarSeries,
     scale: f32,
 ) -> Result<data_render::BarStyleMap> {
-    const MASK_FILL: u32 = 1;
-    const MASK_BORDER_COLOR: u32 = 2;
-    const MASK_BORDER_WIDTH: u32 = 4;
     let overrides: Vec<data_render::BarStyleOverrideGpu> = bars
         .overrides
         .iter()
@@ -547,37 +544,59 @@ pub(super) fn category_bar_style_map(
             let row = categories
                 .iter()
                 .position(|c| c.id == o.target.category_id)?;
-            let mut record = data_render::BarStyleOverrideGpu {
-                bin_index: u32::try_from(row).ok()?,
-                ..bytemuck::Zeroable::zeroed()
-            };
-            let mut mask = 0;
-            if let Some(color) = o.color {
-                mask |= MASK_FILL;
-                record.fill_color_premul = premul_rgba(color);
-            }
-            if let Some(style) = &o.style {
-                mask |=
-                    MASK_BORDER_COLOR | MASK_BORDER_WIDTH | data_render::BAR_STYLE_MASK_MATERIAL;
-                record.border_color_premul = premul_rgba(style.outline_color);
-                record.params[0] = if style.outline {
-                    style.outline_width.max(0.0) * scale
-                } else {
-                    0.0
-                };
-                record.material = data_render::category_bar_material(style);
-                record.finish = [
-                    style.corner_radius.max(0.0) * scale,
-                    style.emphasis_brightness,
-                    0.0,
-                    0.0,
-                ];
-            }
-            record.params[3] = mask as f32;
-            Some(record)
+            Some(bar_override_record(
+                u32::try_from(row).ok()?,
+                o.color,
+                o.style.as_ref(),
+                scale,
+            ))
         })
         .collect();
     data_render::create_bar_style_map_with_slots(device, layout, &[], &overrides)
+}
+
+/// One bar's override row: `color` sets the fill, `style` the outline, the
+/// material, the corner radius and the emphasis. A category bar override
+/// and a range bar override (#796) write the same row.
+#[cfg(feature = "bar")]
+fn bar_override_record(
+    bin_index: u32,
+    color: Option<Color>,
+    style: Option<&crate::data_config::CategoryBarStyle>,
+    scale: f32,
+) -> data_render::BarStyleOverrideGpu {
+    use data_render::{
+        BAR_STYLE_MASK_BORDER_COLOR, BAR_STYLE_MASK_BORDER_WIDTH, BAR_STYLE_MASK_FILL,
+    };
+    let mut record = data_render::BarStyleOverrideGpu {
+        bin_index,
+        ..bytemuck::Zeroable::zeroed()
+    };
+    let mut mask = 0;
+    if let Some(color) = color {
+        mask |= BAR_STYLE_MASK_FILL;
+        record.fill_color_premul = premul_rgba(color);
+    }
+    if let Some(style) = style {
+        mask |= BAR_STYLE_MASK_BORDER_COLOR
+            | BAR_STYLE_MASK_BORDER_WIDTH
+            | data_render::BAR_STYLE_MASK_MATERIAL;
+        record.border_color_premul = premul_rgba(style.outline_color);
+        record.params[0] = if style.outline {
+            style.outline_width.max(0.0) * scale
+        } else {
+            0.0
+        };
+        record.material = data_render::category_bar_material(style);
+        record.finish = [
+            style.corner_radius.max(0.0) * scale,
+            style.emphasis_brightness,
+            0.0,
+            0.0,
+        ];
+    }
+    record.params[3] = mask as f32;
+    record
 }
 
 /// The part styles and per-box overrides of a box plot series as the bar
@@ -669,8 +688,8 @@ pub(super) fn box_plot_style_map(
 /// of [`RangeColor::ByRow`](crate::data_config::RangeColor). A part the
 /// series does not draw has a zero mask. The slots are written straight
 /// into the mapped slot buffer, sized by the series' states or row colours,
-/// so any number of them stages nothing on the CPU; range bars have no
-/// per-bar overrides.
+/// so any number of them stages nothing on the CPU. The series' overrides
+/// (#796) follow as override rows keyed by their bar's row.
 #[cfg(feature = "bar")]
 pub(super) fn range_bar_style_map(
     device: &wgpu::Device,
@@ -760,15 +779,35 @@ pub(super) fn range_bar_style_map(
             push(&fill(*color));
         }
     };
-    data_render::create_bar_style_map_written(device, layout, slot_count, write_slots, 0, |_| {})
+    // One override row per range bar override (#796), keyed by its row,
+    // written straight into the mapped table; a row past `u32` names no
+    // bar the draw reaches.
+    let overrides = bars.overrides.as_deref().unwrap_or_default();
+    let write_overrides = |push: &mut dyn FnMut(&data_render::BarStyleOverrideGpu)| {
+        for o in overrides {
+            let Ok(row) = u32::try_from(o.row) else {
+                continue;
+            };
+            push(&bar_override_record(row, o.color, o.style.as_ref(), scale));
+        }
+    };
+    data_render::create_bar_style_map_written(
+        device,
+        layout,
+        slot_count,
+        write_slots,
+        overrides.len(),
+        write_overrides,
+    )
 }
 
 /// The halves of a box plot's violin as the bar style map its draw, pick
 /// and highlight read (SHADER_COMMON.md §5.19): one slot per half in
 /// [`Violin::halves`](crate::data_config::Violin::halves) order with its
 /// fill (the series colour without one), outline colour and width, and one
-/// override row per box override, keyed by its category's row, with the
-/// override's colour as the fill and its style's outline (D7). The rows
+/// override row per box override, keyed by its category's row: the fill of
+/// its violin style, else its colour, and the outline of its violin style
+/// (#796), else of its box style (D7). The rows
 /// are written straight into the mapped buffers, so nothing is staged on
 /// the CPU.
 #[cfg(feature = "bar")]
@@ -815,11 +854,17 @@ pub(super) fn violin_style_map(
             let mut row_style: BarStyleOverrideGpu = bytemuck::Zeroable::zeroed();
             row_style.bin_index = row;
             let mut mask = 0;
-            if let Some(color) = o.color {
+            // The override's own violin style first (#796): its fill, then
+            // the override's colour; its outline replaces the box style's.
+            if let Some(color) = o.violin.as_ref().and_then(|v| v.fill).or(o.color) {
                 row_style.fill_color_premul = premul_rgba(color);
                 mask |= BAR_STYLE_MASK_FILL;
             }
-            if let Some(style) = &o.style {
+            if let Some(violin) = &o.violin {
+                row_style.border_color_premul = premul_rgba(violin.outline_color);
+                row_style.params[0] = outline_width(violin.outline, violin.outline_width);
+                mask |= BAR_STYLE_MASK_BORDER_COLOR | BAR_STYLE_MASK_BORDER_WIDTH;
+            } else if let Some(style) = &o.style {
                 row_style.border_color_premul = premul_rgba(style.outline_color);
                 row_style.params[0] = outline_width(style.outline, style.outline_width);
                 mask |= BAR_STYLE_MASK_BORDER_COLOR | BAR_STYLE_MASK_BORDER_WIDTH;

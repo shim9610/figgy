@@ -18752,3 +18752,98 @@ fn prewarm_compiles_the_variants_an_all_f32_chart_draws() {
         "the first frame of an all-f32 chart creates no variant"
     );
 }
+
+/// `remove_columns` (#794) is all or nothing: an id twice, a record member
+/// or a streamed source refuses the whole call before any column, chart or
+/// generation changes, and a missing id is skipped.
+#[test]
+fn remove_columns_refuses_the_whole_batch() {
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    let column = vec![1.0, 2.0, 3.0];
+    for id in ["a", "b", "c"] {
+        renderer.add_column(id, &column).unwrap();
+    }
+    let chart = renderer
+        .register_chart(
+            crate::default::default_config(),
+            vec![
+                state_test_line("ab", "a", "b"),
+                state_test_line("cc", "c", "c"),
+            ],
+        )
+        .unwrap();
+    let columns = composite_test_record(3);
+    let fields: Vec<(&str, &dyn ColumnSource)> = columns
+        .iter()
+        .map(|(name, column)| (*name, column as &dyn ColumnSource))
+        .collect();
+    renderer
+        .upsert_record(
+            "box",
+            &RecordSource {
+                schema: data_render::BOX_PLOT_RECORD,
+                fields: &fields,
+            },
+        )
+        .unwrap();
+    let member = renderer.pool().record("box").unwrap().slot().fields[0]
+        .clone()
+        .unwrap();
+    let generation = renderer.pool().generation();
+    let stamp = renderer.chart_render_stamp(chart).unwrap();
+    let unchanged = |renderer: &Renderer| {
+        for id in ["a", "b", "c"] {
+            assert!(renderer.pool().slot(id).is_some(), "{id} kept");
+        }
+        assert_eq!(renderer.chart_series(chart).unwrap().len(), 2);
+        assert_eq!(renderer.pool().generation(), generation);
+        assert_eq!(renderer.chart_render_stamp(chart).unwrap(), stamp);
+    };
+
+    assert!(matches!(
+        renderer.remove_columns(&["a", "c", "a"]),
+        Err(FiggyError::Pool(data_render::AllocError::DuplicateId(_)))
+    ));
+    unchanged(&renderer);
+    assert!(matches!(
+        renderer.remove_columns(&["a", member.as_str()]),
+        Err(FiggyError::ReservedColumnId { .. })
+    ));
+    unchanged(&renderer);
+    assert_eq!(renderer.remove_columns(&[]).unwrap(), 0);
+    assert_eq!(renderer.remove_columns(&["missing"]).unwrap(), 0);
+    unchanged(&renderer);
+
+    // Removing `a` and `c` drops both series, which read one of them, in
+    // one generation step; `b` stays.
+    assert_eq!(renderer.remove_columns(&["missing", "c", "a"]).unwrap(), 2);
+    assert!(renderer.chart_series(chart).unwrap().is_empty());
+    assert!(renderer.pool().slot("a").is_none());
+    assert!(renderer.pool().slot("c").is_none());
+    assert!(renderer.pool().slot("b").is_some());
+    assert!(renderer.pool().slot(&member).is_some());
+    assert_ne!(renderer.chart_render_stamp(chart).unwrap(), stamp);
+}
+
+/// A streamed source refuses `remove_columns` (rule 8); `remove_column`
+/// still removes it.
+#[cfg(feature = "streaming")]
+#[test]
+fn remove_columns_refuses_a_streamed_source() {
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    renderer.add_column("a", &vec![1.0, 2.0]).unwrap();
+    renderer
+        .register_streamed_columns(vec![state_test_stream("s", 1)])
+        .unwrap();
+    assert!(matches!(
+        renderer.remove_columns(&["a", "s"]),
+        Err(FiggyError::ColumnNotResident { .. })
+    ));
+    assert!(renderer.pool().slot("a").is_some());
+    assert!(renderer.logical_column("s").is_some());
+    assert!(renderer.remove_column("s").unwrap());
+}

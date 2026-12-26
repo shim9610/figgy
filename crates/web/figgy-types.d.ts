@@ -1226,6 +1226,8 @@ export interface FiggyBoxPlotOverride {
     color?: FiggyColor | null;
     style?: FiggyBoxPlotStyle | null;
     labels?: FiggyBoxPlotLabels | null;
+    /** This category's violin, both halves (#796): outline and fill. */
+    violin?: FiggyViolinStyle | null;
 }
 
 export interface FiggyBoxPlotSeries {
@@ -1637,6 +1639,15 @@ export interface FiggyRangeBarSeries {
     connector?: FiggyRangeConnector | null;
     slot_width?: number | null;
     labels?: FiggyCategoryBarSeriesLabels;
+    /** Per-bar overrides by row (#796); later ones layer over earlier ones. */
+    overrides?: FiggyRangeBarOverride[] | null;
+}
+
+/** One range bar's own look (#796). `color` needs `color_by` `Single`. */
+export interface FiggyRangeBarOverride {
+    row: number;
+    color?: FiggyColor | null;
+    style?: FiggyCategoryBarStyle | null;
 }
 
 export interface FiggyRangeLinkSeries {

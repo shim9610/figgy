@@ -3095,6 +3095,7 @@ mod tests {
                 connector: None,
                 slot_width: None,
                 labels: crate::defaults::category_bar_series_labels(),
+                overrides: None,
             })),
         ]
     }
