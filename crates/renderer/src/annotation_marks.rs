@@ -1295,7 +1295,7 @@ impl MarkBindings {
                 ],
             },
         );
-        // gpu-alloc: caller
+        // gpu-alloc: Lut
         let empty = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("figgy annotation empty atlas"),
             size: wgpu::Extent3d {
@@ -1314,7 +1314,7 @@ impl MarkBindings {
         Self {
             layout,
             empty_atlas,
-            _empty: TrackedTexture::new(ledger, GpuResourceKind::PanelTexture, empty),
+            _empty: TrackedTexture::new(ledger, GpuResourceKind::Lut, empty),
         }
     }
 }

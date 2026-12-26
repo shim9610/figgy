@@ -216,7 +216,8 @@ pub enum GpuResourceKind {
     PickScratch,
     /// Transform / style / params uniforms and small style-row storage.
     Uniform,
-    /// Baked lookup textures (PSF, blackbody, colormap).
+    /// Baked lookup textures (PSF, blackbody, colormap) and the annotation
+    /// marks' 1×1 empty atlas, which lives as long as the renderer.
     Lut,
     /// A field's grid `(base, len)` table, contour levels, colourmap stops,
     /// per-level colours and per-block contour lookup metadata.
