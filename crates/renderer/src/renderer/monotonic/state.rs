@@ -81,6 +81,48 @@ pub enum MonotonicRange {
     /// 5 % on each side, to the lowest and highest value the reduction keeps
     /// in the plot.
     Autoscale,
+    /// The last `span` data units of the samples (#587):
+    /// `[newest − span, newest]`, where `newest = start + (len − 1) ×
+    /// interval` (with several groups, the latest of their newest
+    /// samples), written as [`Self::X`] writes a range; the y range stays.
+    /// The group then follows: every later append slides the window by
+    /// the new samples' span, whatever its `sliding` option says, until a
+    /// full call with another range. `span` is finite and positive; a span
+    /// longer than the samples shows them all, at the right.
+    Trailing { span: f64 },
+}
+
+impl MonotonicRange {
+    /// The follow a full call with this range leaves its groups with.
+    pub(in crate::renderer) fn follow(self) -> Option<model::data_config::MonotonicFollow> {
+        match self {
+            Self::Trailing { span } => Some(model::data_config::MonotonicFollow::new(span)),
+            Self::X { .. } | Self::Autoscale => None,
+        }
+    }
+
+    /// The x range of a full call whose samples end at `newest` (the
+    /// latest sample of the groups it lends) and, for an autoscale, start
+    /// at `oldest`.
+    pub(in crate::renderer) fn x_range(
+        self,
+        oldest: f64,
+        newest: f64,
+    ) -> crate::Result<(f64, f64)> {
+        match self {
+            Self::X { min, max } => Ok((min, max)),
+            Self::Autoscale => Ok((oldest, newest)),
+            Self::Trailing { span } => {
+                if !(span.is_finite() && span > 0.0) {
+                    return Err(crate::FiggyError::InvalidConfig {
+                        field: "bottom_x",
+                        kind: crate::RuleKind::MonotonicFollowSpan,
+                    });
+                }
+                Ok((newest - span, newest))
+            }
+        }
+    }
 }
 
 /// How a change places the chart's document on its display.

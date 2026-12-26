@@ -1194,3 +1194,114 @@ fn a_scroll_in_y_leaves_x_fitting_the_data() {
     assert!(now.max[0] >= 199.0, "x still fits the data: {now:?}");
     assert_eq!(now.y(), scrolled.y(), "the y the user scrolled to stays");
 }
+
+// ---- #615. a pie larger than the device's texture limit ----
+
+/// A render state whose device's largest 2D texture is `limit` pixels.
+fn limited_render_state(limit: u32) -> egui_wgpu::RenderState {
+    let mut setup = default_wgpu_setup();
+    if let egui_wgpu::WgpuSetup::CreateNew(create) = &mut setup {
+        let base = create.device_descriptor.clone();
+        create.device_descriptor = std::sync::Arc::new(move |adapter| {
+            let mut descriptor = base(adapter);
+            descriptor.required_limits.max_texture_dimension_2d = limit;
+            descriptor
+        });
+    }
+    create_render_state(setup, egui_wgpu::RendererOptions::PREDICTABLE)
+}
+
+/// A pie of 1,200 x 1,200 points at 2 pixels per point (2,400 px) on a
+/// device whose texture limit is 2,048 px (egui's own font atlas needs
+/// that much), inside a scroll area of 240 x 200
+/// points: it draws its visible part with no error, a scroll shows the
+/// rest, and a hover answers. Before #615 it reported the texture limit
+/// and drew nothing.
+#[test]
+fn a_pie_past_the_texture_limit_draws_its_visible_part() {
+    let rs = limited_render_state(2048);
+    struct State {
+        offset: egui::Vec2,
+        seen: Seen,
+    }
+    let installed = rs.clone();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(240.0, 200.0))
+        .with_pixels_per_point(2.0)
+        .with_step_dt(1.0 / 60.0)
+        .with_render_every_step(true)
+        .renderer(WgpuTestRenderer::from_render_state(rs.clone()))
+        .build_ui_state(
+            move |ui, s: &mut State| {
+                if FiggyContext::get(ui.ctx()).is_none() {
+                    FiggyContext::install(
+                        ui.ctx(),
+                        &installed,
+                        FiggyOptions::default().with_column_pool_bytes(1 << 20),
+                    )
+                    .expect("context");
+                }
+                egui::ScrollArea::both()
+                    .scroll_offset(s.offset)
+                    .show(ui, |ui| {
+                        let r =
+                            PieChart::new("large")
+                                .width(1200.0)
+                                .height(1200.0)
+                                .show(ui, |pie| {
+                                    pie.slice(Slice::new("a", 1.0).color(egui::Color32::RED));
+                                    pie.slice(Slice::new("b", 3.0).color(egui::Color32::BLUE));
+                                });
+                        s.seen.record(&r);
+                    });
+            },
+            State {
+                // The middle of the pie.
+                offset: egui::vec2(480.0, 500.0),
+                seen: Seen::default(),
+            },
+        );
+    let ink = |image: &image::RgbaImage| {
+        image
+            .pixels()
+            .filter(|p| {
+                let [r, g, b, _] = p.0;
+                (r > 200 && g < 60 && b < 60) || (b > 200 && r < 60 && g < 60)
+            })
+            .count()
+    };
+    h.run_steps(3);
+    assert!(
+        h.state().seen.errors.is_empty(),
+        "{:?}",
+        h.state().seen.errors
+    );
+    let first = h.render().expect("render");
+    let before = ink(&first);
+    assert!(
+        before > 2_000,
+        "the visible part draws: {before} slice pixels"
+    );
+    // Scrolled toward the lower right: another part of the chart draws.
+    h.state_mut().offset = egui::vec2(700.0, 760.0);
+    h.run_steps(3);
+    assert!(
+        h.state().seen.errors.is_empty(),
+        "{:?}",
+        h.state().seen.errors
+    );
+    let scrolled = h.render().expect("render");
+    assert!(ink(&scrolled) > 2_000, "the scrolled part draws");
+    assert_ne!(
+        first.as_raw(),
+        scrolled.as_raw(),
+        "the scroll moved the pie"
+    );
+    // A hover over a slice answers through the whole chart's frame: the
+    // pointer in the middle of the screen, inside the pie.
+    h.input_mut()
+        .events
+        .push(egui::Event::PointerMoved(egui::pos2(120.0, 100.0)));
+    h.run_steps(3);
+    assert!(h.state().seen.hovered.is_some(), "the centre is on a slice");
+}

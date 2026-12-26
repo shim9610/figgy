@@ -38,6 +38,34 @@ pub struct MonotonicLineSeries {
     pub channel: usize,
     /// The line the envelope is drawn with.
     pub line: DataLineStyleConfig,
+    /// Whether the group follows its newest samples (#587): set by a full
+    /// call with a trailing range, cleared by a full call with any other
+    /// range. While it is set, every append slides the window by the new
+    /// samples' span, so the x range keeps showing the last `span` data
+    /// units. Every series of a group follows alike. A document saved
+    /// while following reopens following: its x range is the last window.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub follow: Option<MonotonicFollow>,
+}
+
+/// How a monotonic group follows its newest samples (#587): the x range is
+/// the last `span` data units, `[newest − span, newest]`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct MonotonicFollow {
+    /// The width of the window, in x data units: finite and positive.
+    pub span: f64,
+}
+
+impl MonotonicFollow {
+    /// A window of the last `span` data units.
+    pub fn new(span: f64) -> Self {
+        Self { span }
+    }
 }
 
 impl MonotonicLineSeries {
@@ -47,6 +75,7 @@ impl MonotonicLineSeries {
             group: group.into(),
             channel,
             line,
+            follow: None,
         }
     }
 
@@ -65,6 +94,12 @@ impl MonotonicLineSeries {
     /// Sets [`Self::line`], for chained construction.
     pub fn with_line(mut self, line: DataLineStyleConfig) -> Self {
         self.line = line;
+        self
+    }
+
+    /// Sets [`Self::follow`], for chained construction.
+    pub fn with_follow(mut self, follow: Option<MonotonicFollow>) -> Self {
+        self.follow = follow;
         self
     }
 }
@@ -98,6 +133,12 @@ impl MonotonicLineSeries {
             || series.x_column == series.y_column
         {
             return Err(crate::RuleKind::MonotonicColumns);
+        }
+        if self
+            .follow
+            .is_some_and(|follow| !(follow.span.is_finite() && follow.span > 0.0))
+        {
+            return Err(crate::RuleKind::MonotonicFollowSpan);
         }
         Ok(())
     }
@@ -156,6 +197,14 @@ impl crate::config::Config {
                 });
             }
             monotonic.validate_rule(item)?;
+            // A group follows as one (#587): its appends slide together.
+            if series.iter().any(|other| {
+                other
+                    .monotonic()
+                    .is_some_and(|m| m.group == monotonic.group && m.follow != monotonic.follow)
+            }) {
+                return Err(crate::RuleKind::MonotonicFollowMixed);
+            }
             let shared = series.iter().enumerate().any(|(other, s)| {
                 let mut reads = false;
                 if other != index {

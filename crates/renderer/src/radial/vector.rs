@@ -85,7 +85,13 @@ impl RadialCache {
             "radial export label texture",
         )?;
         let labels = TrackedTexture::new(self.gpu.ledger(), GpuResourceKind::PanelTexture, labels);
-        let globals = frame_globals(chart, &l, (width, height), self.pipelines.format);
+        let whole = crate::layout::Rect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        };
+        let globals = frame_globals(chart, &l, whole, self.pipelines.format);
         let (uniform, sectors, bind_group) = self.bind_frame(&globals, &l, &labels)?;
         Ok(RadialVectorFrame {
             size: (width, height),

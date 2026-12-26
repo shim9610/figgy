@@ -585,6 +585,64 @@ impl Renderer {
         Ok(appended.into_iter().map(|done| done.update).collect())
     }
 
+    /// Whether group `group` of chart `chart` follows its newest samples
+    /// (#587): its series carry a follow, which a full call with a
+    /// trailing range writes.
+    pub(super) fn monotonic_follows(&self, chart: ChartId, group: &str) -> bool {
+        self.chart_states.get(&chart).is_some_and(|state| {
+            state.series.iter().any(|cfg| {
+                cfg.monotonic()
+                    .is_some_and(|m| m.group == group && m.follow.is_some())
+            })
+        })
+    }
+
+    /// Runs the full call `call` with every series of the groups `lent`
+    /// names following as `follow` says (#587). The series are written
+    /// before the call, a document change that moves no mapping, and are
+    /// written back when the call fails, so a refused full call leaves the
+    /// follow as it was. A call that changes no series' follow writes none.
+    pub(super) fn with_monotonic_follow<T>(
+        &mut self,
+        chart: ChartId,
+        lent: &dyn Fn(&str) -> bool,
+        follow: Option<model::data_config::MonotonicFollow>,
+        call: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let state = self
+            .chart_states
+            .get(&chart)
+            .ok_or(FiggyError::UnknownChart { id: chart })?;
+        let changes = |cfg: &SeriesConfig| {
+            cfg.monotonic()
+                .is_some_and(|m| lent(&m.group) && m.follow != follow)
+        };
+        if !state.series.iter().any(changes) {
+            return call(self);
+        }
+        // The document's series with the new follow: a copy of the SSOT
+        // configuration, as every series edit writes one.
+        let previous = state.series.clone();
+        let mut series = previous.clone();
+        for cfg in &mut series {
+            if let model::DataRenderType::MonotonicLine(m) = &mut cfg.render_type
+                && lent(&m.group)
+            {
+                m.follow = follow;
+            }
+        }
+        self.set_chart_series_unreported(chart, series)?;
+        call(self).inspect_err(|_| {
+            // The series as they were: the document the call found. Should
+            // that write fail too, the chart's monotonic state is dropped,
+            // as a failed write elsewhere drops it, and the next full call
+            // rebuilds it.
+            if self.set_chart_series_unreported(chart, previous).is_err() {
+                self.forget_monotonic_chart(chart);
+            }
+        })
+    }
+
     /// Replaces the envelopes of group `group` of chart `chart` with
     /// `panels` and returns the ones it held; `None`, and nothing changes,
     /// when the chart does not hold the group.
