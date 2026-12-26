@@ -575,3 +575,69 @@ fn a_subplot_draws_hits_and_drags_its_own_legend() {
         renderer::size_legend::size_legend_bounds(&moved, &series, own, &measure, 1.0).unwrap();
     assert!((after.x - b.x + 20.0).abs() < 1e-3 && (after.y - b.y + 10.0).abs() < 1e-3);
 }
+
+/// How much of `LEGEND`'s blue ink `region` of `img` holds over white, in
+/// pixels of full cover.
+fn legend_ink(img: &RasterImage, region: RectF) -> f32 {
+    let (x0, y0) = (region.x.max(0.0) as u32, region.y.max(0.0) as u32);
+    let x1 = ((region.x + region.width) as u32 + 1).min(img.width);
+    let y1 = ((region.y + region.height) as u32 + 1).min(img.height);
+    let mut ink = 0.0;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let i = ((y * img.width + x) * 4) as usize;
+            let p = &img.rgba[i..i + 4];
+            // Blue's lead over red: 160 for `LEGEND` over white, 0 for
+            // white, grey and black.
+            ink += ((p[2] as f32 - p[0] as f32) / 160.0).max(0.0);
+        }
+    }
+    ink
+}
+
+/// An open marker's stroke in the legend follows the export scale as the
+/// series' stroke does (#822): 1.5 logical px at 1x, 2x and 600 dpi
+/// (6.25x), so the legend's ink grows with the square of the scale (the
+/// radius and the stroke both scale), not linearly as a fixed stroke
+/// would. An outline width set on the series widens it the same way.
+#[test]
+fn an_open_legend_marker_stroke_follows_the_export_scale() {
+    let mut r = renderer_with(POOL_BYTES);
+    upload(&mut r);
+    let chart = chart(Some(legend()));
+    let ink_at = |r: &mut Renderer, series: &[SeriesConfig], scale: f32| {
+        let img = png(r, &chart, series, scale);
+        // The box in document pixels, scaled to the export's.
+        let b = legend_box(chart.config(), series, 1.0);
+        let region = RectF {
+            x: b.x * scale,
+            y: b.y * scale,
+            width: b.width * scale,
+            height: b.height * scale,
+        };
+        legend_ink(&img, region)
+    };
+    let open = vec![bubbles(ScatterShape::Circle, SizeScale::Area)];
+    let one = ink_at(&mut r, &open, 1.0);
+    assert!(one > 0.0, "the open legend markers draw");
+    for scale in [2.0f32, 600.0 / 96.0] {
+        let ratio = ink_at(&mut r, &open, scale) / one;
+        let square = scale * scale;
+        assert!(
+            (ratio / square - 1.0).abs() < 0.15,
+            "{scale}x: legend ink {ratio:.2} times 1x, {square:.2} expected (a fixed stroke gives about {scale})"
+        );
+    }
+    // A 4.5 px outline width: three times the default stroke's ink.
+    let mut wide = open.clone();
+    if let DataRenderType::Xy(xy) = &mut wide[0].render_type {
+        xy.scatter.as_mut().unwrap().outline_width = Some(4.5);
+    }
+    for scale in [1.0f32, 2.0] {
+        let ratio = ink_at(&mut r, &wide, scale) / ink_at(&mut r, &open, scale);
+        assert!(
+            (ratio - 3.0).abs() < 0.4,
+            "{scale}x: a 4.5 px outline draws {ratio:.2} times the default ink"
+        );
+    }
+}
