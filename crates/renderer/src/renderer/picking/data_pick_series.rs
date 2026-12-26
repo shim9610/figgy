@@ -657,6 +657,7 @@ impl Renderer {
                 build_bind_group,
                 charge,
                 polygons: params.bases[3],
+                fish: cfg.render_type.fish().is_some(),
                 // A series whose polygons hold no run builds no index.
                 vertices: if crate::renderer::prepare::polygon_indexed(pool, cfg) {
                     params.color[2]

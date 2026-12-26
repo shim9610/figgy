@@ -1296,7 +1296,9 @@ pub(super) fn effective_series_primitives(
         mesh_contour: matches!(draw_style, DrawStyle::Precise)
             && matches!(render_type, DataRenderType::TriMesh(mesh) if mesh.contour.is_some()),
         // Polygons are filled areas: precise for the field's reason (#650).
-        polygon: matches!(draw_style, DrawStyle::Precise) && render_type.polygons().is_some(),
+        // A fish series draws its bands through the polygon entries (#674).
+        polygon: matches!(draw_style, DrawStyle::Precise)
+            && (render_type.polygons().is_some() || render_type.fish().is_some()),
         // Tile matrices are precise like category bars, for the same reason.
         tile_matrix: cfg!(feature = "tile_matrix")
             && matches!(draw_style, DrawStyle::Precise)
@@ -1384,6 +1386,7 @@ pub(super) fn constellation_supports(rt: &DataRenderType) -> bool {
         | DataRenderType::EnergyLevels(_)
         | DataRenderType::TriMesh(_)
         | DataRenderType::Polygons(_)
+        | DataRenderType::Fish(_)
         | DataRenderType::Edges(_)
         | DataRenderType::Feynman(_)
         // Stylized modes need every sample of a line (#271).

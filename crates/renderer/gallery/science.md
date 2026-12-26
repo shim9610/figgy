@@ -322,6 +322,78 @@ One synthetic tumour's single base substitutions in the 96 trinucleotide context
 
 **Run:** `cargo run --locked -p figgy-renderer --example bio_matrices -- target/bio-matrices`
 
+## Mutation lollipop plot
+
+<a href="../examples/mutation_lollipop.rs"><img src="../assets/gallery-mutation-lollipop.png" alt="Mutation lollipop plot of a protein with its domains" width="760"></a>
+
+The somatic mutations of a synthetic 600-residue protein across a cohort (#656): each mutated residue is a stem as tall as the number of samples mutated there, its head in the colour of the class most of them carry (one stem series per class, the host's split), and the hotspots are named by their protein change in text annotations the host places. Under the plot, a subplot that follows the same x draws the protein as a backbone line with its domains as range bars, coloured by row and labelled with their names.
+
+**Code:** [mutation_lollipop.rs](../examples/mutation_lollipop.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), with the classes' and domains' own colours
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example mutation_lollipop -- target/mutation-lollipop`
+
+## Annotated MS/MS spectrum
+
+<a href="../examples/msms_spectrum.rs"><img src="../assets/gallery-msms.png" alt="Annotated MS/MS spectrum over a mirrored library spectrum" width="760"></a>
+
+The fragment spectrum of the tryptic peptide LGEYGFQNALIVR (#657): peaks as stems without heads, those the host matched to b ions in blue and to y ions in red, the unmatched peaks in grey, each matched peak named. The m/z of every fragment is the host's, from the residue masses. Below, a library spectrum of the same peptide hangs down from zero: a subplot on the same m/z axis whose intensity axis is inverted, so its values stay positive and read in percent.
+
+**Code:** [msms_spectrum.rs](../examples/msms_spectrum.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), with the ion classes' own colours
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example msms_spectrum -- target/msms`
+
+## Single-cell trajectory
+
+<a href="../examples/trajectory.rs"><img src="../assets/gallery-trajectory.png" alt="Cells of a branching differentiation coloured by pseudotime under the fitted trajectory" width="760"></a>
+
+40,000 synthetic cells of a differentiation that branches into two fates (#680), in a 2D embedding, each coloured by its pseudotime through the colourbar. The trajectory the host fitted runs over them as line series, a trunk and one curve per fate, with arrowhead annotations pointing the way time runs; the root, the branch point and the fates are marked and named.
+
+**Code:** [trajectory.rs](../examples/trajectory.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), with viridis on the colourbar
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example trajectory -- target/trajectory`
+
+## Gene trends along pseudotime
+
+<a href="../examples/trajectory.rs"><img src="../assets/gallery-pseudotime.png" alt="Three genes' expression against pseudotime with smoothed trends" width="760"></a>
+
+The same cells' expression of three genes against pseudotime, faint: a progenitor gene in every cell, and a gene for each fate in the cells of its lineage. Over each, the host's trend, a Gaussian kernel mean over pseudotime; the branch point is a dashed reference line.
+
+**Code:** [trajectory.rs](../examples/trajectory.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), with the genes' own colours
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example trajectory -- target/trajectory`
+
+## Clonal evolution (fish plot)
+
+<a href="../examples/fish_plot.rs"><img src="../assets/gallery-fish.png" alt="A tumour's clones over 100 weeks as a fish plot, a resistant subclone taking over after therapy" width="760"></a>
+
+Eight synthetic clones of a tumour over 100 weeks (#674), drawn by one fish series. The host gives each clone's parent and its cancer cell fraction at every time, its descendants included; the renderer lays every clone out inside its parent, centred, once when the fish column is registered, and draws each edge as a monotone curve through the samples. Therapy starts at week 60: the sensitive clones shrink and a resistant subclone that was barely present takes over.
+
+**Code:** [fish_plot.rs](../examples/fish_plot.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), clones coloured by category
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example fish_plot -- target/fish-plot`
+
+## Clonal evolution (Muller plot)
+
+<a href="../examples/fish_plot.rs"><img src="../assets/gallery-muller.png" alt="The same clones stacked from their parents' bottom edge as a Muller plot" width="760"></a>
+
+The same clones with `FishLayout::Stacked`: each clone sits on its parent's lower edge, after its earlier siblings, so the bands fill the tumour from the bottom up.
+
+**Code:** [fish_plot.rs](../examples/fish_plot.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), clones coloured by category
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example fish_plot -- target/fish-plot`
+
 ## Sequence logo
 
 <a href="../examples/sequence_logo.rs"><img src="../assets/gallery-sequence-logo.png" alt="Sequence logo of a 16-position transcription factor binding motif" width="760"></a>

@@ -1,5 +1,7 @@
 //! A polygon series' layers (#650): its fill and its picked polygons'
-//! highlights, over one group 2 built from the pool and the SSOT config.
+//! highlights, over one group 2 built from the pool and the SSOT config. A
+//! fish series (#674) draws through the same entries, its bands read from
+//! its fish column's layout record.
 
 use super::*;
 
@@ -27,6 +29,9 @@ pub(in crate::renderer) fn polygon_params(
     scale: f32,
     mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
 ) -> Result<Option<data_render::polygon::PolygonParamsGpu>> {
+    if let Some(fish) = cfg.render_type.fish() {
+        return fish_params(pool, cfg, fish, scale, lookup);
+    }
     let Some(polygons) = cfg.render_type.polygons() else {
         return Ok(None);
     };
@@ -47,54 +52,157 @@ pub(in crate::renderer) fn polygon_params(
     }
     let vertices = u32::try_from(values.len_values.min(y.len_values))
         .map_err(|_| fail(crate::RuleKind::PolygonVertices))?;
-    let (mode, color_base, color_rows) = match &polygons.color_by {
-        crate::PolygonColor::Value { column } | crate::PolygonColor::Category { column, .. } => {
-            let handle = lookup(column)?;
-            let mode = if matches!(polygons.color_by, crate::PolygonColor::Value { .. }) {
-                data_render::polygon::POLYGON_COLOR_VALUE
-            } else {
-                data_render::polygon::POLYGON_COLOR_CATEGORY
-            };
-            (
-                mode,
-                polygon_lane(&cfg.series_id, handle)?,
-                u32::try_from(handle.len_values).unwrap_or(u32::MAX),
-            )
-        }
-        _ => (data_render::polygon::POLYGON_COLOR_SINGLE, 0, 0),
+    let look = PolygonLook {
+        color: polygons.color,
+        color_by: &polygons.color_by,
+        fill_opacity: polygons.fill_opacity,
+        outline: polygons.outline.as_ref(),
     };
-    let color = polygons.color;
-    let alpha = color.a.clamp(0.0, 1.0);
-    let (outline_color, half, outline_opacity) = match &polygons.outline {
-        Some(outline) => (
-            outline
-                .color
-                .map_or([0.0, 0.0, 0.0, -1.0], |c| [c.r, c.g, c.b, c.a]),
-            outline.width_px.max(0.0) * scale * 0.5,
-            outline.opacity,
-        ),
-        None => ([0.0, 0.0, 0.0, -1.0], 0.0, 0.0),
-    };
-    Ok(Some(data_render::polygon::PolygonParamsGpu {
-        series_premul: [color.r * alpha, color.g * alpha, color.b * alpha, alpha],
-        outline_color,
-        bases: [
+    look.params(
+        &cfg.series_id,
+        scale,
+        [
             polygon_lane(&cfg.series_id, values)?,
             polygon_lane(&cfg.series_id, y)?,
             polygon_lane(&cfg.series_id, offsets)?,
             groups,
         ],
-        color: [color_base, mode, vertices, color_rows],
-        look: [polygons.fill_opacity, half, outline_opacity, 0.0],
-    }))
+        vertices,
+        0.0,
+        lookup,
+    )
+    .map(Some)
+}
+
+/// The SSOT look a polygon or fish series draws with, borrowed from its
+/// config.
+struct PolygonLook<'a> {
+    color: crate::Color,
+    color_by: &'a crate::PolygonColor,
+    fill_opacity: f32,
+    outline: Option<&'a crate::PolygonOutline>,
+}
+
+impl PolygonLook<'_> {
+    /// The params of a series with `bases`, whose colouring reads one row
+    /// per polygon (or clone), `count` (the vertices, or the clones) and
+    /// a fish series' layout `layout` (0 for polygons).
+    #[allow(clippy::too_many_arguments)]
+    fn params(
+        &self,
+        series_id: &str,
+        scale: f32,
+        bases: [u32; 4],
+        count: u32,
+        layout: f32,
+        mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+    ) -> Result<data_render::polygon::PolygonParamsGpu> {
+        let (mode, color_base, color_rows) = match self.color_by {
+            crate::PolygonColor::Value { column }
+            | crate::PolygonColor::Category { column, .. } => {
+                let handle = lookup(column)?;
+                let mode = if matches!(self.color_by, crate::PolygonColor::Value { .. }) {
+                    data_render::polygon::POLYGON_COLOR_VALUE
+                } else {
+                    data_render::polygon::POLYGON_COLOR_CATEGORY
+                };
+                (
+                    mode,
+                    polygon_lane(series_id, handle)?,
+                    u32::try_from(handle.len_values).unwrap_or(u32::MAX),
+                )
+            }
+            _ => (data_render::polygon::POLYGON_COLOR_SINGLE, 0, 0),
+        };
+        let color = self.color;
+        let alpha = color.a.clamp(0.0, 1.0);
+        let (outline_color, half, outline_opacity) = match self.outline {
+            Some(outline) => (
+                outline
+                    .color
+                    .map_or([0.0, 0.0, 0.0, -1.0], |c| [c.r, c.g, c.b, c.a]),
+                outline.width_px.max(0.0) * scale * 0.5,
+                outline.opacity,
+            ),
+            None => ([0.0, 0.0, 0.0, -1.0], 0.0, 0.0),
+        };
+        Ok(data_render::polygon::PolygonParamsGpu {
+            series_premul: [color.r * alpha, color.g * alpha, color.b * alpha, alpha],
+            outline_color,
+            bases,
+            color: [color_base, mode, count, color_rows],
+            look: [self.fill_opacity, half, outline_opacity, layout],
+        })
+    }
+}
+
+/// A fish series' params (#674): the lane bases of its fish column's layout
+/// record and its time column, its times and its bands (a clone between two
+/// times each), its clones and its look. `Ok(None)` for a series with no
+/// band to draw: a time column shorter than the fish column's times draws
+/// nothing.
+fn fish_params(
+    pool: &ColumnPool,
+    cfg: &SeriesConfig,
+    fish: &crate::FishSeries,
+    scale: f32,
+    mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+) -> Result<Option<data_render::polygon::PolygonParamsGpu>> {
+    let fail = |kind: crate::RuleKind| FiggyError::InvalidSeriesConfig {
+        series_id: cfg.series_id.clone(),
+        kind,
+    };
+    let column = pool
+        .fish(&cfg.y_column)
+        .ok_or_else(|| fail(crate::RuleKind::FishMissing))?;
+    let stats = column.stats();
+    let record = lookup(&column.slot().record)?;
+    let time = lookup(&cfg.x_column)?;
+    if stats.times < 2 || stats.clones == 0 || (time.len_values as u64) < u64::from(stats.times) {
+        return Ok(None);
+    }
+    // The record's pair count bounds this, and registration kept that in
+    // `u32`.
+    let bands = stats.clones.checked_mul(stats.times - 1).ok_or_else(|| {
+        fail(crate::RuleKind::FishOverflow {
+            max: u64::from(u32::MAX),
+            count: u64::from(stats.clones) * u64::from(stats.times - 1),
+        })
+    })?;
+    let layout = match fish.layout {
+        crate::FishLayout::Stacked => data_render::polygon::FISH_LAYOUT_STACKED,
+        _ => data_render::polygon::FISH_LAYOUT_CENTERED,
+    };
+    let look = PolygonLook {
+        color: fish.color,
+        color_by: &fish.color_by,
+        fill_opacity: fish.fill_opacity,
+        outline: fish.outline.as_ref(),
+    };
+    look.params(
+        &cfg.series_id,
+        scale,
+        [
+            polygon_lane(&cfg.series_id, record)?,
+            polygon_lane(&cfg.series_id, time)?,
+            stats.times,
+            bands,
+        ],
+        stats.clones,
+        layout,
+        lookup,
+    )
+    .map(Some)
 }
 
 /// Whether a polygon of `cfg` can hold a run of the edge index: the walks
 /// of shorter polygons read no entry, so a series without one builds none.
+/// A fish series (#674) walks no edges and builds none either.
 pub(in crate::renderer) fn polygon_indexed(pool: &ColumnPool, cfg: &SeriesConfig) -> bool {
-    pool.ragged(&cfg.x_column).is_some_and(|ragged| {
-        ragged.stats().max_group > data_render::polygon::POLYGON_INDEX_CHUNK + 1
-    })
+    cfg.render_type.fish().is_none()
+        && pool.ragged(&cfg.x_column).is_some_and(|ragged| {
+            ragged.stats().max_group > data_render::polygon::POLYGON_INDEX_CHUNK + 1
+        })
 }
 
 impl PrepareContext<'_> {
@@ -188,6 +296,24 @@ impl PrepareContext<'_> {
                 ))
         };
         let polygons = params.bases[3];
+        // A fish series' selection names a clone, drawn as its bands
+        // (#674): the times less one per clone.
+        let fish = cfg.render_type.fish().is_some();
+        let (selectable, per, fill, highlight) = if fish {
+            (
+                params.color[2],
+                params.bases[2].saturating_sub(1),
+                data_render::polygon::PolygonPass::FishFill,
+                data_render::polygon::PolygonPass::FishSelection,
+            )
+        } else {
+            (
+                polygons,
+                1,
+                data_render::polygon::PolygonPass::Fill,
+                data_render::polygon::PolygonPass::Selection,
+            )
+        };
         let mut selected_fields = Vec::new();
         let selections = chart_config
             .picked_data
@@ -201,7 +327,7 @@ impl PrepareContext<'_> {
                 let Ok(index) = u32::try_from(*polygon_index) else {
                     continue;
                 };
-                if !picked_data_ref_matches_series(cfg, picked) || index >= polygons {
+                if !picked_data_ref_matches_series(cfg, picked) || index >= selectable {
                     continue;
                 }
                 let mut selection =
@@ -217,7 +343,7 @@ impl PrepareContext<'_> {
                         &selection,
                     )?;
                 selected_fields.push(data_render::ColumnFieldSelectionLayer {
-                    pipeline: pipeline(data_render::polygon::PolygonPass::Selection)?,
+                    pipeline: pipeline(highlight)?,
                     transform_bg: &view.transform_bg,
                     selection_bg,
                     selection_charge,
@@ -225,7 +351,7 @@ impl PrepareContext<'_> {
                     charge: charge.clone(),
                     drawable: true,
                     vertices: data_render::polygon::POLYGON_VERTICES,
-                    instances: index..index + 1,
+                    instances: index * per..(index + 1) * per,
                     emit_cell: None,
                 });
             }
@@ -233,7 +359,8 @@ impl PrepareContext<'_> {
         // The polygons a row set highlights (#651): one instanced draw of
         // the selection entry, instance `i` outlining polygon `rows[i]`
         // (`polygon.wgsl`), read in place from the pool, under the picked
-        // polygons.
+        // polygons. A fish series' rows are clones, each drawn as its
+        // bands (`fish.wgsl::fish_selection_band`).
         if let Some((base, count, visual)) =
             self.series_highlight_lanes(chart_config, series, &mut lookup)?
         {
@@ -254,7 +381,7 @@ impl PrepareContext<'_> {
             selected_fields.insert(
                 0,
                 data_render::ColumnFieldSelectionLayer {
-                    pipeline: pipeline(data_render::polygon::PolygonPass::Selection)?,
+                    pipeline: pipeline(highlight)?,
                     transform_bg: &view.transform_bg,
                     selection_bg,
                     selection_charge,
@@ -262,14 +389,14 @@ impl PrepareContext<'_> {
                     charge: charge.clone(),
                     drawable: true,
                     vertices: data_render::polygon::POLYGON_VERTICES,
-                    instances: 0..count,
+                    instances: 0..count.saturating_mul(per),
                     emit_cell: None,
                 },
             );
         }
         Ok(data_render::SeriesLayers {
             polygon: Some(data_render::polygon::ColumnPolygonLayer {
-                pipeline: pipeline(data_render::polygon::PolygonPass::Fill)?,
+                pipeline: pipeline(fill)?,
                 transform_bg: &view.transform_bg,
                 polygon_bg,
                 charge: std::borrow::Cow::Owned(charge),

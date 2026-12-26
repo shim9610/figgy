@@ -2938,7 +2938,7 @@ impl Theme {
             }
             // A theme has no polygon look of its own yet: the palette's
             // colour (above) is the series colour (#650).
-            DataRenderType::Polygons(_) => {}
+            DataRenderType::Polygons(_) | DataRenderType::Fish(_) => {}
             // A theme has no edge look of its own yet: the palette's colour
             // is the series colour (#669).
             DataRenderType::Edges(_) => {}
