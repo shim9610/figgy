@@ -290,6 +290,7 @@ impl<'r> ChartMut<'r> {
     /// shown, draws its ink masks (#569). A pick does both as well; this
     /// call only moves the work ahead of the first pick.
     pub fn prepare_picking(&mut self) -> Result<()> {
+        self.renderer.ensure_registered_category_orders(self.id)?;
         self.renderer.prepare_gpu_picking_for_chart(self.id)
     }
 
@@ -311,6 +312,7 @@ impl<'r> ChartMut<'r> {
     /// nearest datum.
     pub fn pick(&mut self, request: GpuPickRequest) -> Result<crate::GpuPickTicket> {
         self.renderer.sync_chart_map_links(self.id)?;
+        self.renderer.ensure_registered_category_orders(self.id)?;
         self.renderer.pick_chart(self.id, request)
     }
 
@@ -318,6 +320,7 @@ impl<'r> ChartMut<'r> {
     /// cursor, with no ink test.
     pub fn pick_nearest(&mut self, request: GpuPickRequest) -> Result<crate::NearestPickTicket> {
         self.renderer.sync_chart_map_links(self.id)?;
+        self.renderer.ensure_registered_category_orders(self.id)?;
         self.renderer.pick_chart_nearest(self.id, request)
     }
 
@@ -325,6 +328,7 @@ impl<'r> ChartMut<'r> {
     /// matching the drawn shape (#327).
     pub fn pick_data(&mut self, request: GpuPickRequest) -> Result<crate::GpuDataPickTicket> {
         self.renderer.sync_chart_map_links(self.id)?;
+        self.renderer.ensure_registered_category_orders(self.id)?;
         self.renderer.pick_chart_data(self.id, request)
     }
 

@@ -360,3 +360,126 @@ impl Renderer {
         result
     }
 }
+
+/// The first category order on `config`'s axes, its overlays' and its
+/// subplots' at any depth, whose inverse table is not resident (#647).
+#[cfg(any(feature = "bar", feature = "tile_matrix"))]
+pub(in crate::renderer) fn missing_category_order(
+    pool: &ColumnPool,
+    config: &Config,
+) -> Option<Arc<[u32]>> {
+    let own = [
+        &config.top_x,
+        &config.bottom_x,
+        &config.left_y,
+        &config.right_y,
+    ];
+    let overlays = config
+        .overlays
+        .iter()
+        .flat_map(|overlay| [&overlay.x_axis, &overlay.y_axis]);
+    own.into_iter()
+        .chain(overlays)
+        .filter(|axis| axis.categories.is_some())
+        .filter_map(|axis| axis.category_order.as_ref())
+        .find(|order| !order.is_empty() && pool.order_table(order).is_none())
+        .cloned()
+        .or_else(|| {
+            config
+                .subplots
+                .iter()
+                .find_map(|subplot| missing_category_order(pool, &subplot.config))
+        })
+}
+
+impl Renderer {
+    /// Make the inverse table of every category order `config` draws on
+    /// resident, and release the tables of orders no one holds any more
+    /// (#647). One table per order allocation, shared by every series and
+    /// track drawn on it: an order already resident costs a lookup. Runs
+    /// before anything reads the tables (a prepare, a pick, an export);
+    /// a reorder is a new order `Arc`, so it uploads one table and no
+    /// column.
+    #[cfg(any(feature = "bar", feature = "tile_matrix"))]
+    pub(in crate::renderer) fn ensure_category_orders(&mut self, config: &Config) -> Result<()> {
+        self.release_stale_category_orders()?;
+        while let Some(order) = missing_category_order(&self.pool, config) {
+            self.insert_category_order(&order)?;
+        }
+        Ok(())
+    }
+
+    /// [`Self::ensure_category_orders`] for the registered chart `id`.
+    #[cfg(any(feature = "bar", feature = "tile_matrix"))]
+    pub(in crate::renderer) fn ensure_registered_category_orders(
+        &mut self,
+        id: ChartId,
+    ) -> Result<()> {
+        self.release_stale_category_orders()?;
+        while let Some(order) = self
+            .chart_states
+            .get(&id)
+            .and_then(|state| missing_category_order(&self.pool, &state.config))
+        {
+            self.insert_category_order(&order)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(not(any(feature = "bar", feature = "tile_matrix")))]
+    pub(in crate::renderer) fn ensure_category_orders(&mut self, _config: &Config) -> Result<()> {
+        Ok(())
+    }
+
+    #[cfg(not(any(feature = "bar", feature = "tile_matrix")))]
+    pub(in crate::renderer) fn ensure_registered_category_orders(
+        &mut self,
+        _id: ChartId,
+    ) -> Result<()> {
+        Ok(())
+    }
+
+    /// Upload `order`'s inverse table, as a composite member is uploaded:
+    /// the active picker is prepared against the final pool, and a
+    /// relocation the upload needed is settled.
+    #[cfg(any(feature = "bar", feature = "tile_matrix"))]
+    fn insert_category_order(&mut self, order: &Arc<[u32]>) -> Result<()> {
+        let ctx = pool_alloc_ctx(&self.device, &self.queue, &self.gpu_ledger);
+        let (picker_state, chart_states) = (&mut self.picker, &self.chart_states);
+        let inserted = self
+            .pool
+            .insert_order_table_with(order, ctx, move |pool, relocated| {
+                let picker = prepare_picker_for_pool_mutation(
+                    picker_state,
+                    pool,
+                    chart_states,
+                    relocated,
+                    &[],
+                )?;
+                Ok((relocated, picker))
+            })?;
+        if let Some((relocated, picker)) = inserted {
+            if let Some(picker) = picker {
+                picker.commit();
+            }
+            self.settle_composite_defrag(relocated, false);
+        }
+        Ok(())
+    }
+
+    /// Free the tables of orders that no configuration holds any more.
+    #[cfg(any(feature = "bar", feature = "tile_matrix"))]
+    fn release_stale_category_orders(&mut self) -> Result<()> {
+        while let Some(column) = self.pool.stale_order_table().map(str::to_owned) {
+            let (picker_state, chart_states) = (&mut self.picker, &self.chart_states);
+            let picker = self.pool.remove_order_table_with(&column, move |pool| {
+                prepare_picker_for_pool_mutation(picker_state, pool, chart_states, false, &[])
+            })?;
+            if let Some(Some(picker)) = picker {
+                picker.commit();
+            }
+            self.pending_defrag = true;
+        }
+        Ok(())
+    }
+}

@@ -1378,6 +1378,8 @@ impl Renderer {
         // shader set, and the renderer's label and scan pipelines
         // (#299).
         self.admit_full_shaders(config_needs_full_shaders(chart.config()));
+        // The category order tables the chart draws on (#647).
+        self.ensure_category_orders(chart.config())?;
         // The rules an export of a held chart has always checked, read from
         // the model (#160). The full series rules run per panel where the
         // chart is registered; a document's subplots and line offsets are

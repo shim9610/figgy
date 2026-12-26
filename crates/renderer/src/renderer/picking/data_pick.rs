@@ -125,7 +125,7 @@ impl Renderer {
                 slots,
                 scale,
                 |id| lookup(&self.pool, id),
-                |id| self.pool.slot(id).map(|slot| slot.min),
+                &self.pool,
             )?;
             let style_map = crate::renderer::style::category_bar_style_map(
                 &self.device,

@@ -229,7 +229,7 @@ rule_kinds! {
         TileMatrixBackground => "a tile matrix background needs categorical x and y axes, or the dense layout",
         TileMatrixColorMap => "a colour-mapped tile matrix needs the chart's colorbar",
         CategoryOrderLength => "a category order names every category of its axis exactly once",
-        CategoryOrderSeries => "only tile matrix series are drawn on an axis with a category order",
+        CategoryOrderSeries => "only tile matrix and category bar series are drawn on an axis with a category order",
         CategoryOrderGroups => "an axis with a category order has no category groups",
         StreamedTileMatrix => "tile matrix series require GPU-resident columns; streamed sources are not supported",
         AxisUnitTimestamp => "an axis with timestamp labels cannot have a unit",
@@ -1744,7 +1744,7 @@ mod tests {
             ),
             (
                 RuleKind::CategoryOrderSeries,
-                "only tile matrix series are drawn on an axis with a category order",
+                "only tile matrix and category bar series are drawn on an axis with a category order",
             ),
             (
                 RuleKind::CategoryOrderGroups,

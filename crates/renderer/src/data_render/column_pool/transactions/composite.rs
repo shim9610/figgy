@@ -75,6 +75,9 @@ impl ColumnPool {
         let Some((owner, _)) = id.split_once(MEMBER_SEPARATOR) else {
             return false;
         };
+        if owner.is_empty() {
+            return self.is_order_table_column(id);
+        }
         if let Some(record) = self.records.get(owner) {
             return record.fields.iter().flatten().any(|field| field == id);
         }

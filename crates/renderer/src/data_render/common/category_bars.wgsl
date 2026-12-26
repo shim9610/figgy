@@ -63,7 +63,10 @@ struct CategoryBarParams {
     /// f32 lane base of a genomic range bar series' segment column (#645,
     /// `range_place_genomic.wgsl`); 0 and unread elsewhere.
     genomic_segment: u32,
-    _reserved1: u32,
+    /// Pool lane base of the category axis' shared inverse order table
+    /// (#647, a `u32` index column): a bar at category position `c` is
+    /// drawn in slot `table[c]`. `CATEGORY_NO_ORDER` for none.
+    category_order: u32,
     _reserved2: u32,
 };
 
@@ -95,6 +98,39 @@ fn category_pair(base: u32, row: u32) -> vec2<f32> {
 
 fn category_value(member: u32, row: u32) -> vec2<f32> {
     return category_pair(category_lanes[member], row);
+}
+
+/// `CategoryBarParams::category_order` of an axis without an order.
+const CATEGORY_NO_ORDER: u32 = 0u;
+/// A position that is not a category of the ordered axis.
+const CATEGORY_NO_SLOT: u32 = 0xffffffffu;
+
+/// The slot of the category at position `p` on an axis with a category
+/// order (#647): entry `c` of the axis' inverse order table, a `u32` index
+/// column of the pool shared by every series drawn on the order, when `p`
+/// is the whole number `c` below its category count; `CATEGORY_NO_SLOT`
+/// otherwise. `p` is an exact pair whose `hi` may round up to `2^32`,
+/// which the wrapping sum with `lo` brings back.
+fn category_order_slot(p: vec2<f32>) -> u32 {
+    let order = category_params.category_order;
+    if (p.x < 0.0 || p.x != floor(p.x) || p.y != floor(p.y) || p.x > 4294967296.0
+        || p.x + p.y < 0.0) {
+        return CATEGORY_NO_SLOT;
+    }
+    let c = select(u32(p.x), 0u, p.x >= 4294967296.0) + bitcast<u32>(i32(p.y));
+    // The column header's value count: the axis' categories.
+    let categories = bitcast<u32>(category_pool[column_header_word(order) + 2u]);
+    if (c >= categories) {
+        return CATEGORY_NO_SLOT;
+    }
+    return bitcast<u32>(category_pool[order + c]);
+}
+
+/// A `u32` as an exact `(hi, lo)` pair.
+fn category_u32_pair(v: u32) -> vec2<f32> {
+    let hi = f32(v);
+    let base = select(u32(hi), 0u, hi >= 4294967296.0);
+    return vec2<f32>(hi, f32(bitcast<i32>(v - base)));
 }
 
 fn category_finite(v: vec2<f32>) -> bool {
@@ -360,9 +396,18 @@ fn category_bar(row: u32, resolved: ResolvedBarStyle) -> CategoryBar {
     }
     let member = category_params.member;
     let v = category_value(member, row);
-    let position = category_pair(category_params.positions, row);
+    var position = category_pair(category_params.positions, row);
     if (!category_finite(v) || !category_finite(position)) {
         return category_invalid();
+    }
+    // On an axis with a category order the bar stands in its category's
+    // slot; a position that is not a category draws nothing (#647).
+    if (category_params.category_order != CATEGORY_NO_ORDER) {
+        let slot = category_order_slot(position);
+        if (slot == CATEGORY_NO_SLOT) {
+            return category_invalid();
+        }
+        position = category_u32_pair(slot);
     }
     let value = v.x + v.y;
     if (value == 0.0) {
