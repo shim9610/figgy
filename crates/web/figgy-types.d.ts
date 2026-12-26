@@ -2038,6 +2038,8 @@ export interface FiggyShapeStyle {
     below: boolean;
     /** The area the shape is clipped to (#799); omitted while "Plot". */
     area?: FiggyShapeArea;
+    /** A line or dot pattern drawn inside the shape (#830); omitted while unset. */
+    pattern?: FiggyFillPattern | null;
 }
 
 export type FiggyShapeArea = "Plot" | "Panel";

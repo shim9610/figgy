@@ -2222,6 +2222,7 @@ impl crate::config::Config {
                         border: line.clone(),
                         below: false,
                         area: crate::annotation::ShapeArea::Plot,
+                        pattern: None,
                     },
                 },
             },
