@@ -796,3 +796,30 @@ fn an_upset_matrix_joins_its_dots_with_a_line_series() {
         );
     }
 }
+
+/// What a tile matrix does not do, refused or skipped explicitly: a vector
+/// marks export (it has no emit; the image export draws it), and a draw
+/// style other than Precise draws no tile, as category bars do.
+#[test]
+fn vector_marks_are_refused_and_stylized_draw_styles_draw_no_tile() {
+    let mut r = renderer();
+    let series = oncoprint(&mut r);
+    let mut chart = chart(4, 3);
+    let refused = r
+        .export_svg(
+            renderer::ExportSource::chart(&chart, std::slice::from_ref(&series)),
+            renderer::ExportOptions::document(1.0).with_vector_data(renderer::VectorData::Marks),
+        )
+        .block_on();
+    assert!(
+        matches!(&refused, Err(renderer::FiggyError::VectorDataUnsupported { series_id, .. }) if series_id == "onco"),
+        "{refused:?}"
+    );
+    chart.config_mut().draw_style = renderer::config::DrawStyle::Sketch(Default::default());
+    let img = export(&mut r, &chart, std::slice::from_ref(&series), 1.0);
+    let da = chart.config().data_area().unwrap();
+    let region = (da.x, da.y, da.x + da.width, da.y + da.height);
+    for pred in [is_red, is_blue, is_green, is_grey] {
+        assert!(bbox(&img, region, pred).is_none(), "a sketched tile drew");
+    }
+}
