@@ -8,7 +8,9 @@ use wasm_bindgen::JsValue;
 use wasm_bindgen_test::*;
 
 mod support;
-use support::{canvas_320x240, prepare_export, run_export, run_export_marks, value};
+use support::{
+    canvas_320x240, prepare_export, run_export, run_export_marks, run_export_vector, value,
+};
 
 wasm_bindgen_test_configure!(run_in_browser);
 
@@ -226,6 +228,43 @@ async fn a_vector_export_writes_vector_data_marks_on_request() {
         "the PDF's line is vector content"
     );
     let error = run_export_marks(&mut page, "a", "png", 1.0)
+        .await
+        .unwrap_err();
+    assert_eq!(support::code(&error).as_deref(), Some("invalid_argument"));
+}
+
+/// An SVG or PDF export with text as text (#793) writes the labels as
+/// `<text>` runs or PDF text with embedded subsets and a ToUnicode map;
+/// an unknown text mode is refused.
+#[wasm_bindgen_test(async)]
+async fn a_vector_export_writes_text_as_text_on_request() {
+    let mut page = page_with(&["a"]).await;
+    page.register_column_f64("x", f64_column(64)).unwrap();
+    page.register_column_f64("y", f64_column(64)).unwrap();
+    page.set_series_json("a", &line_series("s", "x", "y"))
+        .unwrap();
+    for (text, embedded) in [("embedded", true), ("text", false)] {
+        let svg = run_export_vector(&mut page, "a", "svg", 1.0, false, text)
+            .await
+            .unwrap()
+            .as_string()
+            .expect("an SVG document");
+        assert!(svg.contains("<text "), "the labels are text");
+        assert_eq!(svg.contains("@font-face"), embedded);
+    }
+    let pdf = js_sys::Uint8Array::new(
+        &run_export_vector(&mut page, "a", "pdf", 1.0, true, "embedded")
+            .await
+            .unwrap(),
+    )
+    .to_vec();
+    let has = |needle: &[u8]| pdf.windows(needle.len()).any(|w| w == needle);
+    assert!(
+        has(b"/ToUnicode") && has(b" Tj"),
+        "the PDF's labels are text"
+    );
+    assert!(!has(b"/Subtype /Image"), "with the data marks as paths");
+    let error = run_export_vector(&mut page, "a", "svg", 1.0, false, "glyphs")
         .await
         .unwrap_err();
     assert_eq!(support::code(&error).as_deref(), Some("invalid_argument"));

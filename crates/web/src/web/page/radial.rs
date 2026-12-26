@@ -495,6 +495,7 @@ impl FiggyPage {
             scale,
             background,
             renderer::VectorData::Image,
+            renderer::VectorText::Outlines,
         )
     }
 }
@@ -584,15 +585,19 @@ impl RadialCtx<'_> {
     }
 
     /// Begin the chart's export as `format` at `scale ×` its logical size,
-    /// its slices written as `vector_data` in SVG and PDF (#792).
+    /// its slices written as `vector_data` (#792) and its text as `text`
+    /// (#793) in SVG and PDF.
     fn begin_export(
         &mut self,
         format: ExportFormat,
         scale: f32,
         background: RadialExportBackground,
         vector_data: renderer::VectorData,
+        text: renderer::VectorText,
     ) -> Result<FiggyExportStep, JsValue> {
-        let options = renderer::ExportOptions::document(scale).with_vector_data(vector_data);
+        let options = renderer::ExportOptions::document(scale)
+            .with_vector_data(vector_data)
+            .with_text(text);
         let size = self.s.size;
         let mut chart = self.renderer.radial_chart(self.s.radial).map_err(js_err)?;
         let state = match format {
@@ -618,8 +623,15 @@ impl RadialCtx<'_> {
         format: ExportFormat,
         scale: f32,
         vector_data: renderer::VectorData,
+        text: renderer::VectorText,
     ) -> Result<FiggyExportStep, JsValue> {
-        self.begin_export(format, scale, RadialExportBackground::Document, vector_data)
+        self.begin_export(
+            format,
+            scale,
+            RadialExportBackground::Document,
+            vector_data,
+            text,
+        )
     }
 }
 

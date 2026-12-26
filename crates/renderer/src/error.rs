@@ -292,8 +292,9 @@ pub enum FiggyError {
         reason: &'static str,
     },
 
-    /// A vector export with text written as text (`VectorText::Text`,
-    /// #793) uses a face whose OS/2 `fsType` forbids embedding it (a
+    /// A vector export that embeds its text's faces (`VectorText::Text`,
+    /// #793; a PDF always does) uses a face whose OS/2 `fsType` forbids
+    /// embedding it (a
     /// restricted licence, or bitmap embedding only): `family` names it.
     /// Nothing is written; the host exports with `VectorText::Outlines` or
     /// draws the text with another face.
@@ -302,8 +303,8 @@ pub enum FiggyError {
     },
 
     /// A vector export with text written as text (`VectorText::Text`,
-    /// #793) that this build or format cannot write: `reason` says which.
-    /// Nothing is written.
+    /// #793) in a build without the `vector-text` feature: `reason` says
+    /// so. Nothing is written.
     VectorTextUnsupported {
         reason: &'static str,
     },

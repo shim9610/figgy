@@ -73,6 +73,19 @@ export interface FiggyExportVectorOptions {
    * marks do not cover rejects with `vector_data_unsupported`.
    */
   vectorData?: "image" | "marks";
+  /**
+   * `"outlines"` (the default) writes each glyph as a path; `"text"`
+   * writes the labels as text a reader can select, search and copy
+   * (#793), in the faces they are drawn with. A face whose licence forbids
+   * embedding rejects with `font_embedding_restricted`.
+   */
+  text?: "outlines" | "text";
+  /**
+   * With `text: "text"`: embed each face as a subset of the glyphs drawn
+   * (the default) or, `false`, name its family only (SVG; a PDF always
+   * embeds its faces).
+   */
+  embedFonts?: boolean;
 }
 
 export interface FiggyMapLink {

@@ -133,7 +133,7 @@ pub(crate) struct PdfOut {
     /// The faces text is written with (#793, `VectorText::Text`); `None`
     /// when glyphs are written as outlines.
     #[cfg(feature = "vector-text")]
-    fonts: Option<super::pdf_text::PdfFonts>,
+    fonts: Option<super::text_fonts::TextFonts>,
 }
 
 impl PdfOut {
@@ -186,7 +186,7 @@ impl PdfOut {
     /// subsets (#793) from now on.
     #[cfg(feature = "vector-text")]
     pub(crate) fn with_text(mut self) -> Self {
-        self.fonts = Some(super::pdf_text::PdfFonts::default());
+        self.fonts = Some(super::text_fonts::TextFonts::pdf());
         self
     }
 
@@ -212,9 +212,11 @@ impl PdfOut {
         let Some(fonts) = self.fonts.as_mut() else {
             return false;
         };
-        // A face that may not be embedded fails the export at finish.
-        let Some((k, cid)) = fonts.glyph(font, glyph, ch) else {
-            return true;
+        let (k, cid) = match fonts.glyph(font, glyph, ch) {
+            super::text_fonts::TextGlyph::Text { face, cid } => (face, cid),
+            super::text_fonts::TextGlyph::Outline => return false,
+            // A face that may not be embedded fails the export at finish.
+            super::text_fonts::TextGlyph::Refused => return true,
         };
         self.save();
         put(&mut self.content, format_args!("BT /F{k} "));

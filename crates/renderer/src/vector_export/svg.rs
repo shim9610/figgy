@@ -227,6 +227,45 @@ pub(crate) struct SvgOut {
     /// The current emphasis pass.
     pass: usize,
     bounds: [f32; 4],
+    /// Text written as text (#793): the faces and the open run.
+    #[cfg(feature = "vector-text")]
+    text: Option<SvgText>,
+}
+
+/// The SVG's text mode (#793): its faces, whether they are embedded, and
+/// the run being collected.
+#[cfg(feature = "vector-text")]
+struct SvgText {
+    fonts: super::text_fonts::TextFonts,
+    embed: bool,
+    run: Option<TextRun>,
+}
+
+/// Consecutive glyphs of one face, size and paint: one `<text>` with an
+/// `x` and a `y` per character.
+#[cfg(feature = "vector-text")]
+struct TextRun {
+    face: usize,
+    size: f32,
+    color: Color,
+    outline: Option<(Color, f32)>,
+    chars: String,
+    xs: String,
+    ys: String,
+}
+
+/// `text` with the characters XML markup gives a meaning escaped.
+#[cfg(feature = "vector-text")]
+fn push_escaped(out: &mut String, text: &str) {
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            c => out.push(c),
+        }
+    }
 }
 
 impl SvgOut {
@@ -260,7 +299,155 @@ impl SvgOut {
             pass_clips: 0,
             pass: 0,
             bounds: EMPTY_BOUNDS,
+            #[cfg(feature = "vector-text")]
+            text: None,
         }
+    }
+
+    /// Write glyphs that carry their character as `<text>` runs (#793)
+    /// from now on, in the faces they are drawn with: embedded as web
+    /// fonts when `embed`, named by family otherwise.
+    #[cfg(feature = "vector-text")]
+    pub(crate) fn with_text(mut self, embed: bool) -> Self {
+        self.text = Some(SvgText {
+            fonts: super::text_fonts::TextFonts::svg(embed),
+            embed,
+            run: None,
+        });
+        self
+    }
+
+    /// Write the open text run, if any.
+    fn flush_text(&mut self) {
+        #[cfg(feature = "vector-text")]
+        if let Some(text) = self.text.as_mut()
+            && let Some(run) = text.run.take()
+        {
+            let svg = &mut self.svg;
+            svg.push_str("<text x=\"");
+            svg.push_str(run.xs.trim_end());
+            svg.push_str("\" y=\"");
+            svg.push_str(run.ys.trim_end());
+            svg.push_str("\" font-family=\"");
+            if text.embed {
+                put(svg, format_args!("figgy-f{}\"", run.face));
+            } else {
+                let (family, weight, italic) = text.fonts.style(run.face);
+                push_escaped(svg, &family);
+                svg.push('"');
+                if weight != 400 {
+                    put(svg, format_args!(" font-weight=\"{weight}\""));
+                }
+                if italic {
+                    svg.push_str(" font-style=\"italic\"");
+                }
+            }
+            svg.push_str(" font-size=\"");
+            push_num(svg, run.size);
+            svg.push_str("\" fill=\"");
+            push_color(svg, run.color);
+            svg.push('"');
+            push_opacity(svg, "fill-opacity", run.color);
+            if let Some((stroke, width)) = run.outline {
+                svg.push_str(" stroke=\"");
+                push_color(svg, stroke);
+                svg.push('"');
+                push_opacity(svg, "stroke-opacity", stroke);
+                svg.push_str(" stroke-width=\"");
+                push_num(svg, width);
+                svg.push_str("\" stroke-linejoin=\"round\" paint-order=\"stroke\"");
+            }
+            svg.push_str(" xml:space=\"preserve\">");
+            push_escaped(svg, &run.chars);
+            svg.push_str("</text>\n");
+        }
+    }
+
+    /// Glyph `glyph` of `font` as the character `ch` of a text run, in the
+    /// text mode. Returns whether it was handled: `false` writes the
+    /// outline (outlines mode, an emphasis pass, or a character this face
+    /// already draws with another glyph).
+    #[cfg(feature = "vector-text")]
+    #[allow(clippy::too_many_arguments)]
+    fn text_glyph(
+        &mut self,
+        font: FontRef<'static>,
+        glyph: u16,
+        ch: char,
+        size: f32,
+        pen: [f32; 2],
+        color: Color,
+        outline: Option<(Color, f32)>,
+    ) -> bool {
+        use super::text_fonts::TextGlyph;
+        if self.emphasis.is_some() {
+            return false;
+        }
+        let Some(text) = self.text.as_mut() else {
+            return false;
+        };
+        let face = match text.fonts.glyph(font, glyph, ch) {
+            TextGlyph::Text { face, .. } => face,
+            TextGlyph::Outline => return false,
+            // A face that may not be embedded fails the export at finish.
+            TextGlyph::Refused => return true,
+        };
+        let same = text.run.as_ref().is_some_and(|run| {
+            run.face == face && run.size == size && run.color == color && run.outline == outline
+        });
+        if !same {
+            self.flush_text();
+        }
+        let Some(text) = self.text.as_mut() else {
+            return false;
+        };
+        let run = text.run.get_or_insert_with(|| TextRun {
+            face,
+            size,
+            color,
+            outline,
+            chars: String::new(),
+            xs: String::new(),
+            ys: String::new(),
+        });
+        run.chars.push(ch);
+        push_num(&mut run.xs, pen[0]);
+        run.xs.push(' ');
+        push_num(&mut run.ys, pen[1]);
+        run.ys.push(' ');
+        true
+    }
+
+    /// Finish the text mode: the open run, and each embedded face as an
+    /// `@font-face` in `<defs>`; the error of a face that may not be
+    /// embedded.
+    pub(crate) fn finish_text(&mut self) -> Result<()> {
+        self.flush_text();
+        #[cfg(feature = "vector-text")]
+        if let Some(mut text) = self.text.take() {
+            if let Some(e) = text.fonts.take_error() {
+                return Err(e);
+            }
+            if text.embed {
+                let fonts = text.fonts.web_fonts()?;
+                if !fonts.is_empty() {
+                    self.defs.push_str("<style>\n");
+                    for (k, (font, cff)) in fonts.iter().enumerate() {
+                        put(
+                            &mut self.defs,
+                            format_args!(
+                                "@font-face{{font-family:\"figgy-f{k}\";src:url(data:font/{};base64,",
+                                if *cff { "otf" } else { "ttf" }
+                            ),
+                        );
+                        push_base64(&mut self.defs, font);
+                        self.defs.push_str(")}\n");
+                    }
+                    self.defs.push_str("</style>\n");
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The finished document, the glyph `<defs>` in front of the body.
@@ -403,6 +590,7 @@ impl VectorOut for SvgOut {
     /// outline at unit radius, scaled to the marker's radius, with the
     /// stroke width divided by it so an outline keeps its width.
     fn marker(&mut self, marker: &Marker<'_>) {
+        self.flush_text();
         let [x, y] = marker.center;
         if !(x.is_finite() && y.is_finite()) {
             return;
@@ -480,6 +668,7 @@ impl VectorOut for SvgOut {
     }
 
     fn begin_path(&mut self, paint: PathPaint<'_>) {
+        self.flush_text();
         self.bounds = EMPTY_BOUNDS;
         let paint = match self.emphasis {
             Some(emphasis) if !emphasis.writes() => {
@@ -604,6 +793,7 @@ impl VectorOut for SvgOut {
     }
 
     fn begin_text(&mut self, origin: [f32; 2], rotation: Option<(f32, [f32; 2])>) {
+        self.flush_text();
         let svg = &mut self.svg;
         svg.push_str("<g transform=\"");
         if let Some((degrees, center)) = rotation {
@@ -626,7 +816,7 @@ impl VectorOut for SvgOut {
         &mut self,
         font: FontRef<'static>,
         glyph: u16,
-        _text: Option<char>,
+        text: Option<char>,
         size: f32,
         hint: bool,
         pen: [f32; 2],
@@ -636,6 +826,16 @@ impl VectorOut for SvgOut {
         if !(pen[0].is_finite() && pen[1].is_finite() && size.is_finite() && size > 0.0) {
             return;
         }
+        let outline = outline.filter(|(_, w)| w.is_finite() && *w > 0.0);
+        #[cfg(feature = "vector-text")]
+        if let Some(ch) = text
+            && self.text_glyph(font, glyph, ch, size, pen, color, outline)
+        {
+            return;
+        }
+        #[cfg(not(feature = "vector-text"))]
+        let _ = text;
+        self.flush_text();
         let id = self.glyph_id(font, glyph, size, hint);
         let svg = &mut self.svg;
         put(svg, format_args!("<use xlink:href=\"#g{id}\" x=\""));
@@ -647,7 +847,7 @@ impl VectorOut for SvgOut {
         svg.push('"');
         push_opacity(svg, "fill-opacity", color);
         // The outline (#357): a stroke painted under the fill.
-        if let Some((stroke, width)) = outline.filter(|(_, w)| w.is_finite() && *w > 0.0) {
+        if let Some((stroke, width)) = outline {
             svg.push_str(" stroke=\"");
             push_color(svg, stroke);
             svg.push('"');
@@ -660,10 +860,12 @@ impl VectorOut for SvgOut {
     }
 
     fn end_text(&mut self) {
+        self.flush_text();
         self.svg.push_str("</g>\n");
     }
 
     fn push_clip(&mut self, rect: Rect) {
+        self.flush_text();
         self.clips += 1;
         let n = self.clips;
         put(
@@ -677,6 +879,7 @@ impl VectorOut for SvgOut {
     }
 
     fn push_clip_rect(&mut self, rect: RectF) {
+        self.flush_text();
         self.clips += 1;
         let n = self.clips;
         let svg = &mut self.svg;
@@ -699,6 +902,7 @@ impl VectorOut for SvgOut {
         even_odd: bool,
         path: &mut dyn FnMut(&mut dyn FnMut(PathSegment)),
     ) {
+        self.flush_text();
         self.clips += 1;
         let n = self.clips;
         let svg = &mut self.svg;
@@ -715,10 +919,12 @@ impl VectorOut for SvgOut {
     }
 
     fn pop_clip(&mut self) {
+        self.flush_text();
         self.svg.push_str("</g>\n");
     }
 
     fn push_emphasis(&mut self, emphasis: Emphasis) {
+        self.flush_text();
         self.pass = 0;
         // The region is the clip just pushed.
         self.emphasis = Some(self.emphases.push(emphasis, self.clips));
@@ -731,11 +937,13 @@ impl VectorOut for SvgOut {
     }
 
     fn emphasis_since(&mut self, latest: usize) {
+        self.flush_text();
         self.emphasis = self.emphases.since(self.pass, latest);
         self.last = None;
     }
 
     fn emphasis_pass(&mut self, pass: usize) {
+        self.flush_text();
         self.pass = pass;
         self.close_pass_clips();
         let (svg, opened) = (&mut self.svg, &mut self.pass_clips);
@@ -747,6 +955,7 @@ impl VectorOut for SvgOut {
     }
 
     fn pop_emphasis(&mut self) {
+        self.flush_text();
         self.close_pass_clips();
         self.emphases.pop();
         self.emphasis = None;
@@ -754,6 +963,7 @@ impl VectorOut for SvgOut {
     }
 
     fn image(&mut self, origin: [i32; 2], image: &RasterImage) -> Result<()> {
+        self.flush_text();
         if image.width == 0 || image.height == 0 {
             return Ok(());
         }
