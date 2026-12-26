@@ -1,4 +1,4 @@
-// Tile matrix input (#648, SHADER_COMMON.md §5.28): what an instance of a
+// Tile matrix input (#648, SHADER_COMMON.md §5.32): what an instance of a
 // tile matrix series draws, over the category bar pipeline layout (group 2
 // the glyph table in the bar style map's slot buffer, group 3 the column
 // pool, `CategoryBarParams` and the lane table).

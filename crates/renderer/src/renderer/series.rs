@@ -1943,7 +1943,7 @@ impl TileMatrixCounts {
 
 /// The group 3 and glyph table a tile matrix series of the panel `config`
 /// is drawn, picked and highlighted with at `display_scale` (#648,
-/// SHADER_COMMON.md §5.28), and its counts. Every pass builds it here, so
+/// SHADER_COMMON.md §5.32), and its counts. Every pass builds it here, so
 /// they all see the same cells.
 ///
 /// The lane table's header holds the lane bases of the series' columns,

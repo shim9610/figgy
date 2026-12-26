@@ -5,7 +5,7 @@
 //! style, the bar style map as its glyph table, the category bar data group
 //! as its pool, params and lane table), through its own module, which a
 //! renderer compiles only when it draws a tile matrix. SHADER_COMMON.md
-//! §5.28 describes the tables.
+//! §5.32 describes the tables.
 
 /// The assembled tile matrix module: the projection, the column lanes, the
 /// ramp and the marker shapes, then the tile input and its entries.

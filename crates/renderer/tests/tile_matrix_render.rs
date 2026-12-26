@@ -732,3 +732,67 @@ fn a_tile_matrix_document_round_trips_and_draws_the_same() {
         assert!(a.rgba == b.rgba, "{scale}x the same image");
     }
 }
+
+/// An UpSet matrix (#648): dots of every set membership and a connector,
+/// a plain line series over the same categorical axes with a NaN between
+/// intersections. The line joins the dots of one intersection only.
+#[test]
+fn an_upset_matrix_joins_its_dots_with_a_line_series() {
+    let mut r = renderer();
+    // Intersection 0 holds sets 0 and 2, intersection 1 set 1 alone,
+    // intersection 2 sets 0, 1 and 2.
+    r.add_column("ix", &vec![0u32, 0, 1, 2, 2, 2]).unwrap();
+    r.add_column("set", &vec![0u32, 2, 1, 0, 1, 2]).unwrap();
+    r.add_column("lx", &vec![0.0f32, 0.0, f32::NAN, 2.0, 2.0])
+        .unwrap();
+    r.add_column("ly", &vec![0.0f32, 2.0, f32::NAN, 0.0, 2.0])
+        .unwrap();
+    let dots = SeriesConfig::new(
+        "dots",
+        "ix",
+        "set",
+        DataRenderType::TileMatrix(
+            TileMatrixSeries::new(vec![
+                TileGlyph::new("member", BLUE)
+                    .with_shape(TileShape::Marker(
+                        renderer::data_config::ScatterShape::CircleFilled,
+                    ))
+                    .with_bounds([0.25, 0.25, 0.75, 0.75]),
+            ])
+            .with_background(Some(GREY)),
+        ),
+    );
+    let line = SeriesConfig::new(
+        "links",
+        "lx",
+        "ly",
+        DataRenderType::Xy(renderer::data_config::XySeries::line(
+            renderer::DataLineStyleConfig::new()
+                .with_line_color(RED)
+                .with_line_width(3.0),
+        )),
+    );
+    let chart = chart(3, 3);
+    let series = [dots, line];
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, &series, scale);
+        harness::save(&format!("tile_upset_{scale}x"), &img);
+        // The connector runs between the dots of intersection 0 and 2.
+        for x in [0.0, 2.0] {
+            let (px, py) = at(&chart, x, 1.0, scale);
+            assert!(is_red(pixel(&img, px, py)), "{scale}x connector at {x}");
+        }
+        // Intersection 1 has one dot and no line; its empty cells are grey.
+        let (px, py) = at(&chart, 1.0, 1.0, scale);
+        assert!(is_blue(pixel(&img, px, py)), "{scale}x lone dot");
+        let (px, py) = at(&chart, 1.0, 0.0, scale);
+        assert!(is_grey(pixel(&img, px, py)), "{scale}x empty cell");
+        // Members' dots draw under the connector, round inside the cell.
+        let region = cell(&chart, 0.0, 0.0, scale);
+        assert!(bbox(&img, region, is_blue).is_some(), "{scale}x dot");
+        assert!(
+            is_grey(pixel(&img, region.0 + 3, region.1 + 3)),
+            "{scale}x corner"
+        );
+    }
+}

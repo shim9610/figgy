@@ -2300,6 +2300,13 @@ and a size-mapped point also adds `mapped_radius_px`, the marker radius
 marker ([#312](https://github.com/shim9610/figgy/issues/312)),
 and a vector selection adds `u` / `v` (plus `color_value` with a colour map).
 A point of a ternary series adds `c`, its third component as uploaded.
+A tile matrix entry ([#648](https://github.com/shim9610/figgy/issues/648))
+reports `index`, its cell as `column` and `row` (its index columns' values,
+or its place in the dense layout), `column_category_id` /
+`column_category_label` and `row_category_id` / `row_category_label` on a
+categorical axis, `glyph` and `glyph_name`, and `color_value` / `size_value`
+when the series maps them; `stepSelection(dx, dy)` steps its entries in
+entry order by `dx`.
 A sample of a 3D surface coloured by a second grid adds `color_value`, and
 a point of a series with a `z_column` (a 3D chart's) adds `z`.
 `zoomView(factor)` zooms a 3D chart's camera (`Config.view_3d`): the eye
