@@ -299,7 +299,8 @@ pub(crate) fn emit_legend(
 /// below the padded top-left corner. A Cartesian chart passes its data area
 /// and the legend's own offsets; the radial chart its canvas and the
 /// legend's offset in its decorations (#825). The border is one logical
-/// pixel times `scale`, the scale `area`'s pixels carry (#860). Places
+/// pixel times `scale`, the scale `area`'s pixels carry (#860), widened
+/// inward ([`crate::layout::legend_border`]). Places
 /// nothing for a hidden or empty legend.
 pub fn emit_legend_in(
     legend: &crate::legend::Legend,
@@ -315,13 +316,17 @@ pub fn emit_legend_in(
     }
     let m = measure.measure_rich(&lg.content);
     let rect = crate::layout::legend_rect_in(area, lg.corner, lg.padding, offset, m);
+    // The box, then its border on the box inset by half the width
+    // ([`crate::layout::legend_border`]).
+    sink.rect(Slot::Above, rect, Some(lg.bg_color), None);
+    let (stroked, width) = crate::layout::legend_border(rect, scale);
     sink.rect(
         Slot::Above,
-        rect,
-        Some(lg.bg_color),
+        stroked,
+        None,
         Some(Border {
             color: lg.border_color,
-            width: LEGEND_BORDER_WIDTH * scale,
+            width,
             tag: "legend_box",
         }),
     );
