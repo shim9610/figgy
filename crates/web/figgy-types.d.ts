@@ -609,6 +609,8 @@ export interface FiggyRichText {
     font_size: number;
     font: string;
     align?: FiggyTextAlign;
+    /** Least baseline-to-baseline distance between lines, in font sizes (0.8..4, #825). */
+    line_height_em?: number | null;
 }
 
 export type FiggyLayerRef =
@@ -647,6 +649,8 @@ export interface FiggyRadialChart {
     label_color: FiggyColor;
     background: FiggyColor;
     inner_label_fallback?: FiggyInnerLabelFallback;
+    /** The chart's legend (#825); its offsets stay 0, its position is in `decorations`. */
+    legend?: FiggyLegend | null;
 }
 
 export interface FiggyRadialTarget {
@@ -1055,6 +1059,13 @@ export interface FiggyRichSegment {
     math_parent?: FiggyMathSlot | null;
     series_id?: string | null;
     swatch_pattern?: FiggyFillPattern | null;
+    /** Outline of a legend swatch, its width in em of the segment's font size (#825). */
+    swatch_outline?: FiggySwatchOutline | null;
+}
+
+export interface FiggySwatchOutline {
+    color: FiggyColor;
+    width_em: number;
 }
 
 export type FiggyTextAlign =

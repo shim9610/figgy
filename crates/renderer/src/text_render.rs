@@ -1482,9 +1482,16 @@ const LINE_SKIP_EM: f32 = 0.2;
 /// Baseline-to-baseline advance between two lines. Ink envelopes alone make
 /// descender-less lines collapse together, so clamp to a nominal line height
 /// derived from the font size; a line whose ink reaches past it keeps
-/// [`LINE_SKIP_EM`] clear of its neighbour. Shared by draw + measure.
+/// [`LINE_SKIP_EM`] clear of its neighbour. A text that sets its line
+/// height (`RichText::line_height_em`, #825) advances by that height, and
+/// only a line whose ink would overlap its neighbour's moves further, to
+/// touching. Shared by draw + measure.
 fn line_advance(prev: &TextMetrics, this: &TextMetrics, rt: &RichText) -> f32 {
-    (prev.descent + this.ascent + rt.font_size * LINE_SKIP_EM).max(rt.font_size * 1.15)
+    let ink = prev.descent + this.ascent;
+    match rt.line_height_em {
+        Some(height) => ink.max(rt.font_size * height),
+        None => (ink + rt.font_size * LINE_SKIP_EM).max(rt.font_size * 1.15),
+    }
 }
 
 /// Where the glyphs and rules of a laid-out cell go. The canvas sink paints
@@ -1917,6 +1924,19 @@ fn place_cell(
                         };
                         place_swatch_pattern(sink, ink, pattern, &color);
                     }
+                    if let Some(outline) = &seg.swatch_outline
+                        && sink.paints()
+                        && g.ink_right > g.ink_left
+                        && g.ink_bottom > g.ink_top
+                    {
+                        let ink = RectF {
+                            x: pen_x + inset + g.ink_left,
+                            y: y + g.ink_top,
+                            width: g.ink_right - g.ink_left,
+                            height: g.ink_bottom - g.ink_top,
+                        };
+                        place_swatch_outline(sink, ink, outline, base);
+                    }
                     field
                 }
                 None => {
@@ -1972,6 +1992,62 @@ fn place_cell(
         ascent: max_ascent,
         descent: max_descent,
     }
+}
+
+/// The outline of a legend swatch (#825): four rectangles inside the
+/// swatch glyph's ink box `ink`, `outline.width_em` of the base font size
+/// `base` wide (at least one render pixel, at most half the box), in the
+/// outline's colour, so the mark is drawn where the glyph is and the box
+/// the layout measured does not grow.
+fn place_swatch_outline(
+    sink: &mut dyn GlyphSink,
+    ink: RectF,
+    outline: &model::SwatchOutline,
+    base: f32,
+) {
+    let half = ink.width.min(ink.height) * 0.5;
+    let w = (outline.width_em * base).max(1.0).min(half);
+    if !(w > 0.0) {
+        return;
+    }
+    let color = &outline.color;
+    let (x0, y0, x1, y1) = (ink.x, ink.y, ink.x + ink.width, ink.y + ink.height);
+    sink.rect(
+        RectF {
+            x: x0,
+            y: y0,
+            width: ink.width,
+            height: w,
+        },
+        color,
+    );
+    sink.rect(
+        RectF {
+            x: x0,
+            y: y1 - w,
+            width: ink.width,
+            height: w,
+        },
+        color,
+    );
+    sink.rect(
+        RectF {
+            x: x0,
+            y: y0 + w,
+            width: w,
+            height: ink.height - 2.0 * w,
+        },
+        color,
+    );
+    sink.rect(
+        RectF {
+            x: x1 - w,
+            y: y0 + w,
+            width: w,
+            height: ink.height - 2.0 * w,
+        },
+        color,
+    );
 }
 
 /// The periods of a fill pattern across a legend swatch (#790): the swatch
@@ -3023,6 +3099,90 @@ mod tests {
 
     fn measure_rich_text_std(rt: &RichText) -> TextMetrics {
         measure_rich_text(rt, FontPolicy::Standard)
+    }
+
+    /// #825: a text's line height sets the advance between its lines. A
+    /// legend of three entries is two advances taller than one entry, the
+    /// default keeps the spacing every text had (so older documents measure
+    /// the same), and a tight height never lets two lines' ink overlap.
+    #[test]
+    fn line_height_sets_the_advance_between_lines() {
+        let rt = |height: Option<f32>| {
+            let mut t = RichText::plain("Ag\nAg\nAg", Color::BLACK, 20.0, "");
+            t.line_height_em = height;
+            t
+        };
+        let one = measure_rich_text_std(&RichText::plain("Ag", Color::BLACK, 20.0, ""));
+        let height = |m: TextMetrics| m.ascent + m.descent;
+        let default = measure_rich_text_std(&rt(None));
+        // Before the field: the advance of `line_advance` without a height.
+        let ink = one.descent + one.ascent;
+        let before = (ink + 20.0 * LINE_SKIP_EM).max(20.0 * 1.15);
+        assert!((height(default) - height(one) - 2.0 * before).abs() < 0.5);
+        let loose = measure_rich_text_std(&rt(Some(2.5)));
+        assert!(
+            (height(loose) - height(one) - 2.0 * 2.5 * 20.0).abs() < 0.5,
+            "2.5 font sizes per line: {} vs one line {}",
+            height(loose),
+            height(one)
+        );
+        let tight = measure_rich_text_std(&rt(Some(0.8)));
+        assert!(height(tight) < height(default));
+        // Lines touch at most: each advance is at least their ink.
+        assert!(height(tight) >= height(one) + 2.0 * (one.ascent + one.descent) * 0.5 - 0.5);
+        assert!(height(tight) - height(one) >= 2.0 * 0.8 * 20.0 - 0.5);
+    }
+
+    /// #825: an outlined swatch draws its outline inside the glyph's
+    /// square, in the outline's colour, and leaves the fill inside; the
+    /// measured box does not grow.
+    #[test]
+    fn a_swatch_outline_rims_the_square_inside_its_ink() {
+        let fill = Color::rgb(1.0, 0.0, 0.0);
+        let rim = Color::rgb(0.0, 0.0, 1.0);
+        let swatch = |outline: Option<model::SwatchOutline>| {
+            RichText::new(
+                vec![
+                    RichSegment::fielded('\u{25A0}', 1.6, Some(fill)).with_swatch_outline(outline),
+                ],
+                Color::BLACK,
+                40.0,
+                "",
+            )
+        };
+        let outline = model::SwatchOutline {
+            color: rim,
+            width_em: 0.1,
+        };
+        let plain = measure_rich_text_std(&swatch(None));
+        let outlined = measure_rich_text_std(&swatch(Some(outline)));
+        assert_eq!(
+            (plain.width, plain.ascent, plain.descent),
+            (outlined.width, outlined.ascent, outlined.descent)
+        );
+        let count = |rt: &RichText| {
+            let mut canvas = Canvas::new(120, 80).unwrap();
+            draw_rich_text(&mut canvas, rt, (10.0, 60.0), FontPolicy::Standard).unwrap();
+            let px = canvas.into_rgba();
+            let blue = px
+                .chunks_exact(4)
+                .filter(|p| p[2] > 200 && p[0] < 60 && p[3] > 200)
+                .count();
+            let red = px
+                .chunks_exact(4)
+                .filter(|p| p[0] > 200 && p[2] < 60 && p[3] > 200)
+                .count();
+            (blue, red)
+        };
+        let (blue_plain, red_plain) = count(&swatch(None));
+        let (blue, red) = count(&swatch(Some(outline)));
+        assert_eq!(blue_plain, 0);
+        // A 4 px rim around the square: over a hundred pixels.
+        assert!(blue > 100, "the outline draws: {blue} px");
+        assert!(
+            red > 0 && red < red_plain,
+            "the fill stays inside: {red} of {red_plain}"
+        );
     }
 
     // The handwritten policy must force the bundled Dewdrop Pen for covered

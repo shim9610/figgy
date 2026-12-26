@@ -183,7 +183,8 @@ impl Config {
     /// the four axes and the colourbar's (finite, increasing, positive on a
     /// log scale, a colourbar axis never categorical), the overlay axes and
     /// layer membership, the subplot rules, the parallel axis count, the
-    /// layout (a non-empty data area), the math in every title and legend,
+    /// layout (a non-empty data area), the math, line height and swatches
+    /// of every title and legend (#825),
     /// the annotations, the line offset layout, the overlay expansion, and
     /// each subplot held to the same rules with its links applied.
     pub fn validate_chart(&self) -> Result<(), ConfigError> {
@@ -463,6 +464,9 @@ impl Config {
             text.validate_math().map_err(|error| {
                 ConfigError::chart(field, crate::RuleKind::InvalidMath { error })
             })?;
+            if !text.spacing_and_swatches_valid() {
+                return Err(ConfigError::chart(field, crate::RuleKind::TextLineSpacing));
+            }
         }
         // Malformed annotation styles are refused like any other field;
         // non-finite values and anchors are not malformed, the raster skips

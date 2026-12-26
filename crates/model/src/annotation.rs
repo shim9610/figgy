@@ -3755,6 +3755,7 @@ mod tests {
 
     fn text(s: &str) -> RichText {
         RichText {
+            line_height_em: None,
             segments: rich_segments_from_text(s),
             color: Color::BLACK,
             font_size: 12.,

@@ -1716,6 +1716,7 @@ pub struct RadialChartFields<'a> {
     pub label_color: &'a Color,
     pub background: &'a Color,
     pub inner_label_fallback: &'a crate::radial::InnerLabelFallback,
+    pub legend: &'a Option<crate::legend::Legend>,
 }
 
 /// Borrow every field of `value`.
@@ -1740,6 +1741,7 @@ pub fn radial_chart(value: &crate::radial::RadialChart) -> RadialChartFields<'_>
         label_color,
         background,
         inner_label_fallback,
+        legend,
     } = value;
     RadialChartFields {
         decorations,
@@ -1761,6 +1763,7 @@ pub fn radial_chart(value: &crate::radial::RadialChart) -> RadialChartFields<'_>
         label_color,
         background,
         inner_label_fallback,
+        legend,
     }
 }
 
@@ -1853,6 +1856,7 @@ pub struct RichTextFields<'a> {
     pub font_size: &'a f32,
     pub font: &'a String,
     pub align: &'a crate::text::TextAlign,
+    pub line_height_em: &'a Option<f32>,
 }
 
 /// Borrow every field of `value`.
@@ -1863,6 +1867,7 @@ pub fn rich_text(value: &crate::text::RichText) -> RichTextFields<'_> {
         font_size,
         font,
         align,
+        line_height_em,
     } = value;
     RichTextFields {
         segments,
@@ -1870,6 +1875,7 @@ pub fn rich_text(value: &crate::text::RichText) -> RichTextFields<'_> {
         font_size,
         font,
         align,
+        line_height_em,
     }
 }
 

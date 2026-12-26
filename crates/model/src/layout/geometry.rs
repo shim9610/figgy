@@ -167,18 +167,37 @@ pub fn legend_rect(
     offset: (f32, f32),
     extents: TextExtents,
 ) -> RectF {
+    let area = RectF {
+        x: data_area.x as f32,
+        y: data_area.y as f32,
+        width: data_area.width as f32,
+        height: data_area.height as f32,
+    };
+    legend_rect_in(area, corner, padding, offset, extents)
+}
+
+/// [`legend_rect`] in a region given in logical pixels: the corner of
+/// `area` the legend sits in, inset by `LEGEND_INSET`, moved by `offset`.
+/// A radial chart passes its canvas (#825).
+pub fn legend_rect_in(
+    area: RectF,
+    corner: LegendCorner,
+    padding: f32,
+    offset: (f32, f32),
+    extents: TextExtents,
+) -> RectF {
     let width = extents.width + padding * 2.0;
     let height = extents.height() + padding * 2.0;
     let x = match corner {
-        LegendCorner::TopLeft | LegendCorner::BottomLeft => data_area.x as f32 + LEGEND_INSET,
+        LegendCorner::TopLeft | LegendCorner::BottomLeft => area.x + LEGEND_INSET,
         LegendCorner::TopRight | LegendCorner::BottomRight => {
-            (data_area.x + data_area.width) as f32 - width - LEGEND_INSET
+            (area.x + area.width) - width - LEGEND_INSET
         }
     };
     let y = match corner {
-        LegendCorner::TopLeft | LegendCorner::TopRight => data_area.y as f32 + LEGEND_INSET,
+        LegendCorner::TopLeft | LegendCorner::TopRight => area.y + LEGEND_INSET,
         LegendCorner::BottomLeft | LegendCorner::BottomRight => {
-            (data_area.y + data_area.height) as f32 - height - LEGEND_INSET
+            (area.y + area.height) - height - LEGEND_INSET
         }
     };
     RectF {

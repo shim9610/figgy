@@ -386,6 +386,8 @@ rule_kinds! {
         StreamedSizeLegend => "a size legend is not drawn on a streamed chart; streamed sources are not supported",
         StreamedAxisPlace => "ticks, labels and titles on a moved axis line are not drawn on a streamed chart; streamed sources are not supported",
         StreamedTickNumbers => "log bases other than 10 and plain number separators, signs, affixes and elapsed time are not drawn on a streamed chart; streamed sources are not supported",
+        TextLineSpacing => "a text's line height must be 0.8 to 4 font sizes, a swatch outline 0.01 to 1 em wide in a colour of finite components in 0..1, and a swatch pattern valid",
+        RadialLegend => "a radial chart's legend has no offsets of its own (its position is in decorations) and a padding that is finite and not negative",
         BreakCategorical => "a categorical axis cannot be broken",
         BreakCount => "an axis can cut out at most three ranges",
         BreakRange => "a cut range needs finite bounds with from < to",
@@ -2408,6 +2410,14 @@ mod tests {
             (
                 RuleKind::StreamedTickNumbers,
                 "log bases other than 10 and plain number separators, signs, affixes and elapsed time are not drawn on a streamed chart; streamed sources are not supported",
+            ),
+            (
+                RuleKind::TextLineSpacing,
+                "a text's line height must be 0.8 to 4 font sizes, a swatch outline 0.01 to 1 em wide in a colour of finite components in 0..1, and a swatch pattern valid",
+            ),
+            (
+                RuleKind::RadialLegend,
+                "a radial chart's legend has no offsets of its own (its position is in decorations) and a padding that is finite and not negative",
             ),
             (
                 RuleKind::BreakCategorical,

@@ -1105,6 +1105,20 @@ refreshes it. Violins draw no pattern. With `VectorData::Marks` a
 patterned fill is written as an SVG `<pattern>` or a PDF tiling pattern,
 one per distinct pattern and colour. `Material::Hatch` stays as it was.
 
+The swatch of an outlined bar, range bar or box draws its outline inside
+the square too (`RichSegment::swatch_outline`,
+[#825](https://github.com/shim9610/figgy/issues/825)), its width the
+series' outline width in em of the nominal legend size. A legend, or any
+rich text, sets the space between its lines with
+`RichText::line_height_em` (0.8 to 4 font sizes); a line whose ink reaches
+further still never overlaps its neighbour, and `None` keeps the spacing
+every text had before. A radial chart takes a legend too
+(`RadialChart::legend`): `radial_legend_content(&chart)` writes one entry
+per drawn slice of the main ring in its colour, pattern and outline. The
+legend sits in its corner of the canvas below the title, is selected and
+dragged like the title, and its offset is kept in `decorations`
+(`DecorationId::Legend`), so the legend's own offsets stay 0.
+
 ### Radial charts
 
 A radial chart of a `Renderer` (`register_radial_chart`, then
@@ -2468,6 +2482,14 @@ x에서 픽셀로의 매핑(x 범위, 장치 픽셀 단위 플롯 너비, x 방�
 `Config::legend_warnings`가 알려 주고, `update_legend_symbols_preserving_text`로 새로 고친다. 바이올린에는
 무늬를 그리지 않는다. `VectorData::Marks`로 내보내면 무늬가 있는 채우기는 SVG `<pattern>`이나 PDF 타일링
 패턴으로 쓰고, 무늬와 색이 다를 때마다 하나씩 만든다. `Material::Hatch`는 그대로다.
+
+외곽선이 있는 막대, 범위 막대, 박스의 견본은 정사각형 안쪽에 외곽선도 그린다(`RichSegment::swatch_outline`,
+[#825](https://github.com/shim9610/figgy/issues/825)). 폭은 시리즈 외곽선 폭을 범례 기준 글자 크기의 em으로
+바꾼 값이다. 범례를 비롯한 모든 서식 텍스트는 `RichText::line_height_em`(글자 크기의 0.8~4배)으로 줄 사이를
+정한다. 잉크가 더 큰 줄도 이웃 줄과 겹치지 않으며, `None`이면 예전 간격 그대로다. 원형 차트도 범례를 가진다
+(`RadialChart::legend`). `radial_legend_content(&chart)`는 그려지는 바깥 고리 조각마다 색, 무늬, 외곽선을 담은
+항목을 하나씩 만든다. 범례는 제목 아래 캔버스 모서리에 놓이고, 제목처럼 선택하고 끌 수 있으며, 위치는
+`decorations`(`DecorationId::Legend`)에 남으므로 범례 자체의 오프셋은 0이다.
 
 ### 원형 차트
 

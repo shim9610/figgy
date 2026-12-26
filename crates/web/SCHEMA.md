@@ -1371,6 +1371,18 @@ the same object as `"swatch_pattern"`. Picks, extents and labels do not
 change. SVG and PDF exports with `vectorData: "marks"` write it as a
 tiling pattern.
 
+A legend symbol segment of an outlined bar, range bar or box carries
+`"swatch_outline": { "color": …, "width_em": 0.07 }` (#825, omitted when
+unset): the outline drawn inside the swatch, its width in em of the
+segment's font size (0.01 to 1). Any rich text (a legend, a title, an
+annotation) takes `"line_height_em"` (0.8 to 4, omitted when unset), the
+least baseline-to-baseline distance between its lines in font sizes;
+without it the spacing is the one every text had before. A radial chart
+takes `"legend"` (#825, omitted when unset), the same object as a chart's
+legend with `"offset_x"` and `"offset_y"` at 0: it is drawn in its corner
+of the canvas below the title, selected and dragged as `"legend"`, and its
+offset is stored in `"decorations"`.
+
 ## `RangeLinks` render_type
 
 Dependency links (#357) join the bars of the range bar series named in

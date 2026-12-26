@@ -92,7 +92,7 @@ pub use select::{
     OverlayLegendElement, OverlayXAxisElement, OverlayXAxisLabelElement, OverlayXAxisTitleElement,
     Selectable, SelectionBox, SelectionGeometry, SelectionOutline, SubplotElement,
 };
-pub use text::{MeasureText, TextAlign, TextExtents};
+pub use text::{MeasureText, SwatchOutline, TextAlign, TextExtents};
 
 pub mod material;
 pub use material::{FillPattern, FillPatternKind, Material};

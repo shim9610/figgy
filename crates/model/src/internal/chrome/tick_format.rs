@@ -304,6 +304,7 @@ pub(crate) fn format_tick_auto_power(text: &AutoTickText, ls: &LabelStyle) -> Ri
 /// `segments` in the label style's colour, size and font.
 fn power_label(segments: Vec<RichSegment>, ls: &LabelStyle) -> RichText {
     RichText {
+        line_height_em: None,
         segments,
         color: ls.color,
         font_size: ls.font_size,
