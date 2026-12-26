@@ -3276,3 +3276,40 @@ The first browser measurement failed: Tint refused the draw's `fwidth`
 after a branch on a fragment input (uniform control flow), which naga, the
 validator of the WGSL tests, does not check. The derivative is now taken
 before any branch; the numbers above are after that fix.
+
+## Tile matrix marker orientation (#660)
+
+A tile matrix marker glyph flips its cell offset to the marker shapes' y-up
+frame (`tile_distance` in `tile_matrix/tile_input.wgsl`), so a filled
+triangle points up. Only the `tile_matrix` module changes; no binding,
+pipeline or other module does.
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Tile matrix (`TILE_MATRIX_SHADER_BY_SET`), WGSL bytes | 54,582 | 54,659 | 71,973 | 72,050 |
+
+Scene `tiles` of `crates/renderer/tests/value_label_measure.rs` and
+`crates/web/tests/value_label_timing.rs` (#648). Before is integration/0.20
+at a671909f, after is this change, each run in a fresh process or browser
+(lavapipe, `MESA_SHADER_CACHE_DISABLE=true`, release; headed Chromium with
+SwiftShader under Xvfb, the GPU process's peak RSS sampled every 0.1 s).
+Three runs each, medians (min–max), measured on 2026-12-26.
+
+lavapipe:
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| Tiles, before | 0.308 s (0.305–0.334) | 0.260 s (0.258–0.260) | 0.168 s (0.167–0.172) | 134 MiB (132–134) |
+| Tiles, after | 0.311 s (0.308–0.326) | 0.264 s (0.260–0.298) | 0.171 s (0.167–0.172) | 133 MiB (132–133) |
+
+Chromium + SwiftShader, before and after runs interleaved:
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| Tiles, before | 0.50 s (0.46–0.53) | 0.03 s (0.03–0.04) | 0.55 s (0.51–0.56) | 393 MiB (381–394) |
+| Tiles, after | 0.49 s (0.47–0.52) | 0.04 s (0.03–0.04) | 0.54 s (0.51–0.55) | 399 MiB (391–399) |
+
+A first batch that ran the three after runs and then the three before runs,
+right after the builds, measured the after first pick at 0.75 s
+(0.74–0.80) against 0.54 s (0.53–0.54); the interleaved runs above do not
+repeat it, and each range holds the other's median.

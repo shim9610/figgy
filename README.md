@@ -117,6 +117,11 @@ images are actual native renderer output. GIFs show exported animation frames.
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#manhattan-plot"><img src="crates/renderer/assets/thumbs/gallery-manhattan.png" alt="Manhattan plot of a genome-wide association study" width="160"></a><br><sub>Manhattan plot</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#qq-plot"><img src="crates/renderer/assets/thumbs/gallery-qq.png" alt="QQ plot of the association p-values" width="160"></a><br><sub>QQ plot</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#genome-browser-tracks"><img src="crates/renderer/assets/thumbs/gallery-genome-tracks.png" alt="Gene models over RNA-seq coverage in a 400 kb window of chromosome 7" width="160"></a><br><sub>Genome browser tracks</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#oncoprint"><img src="crates/renderer/assets/thumbs/gallery-oncoprint.png" alt="Oncoprint of alterations in 12 genes across 48 tumours" width="160"></a><br><sub>Oncoprint</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#upset-plot"><img src="crates/renderer/assets/thumbs/gallery-upset.png" alt="UpSet plot of four gene lists" width="160"></a><br><sub>UpSet plot</sub></td>
+</tr>
+<tr>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#single-cell-dot-plot"><img src="crates/renderer/assets/thumbs/gallery-dotplot.png" alt="Dot plot of marker genes by cell type" width="160"></a><br><sub>Single-cell dot plot</sub></td>
 </tr>
 </table>
 
