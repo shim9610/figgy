@@ -309,7 +309,7 @@ pub use streaming_source::{
 pub use text::{MeasureText, TextAlign};
 pub use text_render::{
     CpuTextMeasure, FontPolicy, TextMetrics, font_family_available, measure_plain_text,
-    measure_rich_text, register_font_bytes,
+    measure_rich_text, register_font_bytes, register_font_static,
 };
 
 /// The surface material shared by bars, boxes and sectors.
@@ -342,7 +342,7 @@ pub use radial::{
 /// The radial chart's frame, pick and handles (#512): without the `radial`
 /// feature (#620) the renderer registers no radial chart.
 #[cfg(feature = "radial")]
-pub use radial::{RadialExportBackground, RadialFrame, RadialPickTicket};
+pub use radial::{RadialExportBackground, RadialFrame, RadialLayout, RadialPickTicket};
 #[cfg(feature = "map")]
 pub use renderer::{LinkOwner, MapArchiveId, MapChartId, MapChartMut, MapChartRef, MapLinkId};
 #[cfg(feature = "radial")]

@@ -1579,6 +1579,7 @@ mod tests {
                     text: broken.clone(),
                     box_style: None,
                     align: crate::defaults::note_align(),
+                    angle_degrees: None,
                 },
             )],
             ..crate::defaults::annotation_layer()

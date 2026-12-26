@@ -8062,6 +8062,28 @@ fn streamed_series_are_rejected_per_family() {
             RuleKind::StreamedAxisPlace,
         ),
         (
+            "log base 2 (#820)",
+            {
+                let mut config = base.clone();
+                config.left_y.log_base = crate::config::LogBase::Two;
+                config
+            },
+            line.clone(),
+            RuleKind::StreamedTickNumbers,
+        ),
+        (
+            "thousands separator (#820)",
+            {
+                let mut config = base.clone();
+                config.bottom_x.label_style.format = crate::format::LabelFormat::Plain(
+                    crate::format::PlainNumberFormat::AUTO.with_thousands(Some(',')),
+                );
+                config
+            },
+            line.clone(),
+            RuleKind::StreamedTickNumbers,
+        ),
+        (
             "size legend (#798)",
             {
                 let mut config = base.clone();

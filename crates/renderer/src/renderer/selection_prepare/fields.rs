@@ -56,6 +56,7 @@ impl PrepareContext<'_> {
             drawable: scratch.drawable,
             vertices: data_render::FIELD_VERTICES,
             instances: 0..1,
+            emit_cell: Some(selection),
         });
         Ok(())
     }
@@ -116,6 +117,7 @@ impl PrepareContext<'_> {
             drawable: scratch.count != 0,
             vertices: data_render::FIELD_VERTICES,
             instances: 0..1,
+            emit_cell: None,
         });
         Ok(())
     }
@@ -192,6 +194,7 @@ impl PrepareContext<'_> {
             drawable: scratch.drawable,
             vertices: data_render::FIELD_VERTICES,
             instances: 0..1,
+            emit_cell: None,
         });
         Ok(())
     }
@@ -251,6 +254,7 @@ impl PrepareContext<'_> {
             drawable: scratch.drawable,
             vertices: data_render::tri_mesh::TRI_MESH_VERTICES,
             instances: triangle..triangle + 1,
+            emit_cell: None,
         });
         Ok(())
     }
@@ -315,6 +319,7 @@ impl PrepareContext<'_> {
             drawable: scratch.drawable,
             vertices: data_render::tri_mesh::TRI_MESH_VERTICES,
             instances: 0..scratch.signature.params.rows,
+            emit_cell: None,
         });
         Ok(())
     }

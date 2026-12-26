@@ -235,6 +235,7 @@ async fn clear_selection_ends_element_and_annotation_selection_and_keeps_the_dat
         text: renderer::text::RichText::plain("note", renderer::Color::BLACK, 14.0, ""),
         box_style: None,
         align: Default::default(),
+        angle_degrees: None,
     });
     let index = chart
         .add_annotation(support::js_text(&serde_json::to_string(&item).unwrap()))

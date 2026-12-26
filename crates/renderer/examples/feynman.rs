@@ -262,6 +262,7 @@ pub fn render(r: &mut Renderer, out: &Path) -> Result {
                     .with_font_size(chrome.legend_size),
                 box_style: None,
                 align: Default::default(),
+                angle_degrees: None,
             }));
     }
     themed(&mut chart, &theme, &mut specs)?;

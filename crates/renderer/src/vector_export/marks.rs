@@ -81,6 +81,9 @@ pub(crate) enum ChunkKind {
     /// Picked raw points: marker records whose ring lies outside the
     /// marker, its width the record's ring stroke.
     PointRings,
+    /// A flat heat map's cells, one record each (`field_emit.wgsl`): the
+    /// rectangle, its colour and its `(column, row, columns, rows)`.
+    Cells,
 }
 
 /// Which part of a picked bar's highlight a chunk writes (#752): the
@@ -210,6 +213,37 @@ pub(crate) fn check_marks_series(panel: &Config, series: &SeriesConfig) -> Resul
             }
             Ok(())
         }
+        // A heat map's cells as rectangles (#792): flat shading on a
+        // rectangular lattice. Contour lines, interpolated shading and a
+        // hexagonal lattice have no rectangle per cell. A banded fill's
+        // colour reads the contour lookup table (`band_t`, group 2 binding
+        // 6), which no compute stage may bind: the field layout's compute
+        // stage already holds the eight storage buffers a device must
+        // allow (`create_field_data_bind_group_layout`).
+        DataRenderType::Field(field) => {
+            if matches!(
+                field.matrix.grid_layout,
+                crate::data_config::GridLayout::Hexagonal
+            ) {
+                return refuse("a hexagonal lattice");
+            }
+            if field.fill.as_ref().is_some_and(|fill| {
+                matches!(fill.shading, crate::data_config::Shading::Interpolated)
+            }) {
+                return refuse("interpolated shading");
+            }
+            if field
+                .fill
+                .as_ref()
+                .is_some_and(|fill| matches!(fill.mode, crate::data_config::FillMode::Bands))
+            {
+                return refuse("a banded fill");
+            }
+            if field.contour.is_some() {
+                return refuse("contour lines");
+            }
+            Ok(())
+        }
         _ => refuse("a series kind without vector marks"),
     }
 }
@@ -228,6 +262,11 @@ struct Outline {
 
 /// The header of a chunk: every shape's outline.
 pub(crate) struct Outlines([Outline; OUTLINE_SLOTS]);
+
+/// The four words of vec4 `index` of a chunk, as integers.
+fn vec4_u32(bytes: &[u8], index: usize) -> [u32; 4] {
+    vec4(bytes, index).map(f32::to_bits)
+}
 
 fn vec4(bytes: &[u8], index: usize) -> [f32; 4] {
     let at = index * 16;
@@ -274,7 +313,7 @@ impl MarksViewport {
 }
 
 /// A premultiplied colour as the straight colour the file writes.
-fn straight(premul: [f32; 4]) -> Color {
+pub(crate) fn straight(premul: [f32; 4]) -> Color {
     let a = premul[3];
     if !(a > 0.0) {
         return Color::new(0.0, 0.0, 0.0, 0.0);
@@ -457,6 +496,7 @@ pub(crate) fn write_chunk(
         ChunkKind::Strokes => write_strokes(out, chunk, records, viewport),
         ChunkKind::Fills => write_quads(out, chunk, records, viewport, true),
         ChunkKind::Quads => write_quads(out, chunk, records, viewport, false),
+        ChunkKind::Cells => write_cells(out, chunk, records, viewport),
         ChunkKind::BarBodies => {
             for r in (0..records as usize).step_by(3) {
                 if let Some(body) = Body::read(chunk, r, viewport) {
@@ -550,8 +590,9 @@ struct Body {
     /// A box's notch along the value axis in render pixels: `(low CI,
     /// median, high CI, depth)`, depth 0 for none (`box_body`).
     notch: [f32; 4],
-    /// Whether the fill keeps its alpha (a box's, `box_body_color`) rather
-    /// than drawing opaque (a flat bar's).
+    /// Whether the fill keeps its alpha: every body since translucent bar
+    /// fills (#823), as `category_body_color` and `box_body_color` shade
+    /// them. A box's notch record still says so explicitly.
     keeps_alpha: bool,
     /// The fill pattern (#790) from the body's shape record
     /// (`bar_emit_shape`): its kind (0 for none), whether it has a colour,
@@ -596,7 +637,7 @@ impl Body {
             width: meta[0],
             tail: vec4(chunk, at + 5),
             notch: [0.0; 4],
-            keeps_alpha: false,
+            keeps_alpha: true,
             pattern: (0, false, 0.0, 0.0, [0.0; 4]),
         };
         let finite = body
@@ -788,10 +829,9 @@ impl Body {
     }
 
     /// The body as the draw shades a flat one (`fs_category_bars`,
-    /// `range_body_color`): its fill opaque (the coverage is its alpha),
-    /// the outline band in the outline colour mixed over the fill by the
-    /// outline's alpha, and the part past a progress split at the
-    /// remaining opacity.
+    /// `range_body_color`): its fill at its own alpha (#823), the outline
+    /// band in the outline colour over the fill, and the part past a
+    /// progress split at the remaining opacity.
     fn write(&self, out: &mut dyn VectorOut) {
         let (fill, ring) = self.colours(self.paint, self.extra);
         let band = self.width > 0.0 && self.extra[3] > 0.0;
@@ -1733,6 +1773,112 @@ fn write_quads(
             polygon(out, &[c0, c1, c2]);
             polygon(out, &[c1, c2, c3]);
         }
+    }
+    if open.is_some() {
+        out.end_path();
+    }
+}
+
+/// A run of heat map cells along a row, of one colour, in export pixels:
+/// `x` and `y` are the run's two `x` and two `y` edges as the cells' NDC
+/// corners place them (either order).
+struct CellRun {
+    x: [f32; 2],
+    y: [f32; 2],
+    color: Color,
+    /// The run's last column, its row, and the grid's columns and rows.
+    last: u32,
+    row: u32,
+    size: [u32; 2],
+}
+
+impl CellRun {
+    /// The run as the raster paints it: each edge on the pixel boundary
+    /// the fill's pixel-centre lookup puts it on, then, for an opaque run,
+    /// half a pixel under the next column's and the next row's cells,
+    /// which are written after it, so a viewer's antialiasing shows no
+    /// seam between neighbours.
+    fn write(&self, out: &mut dyn VectorOut, open: &mut Option<Color>) {
+        let snap = |v: [f32; 2]| [v[0].round(), v[1].round()];
+        let (mut x, mut y) = (snap(self.x), snap(self.y));
+        if x[0] == x[1] || y[0] == y[1] {
+            // No pixel centre falls inside: the raster paints nothing.
+            return;
+        }
+        if self.color.a >= 1.0 {
+            // `x[1]` and `y[1]` are the edges shared with the next column
+            // and row.
+            let grow = |v: &mut [f32; 2]| v[1] += 0.5 * (v[1] - v[0]).signum();
+            if self.last + 1 < self.size[0] {
+                grow(&mut x);
+            }
+            if self.row + 1 < self.size[1] {
+                grow(&mut y);
+            }
+        }
+        if open.is_some_and(|c| c != self.color) {
+            out.end_path();
+            *open = None;
+        }
+        if open.is_none() {
+            out.begin_path(PathPaint::Fill(self.color));
+            *open = Some(self.color);
+        }
+        let rect = RectF {
+            x: x[0].min(x[1]),
+            y: y[0].min(y[1]),
+            width: (x[1] - x[0]).abs(),
+            height: (y[1] - y[0]).abs(),
+        };
+        crate::vector_export::rect_path(out, rect);
+    }
+}
+
+/// Write a chunk of heat map cells (#792): neighbours of one colour along a
+/// row are joined into one rectangle, and the rectangles of one colour
+/// share a path.
+fn write_cells(out: &mut dyn VectorOut, chunk: &[u8], records: u32, viewport: MarksViewport) {
+    let header = (HEADER_BYTES / 16) as usize;
+    let mut open: Option<Color> = None;
+    let mut run: Option<CellRun> = None;
+    for i in 0..records as usize {
+        let at = header + i * 3;
+        let rect = vec4(chunk, at);
+        let color = straight(vec4(chunk, at + 1));
+        let index = vec4_u32(chunk, at + 2);
+        let p = viewport.pixel([rect[0], rect[1]]);
+        let q = viewport.pixel([rect[2], rect[3]]);
+        if !(color.a > 0.0) || ![p, q].iter().flatten().all(|v| v.is_finite()) {
+            if let Some(run) = run.take() {
+                run.write(out, &mut open);
+            }
+            continue;
+        }
+        let [column, row, columns, rows] = index;
+        if let Some(r) = run.as_mut()
+            && r.row == row
+            && r.last + 1 == column
+            && r.color == color
+            && r.y == [p[1], q[1]]
+        {
+            r.x[1] = q[0];
+            r.last = column;
+            continue;
+        }
+        if let Some(run) = run.take() {
+            run.write(out, &mut open);
+        }
+        run = Some(CellRun {
+            x: [p[0], q[0]],
+            y: [p[1], q[1]],
+            color,
+            last: column,
+            row,
+            size: [columns, rows],
+        });
+    }
+    if let Some(run) = run.take() {
+        run.write(out, &mut open);
     }
     if open.is_some() {
         out.end_path();

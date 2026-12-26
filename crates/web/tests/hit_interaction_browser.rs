@@ -212,6 +212,7 @@ async fn annotation_layer_routes_press_and_drag_by_active_layer() {
         text: renderer::text::RichText::plain("note", renderer::Color::BLACK, 14.0, ""),
         box_style: None,
         align: Default::default(),
+        angle_degrees: None,
     });
     assert_eq!(
         chart

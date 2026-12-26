@@ -1186,6 +1186,7 @@ fn radial_ssot_fields_are_explicit() {
         text: _,
         text_generated: _,
         children: _,
+        visible: _,
     } = model::internal::fields::radial_slice(&RadialSlice::new("A", 1.0, Color::WHITE));
     let model::internal::fields::RadialOutlineFields {
         rim: _,
@@ -2216,38 +2217,6 @@ fn a_radial_chart_on_an_unsupported_target_format_is_refused() {
         )))
     ));
     assert_eq!(r.radial_chart_ids().count(), 0);
-}
-
-/// A radial chart's slices are an image (#792): a vector export with data
-/// marks is refused with the documented error, in the SVG and the PDF
-/// export, whole and in steps, instead of writing the image silently.
-#[test]
-fn radial_vector_export_refuses_data_marks() {
-    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let c = chart();
-    let mut r = harness::RadialHost::with_format(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
-    let marks =
-        renderer::ExportOptions::document(1.0).with_vector_data(renderer::VectorData::Marks);
-    let refused = |e: &FiggyError| matches!(e, FiggyError::VectorDataUnsupported { series_id, .. } if series_id.is_empty());
-    let svg = r.radial_with(&c).export_svg((320, 240), marks).block_on();
-    assert!(svg.as_ref().is_err_and(refused), "SVG: {:?}", svg.err());
-    let pdf = r.radial_with(&c).export_pdf((320, 240), marks).block_on();
-    assert!(pdf.as_ref().is_err_and(refused), "PDF: {:?}", pdf.err());
-    let stepped = r.radial_with(&c).begin_export_svg((320, 240), marks);
-    assert!(
-        stepped.as_ref().is_err_and(refused),
-        "the stepped SVG export"
-    );
-    let stepped = r.radial_with(&c).begin_export_pdf((320, 240), marks);
-    assert!(
-        stepped.as_ref().is_err_and(refused),
-        "the stepped PDF export"
-    );
-    // The image export is unchanged.
-    r.radial_with(&c)
-        .export_svg((320, 240), renderer::ExportOptions::document(1.0))
-        .block_on()
-        .unwrap();
 }
 
 /// A radial chart's fill pattern (#790): a coloured pattern draws its

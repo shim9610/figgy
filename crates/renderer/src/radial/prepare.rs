@@ -323,7 +323,7 @@ pub(super) fn raster_moves_inside_labels(chart: &RadialChart) -> bool {
         })
         .any(|t| {
             chart.slice(t).is_some_and(|s| {
-                s.value > 0.0 && layout::placement(chart, t, s) == RadialLabels::Inside
+                s.value > 0.0 && s.visible && layout::placement(chart, t, s) == RadialLabels::Inside
             })
         });
     has_inside

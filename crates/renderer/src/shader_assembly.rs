@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 142;
+pub const FRAGMENT_COUNT: usize = 144;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -184,6 +184,8 @@ fragment_table!(
     "data_render/errorbar_emit.wgsl",
     "data_render/errorbar_entry.wgsl",
     "data_render/field_columnar.wgsl",
+    "data_render/field_entry.wgsl",
+    "data_render/field_emit.wgsl",
     "data_render/lighting/lighting_depth_multi.wgsl",
     "data_render/lighting/lighting_depth_single.wgsl",
     "data_render/lighting/lighting_post.wgsl",
@@ -506,6 +508,10 @@ pub const MODULES: &[(&str, Assembled)] = &[
     #[cfg(feature = "sequence")]
     ("bar_letter", crate::data_render::BAR_LETTER_SHADER),
     ("field", crate::data_render::FIELD_SHADER),
+    (
+        "field_emit",
+        crate::data_render::FIELD_EMIT_SHADER_BY_SET.full,
+    ),
     ("tri_mesh", crate::data_render::tri_mesh::TRI_MESH_SHADER),
     ("polygon", crate::data_render::polygon::POLYGON_SHADER),
     #[cfg(feature = "tile_matrix")]
@@ -652,6 +658,7 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     #[cfg(feature = "sequence")]
     ("bar_letter", crate::data_render::BAR_LETTER_SHADER_BY_SET),
     ("field", crate::data_render::FIELD_SHADER_BY_SET),
+    ("field_emit", crate::data_render::FIELD_EMIT_SHADER_BY_SET),
     (
         "tri_mesh",
         crate::data_render::tri_mesh::TRI_MESH_SHADER_BY_SET,
@@ -1574,6 +1581,11 @@ mod tests {
             ("CATEGORY_BAR_MODE_GROUPED", dr::CATEGORY_BAR_MODE_GROUPED),
             ("CATEGORY_BAR_MODE_STACKED", dr::CATEGORY_BAR_MODE_STACKED),
             ("CATEGORY_BAR_MODE_PERCENT", dr::CATEGORY_BAR_MODE_PERCENT),
+            (
+                "CATEGORY_BAR_MODE_SUPERIMPOSED",
+                dr::CATEGORY_BAR_MODE_SUPERIMPOSED,
+            ),
+            ("CATEGORY_FLAG_GAP_FRACTION", dr::CATEGORY_FLAG_GAP_FRACTION),
             ("CATEGORY_BAR_VERTICES", dr::CATEGORY_BAR_VERTICES),
             ("BAR_STYLE_MASK_FILL", dr::BAR_STYLE_MASK_FILL),
             (
@@ -2162,6 +2174,9 @@ mod tests {
                     stack_order,
                     pattern,
                     pattern_color,
+                    gap_fraction,
+                    flags,
+                    baseline,
                 }
             ),
             transform("bar", "Transform"),

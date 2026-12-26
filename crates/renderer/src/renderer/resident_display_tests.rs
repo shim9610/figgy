@@ -330,6 +330,7 @@ fn chrome_annotation_selection_and_pick_edits_never_draw_the_bodies_again() {
                         text: text("note"),
                         box_style: None,
                         align: Default::default(),
+                        angle_degrees: None,
                     }))
             }),
         ),
@@ -792,6 +793,7 @@ fn random_scene_edit(rng: &mut Rng, scene: &mut Scene) -> (&'static str, [bool; 
                         text: text("note"),
                         box_style: None,
                         align: Default::default(),
+                        angle_degrees: None,
                     }));
             } else {
                 c.annotations.items.pop();
@@ -1173,6 +1175,7 @@ fn edge_chart(
                 text: text("a note across the clip"),
                 box_style: None,
                 align: Default::default(),
+                angle_degrees: None,
             }));
     }
     let line = DataLineStyleConfig::new()

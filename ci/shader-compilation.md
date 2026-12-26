@@ -3540,6 +3540,122 @@ SwiftShader. A box for the polar caps was tried; it made the kernel's
 compile dearer (lavapipe first pick 2.1 s) than the walks it saved, so it
 was not kept. The chord scene's later frame is fill-bound: each of the
 1,000 translucent chords crosses the circle.
+## Polygon edge index (#650)
+
+A polygon's fragment walked every edge of its polygon, so a polygon of many
+vertices over much of the plot cost its box pixels times its edges: on an
+Apple M4 (Metal) a polygon of 100,000 vertices took 5.5 s to export at 1x
+and 20.9 s at 2x, and one of 1,000,000 was not drawn at all (the GPU
+stopped the draw). Each draw and pick of a polygon longer than one run now
+first builds an edge index on the GPU, in its own pixel frame, and the walk
+skips the runs of vertices whose box misses the square around the pixel, adds a run wholly left of the
+pixel from its two ends, and draws a run under 1/16 pixel as its chord
+(SHADER_COMMON §5.35). The image is the full walk's, bit for bit
+(`the_edge_index_draws_the_same_pixels_wherever_the_runs_fall`), except
+where runs are drawn as chords, within one level
+(`a_small_circle_of_a_million_vertices_draws_as_a_coarse_one`). A series
+whose polygons all have at most 33 vertices builds no index and walks as
+before.
+
+The `polygon` module gains one compute entry, `polygon_index_build`, one
+pipeline for its three levels (the dispatch's depth names the level), and
+one read binding (4) in its group 2; the build binds its own group 2 (the
+pool, the params and the index it writes at binding 5). Each polygon pass
+(fill, highlight, pick) now has two entries: the plain one walks every
+edge and never reaches the index code, the `_indexed` one walks through
+the index. A series gets the indexed pipelines and the build only when one
+of its polygons has more than 33 vertices, so a chart of small polygons
+compiles only the plain ones, as small as before the index. The prewarm
+contract goes from 374 to 380 pipelines (283 render, 95 → 97 compute) and
+from 74 to 75 layouts. The screen's target and the exports share the
+index pipeline; the pick bundle creates its own with the first pick of an
+indexed series. Scratch per draw: 32 B per 32, per 1,024 and per 32,768
+vertices, about one byte per vertex, dropped after the draw.
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Polygon, WGSL bytes | 39,929 | 58,311 | 57,320 | 75,702 |
+
+Pipeline compile times on lavapipe (`all_shader_compilation_times_and_entry_coverage`,
+release, Mesa's cache off, two runs each, both sets of a run shown; for a
+polygon series the full set is the module of a chart with a probability
+axis, as polygons refuse axis breaks and polar coordinates):
+
+| Pipeline | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Fill | 12 ms | 13–14 ms | 45–46 ms | 49–62 ms |
+| Highlight | 9–12 ms | 10 ms | 40–43 ms | 44–49 ms |
+| Pick | 12–13 ms | 12–14 ms | 34–39 ms | 31–34 ms |
+| Fill, indexed (new) | – | 21–23 ms | – | 96–105 ms |
+| Highlight, indexed (new) | – | 18–21 ms | – | 95–111 ms |
+| Pick, indexed (new) | – | 24 ms | – | 109–111 ms |
+| Index build (new) | – | 5 ms | – | 20–25 ms |
+
+Scenes of `crates/renderer/tests/value_label_measure.rs` and
+`crates/web/tests/value_label_timing.rs`: `cells` (2,000 hexagons, as in the
+polygon series section), `polygon-ring` (new: one polygon of 5,000 vertices
+with a hole of 500 over most of the plot) and `points-linear` (no polygon),
+before (a7947e5c) and after, alternating, each in a fresh process (lavapipe:
+Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`, release, 480 × 360; browser:
+Chromium with SwiftShader). Medians (min–max) of three runs, measured on
+2026-12-26.
+
+lavapipe:
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| Cells, before | 0.244 s (0.243–0.337) | 0.032 s (0.029–0.033) | 0.163 s (0.163–0.169) | 127 MiB (126–127) |
+| Cells, after | 0.245 s (0.241–0.246) | 0.030 s (0.029–0.030) | 0.176 s (0.159–0.187) | 128 MiB (128–129) |
+| One ring of 5,500 vertices, before | 0.982 s (0.973–1.033) | 0.752 s (0.725–0.818) | 0.160 s (0.159–0.161) | 127 MiB (127–127) |
+| One ring of 5,500 vertices, after | 0.369 s (0.360–0.386) | 0.034 s (0.034–0.039) | 0.278 s (0.275–0.285) | 135 MiB (134–135) |
+| Points, linear, before | 0.258 s (0.234–0.333) | 0.019 s (0.018–0.019) | 0.262 s (0.261–0.272) | 127 MiB (126–127) |
+| Points, linear, after | 0.230 s (0.227–0.326) | 0.019 s (0.018–0.022) | 0.310 s (0.240–0.325) | 125 MiB (125–125) |
+
+The points rows were measured on 33c94f64 (the scene draws no polygon at
+all); the polygon rows on the final code. The ring's first pick adds the
+indexed pick kernel and the index build (+0.12 s), the price of its index.
+
+Chromium + SwiftShader:
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| Cells, before | 0.97 s (0.85–0.99) | 0.49 s (0.46–0.49) | 0.50 s (0.49–0.62) | 390 MiB (384–396) |
+| Cells, after | 0.91 s (0.90–0.92) | 0.48 s (0.47–0.49) | 0.38 s (0.37–0.50) | 385 MiB (383–399) |
+| One ring of 5,500 vertices, before | device lost (2 of 3); the third 19.8 s | 21.1 s | 28.6 s | 381 MiB (378–383) |
+| One ring of 5,500 vertices, after | 2.71 s (2.55–2.94) | 1.85 s (1.75–1.87) | 2.30 s (2.29–2.68) | 406 MiB (404–407) |
+
+Apple M4 (Metal, `cargo run --release -p figgy-renderer --example
+polygon_bench`, 1200 × 900, medians of three runs, later export at 1x /
+2x), on 3cda137e (before the plain and indexed entries were split, which
+changes no indexed draw). Before is 663e41be (the polygon series without
+the index):
+
+| Case | Before | After |
+|---|---:|---:|
+| 1 polygon, 10,000 vertices | 0.58 / 2.23 s | 16 / 58 ms |
+| 1 polygon, 100,000 vertices | 5.53 / 20.9 s | 19 / 68 ms |
+| 1 polygon, 1,000,000 vertices | not drawn (GPU reset) | 31 / 85 ms |
+| 10 polygons, 100,000 vertices each | 4.76 / 17.9 s | 30 / 83 ms |
+| 2,000,000 cells of 14 vertices | 0.61 / 0.67 s | 0.48 / 0.57 s |
+
+On the M4 every `polygon_render` test passes (three runs), among them a
+circle a few pixels across of a million vertices, which Metal had reset
+the GPU on (an empty frame) before the index and before the chords; its
+walk now takes 127 to 383 steps per pixel.
+
+**No regression for small polygons.** A first version compiled the
+indexed walk into every polygon pipeline: a chart of 2,000 hexagons, which
+never uses the index, drew its first frame 75 ms later on lavapipe and
+0.33 s later on SwiftShader. Since the plain and indexed entries are apart,
+such a chart compiles only the plain pipelines and its first frame, later
+frame, first pick and memory lie within the before runs' ranges on both.
+A series with a polygon longer than 33 vertices compiles the indexed
+pipelines (about twice the plain ones' compile time, table above) and
+pays the index build per draw and pick; its draws are tens to hundreds of
+times faster (Metal, lavapipe), the ring SwiftShader lost the device on
+draws, and a polygon of a million vertices draws at all. The points scene,
+which draws no polygon, is unchanged.
+
 ## Export fixes (#790, #792, #795)
 
 `material_surface` and `material_texture` (`common/material.wgsl`) take the
@@ -4202,6 +4318,44 @@ longer exists`). The same scene without letters, and without letters in
 series order (the path every stacked chart takes before this change),
 lost it the same way, so the limit is the software device's with this
 many stacked bars, not the letters'.
+
+## Heat maps and radial slices as vector marks (#792)
+
+What changed in WGSL: the field module's entry points moved unchanged into
+`field_entry.wgsl` (spliced after `field_columnar.wgsl`), `field_paint.wgsl`
+split `field_continuous_color` and `field_ramp_color` out of
+`field_value_color` (same colours), and a new module, the field emit
+(`field_emit.wgsl` with `vector_emit_field_cells` and
+`vector_emit_field_selection`), compiled only by the first SVG or PDF export
+with `VectorData::Marks` of a heat map. No draw pipeline, bind group layout
+or pipeline count of a draw changes; the export adds one module and two
+compute pipelines. Radial slices are written from the layout's sectors and
+change no shader.
+
+| Module | Before (Basic / Full) | After (Basic / Full) |
+| --- | ---: | ---: |
+| `field` | 141,430 / 164,350 B | 142,228 / 165,148 B |
+| `field_emit` (new) | none | 142,094 / 165,014 B |
+
+lavapipe (Mesa shader cache off, release, `value_label_measure`, median of
+three, before = 88d51b72):
+
+| Scene | First frame | Later frame | First pick | Peak after first frame |
+| --- | ---: | ---: | ---: | ---: |
+| `hexbin` (200 × 150 hexagons) | 0.434 → 0.442 s | 0.022 → 0.022 s | 0.659 → 0.667 s | 152 → 152 MiB |
+| `heatmap-cells` (200 × 150 rectangles) | 0.426 → 0.438 s | 0.023 → 0.024 s | 0.660 → 0.664 s | 152 → 152 MiB |
+
+Spread of the three runs: first frame ±0.017 s, later frame ±0.003 s.
+`heatmap-cells` with marks: the first SVG export (compiles the field emit)
+0.151 s, a later one 0.035 s, the PDF 0.078 s; SVG 325,187 B, PDF 79,871 B
+for 30,000 cells. Peak at the end of that run 207 → 213 MiB (the emit's
+module, pipelines and 4 MiB chunk). These numbers were taken before the
+entry split, which leaves the draw module's text the same apart from the
+order of its functions.
+
+Still to measure in the final run on `integration/0.20`: Chromium with
+SwiftShader (each changed module's compile, the field emit pipelines,
+first frame and peak GPU process memory) and Metal.
 
 ## Fill patterns (#790)
 

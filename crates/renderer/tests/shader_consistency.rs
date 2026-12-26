@@ -148,7 +148,8 @@ fn contour_label_capacity_and_kept_labels_match_the_model_contract() {
 fn contour_lookup_metadata_binding_and_layout_match_cpu_and_wgsl() {
     let metadata = read("src/data_render/contour.rs");
     let bindings = read("src/data_render/field.rs");
-    let field = read("src/data_render/field_columnar.wgsl");
+    let field =
+        read("src/data_render/field_columnar.wgsl") + &read("src/data_render/field_entry.wgsl");
     let anchor = read("src/contour_anchor.wgsl");
 
     assert!(metadata.contains("pub struct ContourLookupMetadataGpu"));
@@ -168,7 +169,8 @@ fn contour_lookup_metadata_binding_and_layout_match_cpu_and_wgsl() {
 
 #[test]
 fn field_invalid_values_use_explicit_validity_without_nan_sentinels() {
-    let field = read("src/data_render/field_columnar.wgsl");
+    let field =
+        read("src/data_render/field_columnar.wgsl") + &read("src/data_render/field_entry.wgsl");
     let anchor = read("src/contour_anchor.wgsl");
 
     for (name, shader) in [("field", field.as_str()), ("anchor", anchor.as_str())] {
@@ -189,7 +191,8 @@ fn field_invalid_values_use_explicit_validity_without_nan_sentinels() {
 
 #[test]
 fn field_derived_nonfinite_arithmetic_fails_closed() {
-    let field = read("src/data_render/field_columnar.wgsl");
+    let field =
+        read("src/data_render/field_columnar.wgsl") + &read("src/data_render/field_entry.wgsl");
     let anchor = read("src/contour_anchor.wgsl");
 
     for (name, shader) in [("field", field.as_str()), ("anchor", anchor.as_str())] {
