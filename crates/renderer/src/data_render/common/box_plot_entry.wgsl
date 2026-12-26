@@ -74,7 +74,8 @@ fn fs_box_plot(in: BoxVsOut) -> @location(0) vec4<f32> {
 }
 
 @vertex
-fn vs_box_plot_selection(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> BoxVsOut {
+fn vs_box_plot_selection(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> BoxVsOut {
+    let row = category_selection_row(i);
     let s = box_stats(row);
     if (!s.valid) {
         return box_vs_empty();

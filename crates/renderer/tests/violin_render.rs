@@ -1511,3 +1511,22 @@ fn a_violin_click_selects_the_nearest_point_or_the_body_without_points() {
     );
     assert!(alone.point.nearest.is_empty(), "{alone:?}");
 }
+
+/// The rows a violin box plot highlights (#651) are outlined as picked
+/// boxes are, their violins included, at 1x and 2x.
+#[test]
+fn highlighted_rows_outline_violins_as_picked_boxes() {
+    let mut r = renderer();
+    for direction in [
+        CategoryBarDirection::Vertical,
+        CategoryBarDirection::Horizontal,
+    ] {
+        let chart = chart(direction);
+        let series = [violin_series(
+            "v",
+            ViolinBody::Symmetric(half("sym", RED)),
+            0.25,
+        )];
+        harness::assert_highlight_draws_as_picked(&mut r, &chart, &series, "v", &[1, 0], true);
+    }
+}

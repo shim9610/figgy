@@ -37,7 +37,8 @@ fn fs_range_bars(in: RangeVsOut) -> @location(0) vec4<f32> {
 }
 
 @vertex
-fn vs_range_bar_selection(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> RangeVsOut {
+fn vs_range_bar_selection(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> RangeVsOut {
+    let row = category_selection_row(i);
     let resolved = resolve_bar_style(category_base_style(), row);
     let bar = range_bar(row, resolved);
     if (!bar.valid) {

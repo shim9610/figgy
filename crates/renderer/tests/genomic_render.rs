@@ -1340,3 +1340,13 @@ fn overlay_lines_and_subplot_range_bars_follow_their_genomic_axis() {
         }
     }
 }
+
+/// The rows a genomic range bar series highlights (#651) are outlined as
+/// picked bars are, on their segments, at 1x and 2x.
+#[test]
+fn highlighted_genomic_range_bars_outline_as_picked_bars() {
+    let mut r = renderer();
+    upload_genes(&mut r, &GENES);
+    let (chart, _) = genes_chart();
+    harness::assert_highlight_draws_as_picked(&mut r, &chart, &[genes()], "genes", &[2, 0], true);
+}

@@ -1540,3 +1540,15 @@ fn a_twenty_series_box_group_draws_picks_and_highlights() {
         "{hit:?}"
     );
 }
+
+/// The rows a box plot series highlights (#651) are outlined as picked
+/// boxes are, in both directions, at 1x and 2x.
+#[test]
+fn highlighted_rows_outline_as_picked_boxes() {
+    let mut r = renderer();
+    for direction in DIRECTIONS {
+        let chart = chart(direction);
+        let series = [boxes("one", RED), boxes("two", BLUE)];
+        harness::assert_highlight_draws_as_picked(&mut r, &chart, &series, "one", &[2, 0], true);
+    }
+}

@@ -900,3 +900,91 @@ pub fn rule_of(error: &::renderer::FiggyError) -> Option<&::renderer::RuleKind> 
         _ => None,
     }
 }
+
+// ── Linked selection (#651) ─────────────────────────────────────────────
+
+/// Assert that `series_id` of `series` on `chart` draws the rows `rows`
+/// highlighted (`SeriesConfig::highlight_rows`, through a row set named
+/// `"linked-rows"`) exactly as it draws them picked, at 1x and 2x, and
+/// that the picked rows change the image. `bins` picks them as
+/// `HistogramBin` refs (bars, boxes, range bars and links), else as
+/// `Point` refs. The chart's own selection look is kept.
+pub fn assert_highlight_draws_as_picked(
+    r: &mut Renderer,
+    chart: &Chart,
+    series: &[SeriesConfig],
+    series_id: &str,
+    rows: &[u32],
+    bins: bool,
+) {
+    use ::renderer::config::{DataSelectionsConfig, PickedDataRef};
+    r.upsert_row_set(
+        "linked-rows",
+        &::renderer::RowSetSource {
+            rows: &rows.to_vec(),
+        },
+    )
+    .expect("row set");
+    let look = chart
+        .config()
+        .picked_data
+        .clone()
+        .unwrap_or_else(DataSelectionsConfig::new)
+        .with_refs(Vec::new());
+    let mut picked = Chart::new(chart.config().clone());
+    picked.config_mut().picked_data = Some(
+        look.clone().with_refs(
+            rows.iter()
+                .map(|&row| {
+                    if bins {
+                        PickedDataRef::HistogramBin {
+                            source_id: None,
+                            series_id: series_id.into(),
+                            bin_index: row as usize,
+                            half: None,
+                        }
+                    } else {
+                        PickedDataRef::Point {
+                            source_id: None,
+                            series_id: series_id.into(),
+                            point_index: row as usize,
+                        }
+                    }
+                })
+                .collect(),
+        ),
+    );
+    let mut plain = Chart::new(chart.config().clone());
+    plain.config_mut().picked_data = Some(look);
+    let linked = series
+        .iter()
+        .map(|s| {
+            if s.series_id == series_id {
+                s.clone().with_highlight_rows(Some("linked-rows".into()))
+            } else {
+                s.clone()
+            }
+        })
+        .collect::<Vec<_>>();
+    for scale in [1.0f32, 2.0] {
+        let export = |r: &mut Renderer, chart: &Chart, series: &[SeriesConfig]| {
+            r.export_rgba(
+                ::renderer::ExportSource::chart(chart, series),
+                ::renderer::ExportOptions::panel(scale),
+            )
+            .block_on()
+            .expect("export")
+            .rgba
+        };
+        let want = export(r, &picked, series);
+        assert!(
+            want != export(r, &plain, series),
+            "{series_id} {scale}x: the picked rows draw"
+        );
+        assert!(
+            want == export(r, &plain, &linked),
+            "{series_id} {scale}x: the highlighted rows draw as picked rows"
+        );
+    }
+    r.remove_row_set("linked-rows").expect("remove row set");
+}

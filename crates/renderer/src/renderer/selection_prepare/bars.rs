@@ -88,7 +88,7 @@ impl PrepareContext<'_> {
         &'a self,
         s: &SelectionInputs<'a, '_>,
         selection_cfg: &crate::config::DataSelectionsConfig,
-        bin_index: &usize,
+        rows: BarRows,
         half: &Option<ViolinSide>,
         selected_bars: &mut Vec<ColumnBarSelectionLayer<'a>>,
     ) -> Result<()> {
@@ -104,9 +104,6 @@ impl PrepareContext<'_> {
         let Some(category) = columns.category.clone() else {
             return Ok(());
         };
-        let Ok(row) = u32::try_from(*bin_index) else {
-            return Ok(());
-        };
         let boxes = rt.box_plot().ok_or(FiggyError::internal(
             "a box plot selection has a box plot config",
         ))?;
@@ -115,7 +112,7 @@ impl PrepareContext<'_> {
         highlight.color_premul =
             PrimitiveStyle::from_color(selection_cfg.highlight_color).color_premul;
         highlight.line_width_px = selection_cfg.outline_width_px;
-        highlight.dash_len = row;
+        rows.key(&mut highlight);
         let box_buffer = data_render::create_style_uniform_buffer(&self.device, &highlight);
         let style_bg =
             data_render::create_style_bind_group(&self.device, &self.style_bgl, &box_buffer);
@@ -169,8 +166,8 @@ impl PrepareContext<'_> {
             pool_buffer: column_buffer,
             edges: columns.x,
             values: columns.y,
-            instance: row,
-            instances: 1,
+            instance: rows.first(),
+            instances: rows.count(),
             category: Some(category),
             emit_styles: Some(data_render::BarHighlightStyles {
                 body: series.style.bar_bg.clone(),
@@ -240,7 +237,7 @@ impl PrepareContext<'_> {
         &'a self,
         s: &SelectionInputs<'a, '_>,
         selection_cfg: &crate::config::DataSelectionsConfig,
-        bin_index: &usize,
+        rows: BarRows,
         selected_bars: &mut Vec<ColumnBarSelectionLayer<'a>>,
     ) -> Result<()> {
         let SelectionInputs {
@@ -257,9 +254,6 @@ impl PrepareContext<'_> {
         let Some(category) = columns.category.clone() else {
             return Ok(());
         };
-        let Ok(row) = u32::try_from(*bin_index) else {
-            return Ok(());
-        };
         let ranges = rt.range_bars().ok_or(FiggyError::internal(
             "a range bar selection has a range bar config",
         ))?;
@@ -271,7 +265,7 @@ impl PrepareContext<'_> {
         highlight.color_premul =
             PrimitiveStyle::from_color(selection_cfg.highlight_color).color_premul;
         highlight.line_width_px = selection_cfg.outline_width_px;
-        highlight.dash_len = row;
+        rows.key(&mut highlight);
         let buffer = data_render::create_style_uniform_buffer(&self.device, &highlight);
         let style_bg = data_render::create_style_bind_group(&self.device, &self.style_bgl, &buffer);
         // On a genomic value axis, the genomic entry and group 0 (#645).
@@ -304,8 +298,8 @@ impl PrepareContext<'_> {
             pool_buffer: column_buffer,
             edges: columns.x,
             values: columns.y,
-            instance: row,
-            instances: 1,
+            instance: rows.first(),
+            instances: rows.count(),
             category: Some(category),
             emit_styles: Some(data_render::BarHighlightStyles {
                 body: series.style.bar_bg.clone(),
@@ -323,7 +317,7 @@ impl PrepareContext<'_> {
         &'a self,
         s: &SelectionInputs<'a, '_>,
         selection_cfg: &crate::config::DataSelectionsConfig,
-        bin_index: &usize,
+        rows: BarRows,
         selected_bars: &mut Vec<ColumnBarSelectionLayer<'a>>,
     ) -> Result<()> {
         let SelectionInputs {
@@ -336,11 +330,9 @@ impl PrepareContext<'_> {
         let Some(category) = columns.category.clone() else {
             return Ok(());
         };
-        let Ok(row) = u32::try_from(*bin_index) else {
-            return Ok(());
-        };
         let mut highlight = PrimitiveStyle::from_color(selection_cfg.highlight_color);
         highlight.line_width_px = selection_cfg.outline_width_px;
+        rows.mark(&mut highlight);
         let buffer = data_render::create_style_uniform_buffer(&self.device, &highlight);
         let style_bg = data_render::create_style_bind_group(&self.device, &self.style_bgl, &buffer);
         selected_bars.push(ColumnBarSelectionLayer {
@@ -356,8 +348,8 @@ impl PrepareContext<'_> {
             pool_buffer: column_buffer,
             edges: columns.x,
             values: columns.y,
-            instance: row,
-            instances: 1,
+            instance: rows.first(),
+            instances: rows.count(),
             category: Some(category),
             emit_styles: None,
             vertices: data_render::RANGE_LINK_VERTICES,
@@ -370,7 +362,7 @@ impl PrepareContext<'_> {
         &'a self,
         s: &SelectionInputs<'a, '_>,
         selection_cfg: &crate::config::DataSelectionsConfig,
-        bin_index: &usize,
+        rows: BarRows,
         selected_bars: &mut Vec<ColumnBarSelectionLayer<'a>>,
     ) -> Result<()> {
         let SelectionInputs {
@@ -385,9 +377,6 @@ impl PrepareContext<'_> {
         let Some(category) = columns.category.clone() else {
             return Ok(());
         };
-        let Ok(row) = u32::try_from(*bin_index) else {
-            return Ok(());
-        };
         let bars = rt.category_bars().ok_or(FiggyError::internal(
             "a category bar selection has a category bar config",
         ))?;
@@ -396,7 +385,7 @@ impl PrepareContext<'_> {
         highlight.color_premul =
             PrimitiveStyle::from_color(selection_cfg.highlight_color).color_premul;
         highlight.line_width_px = selection_cfg.outline_width_px;
-        highlight.dash_len = row;
+        rows.key(&mut highlight);
         let buffer = data_render::create_style_uniform_buffer(&self.device, &highlight);
         let style_bg = data_render::create_style_bind_group(&self.device, &self.style_bgl, &buffer);
         selected_bars.push(ColumnBarSelectionLayer {
@@ -412,8 +401,8 @@ impl PrepareContext<'_> {
             pool_buffer: column_buffer,
             edges: columns.x,
             values: columns.y,
-            instance: row,
-            instances: 1,
+            instance: rows.first(),
+            instances: rows.count(),
             category: Some(category),
             emit_styles: Some(data_render::BarHighlightStyles {
                 body: series.style.bar_bg.clone(),
@@ -422,5 +411,55 @@ impl PrepareContext<'_> {
             vertices: data_render::CATEGORY_BAR_VERTICES,
         });
         Ok(())
+    }
+}
+
+/// The rows a category family selection outlines (#651).
+#[derive(Clone, Copy)]
+pub(super) enum BarRows {
+    /// One picked row.
+    Picked(u32),
+    /// The rows of a row set: its `u32` lane base and its length.
+    Highlight { base: u32, count: u32 },
+}
+
+impl BarRows {
+    /// A picked bin's row, or `None` past `u32`.
+    pub(super) fn picked(bin_index: usize) -> Option<Self> {
+        u32::try_from(bin_index).ok().map(Self::Picked)
+    }
+
+    fn first(self) -> u32 {
+        match self {
+            Self::Picked(row) => row,
+            Self::Highlight { .. } => 0,
+        }
+    }
+
+    fn count(self) -> u32 {
+        match self {
+            Self::Picked(_) => 1,
+            Self::Highlight { count, .. } => count,
+        }
+    }
+
+    /// Key a selection style by its row (`dash_len`), or mark it a
+    /// highlight's (`common/selection_rows.wgsl`).
+    fn key(self, style: &mut PrimitiveStyle) {
+        match self {
+            Self::Picked(row) => style.dash_len = row,
+            Self::Highlight { .. } => self.mark(style),
+        }
+    }
+
+    /// Mark a highlight's style: the row set's lane base and length in the
+    /// lanes `common/selection_rows.wgsl` reads. A picked row's style is
+    /// left as it is.
+    fn mark(self, style: &mut PrimitiveStyle) {
+        if let Self::Highlight { base, count } = self {
+            style.shape_id = data_render::SELECTION_ROWS_SHAPE;
+            style.cap_half_px = f32::from_bits(base);
+            style.dash_len = count;
+        }
     }
 }

@@ -33,9 +33,6 @@ impl PrepareContext<'_> {
     /// The rings of the rows `cfg.highlight_rows` names (#651): one layer
     /// that draws a ring per row of the row set, through the highlight
     /// entry the series' picked ring has, in the chart's selection look.
-    /// Nothing when the series names no row set, the set is empty, the
-    /// selection layer is hidden, or the columns are not the resident ones
-    /// (a streamed series refuses `highlight_rows` when it is attached).
     pub(super) fn point_highlight_layer<'a>(
         &'a self,
         s: &SelectionInputs<'a, '_>,
@@ -43,67 +40,13 @@ impl PrepareContext<'_> {
         picked: &mut Vec<ColumnPickRingLayer<'a>>,
         mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
     ) -> Result<()> {
-        let cfg = s.cfg;
-        let Some(id) = cfg.highlight_rows.as_deref() else {
+        let Some((rows, count, visual)) = self.highlighted_rows(s, &mut lookup)? else {
             return Ok(());
-        };
-        let rows = s.columns.rows;
-        if rows.global_start != 0
-            || rows.packed_instance.is_some()
-            || rows.refs != SelectionRefFilter::All
-        {
-            return Ok(());
-        }
-        let Some(set) = self.pool.row_set(id) else {
-            // A missing column fails as any missing column does; a column
-            // of another kind is named as such.
-            lookup(id)?;
-            return Err(FiggyError::InvalidSeriesConfig {
-                series_id: cfg.series_id.clone(),
-                kind: crate::RuleKind::NotRowSet {
-                    column: id.to_string(),
-                },
-            });
-        };
-        let Some(set_rows) = set.rows() else {
-            return Ok(());
-        };
-        // The chart's selection look, or the default one, at the scale the
-        // chart's own look is drawn at, when it has none.
-        let default_look;
-        let look = match &s.chart_config.picked_data {
-            Some(look) => look,
-            None => {
-                let scale = s.series.style.display_scale;
-                let look = crate::DataSelectionsConfig::new();
-                default_look = crate::DataSelectionsConfig::new()
-                    .with_outline_width_px(look.outline_width_px * scale)
-                    .with_point_radius_extra_px(look.point_radius_extra_px * scale);
-                &default_look
-            }
-        };
-        if !look.visible || set_rows.len_values == 0 {
-            return Ok(());
-        }
-        let count =
-            u32::try_from(set_rows.len_values).map_err(|_| FiggyError::GpuResourceLimit {
-                resource: "figgy highlighted rows instance count",
-                requested: set_rows.len_values as u64,
-                limit: u64::from(u32::MAX),
-            })?;
-        let visual = PointSelectionVisual {
-            point_index: 0,
-            color: look.highlight_color,
-            width_px: look.outline_width_px,
-            radius_extra_px: look.point_radius_extra_px,
         };
         self.ring_layer(
             s,
             &visual,
-            RingRows::Highlight {
-                rows: set_rows,
-                count,
-            },
+            RingRows::Highlight { rows, count },
             vector_points,
             picked,
             lookup,

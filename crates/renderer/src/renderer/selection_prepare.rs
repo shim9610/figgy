@@ -165,6 +165,127 @@ pub(super) fn point_selection_visuals(
     point_visuals
 }
 
+impl PrepareContext<'_> {
+    /// The row set `cfg.highlight_rows` names (#651), its length and the
+    /// look its rows are outlined in: the chart's selection look, or the
+    /// default one at the scale the chart's own look is drawn at. `None`
+    /// when the series names no row set, the set is empty, the selection
+    /// layer is hidden, or the columns are not the resident ones (a
+    /// streamed series refuses `highlight_rows` when it is attached).
+    fn highlighted_rows(
+        &self,
+        s: &SelectionInputs<'_, '_>,
+        mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+    ) -> Result<Option<(ColumnHandle, u32, PointSelectionVisual)>> {
+        let cfg = s.cfg;
+        let Some(id) = cfg.highlight_rows.as_deref() else {
+            return Ok(None);
+        };
+        let rows = s.columns.rows;
+        if rows.global_start != 0
+            || rows.packed_instance.is_some()
+            || rows.refs != SelectionRefFilter::All
+        {
+            return Ok(None);
+        }
+        let Some(set) = self.pool.row_set(id) else {
+            // A missing column fails as any missing column does; a column
+            // of another kind is named as such.
+            lookup(id)?;
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: cfg.series_id.clone(),
+                kind: crate::RuleKind::NotRowSet {
+                    column: id.to_string(),
+                },
+            });
+        };
+        let Some(set_rows) = set.rows() else {
+            return Ok(None);
+        };
+        let visual = match &s.chart_config.picked_data {
+            Some(look) if !look.visible => return Ok(None),
+            Some(look) => PointSelectionVisual {
+                point_index: 0,
+                color: look.highlight_color,
+                width_px: look.outline_width_px,
+                radius_extra_px: look.point_radius_extra_px,
+            },
+            None => {
+                let scale = s.series.style.display_scale;
+                let look = crate::DataSelectionsConfig::new();
+                PointSelectionVisual {
+                    point_index: 0,
+                    color: look.highlight_color,
+                    width_px: look.outline_width_px * scale,
+                    radius_extra_px: look.point_radius_extra_px * scale,
+                }
+            }
+        };
+        if set_rows.len_values == 0 {
+            return Ok(None);
+        }
+        let count =
+            u32::try_from(set_rows.len_values).map_err(|_| FiggyError::GpuResourceLimit {
+                resource: "figgy highlighted rows instance count",
+                requested: set_rows.len_values as u64,
+                limit: u64::from(u32::MAX),
+            })?;
+        Ok(Some((set_rows, count, visual)))
+    }
+
+    /// The outlines of the rows a category bar, box plot, range bar or
+    /// range link series highlights (#651): one draw per layer the picked
+    /// row's highlight has, its instances the rows of the set
+    /// (`common/selection_rows.wgsl`).
+    #[cfg(feature = "bar")]
+    fn bar_highlight_layers<'a>(
+        &'a self,
+        s: &SelectionInputs<'a, '_>,
+        primitives: EffectiveSeriesPrimitives,
+        selected_bars: &mut Vec<ColumnBarSelectionLayer<'a>>,
+        lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+    ) -> Result<()> {
+        if !(primitives.box_plot
+            || primitives.range_bars
+            || primitives.range_links
+            || primitives.category_bars)
+        {
+            return Ok(());
+        }
+        let Some((rows, count, visual)) = self.highlighted_rows(s, lookup)? else {
+            return Ok(());
+        };
+        if rows.first() != 0 {
+            return Err(FiggyError::internal(
+                "a resident column starts at its first value",
+            ));
+        }
+        let base =
+            u32::try_from(rows.column_offset() / 4).map_err(|_| FiggyError::GpuResourceLimit {
+                resource: "figgy highlighted rows pool word",
+                requested: rows.column_offset() / 4,
+                limit: u64::from(u32::MAX),
+            })?;
+        let rows = bars::BarRows::Highlight { base, count };
+        let look = crate::DataSelectionsConfig::new()
+            .with_highlight_color(visual.color)
+            .with_outline_width_px(visual.width_px);
+        if primitives.box_plot {
+            self.box_selection(s, &look, rows, &None, selected_bars)?;
+        }
+        if primitives.range_bars {
+            self.range_bar_selection(s, &look, rows, selected_bars)?;
+        }
+        if primitives.range_links {
+            self.range_link_selection(s, &look, rows, selected_bars)?;
+        }
+        if primitives.category_bars {
+            self.category_bar_selection(s, &look, rows, selected_bars)?;
+        }
+        Ok(())
+    }
+}
+
 /// One series' inputs to the selection builders: the panel's view, config
 /// and pipelines, the series and the columns its draws bind.
 #[derive(Clone, Copy)]
@@ -243,6 +364,10 @@ impl PrepareContext<'_> {
         #[cfg_attr(not(feature = "bar"), allow(unused_mut))]
         let mut selected_bars = Vec::new();
         let mut selected_fields = Vec::new();
+        // The rows a bar, box or range series highlights (#651), under its
+        // picked ones.
+        #[cfg(feature = "bar")]
+        self.bar_highlight_layers(&s, primitives, &mut selected_bars, &mut lookup)?;
         if let Some(selection_cfg) = typed_selections {
             for (ordinal, picked_ref) in selection_cfg.refs.iter().enumerate() {
                 if !columns.rows.refs.accepts_typed(ordinal)
@@ -267,7 +392,9 @@ impl PrepareContext<'_> {
                     PickedDataRef::HistogramBin {
                         bin_index, half, ..
                     } if primitives.box_plot => {
-                        self.box_selection(&s, selection_cfg, bin_index, half, &mut selected_bars)?;
+                        if let Some(rows) = bars::BarRows::picked(*bin_index) {
+                            self.box_selection(&s, selection_cfg, rows, half, &mut selected_bars)?;
+                        }
                     }
                     // A range bar is a bin whose index is its row: the
                     // highlight builds the same body from the same group 3
@@ -285,31 +412,32 @@ impl PrepareContext<'_> {
                     }
                     #[cfg(feature = "bar")]
                     PickedDataRef::HistogramBin { bin_index, .. } if primitives.range_bars => {
-                        self.range_bar_selection(&s, selection_cfg, bin_index, &mut selected_bars)?;
+                        if let Some(rows) = bars::BarRows::picked(*bin_index) {
+                            self.range_bar_selection(&s, selection_cfg, rows, &mut selected_bars)?;
+                        }
                     }
                     // A range link is a bin whose index is its row (#357):
                     // the highlight routes the same link from the same
                     // group 3 as the draw.
                     #[cfg(feature = "bar")]
                     PickedDataRef::HistogramBin { bin_index, .. } if primitives.range_links => {
-                        self.range_link_selection(
-                            &s,
-                            selection_cfg,
-                            bin_index,
-                            &mut selected_bars,
-                        )?;
+                        if let Some(rows) = bars::BarRows::picked(*bin_index) {
+                            self.range_link_selection(&s, selection_cfg, rows, &mut selected_bars)?;
+                        }
                     }
                     // A category bar is a bin whose index is its row: the
                     // highlight builds the same bar from the same group 3
                     // and override table as the draw.
                     #[cfg(feature = "bar")]
                     PickedDataRef::HistogramBin { bin_index, .. } if primitives.category_bars => {
-                        self.category_bar_selection(
-                            &s,
-                            selection_cfg,
-                            bin_index,
-                            &mut selected_bars,
-                        )?;
+                        if let Some(rows) = bars::BarRows::picked(*bin_index) {
+                            self.category_bar_selection(
+                                &s,
+                                selection_cfg,
+                                rows,
+                                &mut selected_bars,
+                            )?;
+                        }
                     }
                     // A 3D chart's picked cell is its surface patch
                     // (`surface_layers`), not the flat cell outline.

@@ -40,7 +40,13 @@ fn fs_category_bars(in: CategoryVsOut) -> @location(0) vec4<f32> {
 }
 
 @vertex
-fn vs_category_bar_selection(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> CategoryVsOut {
+fn vs_category_bar_selection(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> CategoryVsOut {
+    let row = category_selection_row(i);
+    if (row >= category_params.count) {
+        // A highlighted row past the series: a degenerate primitive.
+        var none: CategoryVsOut;
+        return none;
+    }
     let resolved = resolve_bar_style(category_base_style(), row);
     var out = category_vertex(vi, row, resolved);
     out.fill = style.color_premul;

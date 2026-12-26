@@ -42,9 +42,13 @@ fn vs_violin_selection(@builtin(vertex_index) vi: u32, @builtin(instance_index) 
     if (half != 0u && half != violin_lane(at.x, VIOLIN_HALF_SIDE)) {
         return violin_vs_empty();
     }
-    let resolved = violin_style(at.x, style.dash_len);
+    // A highlight outlines the segments of every group its row set holds;
+    // a picked box's, those of its own group (`style.dash_len`).
+    let group = select(style.dash_len, violin_group(at.x, at.y), selection_rows_on());
+    let resolved = violin_style(at.x, group);
     let seg = violin_segment(at.x, at.y, resolved);
-    if (!seg.valid || seg.group != style.dash_len) {
+    let held = select(seg.group == group, selection_rows_hold(seg.group), selection_rows_on());
+    if (!seg.valid || !held) {
         return violin_vs_empty();
     }
     var out = violin_vertex(vi, at.x, seg, resolved, max(style.line_width_px, 0.0));

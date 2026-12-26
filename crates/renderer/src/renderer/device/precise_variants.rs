@@ -190,21 +190,24 @@ impl PreciseNeeds {
                 needs.add(K::Scatter, primitives.scatter && planar_series);
                 needs.add(K::Bar, primitives.bar);
                 needs.add(K::CategoryBar, primitives.category_bars);
+                // A category family series outlines the rows it highlights
+                // through its selection entries (#651).
+                let outlined = typed_bin || series.config.highlight_rows.is_some();
                 needs.add(
                     K::CategoryBarSelection,
-                    primitives.category_bars && typed_bin,
+                    primitives.category_bars && outlined,
                 );
                 needs.add(K::BoxPlot, primitives.box_plot);
-                needs.add(K::BoxPlotSelection, primitives.box_plot && typed_bin);
+                needs.add(K::BoxPlotSelection, primitives.box_plot && outlined);
                 // Range bars on a genomic value axis draw through their
                 // genomic entries (#645).
                 let plain_range = primitives.range_bars && !series_on_genomic_axis(series.config);
                 needs.add(K::RangeBar, plain_range);
-                needs.add(K::RangeBarSelection, plain_range && typed_bin);
+                needs.add(K::RangeBarSelection, plain_range && outlined);
                 needs.add(K::RangeLink, primitives.range_links);
-                needs.add(K::RangeLinkSelection, primitives.range_links && typed_bin);
+                needs.add(K::RangeLinkSelection, primitives.range_links && outlined);
                 needs.add(K::Violin, primitives.violin);
-                needs.add(K::ViolinSelection, primitives.violin && typed_bin);
+                needs.add(K::ViolinSelection, primitives.violin && outlined);
                 needs.add(K::BoxPoints, primitives.box_points);
                 needs.add(K::BoxPointSelection, primitives.box_points && typed_point);
                 // Value labels compile with any label the series can show;
@@ -299,7 +302,7 @@ impl PreciseNeeds {
                     genomic[line as usize] |= primitives.line;
                     genomic[GenomicPipeline::RangeBar as usize] |= primitives.range_bars;
                     genomic[GenomicPipeline::RangeBarSelection as usize] |=
-                        primitives.range_bars && typed_bin;
+                        primitives.range_bars && outlined;
                 }
                 needs.add(
                     K::ErrorbarMapped,

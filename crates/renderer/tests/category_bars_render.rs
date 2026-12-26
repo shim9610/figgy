@@ -2049,3 +2049,24 @@ fn overlays_and_subplots_fit_their_own_stacks() {
         .unwrap();
     }
 }
+
+/// The rows a category bar series highlights (#651) are outlined as picked
+/// rows are, in every mode and direction, at 1x and 2x.
+#[test]
+fn highlighted_rows_outline_as_picked_rows() {
+    let mut r = renderer(&ONE, &TWO);
+    for mode in [CategoryBarMode::Grouped, CategoryBarMode::Stacked] {
+        for direction in DIRECTIONS {
+            let chart = chart(mode, direction, (0.0, 40.0));
+            let series = [bars("one", RED, direction), bars("two", BLUE, direction)];
+            harness::assert_highlight_draws_as_picked(
+                &mut r,
+                &chart,
+                &series,
+                "two",
+                &[2, 0],
+                true,
+            );
+        }
+    }
+}

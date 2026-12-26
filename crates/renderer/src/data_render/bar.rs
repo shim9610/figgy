@@ -28,6 +28,7 @@ pub(crate) const BAR_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cra
     "data_render/common/radial_sector.wgsl",
     "data_render/common/column_lanes.wgsl",
     "data_render/common/category_bars.wgsl",
+    "data_render/common/selection_rows.wgsl",
     "data_render/common/category_bars_entry.wgsl",
     "data_render/common/ramp.wgsl",
     "data_render/common/sketch_noise.wgsl",
@@ -76,6 +77,7 @@ pub(crate) const RANGE_BAR_GENOMIC_SHADER_BY_SET: crate::shader_assembly::Assemb
     "data_render/common/genomic.wgsl",
     "data_render/common/genomic_draw_binding.wgsl",
     "data_render/common/range_place_genomic.wgsl",
+    "data_render/common/selection_rows.wgsl",
     "data_render/common/range_bars_entry.wgsl",
     "data_render/bar_columnar.wgsl",
 );
@@ -562,6 +564,12 @@ impl CategoryBarParamsGpu {
         Ok(())
     }
 }
+
+/// The style `shape_id` that marks a category family selection's style as
+/// a highlight's (#651, `common/selection_rows.wgsl`): its instances are
+/// the rows of a row set. No marker shape takes it.
+#[cfg(feature = "bar")]
+pub(crate) const SELECTION_ROWS_SHAPE: u32 = 0xffff_fffe;
 
 /// [`CategoryBarParamsGpu::slot_half`] of a slot that is one category.
 #[cfg(feature = "bar")]
