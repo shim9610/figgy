@@ -225,13 +225,13 @@ pub use data::{
     split_f64_to_f32_pair,
 };
 pub use data_config::{
-    BoxSeries, CategoryBarSeries, DataBarBinStyleConfig, DataBarStyleOverride,
+    BoxSeries, CategoryBarSeries, ChannelImageSeries, DataBarBinStyleConfig, DataBarStyleOverride,
     DataErrorBarPointStyleConfig, DataErrorBarPointStyleOverride, DataErrorBarStyleConfig,
     DataLineStyleConfig, DataRenderType, DataScatterStyleConfig, ErrorBars, ErrorRef,
-    FieldProjection, FieldSeries, HistogramSeries, LineFill, LineInterpolation, MAX_CONTOUR_LEVELS,
-    MonotonicFollow, MonotonicLineSeries, ParallelSeries, RadarPolygonSeries, RadarSeriesLabels,
-    RangeBarSeries, RgbImageSeries, ScatterShape, SeriesConfig, SeriesRef, StreamlineArrows,
-    StreamlineSeries, TernarySeries, VectorSeries, XySeries,
+    FieldProjection, FieldSeries, HistogramSeries, ImageChannel, LineFill, LineInterpolation,
+    MAX_CONTOUR_LEVELS, MonotonicFollow, MonotonicLineSeries, ParallelSeries, RadarPolygonSeries,
+    RadarSeriesLabels, RangeBarSeries, RgbImageSeries, ScatterShape, SeriesConfig, SeriesRef,
+    StreamlineArrows, StreamlineSeries, TernarySeries, VectorSeries, XySeries,
 };
 // The column pool: the sources a host registers, the growth and
 // defragmentation policies, the pool a renderer reads from and its handles

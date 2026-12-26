@@ -171,6 +171,11 @@ impl GpuSeriesFitMode {
             DataRenderType::RgbImage(RgbImageSeries { red, shading, .. }) => {
                 (red, matches!(shading, Shading::Interpolated))
             }
+            // A channel image as one of its first channel's (#662).
+            DataRenderType::ChannelImage(image) => (
+                &image.channels.first()?.matrix,
+                matches!(image.shading, Shading::Interpolated),
+            ),
             DataRenderType::Field(crate::data_config::FieldSeries {
                 matrix,
                 fill: Some(fill),
@@ -316,7 +321,8 @@ impl GpuSeriesExtentMode {
             | DataRenderType::TriMesh(_)
             | DataRenderType::Feynman(_)
             | DataRenderType::Field(_)
-            | DataRenderType::RgbImage(_) => None,
+            | DataRenderType::RgbImage(_)
+            | DataRenderType::ChannelImage(_) => None,
             _ => None,
         }
     }

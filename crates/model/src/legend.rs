@@ -518,6 +518,9 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
         }
         // An image's colours are its data: no mark stands for them.
         DataRenderType::RgbImage(_) => blank_symbol(),
+        // Neither are a channel image's: each channel's entry is its colour
+        // swatch, written by the host (#662).
+        DataRenderType::ChannelImage(_) => blank_symbol(),
         // A polygon series reads as a filled swatch of its colour, or the
         // colourbar's ramp when a value colours it (#650).
         DataRenderType::Polygons(polygons) => match polygons.color_by {

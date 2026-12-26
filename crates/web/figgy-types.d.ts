@@ -969,6 +969,7 @@ export type FiggyDataRenderType =
     | { Histogram: FiggyHistogramSeries }
     | { Heatmap: { matrix: FiggyMatrixRef; fill: FiggyFieldFillConfig; surface?: FiggySurfaceStyle | null; projection?: FiggyFieldProjection; } }
     | { RgbImage: FiggyRgbImageSeries }
+    | { ChannelImage: FiggyChannelImageSeries }
     | { Contour: { matrix: FiggyMatrixRef; contour: FiggyContourConfig; } }
     | { HeatmapContour: { matrix: FiggyMatrixRef; fill: FiggyFieldFillConfig; contour: FiggyContourConfig; surface?: FiggySurfaceStyle | null; } }
     | { Vector: FiggyVectorSeries }
@@ -1746,6 +1747,23 @@ export type FiggyArcSide = "Positive" | "Negative";
 export interface FiggyRibbonOutline {
     color: FiggyColor;
     width: number;
+}
+
+/** One grayscale matrix per channel, each in its colour and added (#662). */
+export interface FiggyChannelImageSeries {
+    channels: FiggyImageChannel[];
+    shading?: FiggyShading;
+    opacity?: number;
+}
+
+/** A channel of a `ChannelImage`: `window` maps to black..`color`, raised to `gamma`. */
+export interface FiggyImageChannel {
+    name?: string;
+    matrix: FiggyMatrixRef;
+    color: FiggyColor;
+    window: [number, number];
+    gamma?: number;
+    visible?: boolean;
 }
 
 export interface FiggyRgbImageSeries {

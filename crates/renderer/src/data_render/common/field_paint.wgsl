@@ -236,11 +236,13 @@ fn field_fill_sample(z00: GridValue, z10: GridValue, z01: GridValue,
     return out;
 }
 
-/// One channel of an image at the located cell (`FIELD_RGB`, #139): the
-/// channel's table `offset` entries on, shaded as the fill's value is
-/// (flat or bilinear), mapped linearly from `z_min..z_max` to 0..1 and
-/// clamped. `placeable` is false where any read is unplaceable.
-fn field_image_channel(c: u32, r: u32, fc: f32, fr: f32, offset: u32) -> FieldFillValue {
+/// One channel of an image at the located cell (`FIELD_RGB`, #139, #662):
+/// channel `k`'s table, `k · image.x` entries on, shaded as the fill's
+/// value is (flat or bilinear), mapped linearly from its window (`levels`
+/// `4k..4k + 4`, the f32 pairs of its two ends) to 0..1 and clamped.
+/// `placeable` is false where any read is unplaceable.
+fn field_image_channel(c: u32, r: u32, fc: f32, fr: f32, k: u32) -> FieldFillValue {
+    let offset = k * field.image.x;
     let column0 = grid_column_in(c, offset);
     let column1 = grid_column_in(c + 1u, offset);
     var v = field_fill_sample(
@@ -252,40 +254,67 @@ fn field_image_channel(c: u32, r: u32, fc: f32, fr: f32, offset: u32) -> FieldFi
         fr,
     );
     // A flat sample is placeable before the ramp reads it; a missing
-    // channel (a non-finite value) leaves the cell unpainted and unpicked.
+    // value (a non-finite one) adds nothing and picks nothing.
     if (!v.placeable || !vec2_f32_is_finite(v.z)) {
         v.placeable = false;
         return v;
     }
-    let lo = field.z_min.x + field.z_min.y;
-    let span = (field.z_max.x - field.z_min.x) + (field.z_max.y - field.z_min.y);
+    let w = 4u * k;
+    let lo = levels[w] + levels[w + 1u];
+    let span = (levels[w + 2u] - levels[w]) + (levels[w + 3u] - levels[w + 1u]);
     v.t = clamp((v.z.x + v.z.y - lo) / span, 0.0, 1.0);
     return v;
 }
 
-/// The premultiplied colour of an image at the located cell: the three
-/// channels at `field.opacity`, or nothing where a channel is unplaceable.
+/// The premultiplied colour of an image at the located cell: each drawn
+/// channel (`image.z` of them) adds its colour (`level_colors[k].rgb`)
+/// times its windowed value raised to its gamma (`level_colors[k].a`), the
+/// sum clamped to 1, at `field.opacity`. Where a channel has no value, an
+/// RGB image (`image.w` = 1) paints nothing and a channel image adds
+/// nothing; a cell where no channel has a value paints nothing.
 fn field_image_color(c: u32, r: u32, fc: f32, fr: f32) -> vec4<f32> {
     var rgb = vec3<f32>(0.0);
-    for (var k = 0u; k < 3u; k = k + 1u) {
-        let v = field_image_channel(c, r, fc, fr, k * field.image.x);
+    var any = false;
+    for (var k = 0u; k < field.image.z; k = k + 1u) {
+        let v = field_image_channel(c, r, fc, fr, k);
         if (!v.placeable) {
-            return vec4<f32>(0.0);
+            if (field.image.w != 0u) {
+                return vec4<f32>(0.0);
+            }
+            continue;
         }
-        rgb[k] = v.t;
+        any = true;
+        let tint = level_colors[k];
+        var t = v.t;
+        // `pow` is undefined at 0 on some backends; 0 stays 0.
+        if (tint.a != 1.0 && t > 0.0) {
+            t = pow(t, tint.a);
+        }
+        rgb = rgb + tint.rgb * t;
     }
-    return vec4<f32>(rgb * field.opacity, field.opacity);
+    if (!any) {
+        return vec4<f32>(0.0);
+    }
+    return vec4<f32>(min(rgb, vec3<f32>(1.0)) * field.opacity, field.opacity);
 }
 
-/// Whether an image paints at the located cell: every channel placeable and
-/// the opacity positive.
+/// Whether an image paints at the located cell: the opacity positive and
+/// every channel (an RGB image) or any channel (a channel image)
+/// placeable.
 fn field_image_paints(c: u32, r: u32, fc: f32, fr: f32) -> bool {
-    for (var k = 0u; k < 3u; k = k + 1u) {
-        if (!field_image_channel(c, r, fc, fr, k * field.image.x).placeable) {
+    if (!(field.opacity > 0.0)) {
+        return false;
+    }
+    let every = field.image.w != 0u;
+    var any = false;
+    for (var k = 0u; k < field.image.z; k = k + 1u) {
+        let placeable = field_image_channel(c, r, fc, fr, k).placeable;
+        if (every && !placeable) {
             return false;
         }
+        any = any || placeable;
     }
-    return field.opacity > 0.0;
+    return any;
 }
 
 // Resident storage and bounded replay share all final field colour arithmetic.

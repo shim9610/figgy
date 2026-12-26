@@ -81,6 +81,7 @@ pub(super) fn extract_line(rt: &DataRenderType) -> Option<Cow<'_, DataLineStyleC
         | DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Vector(_)
         | DataRenderType::CategoryBars(_)
         | DataRenderType::BoxPlot(_)
@@ -121,6 +122,7 @@ pub(super) fn extract_scatter(rt: &DataRenderType) -> Option<Cow<'_, DataScatter
         | DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         // Arrows are not markers: they have their own pipeline, pick radius
         // and legend mark (`extract_vector`).
         | DataRenderType::Vector(_)
@@ -173,6 +175,7 @@ pub(super) fn extract_bar(rt: &DataRenderType) -> Option<&crate::data_config::Da
         DataRenderType::Xy(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Vector(_)
         | DataRenderType::CategoryBars(_)
         | DataRenderType::BoxPlot(_)
@@ -216,6 +219,7 @@ pub(super) fn extract_field_fill(
         // An image paints cells but has no fill config: `has_field` names
         // it beside this match.
         DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Field(crate::data_config::FieldSeries { fill: None, .. })
         | DataRenderType::Xy(_)
         | DataRenderType::Histogram(_)
@@ -240,7 +244,7 @@ pub(super) fn extract_field_fill(
 }
 
 pub(super) fn has_field(rt: &DataRenderType) -> bool {
-    extract_field_fill(rt).is_some() || (cfg!(feature = "field") && rt.rgb_image().is_some())
+    extract_field_fill(rt).is_some() || (cfg!(feature = "field") && rt.image_grid_count() > 0)
 }
 
 /// Whether this render type draws implicit contour lines. A `Heatmap` with no contour
@@ -260,6 +264,7 @@ pub(crate) fn extract_contour(rt: &DataRenderType) -> Option<&crate::data_config
         }) if cfg!(feature = "field") => Some(contour),
         DataRenderType::Field(crate::data_config::FieldSeries { contour: None, .. })
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Xy(_)
         | DataRenderType::Histogram(_)
         | DataRenderType::Vector(_)
@@ -301,6 +306,7 @@ pub(super) fn extract_vector(
         | DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::CategoryBars(_)
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
@@ -348,6 +354,16 @@ pub(super) fn series_draw_info_from_pool(
     let paired = |lengths: &[u64]| -> (u64, bool) {
         let low = lengths.iter().copied().min().unwrap_or(0);
         (low, lengths.iter().any(|value| *value > low))
+    };
+
+    let field_info = |matrix: &crate::data_config::MatrixRef| {
+        let extent = matrix_extent(matrix, x as usize, y as usize, |id| len(id) as usize);
+        SeriesDrawInfo {
+            drawn_count: (extent.cols as u64).saturating_mul(extent.rows as u64),
+            cols: Some(extent.cols as u64),
+            rows: Some(extent.rows as u64),
+            truncated: extent.truncated,
+        }
     };
 
     match &series.render_type {
@@ -624,15 +640,18 @@ pub(super) fn series_draw_info_from_pool(
         // grid the declaration and the data agreed on, which is the only way a
         // host can tell a 10x10 grid drawn as 10x9 from one drawn whole.
         DataRenderType::Field(crate::data_config::FieldSeries { matrix, .. })
-        | DataRenderType::RgbImage(RgbImageSeries { red: matrix, .. }) => {
-            let extent = matrix_extent(matrix, x as usize, y as usize, |id| len(id) as usize);
-            SeriesDrawInfo {
-                drawn_count: (extent.cols as u64).saturating_mul(extent.rows as u64),
-                cols: Some(extent.cols as u64),
-                rows: Some(extent.rows as u64),
-                truncated: extent.truncated,
-            }
-        }
+        | DataRenderType::RgbImage(RgbImageSeries { red: matrix, .. }) => field_info(matrix),
+        // A channel image's lattice is its first channel's (#662); one
+        // without channels is refused by rule and draws nothing.
+        DataRenderType::ChannelImage(image) => match image.channels.first() {
+            Some(channel) => field_info(&channel.matrix),
+            None => SeriesDrawInfo {
+                drawn_count: 0,
+                cols: Some(0),
+                rows: Some(0),
+                truncated: false,
+            },
+        },
         // One box per row of the position column; the record holds one row
         // per category (checked when the boxes are prepared).
         DataRenderType::BoxPlot(_) => {
@@ -788,6 +807,10 @@ pub(super) fn extract_matrix(rt: &DataRenderType) -> Option<&crate::data_config:
         {
             Some(matrix)
         }
+        // A channel image's is its first channel's (#662).
+        DataRenderType::ChannelImage(image) if cfg!(feature = "field") => {
+            image.channels.first().map(|channel| &channel.matrix)
+        }
         DataRenderType::Xy(_)
         | DataRenderType::Histogram(_)
         // A vector's grids are not "the matrix": they are components, not z.
@@ -821,7 +844,7 @@ pub(super) fn extract_matrix(rt: &DataRenderType) -> Option<&crate::data_config:
 /// Derived from `extract_matrix` rather than matched again; an image's
 /// colours are its data, so it reads no colourbar.
 pub(super) fn requires_colorbar(rt: &DataRenderType) -> bool {
-    extract_matrix(rt).is_some() && rt.rgb_image().is_none()
+    extract_matrix(rt).is_some() && rt.image_grid_count() == 0
 }
 
 pub(super) fn extract_errorbar_style(rt: &DataRenderType) -> Option<&DataErrorBarStyleConfig> {
@@ -830,6 +853,7 @@ pub(super) fn extract_errorbar_style(rt: &DataRenderType) -> Option<&DataErrorBa
         DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Vector(_)
         | DataRenderType::CategoryBars(_)
         | DataRenderType::BoxPlot(_)
@@ -858,6 +882,7 @@ pub(super) fn extract_err_y(rt: &DataRenderType) -> Option<&ErrorRef> {
         DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Vector(_)
         | DataRenderType::CategoryBars(_)
         | DataRenderType::BoxPlot(_)
@@ -886,6 +911,7 @@ pub(super) fn extract_err_x(rt: &DataRenderType) -> Option<&ErrorRef> {
         DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Vector(_)
         | DataRenderType::CategoryBars(_)
         | DataRenderType::BoxPlot(_)

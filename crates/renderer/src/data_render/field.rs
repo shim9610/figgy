@@ -64,10 +64,11 @@ pub const FIELD_FLAG_LOG_Z: u32 = 16;
 /// instead of the per-axis binary search.
 pub const FIELD_FLAG_HEXAGONAL: u32 = 32;
 
-/// The grid is a colour image (`DataRenderType::RgbImage`, #139): the red,
-/// green and blue tables follow each other `image[0]` entries apart in the
-/// grid table, each channel mapped linearly from `z_min..z_max` to 0..1; no
-/// colourbar is read.
+/// The grid is a colour image (`DataRenderType::RgbImage`, #139, or
+/// `DataRenderType::ChannelImage`, #662): the channels' tables follow each
+/// other `image[0]` entries apart in the grid table, `image[2]` of them,
+/// each mapped linearly from its window (`levels`) to 0..1 and adding its
+/// colour (`level_colors`); no colourbar is read.
 pub const FIELD_FLAG_RGB: u32 = 64;
 
 /// The group is a triangle mesh (`DataRenderType::TriMesh`, #210):

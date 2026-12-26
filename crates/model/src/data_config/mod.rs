@@ -264,6 +264,15 @@ pub enum DataRenderType {
     /// cell with a non-finite value in any channel is unpainted. Drawn flat
     /// only; see `Config::validate_rgb_image_series`.
     RgbImage(RgbImageSeries),
+    /// Grayscale matrices drawn as one image, each in its own colour and
+    /// added (a multichannel fluorescence image, #662). The channels share
+    /// one lattice (the series' coordinate columns), as an RGB image's do;
+    /// each maps its `window` to 0..1, clamped and raised to its `gamma`,
+    /// and adds its colour times that value. The sum is clamped to 1. A
+    /// non-finite value adds nothing; a pixel where no visible channel has a
+    /// value is unpainted. Drawn flat only; see
+    /// `Config::validate_rgb_image_series`.
+    ChannelImage(ChannelImageSeries),
     /// A vector field (quiver plot): one arrow per sample, with the direction
     /// and length given by the host's `u` / `v` components.
     ///
@@ -801,6 +810,13 @@ impl SeriesConfig {
                     visit(column);
                 }
             }
+            DataRenderType::ChannelImage(image) => {
+                for channel in &image.channels {
+                    for column in &channel.matrix.columns {
+                        visit(column);
+                    }
+                }
+            }
             DataRenderType::Vector(VectorSeries { components, style }) => {
                 match components {
                     VectorComponents::Points { u, v, w } => {
@@ -935,9 +951,13 @@ impl DataRenderType {
     }
 
     /// Whether this kind is gated by the `field` feature (#620): a field
-    /// (heatmap, contours, or a 3D surface of one) or an RGB image.
+    /// (heatmap, contours, or a 3D surface of one), an RGB image or a
+    /// channel image (#662).
     pub(crate) fn is_field_kind(&self) -> bool {
-        matches!(self, Self::Field(_) | Self::RgbImage(_))
+        matches!(
+            self,
+            Self::Field(_) | Self::RgbImage(_) | Self::ChannelImage(_)
+        )
     }
 
     /// Whether this kind is gated by the `radial` feature (#620): a radar

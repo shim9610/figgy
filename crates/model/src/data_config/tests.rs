@@ -4782,6 +4782,136 @@ mod image_tests {
     }
 }
 
+#[cfg(test)]
+mod channel_image_tests {
+    use super::{
+        ChannelImageSeries, DataRenderType, GridLayout, ImageChannel, MatrixOrientation, MatrixRef,
+        SeriesConfig,
+    };
+    use crate::color::Color;
+
+    fn channel(k: usize) -> ImageChannel {
+        ImageChannel::new(
+            MatrixRef {
+                columns: vec![format!("c{k}_0"), format!("c{k}_1")],
+                orientation: MatrixOrientation::ColumnsAreX,
+                grid_layout: GridLayout::Centers,
+            },
+            Color::new(0.0, 1.0, 0.0, 1.0),
+            [0.0, 4095.0],
+        )
+    }
+
+    fn image(channels: Vec<ImageChannel>) -> SeriesConfig {
+        SeriesConfig::new(
+            "img",
+            "x",
+            "y",
+            DataRenderType::ChannelImage(ChannelImageSeries::new(channels)),
+        )
+    }
+
+    /// The rules name an image without channels, channels on different
+    /// lattices, a bad window or gamma, and an opacity past 1 (#662).
+    #[test]
+    fn the_rules_name_each_rejection() {
+        let config = crate::defaults::config();
+        let check =
+            |channels: Vec<ImageChannel>| config.validate_rgb_image_series(&[image(channels)]);
+        assert_eq!(check(vec![channel(0), channel(1)]), Ok(()));
+        assert_eq!(check(vec![]), Err(crate::RuleKind::ImageNoChannels));
+        let mut short = channel(1);
+        short.matrix.columns.pop();
+        assert_eq!(
+            check(vec![channel(0), short]),
+            Err(crate::RuleKind::ImageChannelColumns)
+        );
+        let mut edges = channel(1);
+        edges.matrix.grid_layout = GridLayout::Edges;
+        assert_eq!(
+            check(vec![channel(0), edges]),
+            Err(crate::RuleKind::ImageChannelLattice)
+        );
+        for window in [[1.0, 1.0], [2.0, 1.0], [0.0, f64::INFINITY]] {
+            let mut bad = channel(0);
+            bad.window = window;
+            assert_eq!(
+                check(vec![bad]),
+                Err(crate::RuleKind::ImageChannelWindow),
+                "{window:?}"
+            );
+        }
+        for gamma in [0.0, -1.0, f32::INFINITY, f32::NAN] {
+            assert_eq!(
+                check(vec![channel(0).with_gamma(gamma)]),
+                Err(crate::RuleKind::ImageChannelGamma),
+                "{gamma}"
+            );
+        }
+        let mut opaque = image(vec![channel(0)]);
+        if let DataRenderType::ChannelImage(series) = &mut opaque.render_type {
+            series.opacity = 1.5;
+        }
+        assert_eq!(
+            config.validate_rgb_image_series(&[opaque]),
+            Err(crate::RuleKind::ImageOpacity)
+        );
+    }
+
+    /// Every channel's columns are visited, and the image accessors count
+    /// and name the channels in order.
+    #[test]
+    fn every_channel_is_visited_and_counted() {
+        let series = image(vec![channel(0), channel(1), channel(2)]);
+        let mut visited = Vec::new();
+        series.visit_columns(&mut |id| visited.push(id.to_owned()));
+        for k in 0..3 {
+            assert!(visited.contains(&format!("c{k}_1")), "channel {k}");
+        }
+        assert_eq!(series.render_type.image_grid_count(), 3);
+        assert_eq!(
+            series
+                .render_type
+                .image_grid(2)
+                .map(|m| m.columns[0].as_str()),
+            Some("c2_0")
+        );
+        assert_eq!(series.render_type.image_grid(3), None);
+    }
+
+    /// A channel image round trips, writing a channel's name, gamma and
+    /// visibility only when they differ from the defaults.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn a_channel_image_round_trips_and_omits_its_defaults() {
+        let plain = image(vec![channel(0)]);
+        let json = serde_json::to_value(&plain).unwrap();
+        let written = &json["render_type"]["ChannelImage"]["channels"][0];
+        for key in ["name", "gamma", "visible"] {
+            assert!(written.get(key).is_none(), "{key} is a default");
+        }
+        assert!(json["render_type"]["ChannelImage"].get("shading").is_none());
+        assert_eq!(serde_json::from_value::<SeriesConfig>(json).unwrap(), plain);
+        let edited = image(vec![
+            channel(0).with_name("DAPI").with_gamma(0.5),
+            channel(1).with_visible(false),
+        ]);
+        let json = serde_json::to_value(&edited).unwrap();
+        assert_eq!(
+            json["render_type"]["ChannelImage"]["channels"][0]["name"],
+            "DAPI"
+        );
+        assert_eq!(
+            json["render_type"]["ChannelImage"]["channels"][1]["visible"],
+            false
+        );
+        assert_eq!(
+            serde_json::from_value::<SeriesConfig>(json).unwrap(),
+            edited
+        );
+    }
+}
+
 /// A genomic series names its segment columns among the columns it reads,
 /// so removing one removes the series (#645).
 #[test]

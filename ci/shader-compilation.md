@@ -3803,3 +3803,63 @@ the larger field module: the diagonal lookup is inlined at each
 higher on lavapipe and about 4 MiB in the GPU process, the size of the
 larger modules. The diagonal field itself draws and picks in the time of the
 grid heatmap of the same matrix.
+
+## Channel images (#662)
+
+The image path of the field fill (`common/field_paint.wgsl`,
+`field_image_channel`, `field_image_color`, `field_image_paints`) reads
+`image.z` channels at the channel stride instead of three, each channel's
+window from the `levels` binding and its colour and gamma from
+`level_colors`, and adds them. An `RgbImage` is three channels in pure
+red, green and blue with its range as every window. No binding, bind group
+layout, entry point or pipeline is added or removed; the prewarm contract
+is regenerated (source keys only). The modules that splice the fill grow:
+
+| Module | Basic set | Full set |
+|---|---:|---:|
+| `field` | 144,060 → 145,341 | 166,980 → 168,261 |
+| `tri_mesh` | 112,154 → 113,435 | 135,074 → 136,355 |
+| `surface` | 103,100 → 104,381 | 126,020 → 127,301 |
+| `tri_surface` | 107,116 → 108,397 | 130,036 → 131,317 |
+| `contour_anchor` | 71,522 → 71,786 | 94,442 → 94,706 |
+
+Scenes `heatmap` (#663), `rgb-image` (the same 200 × 200 matrix as each
+channel of an RGB image, new) and `channel-image` (the matrix as four
+channels with their own colours and windows, one with a gamma; new, after
+only) of `crates/renderer/tests/value_label_measure.rs` and
+`crates/web/tests/value_label_timing.rs`. Before is this branch's #663
+commit (25e5db0e) with the two new scenes added; after is this change.
+Measured on 2026-12-26 as in [Diagonal fields](#diagonal-fields-663).
+Medians (min–max) of 3 runs a side, interleaved.
+
+lavapipe:
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame | Peak RSS at the end |
+|---|---:|---:|---:|---:|---:|
+| Heatmap, before | 0.598 s (0.589–0.605) | 0.529 s (0.483–0.658) | 0.988 s (0.930–1.108) | 153 MiB | 210 MiB (209–210) |
+| Heatmap, after | 0.591 s (0.588–0.605) | 0.529 s (0.505–0.537) | 0.913 s (0.880–1.307) | 153 MiB (150–153) | 210 MiB (209–210) |
+| RGB image, before | 0.729 s (0.604–0.743) | 0.533 s (0.521–0.554) | 0.901 s (0.893–0.955) | 153 MiB | 209 MiB (209–210) |
+| RGB image, after | 0.599 s (0.597–0.609) | 0.519 s (0.502–0.539) | 0.945 s (0.918–1.309) | 153 MiB (151–153) | 210 MiB (209–210) |
+| Four channels, after | 0.713 s (0.628–0.773) | 0.537 s (0.519–0.605) | 0.888 s (0.880–1.180) | 154 MiB (153–154) | 210 MiB |
+
+Chromium + SwiftShader:
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| Heatmap, before | 2046 ms (2029–2074) | 461 ms (417–503) | 651 ms (533–747) | 474 MiB (473–478) |
+| Heatmap, after | 1992 ms (1927–2127) | 514 ms (461–522) | 531 ms (436–664) | 476 MiB (473–477) |
+| RGB image, before | 2175 ms (2167–2227) | 616 ms (583–618) | 548 ms (500–787) | 474 MiB (474–478) |
+| RGB image, after | 2102 ms (2041–2351) | 553 ms (516–565) | 542 ms (469–974) | 476 MiB (475–478) |
+| Four channels, after | 2202 ms (2096–2254) | 554 ms (541–646) | 630 ms (557–633) | 475 MiB (473–475) |
+
+Every after median is inside the before range, or below it, on both
+backends, except the heatmap's later frame in the browser: 514 ms against
+461 ms (417–503 ms), the after runs spanning 461–522 ms. A heatmap's fill
+takes the same branch as before and runs no image code, and its lavapipe
+later frame is unchanged (0.529 s both), so this reads as the browser's
+run-to-run spread; it is reported, not explained. The RGB image runs the
+generalized path with three channels. Four channels cost one more channel read per pixel: the
+four-channel image's first frame is 0.1 s slower than the RGB image's on
+lavapipe (the ranges overlap) and its later frame the same. The draw cost
+grows with the number of visible channels and is not capped (rule 10).
+Peak memory moves by at most 2 MiB, inside the spread.

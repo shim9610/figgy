@@ -1322,6 +1322,7 @@ pub(super) fn constellation_supports(rt: &DataRenderType) -> bool {
         DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Vector(_)
         | DataRenderType::CategoryBars(_)
         | DataRenderType::BoxPlot(_)

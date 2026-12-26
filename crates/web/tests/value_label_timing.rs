@@ -39,6 +39,9 @@
 //! `tree` (#646) is a balanced binary tree of 512 leaves (1,023 nodes)
 //! drawn as elbow edges. `heatmap` (#663) is a 200 × 200 grid heatmap and
 //! `hic-diagonal` the same matrix turned 45°, as in `value_label_measure.rs`.
+//! `rgb-image` (#662) reads that matrix as each channel of an RGB image and
+//! `channel-image` as four channels of a channel image, each with its own
+//! colour and window.
 //! With `FIGGY_MEASURE_EXPORTS` set at build time (#795), every scene's
 //! line adds two PNG exports and a PDF export after the first pick, and
 //! with `FIGGY_MEASURE_PREPARE` too, a `prepareExport` before them.
@@ -278,6 +281,8 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
         "hexbin" => hexbin(config),
         "heatmap" => hic(config, false),
         "hic-diagonal" => hic(config, true),
+        "rgb-image" => image_scene(config, false),
+        "channel-image" => image_scene(config, true),
         "cells" => cells(config),
         "xy" => xy(config),
         "points-linear" | "points-probability" | "points-mercator" | "points-genomic" => {
@@ -439,6 +444,44 @@ fn hic_columns() -> Vec<(String, Vec<f64>)> {
         ));
     }
     columns
+}
+
+/// The `rgb-image` and `channel-image` scenes (#662): the `hic_columns`
+/// matrix read as every channel of an RGB image, or of a four-channel
+/// image with its own colours and windows.
+fn image_scene(mut config: Config, channels: bool) -> (Config, Vec<SeriesConfig>) {
+    use renderer::data_config::{MatrixOrientation, MatrixRef};
+    config.colorbar = None;
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = HIC_BINS as f64;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = 0.0;
+        axis.max = HIC_BINS as f64;
+    }
+    let matrix = || {
+        MatrixRef::new(
+            (0..HIC_BINS).map(|i| format!("hic{i}")).collect(),
+            MatrixOrientation::ColumnsAreX,
+        )
+    };
+    let render_type = if channels {
+        {
+            let tint = |r: u8, g: u8, b: u8| renderer::Color::from_rgb8(r, g, b);
+            DataRenderType::ChannelImage(renderer::ChannelImageSeries::new(vec![
+                renderer::ImageChannel::new(matrix(), tint(40, 90, 255), [0.0, 100.0]),
+                renderer::ImageChannel::new(matrix(), tint(40, 230, 60), [5.0, 60.0])
+                    .with_gamma(0.8),
+                renderer::ImageChannel::new(matrix(), tint(255, 40, 220), [10.0, 40.0]),
+                renderer::ImageChannel::new(matrix(), tint(255, 60, 40), [0.0, 20.0]),
+            ]))
+        }
+    } else {
+        DataRenderType::RgbImage(
+            renderer::RgbImageSeries::new(matrix(), matrix(), matrix()).with_range([0.0, 100.0]),
+        )
+    };
+    let series = SeriesConfig::new("img", "hic.bins", "hic.bins", render_type);
+    (config, vec![series])
 }
 
 /// A heatmap of the `hic_columns` matrix, on its grid or turned 45°.
@@ -983,7 +1026,8 @@ async fn first_frame_and_first_pick() {
             .register_column_f64("tree.distance", &distances)
             .unwrap();
     }
-    if name == "heatmap" || name == "hic-diagonal" {
+    if name == "heatmap" || name == "hic-diagonal" || name == "rgb-image" || name == "channel-image"
+    {
         for (id, values) in hic_columns() {
             chart.register_column_f64(&id, &values).unwrap();
         }

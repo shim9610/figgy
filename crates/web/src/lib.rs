@@ -1068,7 +1068,8 @@ fn prepare_demo_declarations(
                     contour: None, ..
                 })
                 | DataRenderType::TriMesh(renderer::TriMeshSeries { contour: None, .. })
-                | DataRenderType::RgbImage(_) => cycle.color(index),
+                | DataRenderType::RgbImage(_)
+                | DataRenderType::ChannelImage(_) => cycle.color(index),
                 // A molecule in one colour shows it (#560); element, chain,
                 // residue and value colours have no swatch.
                 DataRenderType::Molecule(molecule) => match molecule.resolved_style().color {
@@ -4380,9 +4381,9 @@ mod web {
                 VectorScale, VectorStyle, Violin, ViolinBody, ViolinHalf, ViolinStyle,
             };
             use renderer::{
-                BoxSeries, CategoryBarSeries, Color, DataRenderType, HistogramSeries,
-                ParallelSeries, RangeBarSeries, RgbImageSeries, SeriesConfig, TernarySeries,
-                VectorSeries,
+                BoxSeries, CategoryBarSeries, ChannelImageSeries, Color, DataRenderType,
+                HistogramSeries, ImageChannel, ParallelSeries, RangeBarSeries, RgbImageSeries,
+                SeriesConfig, TernarySeries, VectorSeries,
             };
 
             const AXES: usize = 20;
@@ -5056,6 +5057,40 @@ mod web {
                     pick: cell("image", 1, 2),
                     keys: keys(&["x", "y", "red", "green", "blue"]),
                 },
+                SelectionScene {
+                    name: "channel image",
+                    columns: vec![
+                        column("cx", &[0.0, 1.0]),
+                        column("cy", &[0.0, 1.0, 2.0]),
+                        column("d0", &[100.0, 200.0, 300.0]),
+                        column("d1", &[400.0, 500.0, 600.0]),
+                        column("f0", &[1.0, 2.0, 3.0]),
+                        column("f1", &[4.0, 5.0, 6.0]),
+                    ],
+                    record: None,
+                    ragged: vec![],
+                    edit: |_| {},
+                    series: series(
+                        "channels",
+                        "cx",
+                        "cy",
+                        DataRenderType::ChannelImage(ChannelImageSeries::new(vec![
+                            ImageChannel::new(
+                                matrix(&["d0", "d1"], GridLayout::Centers),
+                                Color::from_rgb8(0, 0, 255),
+                                [0.0, 600.0],
+                            ),
+                            ImageChannel::new(
+                                matrix(&["f0", "f1"], GridLayout::Centers),
+                                Color::from_rgb8(255, 0, 255),
+                                [0.0, 6.0],
+                            )
+                            .with_visible(false),
+                        ])),
+                    ),
+                    pick: cell("channels", 1, 2),
+                    keys: keys(&["x", "y", "channels"]),
+                },
             ]
         }
 
@@ -5276,6 +5311,14 @@ mod web {
                 }
                 if scene.name.starts_with("parallel") {
                     assert_eq!(details["values"].as_array().map(Vec::len), Some(20));
+                }
+                // Every channel's value at the cell, the hidden one too (#662).
+                if scene.name == "channel image" {
+                    let channels: Vec<f64> = details["channels"]
+                        .as_array()
+                        .map(|values| values.iter().filter_map(|v| v.as_f64()).collect())
+                        .unwrap_or_default();
+                    assert_eq!(channels, [600.0, 6.0]);
                 }
                 if scene.name.starts_with("3D point vector") {
                     for (key, value) in [("z", 0.4), ("u", 0.0), ("v", 0.1), ("w", 0.3)] {

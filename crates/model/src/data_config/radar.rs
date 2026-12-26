@@ -496,6 +496,11 @@ impl crate::config::Config {
                 DataRenderType::RgbImage(RgbImageSeries { red, shading, .. }) => {
                     (red, Some(shading))
                 }
+                // So do a channel image's (#662).
+                DataRenderType::ChannelImage(image) => match image.channels.first() {
+                    Some(channel) => (&channel.matrix, Some(&image.shading)),
+                    None => continue,
+                },
                 DataRenderType::Field(crate::data_config::FieldSeries {
                     matrix,
                     contour: Some(_),
@@ -602,6 +607,11 @@ impl crate::config::Config {
     /// `view_3d`). Polar charts reject every field series (the renderer's
     /// rule), and a hexagonal lattice follows
     /// [`validate_hexagonal_series`](Self::validate_hexagonal_series).
+    ///
+    /// A channel image ([`DataRenderType::ChannelImage`], #662) is held to
+    /// the same lattice, opacity and flatness rules across its channels; it
+    /// has at least one channel, and each channel's window is finite with a
+    /// smaller low end and its gamma finite and positive.
     pub(crate) fn validate_rgb_image_series(
         &self,
         series: &[SeriesConfig],
@@ -637,6 +647,38 @@ impl crate::config::Config {
                 return Err(crate::RuleKind::ImageRange);
             }
             if !opacity.is_finite() || !(0.0..=1.0).contains(opacity) {
+                return Err(crate::RuleKind::ImageOpacity);
+            }
+            if self.view_3d().is_some() {
+                return Err(crate::RuleKind::View3dImage);
+            }
+        }
+        for item in series {
+            let DataRenderType::ChannelImage(image) = &item.render_type else {
+                continue;
+            };
+            let Some(first) = image.channels.first() else {
+                return Err(crate::RuleKind::ImageNoChannels);
+            };
+            for channel in &image.channels {
+                let matrix = &channel.matrix;
+                if matrix.columns.len() != first.matrix.columns.len() {
+                    return Err(crate::RuleKind::ImageChannelColumns);
+                }
+                if matrix.orientation != first.matrix.orientation
+                    || matrix.grid_layout != first.matrix.grid_layout
+                {
+                    return Err(crate::RuleKind::ImageChannelLattice);
+                }
+                let [lo, hi] = channel.window;
+                if !lo.is_finite() || !hi.is_finite() || !(lo < hi) {
+                    return Err(crate::RuleKind::ImageChannelWindow);
+                }
+                if !channel.gamma.is_finite() || !(channel.gamma > 0.0) {
+                    return Err(crate::RuleKind::ImageChannelGamma);
+                }
+            }
+            if !image.opacity.is_finite() || !(0.0..=1.0).contains(&image.opacity) {
                 return Err(crate::RuleKind::ImageOpacity);
             }
             if self.view_3d().is_some() {

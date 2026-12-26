@@ -1084,6 +1084,7 @@ name.
 | `Histogram { bar }` | bar | Bars from host-binned `(edges, counts)`. `bar.orientation` alone decides which column is which: `Vertical` = `x_column` edges / `y_column` counts, `Horizontal` the reverse. The `edges = counts + 1` length relation is never used to guess |
 | `Heatmap { matrix, fill, surface?, projection? }` | fill | Filled field only; a surface on a 3D chart (`surface` its look, see [`View3d`](#view3d-configview_3d)); `projection: "Diagonal"` turns the cells 45° ([Diagonal fields](#diagonal-fields-hi-c-contact-maps)) |
 | `RgbImage { red, green, blue, range, shading, opacity }` | fill | A colour image: three matrices on one lattice, each channel mapped linearly from `range` to 0..1; no colourbar. See [Colour images](#colour-images-imshow) |
+| `ChannelImage { channels, shading, opacity }` | fill | A multichannel (fluorescence) image: one grayscale matrix per channel on one lattice, each shown through its window in its colour and added; no colourbar. See [Channel images](#channel-images-fluorescence) |
 | `Contour { matrix, contour }` | contour | Contour lines only; on a 3D chart's floor |
 | `HeatmapContour { matrix, fill, contour, surface? }` | fill + contour | Filled field with lines over it; on a 3D chart, the surface with the lines on the floor |
 | `Vector { components, style }` | vector | An arrow per sample: `components` is a (u, v) column pair aligned with the x / y anchors (`Points`) or two matrices over the coordinate columns (`Grid`); `style` is the arrow's colour, sizes, pivot, scale and optional colour map. On a 3D chart a `Points` vector also reads `w` and the series' `z_column` ([Vector fields in 3D](#vector-fields-in-3d)). See [Vector fields](#vector-fields) |
@@ -1524,6 +1525,48 @@ channels have the same number of columns, orientation and grid layout,
 `opacity` is `0..=1`, the chart is flat (no `view_3d`) and rectangular
 ("images are not drawn on polar axes"), and the columns are resident
 (streamed sources are rejected).
+
+<a id="channel-images-fluorescence"></a>
+
+#### Channel images (fluorescence)
+
+`DataRenderType::ChannelImage(ChannelImageSeries { channels, shading, opacity })`
+([#662](https://github.com/shim9610/figgy/issues/662)) draws a multichannel
+microscope image: one grayscale matrix per channel (a nuclear stain, a
+membrane marker, a probe), each shown in its own colour and added, as an
+image viewer does. Each `ImageChannel { name, matrix, color, window, gamma,
+visible }` is a `MatrixRef` on the series' lattice (every channel shares its
+column count, orientation and grid layout, as an `RgbImage`'s do). At each
+pixel a visible channel adds
+`color · clamp((v − window[0]) / (window[1] − window[0]), 0, 1)^gamma`; the
+sum is clamped to 1 and drawn at `opacity`. A non-finite value adds
+nothing; a pixel where no visible channel has a value is unpainted and not
+picked. `Flat` and `Interpolated` shading are an `RgbImage`'s. `gamma`
+defaults to 1 and `visible` to true; a hidden channel keeps its matrix and
+settings. `name` is the channel's legend label: the image itself has no
+legend mark, and a host lists each channel with a swatch of its colour
+(`symbol_segments` with `append_legend_entry`).
+
+There is no channel count limit (rule 10): the channels' column tables are
+one grid table and their windows, colours and gammas one channel table of
+32 bytes a channel (the field bindings' `levels` and `level_colors`).
+Editing a channel's colour, window, gamma or visibility rewrites that small
+table; the matrices are never copied or uploaded again. The draw cost grows
+with the number of visible channels per pixel and is not capped. Pool
+memory is the matrices' own: a 2,048² image of five f32 channels is 80 MiB.
+
+Hover, click, `step_selection` and the picked outline are the heatmap's
+cell interactions; a picked cell's `selectionDetails()` reports every
+channel's value, hidden ones too, in channel order as `channels`. The drawn
+extent is the smallest of the visible channels'.
+
+The rules (`Config::validate_rgb_image_series`, at registration): at least
+one channel (`ImageNoChannels`), the channels' lattices match
+(`ImageChannelColumns`, `ImageChannelLattice`), every window is finite with a
+smaller low end (`ImageChannelWindow`), every gamma finite and positive
+(`ImageChannelGamma`), `opacity` is `0..=1`, the chart is flat and
+rectangular, and the columns are resident (streamed sources are rejected
+with `StreamedImage`).
 
 <!-- contour-contract: scope=config-en max-levels=1024 -->
 `ContourConfig.levels` is always an explicit list in data units; there is no
@@ -2341,6 +2384,7 @@ pub struct Config {
 | `Histogram { bar }` | bar | 호스트가 집계한 경계·빈도 `(edges, counts)`로 막대를 그린다. `bar.orientation`이 `Vertical`이면 X컬럼이 경계, Y컬럼이 빈도이며 `Horizontal`은 반대다. `edges = counts + 1`이라는 길이 관계로 역할을 추측하지 않는다. |
 | `Heatmap { matrix, fill, surface? }` | fill | 면만. 3D 차트에서는 곡면 |
 | `RgbImage { red, green, blue, range, shading, opacity }` | fill | 컬러 이미지. 같은 격자 위의 행렬 세 개를 R·G·B 채널로 읽어 `range`를 0..1로 선형 매핑한다. 색상 막대를 쓰지 않는다 |
+| `ChannelImage { channels, shading, opacity }` | fill | 다채널(형광) 이미지. 같은 격자 위의 회색조 행렬을 채널마다 창(window)과 색으로 보여 주고 더한다. 색상 막대를 쓰지 않는다 |
 | `Contour { matrix, contour }` | contour | 선만. 3D 차트에서는 바닥에 |
 | `HeatmapContour { matrix, fill, contour, surface? }` | fill + contour | 면 + 그 위의 선. 3D 차트에서는 곡면과 바닥의 선 |
 | `Vector { components, style }` | vector | 표본마다 화살표 하나. `components`는 X·Y 앵커와 정렬된 (u, v) 컬럼 쌍(`Points`) 또는 좌표 컬럼 위의 행렬 두 개(`Grid`)이고, `style`은 색·크기·피벗·스케일·선택적 색상 매핑이다. 3D 차트에서 `Points` 벡터는 `w`와 시리즈의 `z_column`도 읽는다([3D 벡터장](#3d-벡터장)). [벡터장](#벡터장) 참고 |
@@ -2511,6 +2555,8 @@ pub struct Config {
 
 행렬 기반 세 형식은 등록된 컬럼 ID를 격자 순서대로 나열한 `MatrixRef { columns, orientation, grid_layout }`로 격자를 지정한다. `Heatmap`은 비상주(스트리밍) 컬럼도 쓸 수 있으며, 이때는 등록된 원본을 구간별로 나누어 다시 읽는다.
 `grid_layout`은 좌표가 셀 경계(`Edges`, n+1개)인지, 중심(`Centers`, n개)인지, 육각 격자의 중심(`Hexagonal`, n개)인지 명시하며 배열 길이로 추측하지 않는다. 선언과 데이터의 크기가 다르면 공통으로 사용할 수 있는 범위까지만 그리고 잘림 여부를 알린다.
+
+`ChannelImage`([#662](https://github.com/shim9610/figgy/issues/662))는 다채널 현미경 이미지다. 채널마다 회색조 행렬(`ImageChannel::matrix`, 시리즈의 격자를 공유)을 자기 색으로 보여 주고 더한다. 픽셀마다 보이는 채널이 `color · clamp((v − window[0]) / (window[1] − window[0]), 0, 1)^gamma`를 더하고 합은 1에서 자른다. 유한하지 않은 값은 아무것도 더하지 않고, 보이는 채널 어느 것에도 값이 없는 픽셀은 그리지 않고 피킹도 하지 않는다. `gamma` 기본값은 1, `visible` 기본값은 `true`이며, `name`은 범례 이름이다. 이미지 자체에는 범례 기호가 없고 호스트가 채널 색 견본으로 채널마다 항목을 쓴다. 채널 개수 제한은 없다(규칙 10). 색·창·감마·보이기를 바꾸면 채널당 32바이트인 채널 표만 다시 쓰고 행렬은 복사하지 않는다. 피킹한 셀의 `selectionDetails()`는 숨긴 채널을 포함해 모든 채널의 값을 `channels`로 보고한다. 채널이 없거나(`ImageNoChannels`), 격자가 다르거나(`ImageChannelColumns`, `ImageChannelLattice`), 창(`ImageChannelWindow`)이나 감마(`ImageChannelGamma`)가 잘못됐거나, 3D·극좌표 차트이거나, 스트리밍 소스(`StreamedImage`)이면 거부한다.
 
 `FieldSeries::projection`의 기본값은 `Grid`다. `Diagonal`([#663](https://github.com/shim9610/figgy/issues/663))은 x·y 좌표가 같은 축의 위치인 행렬(Hi-C 접촉 지도처럼 염색체 구간의 bin)의 위쪽 삼각형을 45° 돌려 그린다. 셀 `(i, j)`는 중심이 `((x_i + y_j) / 2, y_j − x_i)`인 마름모가 되고, x축은 위치, y축은 두 위치 사이의 거리다. 거리가 음수인 아래쪽 절반은 그리지 않는다. 호스트는 행렬을 그대로 올리고, 렌더러가 픽셀마다 원래 셀을 거꾸로 찾으므로 다시 표본화하거나 복사하지 않는다. 채우기·피킹·선택 외곽선·`step_selection`이 같은 셀을 읽고, 피킹은 행렬 인덱스를 보고한다. 자동 맞춤은 x를 `(x_min + y_min) / 2`부터 `(x_max + y_max) / 2`까지, y를 0부터 `y_max − x_min`까지로 잡는다. `Heatmap`에서만 쓰며, 등고선(`DiagonalContours`), 육각 격자(`DiagonalHexagonalGrid`), 로그·끊긴·범주 축(`DiagonalAxes`), 3D·극좌표 차트(`DiagonalChart`), 스트리밍 소스(`StreamedDiagonal`)는 거부한다. JSON에서는 `Heatmap`의 `"projection": "Diagonal"`이며 `Grid`이면 생략한다.
 

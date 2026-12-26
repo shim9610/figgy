@@ -854,6 +854,144 @@ impl RgbImageSeries {
     }
 }
 
+/// The fields of a [`DataRenderType::ChannelImage`] series (#662): one
+/// grayscale matrix per channel, each coloured and added.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct ChannelImageSeries {
+    /// The channels, drawn in any order (they add). At least one; no upper
+    /// count.
+    pub channels: Vec<ImageChannel>,
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default = "crate::defaults::image_shading",
+            skip_serializing_if = "is_default_image_shading"
+        )
+    )]
+    pub shading: Shading,
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default = "crate::defaults::image_opacity",
+            skip_serializing_if = "is_default_image_opacity"
+        )
+    )]
+    pub opacity: f32,
+}
+
+impl ChannelImageSeries {
+    /// An image of `channels` with the documented shading and opacity.
+    pub fn new(channels: Vec<ImageChannel>) -> Self {
+        Self {
+            channels,
+            shading: crate::defaults::image_shading(),
+            opacity: crate::defaults::image_opacity(),
+        }
+    }
+
+    /// Sets [`Self::shading`], for chained construction.
+    pub fn with_shading(mut self, shading: Shading) -> Self {
+        self.shading = shading;
+        self
+    }
+
+    /// Sets [`Self::opacity`], for chained construction.
+    pub fn with_opacity(mut self, opacity: f32) -> Self {
+        self.opacity = opacity;
+        self
+    }
+}
+
+/// One channel of a [`ChannelImageSeries`]: a grayscale matrix, the colour
+/// it is shown in and its contrast window.
+///
+/// At each pixel a visible channel adds
+/// `color · clamp((v − window[0]) / (window[1] − window[0]), 0, 1)^gamma`;
+/// the sum is clamped to 1. A non-finite value adds nothing.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct ImageChannel {
+    /// The channel's name, for its legend entry (for example `"DAPI"`).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "String::is_empty")
+    )]
+    pub name: String,
+    pub matrix: MatrixRef,
+    /// The colour full intensity adds (its alpha is not read).
+    pub color: Color,
+    /// The values shown as black and as full colour; finite, low end first.
+    pub window: [f64; 2],
+    /// The exponent applied to the windowed value; finite and positive
+    /// (1, a straight ramp, by default).
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default = "crate::defaults::channel_gamma",
+            skip_serializing_if = "is_default_channel_gamma"
+        )
+    )]
+    pub gamma: f32,
+    /// Whether the channel adds to the image (true by default); a hidden
+    /// channel keeps its matrix and settings.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default = "yes", skip_serializing_if = "is_true")
+    )]
+    pub visible: bool,
+}
+
+impl ImageChannel {
+    /// A visible channel of `matrix` in `color`, `window[0]` black and
+    /// `window[1]` full colour, with a straight ramp and no name.
+    pub fn new(matrix: MatrixRef, color: Color, window: [f64; 2]) -> Self {
+        Self {
+            name: String::new(),
+            matrix,
+            color,
+            window,
+            gamma: crate::defaults::channel_gamma(),
+            visible: true,
+        }
+    }
+
+    /// Sets [`Self::name`], for chained construction.
+    pub fn with_name(mut self, name: impl Into<String>) -> Self {
+        self.name = name.into();
+        self
+    }
+
+    /// Sets [`Self::gamma`], for chained construction.
+    pub fn with_gamma(mut self, gamma: f32) -> Self {
+        self.gamma = gamma;
+        self
+    }
+
+    /// Sets [`Self::visible`], for chained construction.
+    pub fn with_visible(mut self, visible: bool) -> Self {
+        self.visible = visible;
+        self
+    }
+}
+
+#[cfg(feature = "serde")]
+fn is_default_channel_gamma(gamma: &f32) -> bool {
+    *gamma == crate::defaults::channel_gamma()
+}
+
+#[cfg(feature = "serde")]
+fn yes() -> bool {
+    true
+}
+
+#[cfg(feature = "serde")]
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
 /// Without the `field` feature a heatmap, contours, a hexbin and an RGB
 /// image are refused by name (#620).
 #[cfg(all(test, feature = "helpers", not(feature = "field")))]

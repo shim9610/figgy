@@ -677,19 +677,28 @@ selection outline is `width_px` inside the nearest of the six bisectors
 (`hex_edge_distance_px`, the bisector's lattice-metric normal scaled into
 pixels). Nothing per cell is stored; the lookup is O(1) per fragment.
 
-**Colour images** (`FIELD_RGB`, `DataRenderType::RgbImage`, #139). The
-three channel grids share one `GridColumn` table: the green table follows
-the red one `FieldParams.image.x` entries later and the blue table
-`2 · image.x` (the channel stride is the red grid's column count;
-`grid_value_in(c, r, offset)` reads a table entry at an offset). With the
-flag set, `fs_main` paints `field_image_color` instead of the ramp: each
-channel is `field_fill_sample` at the located cell (flat, or the bilinear
-blend under `FIELD_INTERPOLATED`) mapped linearly from `z_min..z_max`
-(the `range` pair; never logarithmic) to 0..1 and clamped
-(`field_image_channel`), premultiplied by `opacity`; a channel that is
-unplaceable or non-finite leaves the cell unpainted, and the pick gate
-(`field_image_paints`) answers nothing there. The stop table is one
-padding entry (`stop_count` 0) and `nan_color` is transparent. The
+**Colour images** (`FIELD_RGB`, `DataRenderType::RgbImage`, #139, and
+`DataRenderType::ChannelImage`, #662). The drawn channels' grids share one
+`GridColumn` table: channel `k`'s table starts `k · FieldParams.image.x`
+entries in (the channel stride is the first grid's column count;
+`grid_value_in(c, r, offset)` reads a table entry at an offset), and
+`image.z` channels are drawn. Their windows are the `levels` binding, four
+f32 a channel (the f32 pairs of the low and the high end, `levels[4k..4k +
+4]`), and their colours `level_colors[k].rgb` with the gamma in `.a`: no
+binding is added, and the channel count is a loop bound read from the
+params, never a constant (rule 10). With the flag set, `fs_main` paints
+`field_image_color` instead of the ramp: each channel is
+`field_fill_sample` at the located cell (flat, or the bilinear blend under
+`FIELD_INTERPOLATED`) mapped linearly from its window to 0..1 and clamped
+(`field_image_channel`), raised to its gamma where that is not 1 (`pow`
+only above 0), times its colour; the channels add, the sum is clamped to 1
+and premultiplied by `opacity`. `image.w` says what a channel without a
+value does: 1 (an RGB image, three channels in pure red, green and blue
+with its range as every window, the same arithmetic as before #662) leaves
+the cell unpainted; 0 (a channel image, whose hidden channels are not in
+the tables) adds nothing, and a cell no channel covers is unpainted. The
+pick gate (`field_image_paints`) answers by the same rule. The stop table
+is one padding entry (`stop_count` 0) and `nan_color` is transparent. The
 `Shading` lattice, the cell pick and `selected_cell_coverage` are the
 heatmap's.
 

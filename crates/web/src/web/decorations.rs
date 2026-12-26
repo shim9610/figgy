@@ -572,6 +572,7 @@ impl ChartCtx<'_> {
                 // An image's colours are its data: the colourbar maps none
                 // of its channels.
                 DataRenderType::RgbImage(_)
+                | DataRenderType::ChannelImage(_)
                 | DataRenderType::Xy(renderer::data_config::XySeries { scatter: None, .. })
                 | DataRenderType::Histogram(_)
                 | DataRenderType::CategoryBars(_)

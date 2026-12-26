@@ -33,6 +33,7 @@ fn text(value: &str) -> Value {
 /// One series of every builder (#357 families), with a label.
 fn every_series() -> Vec<SeriesConfig> {
     use renderer::data_config::{GridLayout, MatrixOrientation, MatrixRef};
+    use renderer::{Color, ImageChannel};
     let matrix = || {
         MatrixRef::new(
             vec!["m0".into(), "m1".into()],
@@ -50,6 +51,18 @@ fn every_series() -> Vec<SeriesConfig> {
         SeriesConfig::contours("contours", "hx", "hy", matrix(), vec![0.5, 1.0]),
         SeriesConfig::hexbin("hexbin", "hx", "hy", matrix()),
         SeriesConfig::rgb_image("image", "hx", "hy", matrix(), matrix(), matrix()),
+        SeriesConfig::channel_image(
+            "channels",
+            "hx",
+            "hy",
+            vec![
+                ImageChannel::new(matrix(), Color::from_rgb8(0, 0, 255), [100.0, 3000.0])
+                    .with_name("DAPI")
+                    .with_gamma(0.8),
+                ImageChannel::new(matrix(), Color::from_rgb8(0, 255, 0), [80.0, 1500.0])
+                    .with_visible(false),
+            ],
+        ),
         SeriesConfig::vectors("vectors", "x", "y", "u", "v"),
         SeriesConfig::streamlines("streamlines", "x", "y"),
         SeriesConfig::category_bars("bars", "positions", "values"),

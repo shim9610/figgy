@@ -808,7 +808,7 @@ impl Config {
                 }
                 None
             }
-            DataRenderType::RgbImage(_) => {
+            DataRenderType::RgbImage(_) | DataRenderType::ChannelImage(_) => {
                 return Err(crate::RuleKind::PolarImage);
             }
             DataRenderType::Vector(_) => {

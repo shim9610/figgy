@@ -125,6 +125,7 @@ impl From<WireRenderType> for DataRenderType {
             }),
             WireRenderType::Histogram(series) => DataRenderType::Histogram(series),
             WireRenderType::RgbImage(series) => DataRenderType::RgbImage(series),
+            WireRenderType::ChannelImage(series) => DataRenderType::ChannelImage(series),
             WireRenderType::Vector(series) => DataRenderType::Vector(series),
             WireRenderType::CategoryBars(series) => DataRenderType::CategoryBars(series),
             WireRenderType::BoxPlot(series) => DataRenderType::BoxPlot(series),
@@ -251,6 +252,7 @@ impl TryFrom<DataRenderType> for WireRenderType {
             }
             DataRenderType::Histogram(series) => WireRenderType::Histogram(series),
             DataRenderType::RgbImage(series) => WireRenderType::RgbImage(series),
+            DataRenderType::ChannelImage(series) => WireRenderType::ChannelImage(series),
             DataRenderType::Vector(series) => WireRenderType::Vector(series),
             DataRenderType::CategoryBars(series) => WireRenderType::CategoryBars(series),
             DataRenderType::BoxPlot(series) => WireRenderType::BoxPlot(series),
@@ -401,6 +403,7 @@ pub(crate) enum WireRenderType {
         projection: FieldProjection,
     },
     RgbImage(RgbImageSeries),
+    ChannelImage(ChannelImageSeries),
     /// Contour lines only — the field is not filled.
     Contour {
         matrix: MatrixRef,

@@ -57,8 +57,12 @@ struct FieldParams {
     level_color_count: u32,
     z_min: vec2<f32>,
     z_max: vec2<f32>,
-    /// `(channel stride, 0, 0, 0)`: an image's (`FIELD_RGB`) green and blue
-    /// tables follow the red one `image.x` and `2 · image.x` entries later.
+    /// An image's (`FIELD_RGB`, #139, #662) channel layout: channel `k`'s
+    /// table is `k · image.x` entries into `grid`, `image.z` channels are
+    /// drawn, and `image.w` is 1 where every channel must have a value (an
+    /// RGB image) and 0 where a missing value adds nothing (a channel
+    /// image). Their windows are in `levels`, their colours and gammas in
+    /// `level_colors` (`field_image_color`).
     /// `image.y` of a hexagonal grid (#692): the lattice check's verdict,
     /// written on the GPU before the grid is drawn (`hex_lattice_check.wgsl`):
     /// 0 for uniform coordinate columns, non-zero for a lattice that draws

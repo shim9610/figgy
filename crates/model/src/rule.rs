@@ -497,6 +497,9 @@ rule_kinds! {
         ImageChannelLattice => "an image's channels share one lattice: the same orientation and grid layout",
         ImageRange => "an image's range is finite with a smaller low end",
         ImageOpacity => "an image's opacity is 0..=1",
+        ImageNoChannels => "a channel image has at least one channel",
+        ImageChannelWindow => "an image channel's window is finite with a smaller low end",
+        ImageChannelGamma => "an image channel's gamma is finite and positive",
         RadarNotPolar => "radar series are drawn on a polar chart (Config.polar)",
         RadarAngleAxis => "radar series need a categorical angle axis: bottom_x.categories on the polar chart",
         RadarInterpolation => "radar polygons have straight edges: the polar interpolation must be Chord",
@@ -2740,6 +2743,18 @@ mod tests {
                 "an image's range is finite with a smaller low end",
             ),
             (RuleKind::ImageOpacity, "an image's opacity is 0..=1"),
+            (
+                RuleKind::ImageNoChannels,
+                "a channel image has at least one channel",
+            ),
+            (
+                RuleKind::ImageChannelWindow,
+                "an image channel's window is finite with a smaller low end",
+            ),
+            (
+                RuleKind::ImageChannelGamma,
+                "an image channel's gamma is finite and positive",
+            ),
             (
                 RuleKind::RadarNotPolar,
                 "radar series are drawn on a polar chart (Config.polar)",

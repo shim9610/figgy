@@ -578,6 +578,7 @@ fn takes_palette(series: &SeriesConfig) -> bool {
         DataRenderType::Field(_)
             | DataRenderType::TriMesh(_)
             | DataRenderType::RgbImage(_)
+            | DataRenderType::ChannelImage(_)
             | DataRenderType::EnergyLevels(_)
             | DataRenderType::Feynman(_)
             // Dependency links keep their own accent (#357).
@@ -667,6 +668,7 @@ pub(crate) fn recolor_series(series: &mut SeriesConfig, c: Color) {
         DataRenderType::Field(crate::data_config::FieldSeries { contour: None, .. })
         | DataRenderType::TriMesh(crate::tri_mesh::TriMeshSeries { contour: None, .. })
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         // A tile matrix's colours are its glyph table's (#648).
         | DataRenderType::TileMatrix(_) => {}
         // The arrow colour joins the cycle; a colour map, when set, still

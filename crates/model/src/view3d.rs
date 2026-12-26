@@ -986,7 +986,9 @@ impl Config {
                     }
                     continue;
                 }
-                DataRenderType::RgbImage(_) if view_3d.is_some() => {
+                DataRenderType::RgbImage(_) | DataRenderType::ChannelImage(_)
+                    if view_3d.is_some() =>
+                {
                     return Err(crate::RuleKind::View3dImage);
                 }
                 DataRenderType::Parallel(_) if view_3d.is_some() => {
