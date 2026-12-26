@@ -627,14 +627,11 @@ fn annotations(
     let space = frame.annotation_space();
     let scale = frame.scale;
     let gpu = cache.gpu().clone();
-    if cache.annotations.needs_raster(
-        &config.annotations,
-        space,
-        frame.size,
-        scale,
-        selected,
-        guides,
-    ) {
+    let whole = crate::annotation::whole(frame.size);
+    if cache
+        .annotations
+        .needs_raster(&config.annotations, space, whole, scale, selected, guides)
+    {
         let ledger = gpu.ledger();
         let needed = ledger.total_bytes().saturating_add(
             cache
@@ -652,6 +649,7 @@ fn annotations(
         &config.annotations,
         space,
         frame.size,
+        whole,
         scale,
         selected,
         guides,

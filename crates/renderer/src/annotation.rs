@@ -944,6 +944,20 @@ pub struct BoundedAnnotationFrame {
     target: Option<wgpu::RenderPipeline>,
     visible: bool,
     size: (u32, u32),
+    /// The part of the chart the textures cover, in its physical pixels:
+    /// the whole chart, or a radial frame's window (#615).
+    window: crate::layout::Rect,
+}
+
+#[cfg(feature = "map")]
+/// The whole of a chart of `size` physical pixels, as a window.
+pub(crate) fn whole(size: (u32, u32)) -> crate::layout::Rect {
+    crate::layout::Rect {
+        x: 0,
+        y: 0,
+        width: size.0,
+        height: size.1,
+    }
 }
 
 impl BoundedAnnotationFrame {
@@ -979,9 +993,26 @@ impl BoundedAnnotationFrame {
         )
     }
 
-    /// Physical size of the textures, matching the chart frame.
+    /// Physical size of the chart frame the layer is drawn over.
     pub fn size(&self) -> (u32, u32) {
         self.size
+    }
+
+    /// The part of the chart the layer draws, in its physical pixels: the
+    /// window of the radial frame it was prepared for
+    /// ([`crate::RadialFrame::window`], #615), or the whole chart.
+    pub fn window(&self) -> crate::layout::Rect {
+        self.window
+    }
+
+    /// The window inside `area`, the chart's region: the layer's viewport.
+    fn window_in(&self, area: crate::layout::Rect) -> crate::layout::Rect {
+        crate::layout::Rect {
+            x: area.x + self.window.x,
+            y: area.y + self.window.y,
+            width: self.window.width,
+            height: self.window.height,
+        }
     }
 
     /// `true` when [`Self::draw_overlay`] draws something.
@@ -999,12 +1030,13 @@ impl BoundedAnnotationFrame {
     /// with the whole attachment as the region.
     pub fn draw_overlay(&self, pass: &mut wgpu::RenderPass<'_>) {
         let area = self.area_at_origin();
+        let window = self.window_in(area);
         self.draw(
             pass,
             self.target.as_ref(),
             crate::PaintTarget::new(self.size),
             area,
-            area,
+            window,
         );
     }
 
@@ -1052,7 +1084,7 @@ impl BoundedAnnotationFrame {
                 ),
             });
         }
-        if let Some(clip) = target.clamp(area) {
+        if let Some(clip) = target.clamp(self.window_in(area)) {
             self.draw(pass, self.target.as_ref(), target, area, clip);
         }
         Ok(())
@@ -1062,7 +1094,8 @@ impl BoundedAnnotationFrame {
     /// The export's draw into its own single-sample target.
     pub(crate) fn draw_overlay_export(&self, pass: &mut wgpu::RenderPass<'_>) {
         let area = self.area_at_origin();
-        self.draw(pass, None, crate::PaintTarget::new(self.size), area, area);
+        let window = self.window_in(area);
+        self.draw(pass, None, crate::PaintTarget::new(self.size), area, window);
     }
 
     fn area_at_origin(&self) -> crate::layout::Rect {
@@ -1091,7 +1124,7 @@ impl BoundedAnnotationFrame {
         ) else {
             return;
         };
-        to.set_viewport(pass, area);
+        to.set_viewport(pass, self.window_in(area));
         pass.set_scissor_rect(clip.x, clip.y, clip.width, clip.height);
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &layer.bind_group, &[]);
@@ -1187,14 +1220,18 @@ impl RadialAnnotationCache {
     /// visible item is drawn above the slices. A span is never drawn on the
     /// radial chart (it has no value axes), so it needs none.
     pub fn bytes_needed(&self, layer: &AnnotationLayer, size: (u32, u32)) -> u64 {
+        // `size` is the window's: the textures cover only it (#615).
         let overlay = layer.items.iter().any(|i| i.visible && !i.is_underlay());
         u64::from(size.0) * u64::from(size.1) * 4 * u64::from(overlay)
     }
 
+    /// The key of a raster of `window`, a part of the chart in its physical
+    /// pixels: its pixel (0, 0) is the window's corner, at logical
+    /// `window / scale`, exact at 1x and 2x (#615).
     fn key(
         layer: &AnnotationLayer,
         space: PixelSpace,
-        size: (u32, u32),
+        window: crate::layout::Rect,
         scale: f32,
         selected: Option<usize>,
         guides: crate::layout::SnapGuides,
@@ -1208,8 +1245,8 @@ impl RadialAnnotationCache {
                     .with_items(items.clone())
             },
             space,
-            origin: [0.0, 0.0],
-            size,
+            origin: [window.x as f32 / scale, window.y as f32 / scale],
+            size: (window.width, window.height),
             scale,
             selected,
             guides,
@@ -1224,17 +1261,19 @@ impl RadialAnnotationCache {
         &self,
         layer: &AnnotationLayer,
         space: PixelSpace,
-        size: (u32, u32),
+        window: crate::layout::Rect,
         scale: f32,
         selected: Option<usize>,
         guides: crate::layout::SnapGuides,
     ) -> bool {
-        let key = Self::key(layer, space, size, scale, selected, guides);
+        let key = Self::key(layer, space, window, scale, selected, guides);
         !self.rasters.as_ref().is_some_and(|(k, _)| *k == key)
     }
 
-    /// The annotation frame for `layer` in `space`. `size` is physical; the
-    /// raster is drawn at `scale` physical pixels per logical pixel. With
+    /// The annotation frame for `layer` in `space` over a chart frame of
+    /// `size` physical pixels, covering its `window` (the whole chart, or a
+    /// radial frame's window, #615); the raster is drawn at `scale`
+    /// physical pixels per logical pixel. With
     /// `keep` false (an export, #469) the cached raster and frame are reused
     /// when they match but never replaced, so the frame drawn on screen
     /// stays cached.
@@ -1246,15 +1285,17 @@ impl RadialAnnotationCache {
         layer: &AnnotationLayer,
         space: PixelSpace,
         size: (u32, u32),
+        window: crate::layout::Rect,
         scale: f32,
         selected: Option<usize>,
         guides: crate::layout::SnapGuides,
         keep: bool,
     ) -> crate::Result<Arc<BoundedAnnotationFrame>> {
-        let key = Self::key(layer, space, size, scale, selected, guides);
+        let key = Self::key(layer, space, window, scale, selected, guides);
         if let Some((k, visible, frame)) = &self.frame
             && *k == key
             && *visible == layer.visible
+            && frame.size == size
         {
             return Ok(Arc::clone(frame));
         }
@@ -1275,7 +1316,7 @@ impl RadialAnnotationCache {
                                     self.sample_count,
                                 )
                             })
-                            .upload(gpu, ledger, label, size, &rgba)
+                            .upload(gpu, ledger, label, (window.width, window.height), &rgba)
                     })
                 };
                 // The radial space has no value axes: a span is skipped
@@ -1297,6 +1338,7 @@ impl RadialAnnotationCache {
             target: self.pipeline.as_ref().and_then(|p| p.target.clone()),
             visible: layer.visible,
             size,
+            window,
         });
         if keep {
             self.frame = Some((key, layer.visible, Arc::clone(&frame)));

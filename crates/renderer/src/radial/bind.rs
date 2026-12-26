@@ -6,8 +6,23 @@ impl RadialCache {
     /// The physical size of `chart`'s frame at logical `size` and `scale`,
     /// after the checks every frame passes: a valid chart whose shown
     /// labels have text, a canvas of at least 160x160 at a scale of at least 0.5,
-    /// inside the device's texture limit.
+    /// inside the device's texture limit. An export draws the whole chart,
+    /// so it takes this size.
     pub(super) fn frame_size(
+        &self,
+        chart: &RadialChart,
+        size: (u32, u32),
+        scale: f32,
+    ) -> crate::Result<(u32, u32)> {
+        let physical = self.chart_size(chart, size, scale)?;
+        self.fits_texture(physical)?;
+        Ok(physical)
+    }
+
+    /// [`Self::frame_size`] without the texture limit: the chart's physical
+    /// size, which a frame drawn in a window ([`Self::window`]) may take
+    /// past the limit (#615).
+    pub(super) fn chart_size(
         &self,
         chart: &RadialChart,
         size: (u32, u32),
@@ -24,11 +39,51 @@ impl RadialCache {
         }
         let width = (size.0 as f64 * f64::from(scale)).round();
         let height = (size.1 as f64 * f64::from(scale)).round();
-        let limit = f64::from(self.gpu.device().limits().max_texture_dimension_2d);
-        if width > limit || height > limit {
-            return Err(RadialError::Invalid(crate::RuleKind::RadialTextureLimit).into());
+        // A dimension past u32 is past every device's texture limit too.
+        if width > f64::from(u32::MAX) || height > f64::from(u32::MAX) {
+            return Err(self.texture_limit((u32::MAX, u32::MAX)).into());
         }
         Ok((width as u32, height as u32))
+    }
+
+    /// The window of a chart of `physical` pixels that a frame draws
+    /// (#615): `visible`, a non-empty rectangle inside the chart in its
+    /// physical pixels, or the whole chart for `None`. Only the window has
+    /// to fit the device's texture limit.
+    pub(super) fn window(
+        &self,
+        physical: (u32, u32),
+        visible: Option<crate::layout::Rect>,
+    ) -> crate::Result<crate::layout::Rect> {
+        let whole = crate::layout::Rect {
+            x: 0,
+            y: 0,
+            width: physical.0,
+            height: physical.1,
+        };
+        let window = visible.unwrap_or(whole);
+        if window.width == 0 || window.height == 0 || !window.within(&whole) {
+            return Err(RadialError::Invalid(crate::RuleKind::RadialVisibleWindow).into());
+        }
+        self.fits_texture((window.width, window.height))?;
+        Ok(window)
+    }
+
+    /// Refuses a texture of `size` physical pixels past the device's limit,
+    /// naming both (#615).
+    fn fits_texture(&self, size: (u32, u32)) -> crate::Result<()> {
+        let limit = self.gpu.device().limits().max_texture_dimension_2d;
+        if size.0 > limit || size.1 > limit {
+            return Err(self.texture_limit(size).into());
+        }
+        Ok(())
+    }
+
+    fn texture_limit(&self, size: (u32, u32)) -> RadialError {
+        RadialError::TextureLimit {
+            size,
+            limit: self.gpu.device().limits().max_texture_dimension_2d,
+        }
     }
 
     /// The GPU inputs of one frame of layout `l`: its `globals`, its sectors

@@ -13,7 +13,7 @@
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use renderer::layout::{DragSnap, NudgeResult, SnapGuides};
+use renderer::layout::{DragSnap, NudgeResult, Rect, SnapGuides};
 use renderer::resize::ResizeHandle;
 use renderer::theme::RadialTheme;
 use renderer::{
@@ -507,6 +507,72 @@ impl<'a> PieUi<'a> {
     }
 }
 
+/// The window of a chart of logical `size` at `ppp` that its frame draws
+/// (#615): `None`, the whole chart, while the chart fits the device's
+/// texture `limit`. Past it, the part `visible` (chart-local points) shows,
+/// grown by half its size on every side so a scroll does not lay the labels
+/// out each frame, cut by the chart and the limit; `last` is kept while it
+/// still holds the visible part. A chart scrolled out of view keeps a
+/// one-pixel window at its nearest corner.
+fn window(
+    size: (u32, u32),
+    ppp: f32,
+    visible: egui::Rect,
+    last: Option<Rect>,
+    limit: u32,
+) -> Option<Rect> {
+    let physical = |v: u32| (f64::from(v) * f64::from(ppp)).round();
+    let (width, height) = (physical(size.0), physical(size.1));
+    if width <= f64::from(limit) && height <= f64::from(limit) {
+        return None;
+    }
+    let (width, height) = (
+        width.min(f64::from(u32::MAX)),
+        height.min(f64::from(u32::MAX)),
+    );
+    // The shown part in physical pixels, whole pixels outward, inside the
+    // chart and at least one pixel.
+    let span = |lo: f32, hi: f32, whole: f64| {
+        let lo = (f64::from(lo) * f64::from(ppp))
+            .floor()
+            .clamp(0.0, whole - 1.0);
+        let hi = (f64::from(hi) * f64::from(ppp))
+            .ceil()
+            .clamp(lo + 1.0, whole);
+        (lo, hi)
+    };
+    let (x0, x1) = span(visible.min.x, visible.max.x, width);
+    let (y0, y1) = span(visible.min.y, visible.max.y, height);
+    if let Some(last) = last {
+        let (lx, ly) = (f64::from(last.x), f64::from(last.y));
+        let (lw, lh) = (f64::from(last.width), f64::from(last.height));
+        if lx <= x0
+            && ly <= y0
+            && x1 <= lx + lw
+            && y1 <= ly + lh
+            && lx + lw <= width
+            && ly + lh <= height
+        {
+            return Some(last);
+        }
+    }
+    let grow = |lo: f64, hi: f64, whole: f64| {
+        let room = f64::from(limit).min(whole);
+        let margin = ((hi - lo) / 2.0).floor();
+        let lo = (lo - margin).max(0.0);
+        let hi = (hi + margin).min(whole).min(lo + room);
+        (lo, hi)
+    };
+    let (x0, x1) = grow(x0, x1, width);
+    let (y0, y1) = grow(y0, y1, height);
+    Some(Rect {
+        x: x0 as u32,
+        y: y0 as u32,
+        width: (x1 - x0) as u32,
+        height: (y1 - y0) as u32,
+    })
+}
+
 /// What a press on the chart started.
 #[derive(Clone, Copy, Debug)]
 enum Gesture {
@@ -535,6 +601,10 @@ pub(crate) struct PieSlot {
     gesture: Gesture,
     snap: DragSnap,
     guides: SnapGuides,
+    /// The part of the chart, in its physical pixels, the frame was last
+    /// prepared for when the chart is larger than the device's texture
+    /// limit (#615); `None` while the whole chart fits.
+    window: Option<Rect>,
     selected_annotation: Option<usize>,
     pixels_per_point: f32,
     /// The logical size the chart was last asked to draw at, which an
@@ -819,6 +889,11 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
     // The chart is drawn at its size in whole points; the radial chart
     // takes logical sizes and the display scale.
     let logical = (rect.width().floor() as u32, rect.height().floor() as u32);
+    // The part of the widget egui's clip leaves, in chart-local points:
+    // what a chart past the texture limit draws (#615).
+    let visible = rect
+        .intersect(ui.clip_rect())
+        .translate(-rect.min.to_vec2());
     let shown_at = crate::context::ShownAt::now(ui.ctx());
     let shown = figgy.with_state(|state| {
         let mut shown = Shown::default();
@@ -831,6 +906,7 @@ fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> Pl
             &style,
             &input,
             logical,
+            visible,
             ppp,
             ui.visuals().panel_fill,
             &mut shown,
@@ -888,6 +964,7 @@ fn update(
     style: &FiggyStyle,
     input: &Input,
     logical: (u32, u32),
+    visible: egui::Rect,
     ppp: f32,
     backdrop: egui::Color32,
     shown: &mut Shown,
@@ -923,6 +1000,7 @@ fn update(
                 gesture: Gesture::Idle,
                 snap: DragSnap::off(),
                 guides: SnapGuides::NONE,
+                window: None,
                 selected_annotation: None,
                 pixels_per_point: ppp,
                 picks: 0,
@@ -993,8 +1071,18 @@ fn update(
 
     // The frame the paint callback draws.
     let guides = slot.guides;
+    let limit = renderer
+        .renderer_device()
+        .device()
+        .limits()
+        .max_texture_dimension_2d;
+    slot.window = window(logical, ppp, visible, slot.window, limit);
     let mut chart = renderer.radial_chart(slot.chart)?;
-    let frame = match chart.prepare_with_guides(logical, ppp, guides) {
+    let prepared = match slot.window {
+        None => chart.prepare_with_guides(logical, ppp, guides),
+        Some(window) => chart.prepare_visible(logical, ppp, window, guides),
+    };
+    let frame = match prepared {
         Ok(frame) => frame,
         Err(error) => {
             // The renderer cannot draw the chart at this size (too small,
@@ -1010,7 +1098,7 @@ fn update(
     let annotations = if items.marks.is_empty() {
         None
     } else {
-        Some(chart.prepare_annotations_with_guides(logical, ppp, guides)?)
+        Some(chart.prepare_frame_annotations(&frame, guides)?)
     };
     // Read in place: the chart is not written again this frame.
     let stored = chart.chart()?;
