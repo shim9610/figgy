@@ -315,14 +315,39 @@ impl Config {
     /// them zero). Zero without tracks on that side.
     pub fn docked_band(&self, side: &Side) -> f32 {
         let index = dock_side_index(side);
-        self.docked_bands[index]
+        self.docked_bands.sides[index]
             + self.docked_extent(CellRef::Parent, crate::layout::DOCK_SIDES[index])
     }
 
+    /// How far a polar chart's ring shrinks, and its angle labels move out,
+    /// for the rings docked outside it (#666), in logical pixels: the
+    /// document's own outer rings plus the band a resolved panel carries.
+    /// Zero without outer rings.
+    pub fn docked_ring_band(&self) -> f32 {
+        self.docked_bands.ring + self.docked_extent(CellRef::Parent, crate::layer::DockSide::Outer)
+    }
+
+    /// The inner radius of this polar chart as a fraction of its outer one:
+    /// a docked ring's derived annulus (#666), else `inner_radius_fraction`.
+    pub fn polar_inner_fraction(&self) -> f32 {
+        self.docked_bands
+            .annulus
+            .or_else(|| self.polar().map(|polar| polar.inner_radius_fraction))
+            .unwrap_or(0.0)
+    }
+
     /// [`Self::docked_band`] of each side, in [`crate::layout::DOCK_SIDES`]
-    /// order: what a panel drawn from this chart carries.
-    pub(crate) fn resolved_docked_bands(&self) -> [f32; 4] {
-        crate::layout::DOCK_SIDES.map(|side| self.docked_band(&side.side()))
+    /// order, and the ring band: what a panel drawn from this chart
+    /// carries. The annulus is the chart's own.
+    pub(crate) fn resolved_docked_bands(&self) -> crate::layout::DockedBands {
+        crate::layout::DockedBands {
+            sides: crate::layout::DOCK_SIDES.map(|side| match side.side() {
+                Some(side) => self.docked_band(&side),
+                None => 0.0,
+            }),
+            ring: self.docked_ring_band(),
+            annulus: self.docked_bands.annulus,
+        }
     }
 
     /// [`Self::docked_extent`] of the tracks before subplot `end`.
@@ -392,29 +417,20 @@ impl Config {
             CellRef::Subplot(target) if target < index => target + 1,
             CellRef::Subplot(_) => return None,
         };
-        let parent = self.panel_rects(panel).1;
-        if parent.width == 0 || parent.height == 0 {
-            return None;
-        }
-        let before = f64::from(self.docked_extent_before(dock.parent, dock.side, index));
-        let gap = f64::from(dock.gap);
-        let thickness = f64::from(dock.thickness).round().max(1.0);
-        if !before.is_finite() || !gap.is_finite() || !thickness.is_finite() {
-            return None;
-        }
-        let (px, py, pw, ph) = (
-            f64::from(parent.x),
-            f64::from(parent.y),
-            f64::from(parent.width),
-            f64::from(parent.height),
-        );
-        let out = (before + gap).round();
-        // The track's plot: [x, y, width, height].
-        let plot = match dock.side {
-            crate::layer::DockSide::Left => [px - out - thickness, py, thickness, ph],
-            crate::layer::DockSide::Right => [px + pw + out, py, thickness, ph],
-            crate::layer::DockSide::Top => [px, py - out - thickness, pw, thickness],
-            crate::layer::DockSide::Bottom => [px, py + ph + out, pw, thickness],
+        // A ring round a polar parent (#666): a square plot round the
+        // parent's centre whose ring is the annulus's outer circle.
+        let plot = if dock.side.is_ring() {
+            let (center, outer, _) = self.docked_ring(index)?;
+            // The ring's own angle band and outer rings stand inside its
+            // data area, past its ring, as on any polar chart.
+            let band = f64::from(subplot.config.polar_label_band())
+                + f64::from(
+                    self.docked_extent(CellRef::Subplot(index), crate::layer::DockSide::Outer),
+                );
+            let half = (outer + band).round();
+            [center[0] - half, center[1] - half, 2.0 * half, 2.0 * half]
+        } else {
+            self.docked_plot(index, panel, dock)?
         };
         // The frame whose data area is that plot: `data_area` floors the
         // plot's corner and size, so the frame takes the whole pixels of the
@@ -434,6 +450,116 @@ impl Config {
         let width = plot[2] + (left + right).ceil();
         let height = plot[3] + (top + bottom).ceil();
         Some([x, y, width, height])
+    }
+
+    /// The plot of track `index` docked to a side of panel `panel`'s plot
+    /// (#647): `[x, y, width, height]`.
+    fn docked_plot(
+        &self,
+        index: usize,
+        panel: usize,
+        dock: crate::layer::TrackDock,
+    ) -> Option<[f64; 4]> {
+        let parent = self.panel_rects(panel).1;
+        if parent.width == 0 || parent.height == 0 {
+            return None;
+        }
+        let before = f64::from(self.docked_extent_before(dock.parent, dock.side, index));
+        let gap = f64::from(dock.gap);
+        let thickness = f64::from(dock.thickness).round().max(1.0);
+        if !before.is_finite() || !gap.is_finite() || !thickness.is_finite() {
+            return None;
+        }
+        let (px, py, pw, ph) = (
+            f64::from(parent.x),
+            f64::from(parent.y),
+            f64::from(parent.width),
+            f64::from(parent.height),
+        );
+        let out = (before + gap).round();
+        Some(match dock.side {
+            crate::layer::DockSide::Left => [px - out - thickness, py, thickness, ph],
+            crate::layer::DockSide::Right => [px + pw + out, py, thickness, ph],
+            crate::layer::DockSide::Top => [px, py - out - thickness, pw, thickness],
+            crate::layer::DockSide::Bottom => [px, py + ph + out, pw, thickness],
+            crate::layer::DockSide::Outer | crate::layer::DockSide::Inner => return None,
+        })
+    }
+
+    /// Docked ring `index`'s annulus (#666): the parent's centre, and the
+    /// outer and inner radius in logical pixels. An outer ring stands `gap`
+    /// past the parent's ring and the outer rings before it, an inner one
+    /// `gap` inside the parent's inner ring and the inner rings before it;
+    /// an inner ring reaching the centre stops there. `None` for a subplot
+    /// that is not a ring, a parent that is not an earlier polar panel, and
+    /// an inner ring with no room left.
+    pub(crate) fn docked_ring(&self, index: usize) -> Option<([f64; 2], f64, f64)> {
+        let dock = self.subplots.get(index)?.placed_dock()?;
+        if !dock.side.is_ring() {
+            return None;
+        }
+        let panel = match dock.parent {
+            CellRef::Parent => 0,
+            CellRef::Subplot(target) if target < index => target + 1,
+            CellRef::Subplot(_) => return None,
+        };
+        let (center, radius, inner) = self.panel_polar_ring(panel)?;
+        let before = f64::from(self.docked_extent_before(dock.parent, dock.side, index));
+        let gap = f64::from(dock.gap);
+        let thickness = f64::from(dock.thickness).round().max(1.0);
+        if !before.is_finite() || !gap.is_finite() || !thickness.is_finite() {
+            return None;
+        }
+        if dock.side == crate::layer::DockSide::Outer {
+            let from = radius + before + gap;
+            Some((center, from + thickness, from))
+        } else {
+            let to = inner - before - gap;
+            (to > 0.0).then(|| (center, to, (to - thickness).max(0.0)))
+        }
+    }
+
+    /// Panel `panel`'s ring (#666): its centre, radius and inner radius as
+    /// drawn, in logical pixels; `None` unless it is a polar chart.
+    fn panel_polar_ring(&self, panel: usize) -> Option<([f64; 2], f64, f64)> {
+        if panel > 0
+            && let Some(ring) = self.docked_ring(panel - 1)
+        {
+            return Some(ring);
+        }
+        let (chart, ring_band) = match panel {
+            0 => (self, self.docked_ring_band()),
+            _ => {
+                let chart = &self.subplots.get(panel - 1)?.config;
+                let band =
+                    self.docked_extent(CellRef::Subplot(panel - 1), crate::layer::DockSide::Outer);
+                (chart, band)
+            }
+        };
+        chart.polar()?;
+        let area = self.panel_rects(panel).1;
+        let center = [
+            f64::from(area.x) + f64::from(area.width) * 0.5,
+            f64::from(area.y) + f64::from(area.height) * 0.5,
+        ];
+        let half = f64::from(area.width.min(area.height)) * 0.5;
+        let radius = (half - f64::from(chart.polar_label_band()) - f64::from(ring_band)).max(0.0);
+        Some((
+            center,
+            radius,
+            radius * f64::from(chart.polar_inner_fraction()),
+        ))
+    }
+
+    /// Docked ring `index`'s inner radius as a fraction of its outer one
+    /// (#666), which its resolved panel draws with.
+    pub(crate) fn docked_annulus(&self, index: usize) -> Option<f32> {
+        let (_, outer, inner) = self.docked_ring(index)?;
+        Some(if outer > 0.0 {
+            (inner / outer) as f32
+        } else {
+            0.0
+        })
     }
 
     /// [`Self::follow_parent_areas`] for the insets whose parent is panel
