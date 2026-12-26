@@ -589,6 +589,25 @@ impl PageChart {
     }
 
     #[cfg(feature = "monotonic")]
+    pub fn set_monotonic_groups(
+        &mut self,
+        sources: js_sys::Array,
+        range: JsValue,
+    ) -> Result<JsValue, JsValue> {
+        self.page.set_monotonic_groups(&self.id, sources, range)
+    }
+
+    #[cfg(feature = "monotonic")]
+    pub fn append_monotonic_groups(
+        &mut self,
+        samples: js_sys::Array,
+        options: JsValue,
+    ) -> Result<JsValue, JsValue> {
+        self.page
+            .append_monotonic_groups(&self.id, samples, options)
+    }
+
+    #[cfg(feature = "monotonic")]
     pub fn set_monotonic_document(
         &mut self,
         config_json: JsValue,

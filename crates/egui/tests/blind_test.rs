@@ -275,7 +275,7 @@ struct Two {
 #[test]
 fn a_plot_refused_at_creation_leaves_no_columns_behind() {
     let rs = render_state();
-    // The device holds about 16.7M values: the first plot's x fits, its y
+    // The device holds about 16.7M f64 values: the first plot's x fits, its y
     // does not; the second plot's 16M fit an empty pool.
     let mut h = unrendered(
         &rs,
@@ -320,8 +320,9 @@ fn a_plot_refused_at_creation_leaves_no_columns_behind() {
     assert_eq!(h.state().errors[1], None, "the second plot fits");
     // Each resident column region holds a 16-byte header before its
     // values and is padded to the pool's 256-byte alignment (#630), so
-    // the two 8M-value columns occupy one aligned block more each.
-    let column_values = (8_000_000u64 * 8 + 16).div_ceil(256) * 256 / 8;
+    // the two 8M-value columns occupy one aligned block more each. The
+    // capacity counts 4-byte `f32` values, two per f64 value (#592).
+    let column_values = (8_000_000u64 * 8 + 16).div_ceil(256) * 256 / 4;
     assert_eq!(
         h.state().in_use,
         2 * column_values,
