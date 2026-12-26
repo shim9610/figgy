@@ -31,6 +31,8 @@
 //! extent kernel). `track-linear`, `track-genomic`, `genes-linear` and
 //! `genes-genomic` (#645) are a dashed filled line and horizontal range
 //! bars on a linear and on a genomic x, as in `value_label_measure.rs`.
+//! With `FIGGY_MEASURE_EXPORTS` set at build time (#795), every scene's
+//! line adds two PNG exports and a PDF export after the first pick.
 
 use renderer::config::{Category, TickVisibility};
 use renderer::data_config::{
@@ -741,6 +743,25 @@ async fn first_frame_and_first_pick() {
         chart.auto_fit_all(0.05).await.unwrap();
         let later = now() - started;
         fit = format!(" first_fit_ms={first:.1} later_fit_ms={later:.1}");
+    }
+    // The PNG and PDF exports after the screen drew (#795), where
+    // `FIGGY_MEASURE_EXPORTS` is set at build time: the first builds the
+    // export's pipelines, the later one builds them again over the
+    // modules the first kept.
+    if option_env!("FIGGY_MEASURE_EXPORTS").is_some() {
+        let mut times = Vec::new();
+        for _ in 0..2 {
+            let started = now();
+            chart.export_png(1.0).await.unwrap();
+            times.push(now() - started);
+        }
+        let started = now();
+        chart.export_pdf(1.0).await.unwrap();
+        times.push(now() - started);
+        fit += &format!(
+            " first_png_ms={:.1} later_png_ms={:.1} pdf_ms={:.1}",
+            times[0], times[1], times[2]
+        );
     }
     let status = chart.gpu_memory_status().unwrap();
     let pool = js_sys::Reflect::get(&status, &"pool".into()).unwrap();
