@@ -91,6 +91,13 @@ pub(crate) fn emit_axis_strokes(
                     color.unwrap_or(axis.line_color),
                     crate::line::LineStylePreset::Solid.pattern(),
                 ),
+                // A compressed genomic axis' marks (#670): solid, in the
+                // line's width and colour.
+                (AxisStroke::Break(..), _) => (
+                    axis.line_width,
+                    axis.line_color,
+                    crate::line::LineStylePreset::Solid.pattern(),
+                ),
                 _ => (axis.line_width, axis.line_color, dash),
             };
             sink.stroke(
@@ -723,6 +730,7 @@ pub fn each_axis_stroke(
         } else {
             each(AxisStroke::Line, p0, p1);
         }
+        each_squeezed_mark(axis, &side, plot, (p0, p1), scale, &mut each);
     }
     if axis.tick == TickVisibility::None {
         return;
@@ -757,6 +765,56 @@ pub fn each_axis_stroke(
             each(AxisStroke::Tick(i), a, b);
         }
     }
+}
+
+/// The break marks of a compressed genomic axis (#670): a pair of
+/// slashes, as an axis break draws them, across the line `(p0, p1)` at the
+/// middle of each squeezed span in view, as `AxisStroke::Break(k, end)`
+/// (a genomic axis has no axis breaks, so the two never share a tag).
+/// Decoration only: it moves with the line and reads the configuration.
+fn each_squeezed_mark(
+    axis: &AxisOptions,
+    side: &Side,
+    plot: &RectF,
+    (p0, _): ((f32, f32), (f32, f32)),
+    scale: f32,
+    each: &mut impl FnMut(AxisStroke, (f32, f32), (f32, f32)),
+) {
+    let Some(genomic) = axis.genomic.as_ref() else {
+        return;
+    };
+    let size = match crate::defaults::break_mark() {
+        crate::config::BreakMark::Slash { size, .. } => size * usable_scale(scale),
+        crate::config::BreakMark::None => return,
+    };
+    let horizontal = matches!(side, Side::Top | Side::Bottom);
+    let (lo, hi) = (axis.min.min(axis.max), axis.min.max(axis.max));
+    // Each slash leans 60 degrees from the line, the two a slash's width
+    // apart, centred on the span's middle.
+    let (along, across, apart) = (size * 0.25, size * 0.5, size * 0.3);
+    let mut k = 0usize;
+    genomic.each_squeezed_span(|mid| {
+        if !(lo..=hi).contains(&mid) {
+            return;
+        }
+        let (x, y) = value_to_screen(mid, axis, side.clone(), plot);
+        let at = if horizontal { (x, p0.1) } else { (p0.0, y) };
+        for (end, offset) in [-apart, apart].into_iter().enumerate() {
+            let (u, v) = if horizontal {
+                (
+                    (at.0 + offset - along, at.1 + across),
+                    (at.0 + offset + along, at.1 - across),
+                )
+            } else {
+                (
+                    (at.0 - across, at.1 + offset + along),
+                    (at.0 + across, at.1 + offset - along),
+                )
+            };
+            each(AxisStroke::Break(k, end), u, v);
+        }
+        k += 1;
+    });
 }
 
 /// The centre of a stroke `width` config pixels wide at pixel edge `v`, on
