@@ -141,6 +141,8 @@ images are actual native renderer output. GIFs show exported animation frames.
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#multiple-sequence-alignment"><img src="crates/renderer/assets/thumbs/gallery-msa.png" alt="Multiple sequence alignment of 24 protein sequences coloured by residue with a conservation track" width="160"></a><br><sub>Sequence alignment</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#mutation-lollipop-plot"><img src="crates/renderer/assets/thumbs/gallery-mutation-lollipop.png" alt="Mutation lollipop plot of a protein with its domains" width="160"></a><br><sub>Mutation lollipop</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#annotated-msms-spectrum"><img src="crates/renderer/assets/thumbs/gallery-msms.png" alt="Annotated MS/MS spectrum over a mirrored library spectrum" width="160"></a><br><sub>MS/MS spectrum</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#single-cell-trajectory"><img src="crates/renderer/assets/thumbs/gallery-trajectory.png" alt="Cells of a branching differentiation coloured by pseudotime under the fitted trajectory" width="160"></a><br><sub>Cell trajectory</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#gene-trends-along-pseudotime"><img src="crates/renderer/assets/thumbs/gallery-pseudotime.png" alt="Three genes' expression against pseudotime with smoothed trends" width="160"></a><br><sub>Pseudotime trends</sub></td>
 </tr>
 </table>
 

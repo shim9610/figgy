@@ -320,3 +320,27 @@ The fragment spectrum of the tryptic peptide LGEYGFQNALIVR (#657): peaks as stem
 **Theme:** the documented look (`Theme::default()`), with the ion classes' own colours
 
 **Run:** `cargo run --locked --release -p figgy-renderer --example msms_spectrum -- target/msms`
+
+## Single-cell trajectory
+
+<a href="../examples/trajectory.rs"><img src="../assets/gallery-trajectory.png" alt="Cells of a branching differentiation coloured by pseudotime under the fitted trajectory" width="760"></a>
+
+40,000 synthetic cells of a differentiation that branches into two fates (#680), in a 2D embedding, each coloured by its pseudotime through the colourbar. The trajectory the host fitted runs over them as line series, a trunk and one curve per fate, with arrowhead annotations pointing the way time runs; the root, the branch point and the fates are marked and named.
+
+**Code:** [trajectory.rs](../examples/trajectory.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), with viridis on the colourbar
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example trajectory -- target/trajectory`
+
+## Gene trends along pseudotime
+
+<a href="../examples/trajectory.rs"><img src="../assets/gallery-pseudotime.png" alt="Three genes' expression against pseudotime with smoothed trends" width="760"></a>
+
+The same cells' expression of three genes against pseudotime, faint: a progenitor gene in every cell, and a gene for each fate in the cells of its lineage. Over each, the host's trend, a Gaussian kernel mean over pseudotime; the branch point is a dashed reference line.
+
+**Code:** [trajectory.rs](../examples/trajectory.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), with the genes' own colours
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example trajectory -- target/trajectory`
