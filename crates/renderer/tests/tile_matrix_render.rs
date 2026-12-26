@@ -1368,17 +1368,6 @@ fn marginal_bars_dock_beside_the_reordered_rows() {
         track.bottom_x.min = 0.0;
         track.bottom_x.max = 4.0;
         track.bottom_x.inverted = inverted;
-        // The track's frame is its plot alone, so it fits inside the
-        // parent's margin.
-        for axis in [
-            &mut track.bottom_x,
-            &mut track.top_x,
-            &mut track.left_y,
-            &mut track.right_y,
-        ] {
-            axis.out_margin = 0.0;
-            axis.label_style.visible = false;
-        }
         track.set_bar_groups(Some(
             BarGroups::new()
                 .with_mode(CategoryBarMode::Grouped)
