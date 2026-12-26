@@ -98,6 +98,19 @@ pub struct SeriesConfig {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub y_segment_column: Option<ColumnId>,
+    /// The row set column whose rows this series highlights (#651): a
+    /// column registered with `Renderer::upsert_row_set`, one `u32` row per
+    /// value, in any order. Each row is drawn with the chart's selection
+    /// look ([`DataSelectionsConfig`](crate::config::DataSelectionsConfig)),
+    /// as a clicked datum is; rows past the series' length draw nothing.
+    /// The host decides which charts are linked and which rows they share;
+    /// several series and charts may name the same row set. `None`
+    /// (omitted from JSON) highlights nothing.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub highlight_rows: Option<ColumnId>,
     pub render_type: DataRenderType,
 }
 
@@ -120,6 +133,7 @@ impl SeriesConfig {
             z_column: None,
             x_segment_column: None,
             y_segment_column: None,
+            highlight_rows: None,
         }
     }
 
@@ -168,6 +182,12 @@ impl SeriesConfig {
     /// Sets [`Self::y_segment_column`], for chained construction.
     pub fn with_y_segment_column(mut self, column: Option<ColumnId>) -> Self {
         self.y_segment_column = column;
+        self
+    }
+
+    /// Sets [`Self::highlight_rows`], for chained construction.
+    pub fn with_highlight_rows(mut self, row_set: Option<ColumnId>) -> Self {
+        self.highlight_rows = row_set;
         self
     }
 

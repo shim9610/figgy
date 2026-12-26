@@ -154,6 +154,22 @@ impl<'r> ChartRef<'r> {
         self.renderer.series_draw_info(self.id, series_id)
     }
 
+    /// The selected rows of series `series_id`, for a host that links
+    /// charts (#651): the row of every data selection
+    /// (`Config::picked_data.refs`) that names the series, in ref order,
+    /// borrowing the config; nothing is allocated. A row is the index the
+    /// series highlights by (`SeriesConfig::highlight_rows`): a point's,
+    /// an atom's or a parallel row's index; a bar's, a box's, a bin's or an
+    /// energy level's category; a triangle; a Feynman vertex; a matrix
+    /// cell's `y * x_cells + x` in canonical cell order. A selection of
+    /// another element (a molecule bond, a Feynman propagator, an
+    /// energy-level transition, a contour level or a label) is skipped:
+    /// read it from the refs. A series the chart does not have is refused
+    /// with `RuleKind::SeriesNotInChart`.
+    pub fn selected_rows(&self, series_id: &str) -> Result<impl Iterator<Item = u32> + 'r> {
+        self.renderer.selected_rows(self.id, series_id)
+    }
+
     /// A token that a later [`Renderer::commit_auto_fit_all_if_current`]
     /// checks: the fit commits only while the chart's config and series are
     /// the ones it was taken from.

@@ -273,6 +273,98 @@ impl Renderer {
         Ok(true)
     }
 
+    /// Insert or replace the row set column `id` (#651): the rows of a
+    /// series to highlight, which a series names in
+    /// `SeriesConfig::highlight_rows`. The rows upload as one `u32` lane
+    /// each (4 bytes per row, the only copy); the write observer rejects a
+    /// row that is not an integer in `0..=u32::MAX`
+    /// (`ColumnPool::upsert_row_set`). Any order, duplicates allowed, and an
+    /// empty set holds no bytes. Several series and charts may name one
+    /// set. Resident only, as [`Self::upsert_record`]: a host that links
+    /// charts writes the rows `selected_rows` reports, mapped as it needs,
+    /// here.
+    pub fn upsert_row_set(
+        &mut self,
+        id: impl Into<ColumnId>,
+        source: &RowSetSource<'_>,
+    ) -> Result<ColumnId> {
+        let result = self.upsert_row_set_unreported(id, source);
+        self.reported(result)
+    }
+
+    pub(super) fn upsert_row_set_unreported(
+        &mut self,
+        id: impl Into<ColumnId>,
+        source: &RowSetSource<'_>,
+    ) -> Result<ColumnId> {
+        self.health.check()?;
+        let id = id.into();
+        self.reject_streamed_composite(&id, "a row set column")?;
+        let old = self
+            .pool
+            .row_set(&id)
+            .and_then(|row_set| row_set.slot().rows.clone());
+        let replaced = self.pool.row_set(&id).is_some();
+        let changed_ids = match old.as_deref() {
+            Some(rows) => [id.as_str(), rows],
+            None => [id.as_str(), ""],
+        };
+        let changed = &changed_ids[..if old.is_some() { 2 } else { 1 }];
+        let invalidation = self.prepare_columns_invalidation(changed.iter().copied())?;
+        let ctx = pool_alloc_ctx(&self.device, &self.queue, &self.gpu_ledger);
+        let (picker_state, chart_states) = (&mut self.picker, &self.chart_states);
+        let (relocated, picker) =
+            self.pool
+                .upsert_row_set_with(id.clone(), source, ctx, move |pool, relocated| {
+                    let picker = prepare_picker_for_pool_mutation(
+                        picker_state,
+                        pool,
+                        chart_states,
+                        relocated,
+                        changed,
+                    )?;
+                    Ok((relocated, picker))
+                })?;
+        invalidation.publish(&mut self.chart_states, &mut self.visual_revision);
+        if let Some(picker) = picker {
+            picker.commit();
+        }
+        self.settle_composite_defrag(relocated, replaced);
+        Ok(id)
+    }
+
+    /// Delete the row set column `id` and free its member column. `false`
+    /// when no such column is resident. A series that still names it draws
+    /// no highlight.
+    pub fn remove_row_set(&mut self, id: &str) -> Result<bool> {
+        let result = self.remove_row_set_unreported(id);
+        self.reported(result)
+    }
+
+    pub(super) fn remove_row_set_unreported(&mut self, id: &str) -> Result<bool> {
+        self.health.check()?;
+        let Some(row_set) = self.pool.row_set(id) else {
+            return Ok(false);
+        };
+        let rows = row_set.slot().rows.clone();
+        let changed_ids = [id, rows.as_deref().unwrap_or("")];
+        let changed = &changed_ids[..if rows.is_some() { 2 } else { 1 }];
+        let invalidation = self.prepare_columns_invalidation(changed.iter().copied())?;
+        let (picker_state, chart_states) = (&mut self.picker, &self.chart_states);
+        let picker = self.pool.remove_row_set_with(id, move |pool| {
+            prepare_picker_for_pool_mutation(picker_state, pool, chart_states, false, changed)
+        })?;
+        let Some(picker) = picker else {
+            return Ok(false);
+        };
+        invalidation.publish(&mut self.chart_states, &mut self.visual_revision);
+        if let Some(picker) = picker {
+            picker.commit();
+        }
+        self.pending_defrag = true;
+        Ok(true)
+    }
+
     /// Records, ragged and triangle columns are resident only: streaming is
     /// not extended to them (CLAUDE.md rule 8).
     pub(super) fn reject_streamed_composite(&self, id: &str, kind: &str) -> Result<()> {

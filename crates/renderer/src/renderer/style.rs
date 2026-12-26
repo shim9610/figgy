@@ -1304,6 +1304,8 @@ impl Renderer {
             z_column: _,
             x_segment_column: _,
             y_segment_column: _,
+            // The highlight draws with the chart's selection look (#651).
+            highlight_rows: _,
             render_type,
         } = model::internal::fields::series_config(cfg);
         let series_salt = crate::sketch::fnv1a(series_id);

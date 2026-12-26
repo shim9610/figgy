@@ -218,6 +218,21 @@ pub(in crate::renderer) fn series_list_references_any_column<'i>(
     })
 }
 
+/// Whether any of `ids` is a row set some series in the list highlights
+/// (`SeriesConfig::highlight_rows`, #651). A row set is not data the series
+/// draws from: removing it leaves the series, which then highlights
+/// nothing, so it is not among [`visit_series_columns`].
+pub(in crate::renderer) fn series_list_highlights_any_row_set<'i>(
+    series: &[SeriesConfig],
+    mut ids: impl Iterator<Item = &'i str>,
+) -> bool {
+    ids.any(|id| {
+        series
+            .iter()
+            .any(|series| series.highlight_rows.as_deref() == Some(id))
+    })
+}
+
 pub(in crate::renderer) fn try_insert_column_id(
     ids: &mut std::collections::HashSet<ColumnId>,
     id: &str,

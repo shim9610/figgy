@@ -137,6 +137,7 @@ impl ColumnBatchCandidate<'_> {
             records: _,
             raggeds: _,
             triangles: _,
+            row_sets: _,
             free,
             generation,
             allocation_epochs,
@@ -327,6 +328,7 @@ impl ColumnSourcesBatch<'_> {
             records,
             raggeds,
             triangles,
+            row_sets,
             free,
             generation,
             allocation_epochs,
@@ -343,6 +345,7 @@ impl ColumnSourcesBatch<'_> {
         pool.records = records;
         pool.raggeds = raggeds;
         pool.triangles = triangles;
+        pool.row_sets = row_sets;
         pool.free = free;
         pool.generation = generation;
         pool.allocation_epochs = allocation_epochs;

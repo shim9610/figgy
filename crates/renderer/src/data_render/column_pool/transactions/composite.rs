@@ -40,6 +40,13 @@ impl ColumnPool {
         self.triangles.get(id).map(|slot| slot.stats)
     }
 
+    /// The row set column `id`, when one is resident (#651).
+    pub fn row_set(&self, id: &str) -> Option<RowSetRef<'_>> {
+        self.row_sets
+            .get(id)
+            .map(|slot| RowSetRef { pool: self, slot })
+    }
+
     /// The allocation epoch of the record, ragged or triangle column `id`:
     /// the epoch its upload gave its first member, new with every upload
     /// (#570): a generation, never an identity (ARCHITECTURE "Identity and
@@ -62,6 +69,8 @@ impl ColumnPool {
             Some("a ragged column")
         } else if self.triangles.contains_key(id) {
             Some("a triangle index column")
+        } else if self.row_sets.contains_key(id) {
+            Some("a row set column")
         } else if self.is_member_column(id) {
             Some("a member column of a record, ragged or triangle column")
         } else {
@@ -81,6 +90,9 @@ impl ColumnPool {
         if let Some(triangles) = self.triangles.get(owner) {
             return triangles.indices == id;
         }
+        if let Some(row_set) = self.row_sets.get(owner) {
+            return row_set.rows.as_deref() == Some(id);
+        }
         self.raggeds
             .get(owner)
             .is_some_and(|ragged| ragged.values == id || ragged.offsets == id)
@@ -96,6 +108,8 @@ impl ColumnPool {
             Some("a ragged column")
         } else if kind != "triangle index column" && self.triangles.contains_key(id) {
             Some("a triangle index column")
+        } else if kind != "row set column" && self.row_sets.contains_key(id) {
+            Some("a row set column")
         } else {
             None
         };
@@ -584,6 +598,158 @@ impl ColumnPool {
         let value = prepare(&*removal.pool)?;
         removal.commit();
         self.triangles.remove(id);
+        Ok(Some(value))
+    }
+
+    test_internals_pub! {
+        /// Insert or replace the row set column `id` (failure-atomic, #651).
+        ///
+        /// The rows upload as one member column stored as `u32` lanes, as a
+        /// triangle index column's indices; the write observer checks them in
+        /// the same pass and measures the `RowSetStats`. The source must write
+        /// every row once, in row order, each a finite integer in
+        /// `0..=u32::MAX`; anything else is rejected before anything is
+        /// published. An empty set is resident with no member and no bytes.
+        /// A replacement needs room for the new member while the old one is
+        /// live, as [`Self::upsert_record`] describes.
+        test fn upsert_row_set(
+            &mut self,
+            id: impl Into<ColumnId>,
+            source: &RowSetSource<'_>,
+            ctx: GpuAllocCtx<'_>,
+        ) -> crate::Result<ColumnId> {
+            let id = id.into();
+            self.upsert_row_set_with(id.clone(), source, ctx, |_, _| Ok(()))?;
+            Ok(id)
+        }
+    }
+
+    /// [`Self::upsert_row_set`] with a `prepare` step, as
+    /// [`Self::upsert_record_with`].
+    pub(crate) fn upsert_row_set_with<T>(
+        &mut self,
+        id: ColumnId,
+        source: &RowSetSource<'_>,
+        ctx: GpuAllocCtx<'_>,
+        prepare: impl FnOnce(&ColumnPool, bool) -> crate::Result<T>,
+    ) -> crate::Result<T> {
+        self.check_composite_id(&id, "row set column")?;
+        self.check_composite_kind_free(&id, "row set column")?;
+        let count = source.rows.len();
+        // The shader reads row `i` of the set by its `u32` lane and draws it
+        // as instance `i`: the set's length is the GPU's instance space.
+        let rows = u32::try_from(count).map_err(|_| {
+            composite_error(
+                &id,
+                crate::RuleKind::RowSetOverflow {
+                    max: u64::from(u32::MAX),
+                    count: count as u64,
+                },
+            )
+        })?;
+        let old = self.row_sets.get(&id).and_then(|slot| slot.rows.clone());
+        let old_members: [&str; 1] = [old.as_deref().unwrap_or("")];
+        let old_count = usize::from(old.is_some());
+        self.row_sets
+            .try_reserve(1)
+            .map_err(|error| crate::FiggyError::StateAllocationFailed {
+                resource: "row set registry",
+                reason: error.to_string(),
+            })?;
+        if count == 0 {
+            // Nothing to upload: the old member, if any, goes.
+            let removal = self.begin_remove_columns(&old_members[..old_count])?;
+            let value = prepare(&*removal.pool, false)?;
+            removal.commit();
+            self.row_sets.insert(
+                id,
+                RowSetSlot {
+                    rows: None,
+                    stats: RowSetStats {
+                        rows: 0,
+                        min_row: 0,
+                        max_row: 0,
+                    },
+                },
+            );
+            return Ok(value);
+        }
+
+        let token = self.member_token()?;
+        let rows_id = format!("{id}{MEMBER_SEPARATOR}{token}{MEMBER_SEPARATOR}rows");
+        let columns: [(&str, &dyn ColumnSource); 1] = [(rows_id.as_str(), source.rows)];
+        let layout_before = self.layout_generation;
+        let mut tally = IndexTally {
+            next_row: 0,
+            in_order: true,
+            integral: true,
+            min: f64::INFINITY,
+            max: f64::NEG_INFINITY,
+        };
+        let mut observe = |_column: usize, row: usize, hi: f32, lo: f32| {
+            tally.record(row, hi, lo);
+        };
+        let observer: &mut dyn FnMut(usize, usize, f32, f32) = &mut observe;
+        let batch = self.begin_add_columns_observed(&columns, ctx, Some(observer), Some(0))?;
+        // Rejections below drop `batch`, which un-inserts the member; its
+        // bytes went to a region that was free, so nothing live changed.
+        if !tally.in_order || tally.next_row != count {
+            return Err(composite_error(&id, crate::RuleKind::RowSetOrder));
+        }
+        if !tally.integral {
+            return Err(composite_error(
+                &id,
+                crate::RuleKind::RowSetRange {
+                    max: u64::from(u32::MAX),
+                },
+            ));
+        }
+        let relocated = batch.pool.layout_generation != layout_before;
+        let value = finish_member_batch(batch, &old_members[..old_count], |pool| {
+            prepare(pool, relocated)
+        })?;
+
+        // Every row was checked to be an integer in `0..=u32::MAX`.
+        let stats = RowSetStats {
+            rows,
+            min_row: tally.min as u32,
+            max_row: tally.max as u32,
+        };
+        self.row_sets.insert(
+            id,
+            RowSetSlot {
+                rows: Some(rows_id),
+                stats,
+            },
+        );
+        Ok(value)
+    }
+
+    test_internals_pub! {
+        /// Delete the row set column `id` and free its member column.
+        /// `false` when no such column is resident.
+        test fn remove_row_set(&mut self, id: &str) -> crate::Result<bool> {
+            Ok(self.remove_row_set_with(id, |_| Ok(()))?.is_some())
+        }
+    }
+
+    /// [`Self::remove_row_set`] with a `prepare` step, as
+    /// [`Self::remove_record_with`].
+    pub(crate) fn remove_row_set_with<T>(
+        &mut self,
+        id: &str,
+        prepare: impl FnOnce(&ColumnPool) -> crate::Result<T>,
+    ) -> crate::Result<Option<T>> {
+        let Some(slot) = self.row_sets.get(id) else {
+            return Ok(None);
+        };
+        let rows = slot.rows.clone();
+        let members: [&str; 1] = [rows.as_deref().unwrap_or("")];
+        let count = usize::from(rows.is_some());
+        let removal = self.begin_remove_columns(&members[..count])?;
+        let value = prepare(&*removal.pool)?;
+        removal.commit();
+        self.row_sets.remove(id);
         Ok(Some(value))
     }
 }

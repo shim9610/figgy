@@ -3065,6 +3065,7 @@ mod tests {
             z_column: None,
             x_segment_column: None,
             y_segment_column: None,
+            highlight_rows: None,
             render_type,
         };
         let color = crate::Color::from_rgb8(40, 120, 200);

@@ -121,7 +121,7 @@ use crate::data_render::{
     self, AxisLayer, BatchSource, ColumnBarSelectionLayer, ColumnErrorBarDraw,
     ColumnFieldSelectionLayer, ColumnHandle, ColumnId, ColumnLineLayer, ColumnPickRingLayer,
     ColumnPool, ColumnScatterLayer, DefragPolicy, ERRORBAR_HAS_X, ERRORBAR_HAS_Y, PrimitiveStyle,
-    RaggedId, RaggedSource, RecordId, RecordSource, TriangleId, TriangleSource,
+    RaggedId, RaggedSource, RecordId, RecordSource, RowSetSource, TriangleId, TriangleSource,
 };
 use crate::error::{FiggyError, Result, SurfaceAcquireKind};
 use crate::gpu_memory::{

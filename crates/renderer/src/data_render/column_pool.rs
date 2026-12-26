@@ -306,6 +306,21 @@ pub struct TriangleSource<'a> {
     pub indices: &'a dyn ColumnSource,
 }
 
+/// A row set column (#651): rows of a series to highlight, in any order,
+/// duplicates allowed. A series names it in `SeriesConfig::highlight_rows`.
+///
+/// The source writes every row once, in row order (the order of the set,
+/// not of the rows), each an integer in `0..=u32::MAX`.
+/// [`crate::Renderer::upsert_row_set`] checks this while it writes the rows
+/// and rejects anything else with an explicit error. A row past a series'
+/// length is not an error: it draws nothing. The pool stores the rows as
+/// `u32` lanes, 4 bytes per row, as a triangle index column's indices; a
+/// source writes rows past 2^24 as the `(hi, lo)` split, as `[u32]` does.
+#[derive(Clone, Copy)]
+pub struct RowSetSource<'a> {
+    pub rows: &'a dyn ColumnSource,
+}
+
 /// One upload of a batch transaction (#311,
 /// `crate::ChartMut::begin_replace_sources`): a plain column, a record or a
 /// ragged column, inserted under its id or replacing what the id holds of
@@ -380,6 +395,18 @@ pub struct TriangleStats {
     pub max_index: u32,
 }
 
+/// The scalar statistics of a row set column, measured while its rows were
+/// written: no row is kept, only these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RowSetStats {
+    /// The number of rows in the set, duplicates included.
+    pub rows: u32,
+    /// The smallest row; 0 for an empty set.
+    pub min_row: u32,
+    /// The largest row; 0 for an empty set.
+    pub max_row: u32,
+}
+
 /// A resident record: its member columns in schema order, a fixed array with
 /// no `Vec`. `epoch` is the allocation epoch of its first member column; a
 /// replacement always has a larger one.
@@ -422,6 +449,14 @@ pub(crate) struct TriangleSlot {
     /// The allocation epoch of this upload: a fit's stamp (#570).
     pub epoch: u64,
     pub stats: TriangleStats,
+}
+
+/// A resident row set column (#651): its one member column, absent for an
+/// empty set, which holds no pool bytes.
+#[derive(Debug, Clone)]
+pub(crate) struct RowSetSlot {
+    pub rows: Option<ColumnId>,
+    pub stats: RowSetStats,
 }
 
 /// A record looked up in the pool ([`ColumnPool::record`]).
@@ -507,6 +542,30 @@ impl<'a> TriangleRef<'a> {
     /// own remove and upsert reject.
     pub fn indices(&self) -> Option<ColumnHandle> {
         self.pool.handle_for(&self.slot.indices)
+    }
+}
+
+/// A row set column looked up in the pool ([`ColumnPool::row_set`], #651).
+#[derive(Clone, Copy)]
+pub struct RowSetRef<'a> {
+    pool: &'a ColumnPool,
+    slot: &'a RowSetSlot,
+}
+
+impl<'a> RowSetRef<'a> {
+    pub(crate) fn slot(&self) -> &'a RowSetSlot {
+        self.slot
+    }
+
+    pub fn stats(&self) -> RowSetStats {
+        self.slot.stats
+    }
+
+    /// The rows, one `u32` lane each. `None` for an empty set, and only
+    /// otherwise if the member was removed from under its row set, which
+    /// the pool's own remove and upsert reject.
+    pub fn rows(&self) -> Option<ColumnHandle> {
+        self.pool.handle_for(self.slot.rows.as_deref()?)
     }
 }
 
@@ -719,6 +778,8 @@ pub struct ColumnPool {
     raggeds: HashMap<RaggedId, RaggedSlot>,
     /// Resident triangle index columns; their member columns are in `slots`.
     triangles: HashMap<TriangleId, TriangleSlot>,
+    /// Resident row set columns (#651); their member columns are in `slots`.
+    row_sets: HashMap<ColumnId, RowSetSlot>,
     /// Kept sorted by offset (coalesce and first-fit both rely on this).
     free: Vec<FreeRegion>,
     generation: u32,
@@ -788,6 +849,7 @@ impl ColumnPool {
             records: HashMap::new(),
             raggeds: HashMap::new(),
             triangles: HashMap::new(),
+            row_sets: HashMap::new(),
             free: vec![FreeRegion {
                 offset: 0,
                 size: capacity,
@@ -879,6 +941,7 @@ impl ColumnPool {
             self.records.clear();
             self.raggeds.clear();
             self.triangles.clear();
+            self.row_sets.clear();
             self.allocation_epochs.clear();
             self.free.clear();
             self.free.push(FreeRegion {

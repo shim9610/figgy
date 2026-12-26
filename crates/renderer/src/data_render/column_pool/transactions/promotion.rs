@@ -366,6 +366,7 @@ impl ColumnPool {
             records: HashMap::new(),
             raggeds: HashMap::new(),
             triangles: HashMap::new(),
+            row_sets: HashMap::new(),
             free: planned_free,
             generation: next_generation,
             allocation_epochs: planned_epochs,

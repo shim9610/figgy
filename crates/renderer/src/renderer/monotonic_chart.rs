@@ -174,6 +174,12 @@ impl<'r> MonotonicChartRef<'r> {
     pub fn series_draw_info(&self, series_id: &str) -> Result<SeriesDrawInfo> {
         self.renderer.series_draw_info(self.id, series_id)
     }
+
+    /// The selected rows of one series ([`ChartRef::selected_rows`], #651):
+    /// a monotonic line's rows are logical sample indices (M6).
+    pub fn selected_rows(&self, series_id: &str) -> Result<impl Iterator<Item = u32> + 'r> {
+        self.renderer.selected_rows(self.id, series_id)
+    }
 }
 
 impl MonotonicChart<'_> {

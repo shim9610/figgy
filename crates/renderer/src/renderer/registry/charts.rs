@@ -145,6 +145,55 @@ impl Renderer {
     /// learns that its 11-edge / 9-count histogram describes 9 bars. Reads current
     /// logical lengths, so the answer follows a replacement without a re-prepare.
     /// This is the complete declared extent, not streaming progress.
+    /// The selected rows of series `series_id` (#651): the row of every
+    /// data selection in `Config::picked_data.refs` that names the series,
+    /// in ref order, borrowing the config. See [`ChartRef::selected_rows`].
+    pub(crate) fn selected_rows(
+        &self,
+        id: ChartId,
+        series_id: &str,
+    ) -> Result<impl Iterator<Item = u32> + '_> {
+        let state = self
+            .chart_states
+            .get(&id)
+            .ok_or(FiggyError::UnknownChart { id })?;
+        let series = state
+            .series
+            .iter()
+            .find(|series| series.series_id == series_id)
+            .ok_or_else(|| FiggyError::InvalidSeriesConfig {
+                series_id: series_id.to_string(),
+                kind: crate::RuleKind::SeriesNotInChart,
+            })?;
+        // A matrix cell's row is `y * x_cells + x`, in the matrix's
+        // canonical cell order.
+        let x_cells = super::super::fit::fit_matrix(&series.render_type).map_or(0, |matrix| {
+            let len = |id: &str| self.pool.handle_for(id).map_or(0, |h| h.len_values);
+            let extent = super::super::fit::matrix_extent(
+                matrix,
+                len(&series.x_column),
+                len(&series.y_column),
+                len,
+            );
+            match matrix.orientation {
+                crate::data_config::MatrixOrientation::ColumnsAreX => extent.cols,
+                crate::data_config::MatrixOrientation::ColumnsAreY => extent.rows,
+            }
+        });
+        let primary = SelectionRowSpace::of(&series.render_type);
+        let refs = state
+            .config
+            .picked_data
+            .as_ref()
+            .map_or(&[][..], |selection| selection.refs.as_slice());
+        let series_id = series.series_id.as_str();
+        Ok(refs
+            .iter()
+            .filter(move |reference| reference.series_id() == series_id)
+            .filter_map(move |reference| primary.row(reference, x_cells))
+            .filter_map(|row| u32::try_from(row).ok()))
+    }
+
     pub(crate) fn series_draw_info(&self, id: ChartId, series_id: &str) -> Result<SeriesDrawInfo> {
         let state = self
             .chart_states
@@ -1008,4 +1057,64 @@ pub(in crate::renderer) fn kept_layout(config: Config) -> Config {
     }
     let measure = crate::CpuTextMeasure::for_style(&config.draw_style);
     crate::layout::auto_layout(&config, &measure)
+}
+
+/// The rows a series highlights and exports (#651): its points, its
+/// categories, bins, cells or triangles. A selection of another element of
+/// the series (a molecule bond, a Feynman propagator, an energy-level
+/// transition, a contour level or a label) has no row in that space.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SelectionRowSpace {
+    /// `PickedDataRef::Point`: a point, an atom, a residue, a parallel row.
+    Points,
+    /// `PickedDataRef::HistogramBin`: a bin, a bar's or a box's category,
+    /// an energy level.
+    Bins,
+    /// `PickedDataRef::MatrixCell`, as `y * x_cells + x`.
+    Cells,
+    /// `PickedDataRef::MeshTriangle`.
+    Triangles,
+    /// `PickedDataRef::FeynmanVertex`.
+    FeynmanVertices,
+}
+
+impl SelectionRowSpace {
+    pub(crate) fn of(render_type: &DataRenderType) -> Self {
+        match render_type {
+            DataRenderType::Histogram(_)
+            | DataRenderType::CategoryBars(_)
+            | DataRenderType::RangeBars(_)
+            | DataRenderType::EnergyLevels(_) => Self::Bins,
+            DataRenderType::BoxPlot(boxes) if boxes.points.is_none() => Self::Bins,
+            DataRenderType::Field(_) | DataRenderType::RgbImage(_) => Self::Cells,
+            DataRenderType::Vector(vector) if vector.components.grid().is_some() => Self::Cells,
+            DataRenderType::TriMesh(_) => Self::Triangles,
+            DataRenderType::Feynman(_) => Self::FeynmanVertices,
+            _ => Self::Points,
+        }
+    }
+
+    /// The row `reference` selects in this space, `None` when it selects
+    /// something else.
+    pub(crate) fn row(self, reference: &PickedDataRef, x_cells: usize) -> Option<usize> {
+        match (self, reference) {
+            (Self::Points, PickedDataRef::Point { point_index, .. }) => Some(*point_index),
+            (Self::Bins, PickedDataRef::HistogramBin { bin_index, .. }) => Some(*bin_index),
+            (
+                Self::Cells,
+                PickedDataRef::MatrixCell {
+                    x_index, y_index, ..
+                },
+            ) => y_index
+                .checked_mul(x_cells)
+                .and_then(|row| row.checked_add(*x_index)),
+            (Self::Triangles, PickedDataRef::MeshTriangle { triangle_index, .. }) => {
+                Some(*triangle_index)
+            }
+            (Self::FeynmanVertices, PickedDataRef::FeynmanVertex { vertex_index, .. }) => {
+                Some(*vertex_index)
+            }
+            _ => None,
+        }
+    }
 }
