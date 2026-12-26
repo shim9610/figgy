@@ -24,7 +24,7 @@ pub mod layer;
 pub use annotation::{
     Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationElement, AnnotationHandle,
     AnnotationKind, AnnotationLineStyle, AnnotationSpace, ArrowStyle, AxisMap, AxisSpace, BoxStyle,
-    MeasuredText, NoteAlign, PixelSpace, ShapeStyle,
+    MeasuredText, NoteAlign, PixelSpace, ShapeArea, ShapeStyle,
 };
 pub use layer::{
     AnnotationLayer, CellRef, DockSide, InsetAnchor, InsetMarker, LayerRef, OverlayLayer, Subplot,

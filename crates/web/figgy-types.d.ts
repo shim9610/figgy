@@ -1831,7 +1831,11 @@ export interface FiggyShapeStyle {
     fill?: FiggyColor | null;
     border: FiggyAnnotationLineStyle;
     below: boolean;
+    /** The area the shape is clipped to (#799); omitted while "Plot". */
+    area?: FiggyShapeArea;
 }
+
+export type FiggyShapeArea = "Plot" | "Panel";
 
 export interface FiggyMathNode {
     id: number;
