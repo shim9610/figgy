@@ -521,3 +521,69 @@ fn overlays_and_subplots_draw_their_trees() {
         );
     }
 }
+
+/// The fit spans the leaf slots `0..leaves - 1` and the depth from 0 to
+/// the farthest distance, or to the deepest edge count for a cladogram;
+/// with the depth along y the axes swap.
+#[test]
+fn the_fit_spans_the_leaves_and_the_depth() {
+    use renderer::LayerRef;
+    let mut r = renderer();
+    upload(&mut r, &PARENTS, &DISTANCES);
+    let fitted = |r: &Renderer, tree: TreeSeries| {
+        let mut chart = Chart::new(bare_config());
+        chart
+            .auto_fit_layer_union(r, LayerRef::Base, &[tree_series(tree)], 0.0)
+            .unwrap();
+        let c = chart.config();
+        (
+            (c.bottom_x.min, c.bottom_x.max),
+            (c.left_y.min, c.left_y.max),
+        )
+    };
+    assert_eq!(fitted(&r, red_tree()), ((0.0, 4.0), (0.0, 3.0)));
+    assert_eq!(
+        fitted(&r, red_tree().with_depth(TreeDepth::Topology)),
+        ((0.0, 2.0), (0.0, 3.0))
+    );
+    assert_eq!(
+        fitted(&r, red_tree().with_depth_axis(TreeAxis::Y)),
+        ((0.0, 3.0), (0.0, 4.0))
+    );
+}
+
+/// A registered tree drawn into a larger panel (the host resized it) keeps
+/// its edges on the layout's positions in the resized plot.
+#[test]
+fn a_resized_panel_keeps_the_edges_on_their_positions() {
+    use harness::screen_rgba;
+    let mut r = renderer();
+    upload(&mut r, &PARENTS, &DISTANCES);
+    let id = r
+        .register_chart(bare_config(), vec![tree_series(red_tree())])
+        .unwrap();
+    let request = renderer::GpuPickRequest::new(
+        [0.0, 0.0],
+        Rect {
+            x: 0,
+            y: 0,
+            width: 720,
+            height: 480,
+        },
+        1.0,
+        6.0,
+    );
+    let img = screen_rgba(&mut r, id, &request);
+    save("tree-resized", &img);
+    let (config, _, _) = r.chart(id).unwrap().display_config();
+    let chart = Chart::new(config.into_owned());
+    assert_eq!(chart.config().chart_area.0.width, 720);
+    for (row, &slot) in SLOTS.iter().enumerate().skip(1) {
+        let parent = PARENTS[row] as usize;
+        let mid = (DISTANCES[parent] + DISTANCES[row]) / 2.0;
+        assert!(
+            is_red(&pixel_at(&img, at(&chart, mid, slot, 1.0))[..]),
+            "row {row}"
+        );
+    }
+}
