@@ -64,6 +64,10 @@ pub struct ColumnPairWriter<'a> {
     /// not performed, and the caller that built the writer rejects the
     /// upload once the source returns (#152).
     out_of_range: &'a std::cell::Cell<bool>,
+    /// The first written value that f32 cannot hold (#609): a finite f64
+    /// whose split reads as infinite or as zero. The caller that built the
+    /// writer refuses the upload once the source returns.
+    unrepresentable: Option<(usize, f64)>,
     /// The statistics of the pairs written so far.
     bounds: EncodedBounds,
     /// `dst`'s length in values, counted once.
@@ -160,6 +164,7 @@ impl<'a> ColumnPairWriter<'a> {
             value_bytes: COLUMN_VALUE_BYTES,
             second_lane_written: None,
             out_of_range,
+            unrepresentable: None,
             bounds: EncodedBounds::default(),
             len: 0,
             block_pairs: [[0.0; 2]; WRITE_BLOCK_VALUES],
@@ -247,20 +252,55 @@ impl<'a> ColumnPairWriter<'a> {
 
     /// Write one f64 value as its `(hi, lo)` split (about 48 bits).
     /// The statistics record the value itself, so a host's `0.3` stays `0.3`
-    /// rather than the few-ulp-off sum of its split; a value the GPU reads
-    /// as zero (below f32 range) or as infinite (past it) is recorded as
-    /// the GPU reads it.
+    /// rather than the few-ulp-off sum of its split.
+    ///
+    /// A finite value outside f32's range, one the GPU would read as
+    /// infinite (past about 3.4e38) or as zero (below about 1.4e-45), fails
+    /// the upload this writer belongs to with an error naming the column,
+    /// the index and the value (#609); NaN and the infinities keep their
+    /// meaning as gaps.
     #[inline]
     pub fn write_value(&mut self, index: usize, value: f64) {
         let (hi, lo) = split_f64_to_f32_pair(value);
         // The value itself, or what the GPU reads when it underflows or
         // overflows f32.
-        let recorded = if hi == 0.0 || !hi.is_finite() {
-            EncodedBounds::pair_value(hi, lo)
-        } else {
-            value
-        };
+        let (recorded, outside) = recorded_value(value, hi, lo);
+        if outside {
+            self.mark_outside(index, value);
+        }
         self.store(index, hi, lo, recorded);
+    }
+
+    /// Record `value` at `index` as the first value outside f32's range,
+    /// unless one is recorded already or `index` is not the writer's.
+    #[cold]
+    #[inline(never)]
+    fn mark_outside(&mut self, index: usize, value: f64) {
+        if self.unrepresentable.is_none() && index < self.len {
+            self.unrepresentable = Some((index, value));
+        }
+    }
+
+    /// Record the first value of `chunk`, written from index `first`, that
+    /// `encode` finds outside f32's range, as [`Self::mark_outside`] does.
+    #[cold]
+    #[inline(never)]
+    fn mark_first_outside<T: Copy>(
+        &mut self,
+        first: usize,
+        chunk: &[T],
+        encode: &impl Fn(T) -> (f32, f32, f64, bool),
+        original: &impl Fn(T) -> f64,
+    ) {
+        if let Some(k) = chunk.iter().position(|&v| encode(v).3) {
+            self.mark_outside(first + k, original(chunk[k]));
+        }
+    }
+
+    /// The first written value outside f32's range ([`Self::write_value`],
+    /// #609), with its index: the upload is refused when there is one.
+    pub(crate) fn unrepresentable(&self) -> Option<(usize, f64)> {
+        self.unrepresentable
     }
 
     /// Store a pair; `false` when `index` is out of range and nothing was
@@ -296,15 +336,11 @@ impl<'a> ColumnPairWriter<'a> {
             |v| {
                 let v = value(v);
                 let (hi, lo) = split_f64_to_f32_pair(v);
-                // As `write_value` records it: the value itself, or what the
-                // GPU reads when it underflows or overflows f32.
-                let recorded = if hi == 0.0 || !hi.is_finite() {
-                    EncodedBounds::pair_value(hi, lo)
-                } else {
-                    v
-                };
-                (hi, lo, recorded)
+                // As `write_value` records it (#609).
+                let (recorded, outside) = recorded_value(v, hi, lo);
+                (hi, lo, recorded, outside)
             },
+            &value,
             |writer, index, v| writer.write_value(index, value(v)),
         );
     }
@@ -321,8 +357,9 @@ impl<'a> ColumnPairWriter<'a> {
             values,
             |v| {
                 let (hi, lo) = pair(v);
-                (hi, lo, EncodedBounds::pair_value(hi, lo))
+                (hi, lo, EncodedBounds::pair_value(hi, lo), false)
             },
+            |_| f64::NAN,
             |writer, index, v| {
                 let (hi, lo) = pair(v);
                 writer.write_pair(index, hi, lo);
@@ -330,8 +367,9 @@ impl<'a> ColumnPairWriter<'a> {
         );
     }
 
-    /// Write `values` at indices from 0, `encode` giving each one's pair and
-    /// the value its statistics record (NaN for none). The range, lane and
+    /// Write `values` at indices from 0, `encode` giving each one's pair,
+    /// the value its statistics record (NaN for none) and, for a value
+    /// outside f32's range, the value itself (#609). The range, lane and
     /// layout checks are made once per call, not per value; the pairs are
     /// encoded into a stack block and copied into staging once per block,
     /// and the bounds and the second-lane bits are folded over the block.
@@ -340,7 +378,8 @@ impl<'a> ColumnPairWriter<'a> {
     fn write_block_from<T: Copy>(
         &mut self,
         values: &[T],
-        encode: impl Fn(T) -> (f32, f32, f64),
+        encode: impl Fn(T) -> (f32, f32, f64, bool),
+        original: impl Fn(T) -> f64,
         each: impl Fn(&mut Self, usize, T),
     ) {
         // Earlier per-value writes reach `dst` first, so a later write of
@@ -365,8 +404,13 @@ impl<'a> ColumnPairWriter<'a> {
         let mut lo_bits = 0u32;
         for (number, chunk) in values[..count].chunks(WRITE_BLOCK_VALUES).enumerate() {
             let first = number * WRITE_BLOCK_VALUES;
+            // Folded without a branch, so the loop stays as fast as
+            // without the check (#609); a block that holds a value outside
+            // f32's range is searched once for the first one.
+            let mut any_outside = false;
             for (k, &v) in chunk.iter().enumerate() {
-                let (hi, lo, recorded) = encode(v);
+                let (hi, lo, recorded, outside) = encode(v);
+                any_outside |= outside;
                 if pair {
                     block[k * 8..k * 8 + 4].copy_from_slice(&hi.to_le_bytes());
                     block[k * 8 + 4..k * 8 + 8].copy_from_slice(&lo.to_le_bytes());
@@ -386,6 +430,9 @@ impl<'a> ColumnPairWriter<'a> {
                 });
             }
             self.dst.write(first * bytes, &block[..chunk.len() * bytes]);
+            if any_outside {
+                self.mark_first_outside(first, chunk, &encode, &original);
+            }
         }
         if min <= max {
             self.bounds.record_value(min);
@@ -552,6 +599,37 @@ fn checked_source_range(
         .filter(|end| *end <= total)
         .ok_or(ColumnRangeWriteError::InvalidRange)?;
     Ok(start..end)
+}
+
+/// The value the statistics record for f64 `value` written as `(hi, lo)`:
+/// the value itself, or what the GPU reads when it underflows or overflows
+/// f32. And whether `value` is a finite, non-zero f64 the GPU would read as
+/// zero or infinite: a value outside f32's range (#609). Computed without a
+/// branch.
+#[inline(always)]
+fn recorded_value(value: f64, hi: f32, lo: f32) -> (f64, bool) {
+    let changed = (hi == 0.0) | !hi.is_finite();
+    let outside = changed & value.is_finite() & (value != 0.0);
+    let recorded = if changed {
+        EncodedBounds::pair_value(hi, lo)
+    } else {
+        value
+    };
+    (recorded, outside)
+}
+
+/// Why an upload with a value outside f32's range is refused (#609): the
+/// column, the first such index the source wrote and the value.
+pub(crate) fn unrepresentable_reason(column: &str, index: usize, value: f64) -> String {
+    let reads_as = if value.abs() > 1.0 {
+        "infinite"
+    } else {
+        "zero"
+    };
+    format!(
+        "column {column:?}: value {value:e} at index {index} is outside the f32 range the column \
+         pool stores (magnitudes from about 1.4e-45 to 3.4e38) and would read as {reads_as}"
+    )
 }
 
 pub fn split_f64_to_f32_pair(v: f64) -> (f32, f32) {
@@ -1107,17 +1185,102 @@ mod tests {
 
     #[test]
     fn built_in_scalar_stats_follow_recorded_f32_values() {
+        // The smallest subnormal is the smallest magnitude f32 holds: it is
+        // kept, and so is f32's largest value (#609).
         let min_subnormal = f32::from_bits(1);
-        let source = vec![f64::from_bits(1), f64::MAX, min_subnormal as f64];
+        let source = vec![min_subnormal as f64, f32::MAX as f64, 0.0];
         let (pairs, bounds) = scalar_upload(&source);
 
-        assert_eq!(pairs[0], (0.0, 0.0));
-        assert_eq!(pairs[1], (f32::INFINITY, 0.0));
-        // The value the GPU reads: a magnitude below f32 range is 0 there,
-        // and a value past it is infinite and left out.
+        assert_eq!(pairs[0], (min_subnormal, 0.0));
+        assert_eq!(pairs[1], (f32::MAX, 0.0));
         let bounds = bounds.unwrap();
         assert_eq!(bounds.min_positive, Some(min_subnormal as f64));
-        assert_eq!((bounds.min, bounds.max), (0.0, min_subnormal as f64));
+        assert_eq!((bounds.min, bounds.max), (0.0, f32::MAX as f64));
+    }
+
+    /// The first value outside f32's range a write recorded (#609), by the
+    /// block write, the per-value write and the observed per-value write.
+    fn outside(values: &[f64]) -> [Option<(usize, f64)>; 3] {
+        let run = |write: &dyn Fn(&mut ColumnPairWriter<'_>), observed: bool| {
+            let mut bytes = vec![0; values.len() * COLUMN_VALUE_BYTES];
+            let out_of_range = std::cell::Cell::new(false);
+            let mut observer = |_: usize, _: f32, _: f32| {};
+            let mut writer = if observed {
+                ColumnPairWriter::new_observed(
+                    wgpu::WriteOnly::from_mut(bytes.as_mut_slice()),
+                    &out_of_range,
+                    &mut observer,
+                )
+            } else {
+                ColumnPairWriter::from_bytes_for_test(&mut bytes, &out_of_range)
+            };
+            write(&mut writer);
+            assert!(!out_of_range.get());
+            writer.unrepresentable()
+        };
+        [
+            run(&|dst| ColumnSource::write_pairs(values, dst), false),
+            run(
+                &|dst| {
+                    for (index, &value) in values.iter().enumerate() {
+                        dst.write_value(index, value);
+                    }
+                },
+                false,
+            ),
+            run(&|dst| ColumnSource::write_pairs(values, dst), true),
+        ]
+    }
+
+    // A finite value that f32 reads as infinite or zero is reported with
+    // its index, the first one written (#609); the block write finds it in
+    // a later block too.
+    #[test]
+    fn values_outside_f32_are_reported_with_their_index() {
+        for value in [1e300, -1e300, 1e-300, -1e-300, f64::MAX, f64::from_bits(1)] {
+            let mut values = vec![1.0; 2 * WRITE_BLOCK_VALUES + 7];
+            values[WRITE_BLOCK_VALUES + 3] = value;
+            values[2 * WRITE_BLOCK_VALUES + 1] = 1e300;
+            assert_eq!(
+                outside(&values),
+                [Some((WRITE_BLOCK_VALUES + 3, value)); 3],
+                "{value:e}"
+            );
+        }
+        let optional = [Some(1.0), None, Some(1e-300)];
+        let (_, bounds) = scalar_upload(&optional.as_slice());
+        assert!(bounds.is_some());
+        let mut bytes = vec![0; optional.len() * COLUMN_VALUE_BYTES];
+        let out_of_range = std::cell::Cell::new(false);
+        let mut writer = ColumnPairWriter::from_bytes_for_test(&mut bytes, &out_of_range);
+        ColumnSource::write_pairs(optional.as_slice(), &mut writer);
+        assert_eq!(writer.unrepresentable(), Some((2, 1e-300)));
+    }
+
+    // Values at f32's edges, zeros, NaN and the infinities are held: NaN
+    // and the infinities keep their meaning as gaps (#609).
+    #[test]
+    fn values_inside_f32_and_gaps_are_not_reported() {
+        let values = [
+            f32::MAX as f64,
+            -(f32::MAX as f64),
+            f32::MIN_POSITIVE as f64,
+            f32::from_bits(1) as f64,
+            -(f32::from_bits(1) as f64),
+            0.0,
+            -0.0,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            1e38,
+            1e-38,
+        ];
+        assert_eq!(outside(&values), [None; 3]);
+        let (pairs, _) = hilo_upload(&values.as_slice());
+        let expected: Vec<_> = values.iter().map(|&v| split_f64_to_f32_pair(v)).collect();
+        assert_eq!(format!("{pairs:?}"), format!("{expected:?}"));
+        assert_eq!(pairs[0], (f32::MAX, 0.0));
+        assert_eq!(pairs[2], (f32::MIN_POSITIVE, 0.0));
     }
 
     #[test]

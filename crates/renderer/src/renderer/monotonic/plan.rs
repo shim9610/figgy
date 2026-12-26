@@ -371,6 +371,20 @@ impl Renderer {
         let result = self.write_monotonic_plan(&plan);
         if result.is_err() {
             self.forget_monotonic_chart(chart);
+            // A write refused part way (a value outside f32's range, #609)
+            // leaves the columns it uploaded before the refusal, which no
+            // record names yet: they go too, so the next call finds the
+            // ids free.
+            for planned in &plan.members {
+                for id in [&planned.member.x_column, &planned.member.y_column] {
+                    if !self.monotonic.owns_column(id)
+                        && self.pool.slot(id).is_some()
+                        && self.remove_envelope_column(id).is_err()
+                    {
+                        continue;
+                    }
+                }
+            }
             return result;
         }
         // The chart's records and groups are the plan's; an export's

@@ -419,6 +419,7 @@ impl ColumnPool {
             let index_lanes = matches!(member.role, MemberRole::Offsets(_));
             let role = &mut member.role;
             let bounds = write_staging_pairs_observed(
+                &member.id,
                 &staging,
                 ctx.queue,
                 member.lanes.raw_bytes(member.len_values),

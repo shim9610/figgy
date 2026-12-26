@@ -585,14 +585,19 @@ pub(crate) fn record_source_chunk_collecting_statistics_reusing_observed<'a>(
                     &out_of_range,
                     &mut on_pair,
                 );
-                // The writer records this chunk's statistics.
+                // The writer records this chunk's statistics. A finite value
+                // outside f32's range fails the chunk (#609), with the error
+                // a failed source write already reports.
                 supplied
                     .source
                     .write_range(
                         supplied.source_offset.map_or(column.range.offset, |_| 0),
                         &mut writer,
                     )
-                    .map(|()| writer.bounds())
+                    .and_then(|()| match writer.unrepresentable() {
+                        Some(_) => Err(crate::ColumnRangeWriteError::SourceFailed),
+                        None => Ok(writer.bounds()),
+                    })
             }))
             .map_err(|_| ChunkUploadError::SourceWrite {
                 index,

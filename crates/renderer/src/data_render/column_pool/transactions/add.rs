@@ -150,7 +150,7 @@ impl ColumnPool {
                     let out_of_range = std::cell::Cell::new(false);
                     let second_lane = std::cell::Cell::new(false);
                     let second_lane_check = lanes.single.then_some(&second_lane);
-                    let bounds = if let Some(observe) = observe.as_mut() {
+                    let (bounds, unrepresentable) = if let Some(observe) = observe.as_mut() {
                         let mut per_column =
                             |row: usize, hi: f32, lo: f32| (*observe)(index, row, hi, lo);
                         let mut writer =
@@ -158,13 +158,13 @@ impl ColumnPool {
                                 .with_index_lanes(index_lanes)
                                 .with_single_lane(lanes.compact, second_lane_check);
                         source.write_pairs(&mut writer);
-                        writer.bounds()
+                        (writer.bounds(), writer.unrepresentable())
                     } else {
                         let mut writer = ColumnPairWriter::new(dst, &out_of_range)
                             .with_index_lanes(index_lanes)
                             .with_single_lane(lanes.compact, second_lane_check);
                         source.write_pairs(&mut writer);
-                        writer.bounds()
+                        (writer.bounds(), writer.unrepresentable())
                     };
                     let (min, max, min_positive) = slot_statistics(bounds);
                     if out_of_range.get() {
@@ -172,6 +172,9 @@ impl ColumnPool {
                     }
                     if second_lane.get() {
                         return Err(source_wrote_second_lane());
+                    }
+                    if let Some((row, value)) = unrepresentable {
+                        return Err(source_wrote_outside_f32(id, row, value));
                     }
                     epoch += 1;
                     self.allocation_epochs.insert(id.to_string(), epoch);
