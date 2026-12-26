@@ -3186,6 +3186,18 @@ node draws a wedge over its leaf span out to its clade's deepest depth;
 on a distance tree that depth is the largest distance in its row range,
 read on every draw.
 
+**Colours by node (#664).** With `TREE_NODE_COLORS` the table after the
+collapsed rows in the same storage buffer holds four premultiplied colour
+words per entry (`TreeParams.colors` entries, SSOT configuration copied
+once). `tree_node_color(v, fallback)` reads row `v` of the host's code
+column (`color_base`, `color_rows`) through the lane helpers and returns
+the entry it names, or `fallback` for a row past the column or a code that
+is not a whole number inside the table. An edge instance takes its node's
+colour (`vs_tree`; `vs_tree_selected` keeps the selection's), a marker its
+node's with `TREE_DOTS_BY_NODE`, and a wedge its collapsed node's times
+`wedge_color` with `TREE_WEDGE_BY_NODE`. The colour is a flat varying, so
+the fragment stages read no table.
+
 **The pick.** `pick_tree` / `pick_reduce_tree` are the two-pass
 workgroup reduction of the parallel row pick (§5.23): a candidate is a
 point candidate (kind 0, `index0` the row) at the distance to the

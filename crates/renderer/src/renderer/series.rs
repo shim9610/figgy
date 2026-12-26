@@ -1196,6 +1196,28 @@ pub(super) fn build_tree_data(
         None => (0.0, [0.0; 4]),
     };
     let collapsed: &[u32] = tree.collapsed.as_deref().unwrap_or(&[]);
+    // Colours by node (#664): the index column's lane and rows, the table
+    // after the collapsed rows. The wedge is its node's colour times the
+    // fill alpha unless the series sets its own.
+    let mut wedge_color = super::style::premul_rgba(tree.effective_wedge_color());
+    let (mut color_base, mut color_rows) = (0, 0);
+    let palette: &[crate::Color] = match &tree.node_colors {
+        Some(colors) => {
+            let handle = lookup(&colors.column)?;
+            color_base = lane(&handle)?;
+            color_rows = u32::try_from(handle.len_values).unwrap_or(u32::MAX);
+            flags |= data_render::TREE_NODE_COLORS;
+            if tree.nodes.as_ref().is_some_and(|dots| dots.color.is_none()) {
+                flags |= data_render::TREE_DOTS_BY_NODE;
+            }
+            if tree.wedge_color.is_none() {
+                flags |= data_render::TREE_WEDGE_BY_NODE;
+                wedge_color = [model::data_config::DataLineStyleConfig::DEFAULT_FILL_ALPHA; 4];
+            }
+            &colors.table
+        }
+        None => &[],
+    };
     let params = data_render::TreeParamsGpu {
         nodes,
         record_base: lane(&record)?,
@@ -1210,9 +1232,16 @@ pub(super) fn build_tree_data(
         max_depth: stats.max_depth,
         node_radius_px,
         tip_depth,
-        _pad: [0.0; 2],
+        color_base,
+        colors: u32::try_from(palette.len()).map_err(|_| FiggyError::GpuResourceLimit {
+            resource: "tree colour table",
+            requested: palette.len() as u64,
+            limit: u64::from(u32::MAX),
+        })?,
         node_color,
-        wedge_color: super::style::premul_rgba(tree.effective_wedge_color()),
+        wedge_color,
+        color_rows,
+        _pad: [0; 3],
     };
     data_render::create_tree_data_bind_group(
         device,
@@ -1221,6 +1250,9 @@ pub(super) fn build_tree_data(
         pool_buffer,
         &params,
         collapsed,
+        palette
+            .iter()
+            .map(|&color| super::style::premul_rgba(color)),
     )
 }
 

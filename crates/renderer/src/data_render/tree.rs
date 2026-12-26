@@ -4,11 +4,12 @@
 //! A tree series draws from its tree column's layout record and, when it
 //! names one, its distance column, both read from the column pool by the
 //! tree module (`tree_columnar.wgsl`, group 3). The group holds the pool,
-//! the series' params and its collapsed table: the rows of
-//! `TreeSeries::collapsed`, the one SSOT configuration copy, written into
-//! the table's mapped memory when the layer is built (CLAUDE.md rule 2).
-//! Nothing per node is stored: every edge, marker and wedge is placed from
-//! the record on every draw.
+//! the series' params and its table: the rows of `TreeSeries::collapsed`
+//! followed by the colours of `TreeSeries::node_colors` (#664), the SSOT
+//! configuration copies, written into the table's mapped memory when the
+//! layer is built (CLAUDE.md rule 2). Nothing per node is stored: every
+//! edge, marker and wedge is placed and coloured from the record and the
+//! node colour column on every draw.
 
 /// The tree module: the line module's functions (the stroke, the polar
 /// arc pieces, the lane reads) without its entries, and the tree entries.
@@ -38,7 +39,7 @@ pub(crate) const TREE_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cr
 
 /// What a tree series draws with besides `Transform` and `Style`.
 ///
-/// GPU twin: `tree_columnar.wgsl::TreeParams`, 80 B.
+/// GPU twin: `tree_columnar.wgsl::TreeParams`, 96 B.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct TreeParamsGpu {
@@ -59,14 +60,23 @@ pub struct TreeParamsGpu {
     pub node_radius_px: f32,
     /// The depth `align_tips` extends every leaf to, as a `(hi, lo)` pair.
     pub tip_depth: [f32; 2],
-    pub _pad: [f32; 2],
+    /// The f32 lane base of the node colour column with
+    /// [`TREE_NODE_COLORS`].
+    pub color_base: u32,
+    /// Colours in the table after the collapsed rows (four words each).
+    pub colors: u32,
     /// Premultiplied marker colour.
     pub node_color: [f32; 4],
-    /// Premultiplied wedge colour.
+    /// Premultiplied wedge colour; with [`TREE_WEDGE_BY_NODE`] the factor
+    /// each component of the collapsed node's colour is multiplied by.
     pub wedge_color: [f32; 4],
+    /// Rows of the node colour column: a node past them keeps the series'
+    /// colours.
+    pub color_rows: u32,
+    pub _pad: [u32; 3],
 }
 
-const _: () = assert!(std::mem::size_of::<TreeParamsGpu>() == 80);
+const _: () = assert!(std::mem::size_of::<TreeParamsGpu>() == 96);
 
 /// `TreeParamsGpu::flags`: depths are the distance column's values.
 pub const TREE_DISTANCE: u32 = 1;
@@ -80,6 +90,14 @@ pub const TREE_ALIGN_TIPS: u32 = 8;
 pub const TREE_NODES_LEAVES: u32 = 16;
 /// `TreeParamsGpu::flags`: internal nodes draw a marker.
 pub const TREE_NODES_INTERNAL: u32 = 32;
+/// `TreeParamsGpu::flags`: edges take their node's colour from the table
+/// (#664).
+pub const TREE_NODE_COLORS: u32 = 64;
+/// `TreeParamsGpu::flags`: markers take their node's colour too.
+pub const TREE_DOTS_BY_NODE: u32 = 128;
+/// `TreeParamsGpu::flags`: a wedge is its node's colour times
+/// `wedge_color`.
+pub const TREE_WEDGE_BY_NODE: u32 = 256;
 
 /// Instances per node of the edge draw: the riser, the depth leg and the
 /// aligned tip's extension.
@@ -87,7 +105,8 @@ pub const TREE_PIECES_PER_NODE: u32 = 3;
 
 /// Bind group layout of a tree series' data (group 3 of the tree entries
 /// and of `pick_tree`): the column pool (binding 2), the params (binding 3)
-/// and the collapsed table (binding 4, `array<u32>`). Bindings 0 and 1 are
+/// and the table (binding 4, `array<u32>`: the collapsed rows, then four
+/// premultiplied colour words per node colour). Bindings 0 and 1 are
 /// the line module's value map, which no tree entry reads.
 pub fn create_tree_data_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let visibility = wgpu::ShaderStages::VERTEX_FRAGMENT | wgpu::ShaderStages::COMPUTE;
@@ -135,11 +154,12 @@ impl TreeData {
     }
 }
 
-/// Bind the pool, `params` and the collapsed rows into the tree data
-/// layout. `collapsed` goes straight into the table's mapping, so nothing
-/// is staged on the CPU; the table is sized by its entries (one word when
-/// empty, which the shader never reads). The buffers are owned by the bind
-/// group and charged as a uniform.
+/// Bind the pool, `params`, the collapsed rows and the node colours into
+/// the tree data layout. `collapsed` and `colors` (premultiplied) go
+/// straight into the table's mapping, so nothing is staged on the CPU; the
+/// table is sized by its entries (one word when empty, which the shader
+/// never reads). The buffers are owned by the bind group and charged as a
+/// uniform.
 pub fn create_tree_data_bind_group(
     device: &wgpu::Device,
     ledger: &std::sync::Arc<crate::gpu_memory::GpuLedger>,
@@ -147,6 +167,7 @@ pub fn create_tree_data_bind_group(
     pool_buffer: &wgpu::Buffer,
     params: &TreeParamsGpu,
     collapsed: &[u32],
+    colors: impl ExactSizeIterator<Item = [f32; 4]>,
 ) -> crate::Result<TreeData> {
     use crate::gpu_memory::{ChargeTally, charged_buffer, charged_buffer_init};
     const WORD: u64 = std::mem::size_of::<u32>() as u64;
@@ -160,7 +181,14 @@ pub fn create_tree_data_bind_group(
             usage: wgpu::BufferUsages::UNIFORM,
         },
     )?;
-    let entries = collapsed.len().max(1) as u64;
+    let entries = (collapsed.len() as u64)
+        .checked_add((colors.len() as u64).saturating_mul(4))
+        .ok_or(crate::FiggyError::GpuResourceLimit {
+            resource: "tree collapsed table",
+            requested: u64::MAX,
+            limit: u64::MAX / WORD,
+        })?
+        .max(1);
     let table = charged_buffer(
         &tally,
         device,
@@ -184,10 +212,20 @@ pub fn create_tree_data_bind_group(
                 reason: error.to_string(),
             }
         })?;
-        if !collapsed.is_empty() {
+        // Mapped memory is written, never read: the rows, then each colour
+        // in its four words.
+        let rows = std::mem::size_of_val(collapsed);
+        if rows != 0 {
             mapped
-                .slice(..)
+                .slice(..rows)
                 .copy_from_slice(bytemuck::cast_slice(collapsed));
+        }
+        const COLOR: usize = std::mem::size_of::<[f32; 4]>();
+        for (i, premul) in colors.enumerate() {
+            let at = rows + i * COLOR;
+            mapped
+                .slice(at..at + COLOR)
+                .copy_from_slice(bytemuck::cast_slice(&premul));
         }
     }
     table.unmap();

@@ -54,10 +54,19 @@ struct TreeParams {
     // The deepest tip `align_tips` extends to: the largest distance as a
     // `(hi, lo)` pair, or the deepest edge count on a topology tree.
     tip_depth: vec2<f32>,
-    _pad: vec2<f32>,
-    // Premultiplied marker and wedge colours.
+    // The f32 lane base of the node colour column with `TREE_NODE_COLORS`,
+    // and the colours after the collapsed rows in `tree_collapsed`.
+    color_base: u32,
+    colors: u32,
+    // Premultiplied marker and wedge colours; with `TREE_WEDGE_BY_NODE` the
+    // wedge colour is the factor on the collapsed node's colour.
     node_color: vec4<f32>,
     wedge_color: vec4<f32>,
+    // Rows of the node colour column.
+    color_rows: u32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
 };
 
 // `TreeParams::flags`.
@@ -67,6 +76,9 @@ const TREE_DEPTH_ON_Y: u32 = 4u;
 const TREE_ALIGN_TIPS: u32 = 8u;
 const TREE_NODES_LEAVES: u32 = 16u;
 const TREE_NODES_INTERNAL: u32 = 32u;
+const TREE_NODE_COLORS: u32 = 64u;
+const TREE_DOTS_BY_NODE: u32 = 128u;
+const TREE_WEDGE_BY_NODE: u32 = 256u;
 
 @group(3) @binding(2) var<storage, read> tree_pool: array<f32>;
 @group(3) @binding(3) var<uniform> tree_params: TreeParams;
@@ -112,6 +124,32 @@ fn tree_distance(v: u32) -> vec2<f32> {
     let lanes = bitcast<u32>(tree_pool[column_header_word(base)]);
     let lane = column_value_word(base, lanes, v);
     return column_value(lanes, tree_pool[lane], tree_pool[lane + 1u]);
+}
+
+// Node `v`'s colour (#664): the table colour its row of the node colour
+// column picks, or `fallback` for a node past the column, a row that is not
+// a whole number in the table, or a series without node colours. The table
+// follows the collapsed rows in `tree_collapsed`, four premultiplied words
+// per colour.
+fn tree_node_color(v: u32, fallback: vec4<f32>) -> vec4<f32> {
+    if ((tree_params.flags & TREE_NODE_COLORS) == 0u || v >= tree_params.color_rows) {
+        return fallback;
+    }
+    let base = tree_params.color_base;
+    let lanes = bitcast<u32>(tree_pool[column_header_word(base)]);
+    let lane = column_value_word(base, lanes, v);
+    let code = column_value(lanes, tree_pool[lane], tree_pool[lane + 1u]);
+    let index = code.x + code.y;
+    if (!(index >= 0.0 && index < f32(tree_params.colors)) || index != floor(index)) {
+        return fallback;
+    }
+    let at = tree_params.collapsed + u32(index) * 4u;
+    return vec4<f32>(
+        bitcast<f32>(tree_collapsed[at]),
+        bitcast<f32>(tree_collapsed[at + 1u]),
+        bitcast<f32>(tree_collapsed[at + 2u]),
+        bitcast<f32>(tree_collapsed[at + 3u]),
+    );
 }
 
 // The depth of node `v` whose record is `node`.
@@ -301,10 +339,13 @@ struct TreeVsOut {
     @location(4) polar_px: vec2<f32>,
     @location(5) @interpolate(flat) polar_limits: vec4<f32>,
     @location(6) @interpolate(flat) polar_sector: vec4<f32>,
+    // The stroke's premultiplied colour.
+    @location(7) @interpolate(flat) color: vec4<f32>,
 };
 
-fn tree_out(stroke: VsOut) -> TreeVsOut {
+fn tree_out(stroke: VsOut, color: vec4<f32>) -> TreeVsOut {
     var out: TreeVsOut;
+    out.color = color;
     out.pos = stroke.pos;
     out.dist_px = stroke.dist_px;
     out.along_px = stroke.along_px;
@@ -318,7 +359,7 @@ fn tree_out(stroke: VsOut) -> TreeVsOut {
 
 @vertex
 fn vs_tree(@builtin(vertex_index) vid: u32, @builtin(instance_index) inst: u32) -> TreeVsOut {
-    return tree_out(tree_stroke(inst, vid));
+    return tree_out(tree_stroke(inst, vid), tree_node_color(inst / 3u, style.color_premul));
 }
 
 // The picked node's subtree in the selection's colour and width (group 1 is
@@ -330,7 +371,7 @@ fn vs_tree_selected(@builtin(vertex_index) vid: u32, @builtin(instance_index) in
         masked.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
         return masked;
     }
-    return tree_out(tree_stroke(inst, vid));
+    return tree_out(tree_stroke(inst, vid), style.color_premul);
 }
 
 @fragment
@@ -347,7 +388,7 @@ fn fs_tree(in: TreeVsOut) -> @location(0) vec4<f32> {
     stroke.polar_px = in.polar_px;
     stroke.polar_limits = in.polar_limits;
     stroke.polar_sector = in.polar_sector;
-    return line_fragment_color(stroke, style.color_premul);
+    return line_fragment_color(stroke, in.color);
 }
 
 // ───── node markers ─────
@@ -359,6 +400,7 @@ struct TreeDotOut {
     @location(1) polar_px: vec2<f32>,
     @location(2) @interpolate(flat) polar_limits: vec4<f32>,
     @location(3) @interpolate(flat) polar_sector: vec4<f32>,
+    @location(4) @interpolate(flat) color: vec4<f32>,
 };
 
 // Whether node `v` draws a marker.
@@ -388,6 +430,10 @@ fn vs_tree_dot(@builtin(vertex_index) vid: u32, @builtin(instance_index) v: u32)
     let r = tree_params.node_radius_px + 1.0;
     let corner = vec2<f32>(select(-1.0, 1.0, (vid & 1u) == 1u), select(-1.0, 1.0, (vid & 2u) == 2u));
     out.offset_px = corner * r;
+    out.color = tree_params.node_color;
+    if ((tree_params.flags & TREE_DOTS_BY_NODE) != 0u) {
+        out.color = tree_node_color(v, tree_params.node_color);
+    }
     out.pos = vec4<f32>(centre + out.offset_px * tf.pixel_to_ndc, 0.0, 1.0);
     out.polar_px = polar_clip_offset(tf, out.pos.xy);
     out.polar_limits = polar_clip_limits(tf);
@@ -406,7 +452,7 @@ fn fs_tree_dot(in: TreeDotOut) -> @location(0) vec4<f32> {
     if (alpha <= 0.0) {
         discard;
     }
-    return tree_params.node_color * alpha;
+    return in.color * alpha;
 }
 
 // ───── collapsed wedges ─────
@@ -420,6 +466,7 @@ struct TreeWedgeOut {
     @location(0) polar_px: vec2<f32>,
     @location(1) @interpolate(flat) polar_limits: vec4<f32>,
     @location(2) @interpolate(flat) polar_sector: vec4<f32>,
+    @location(3) @interpolate(flat) color: vec4<f32>,
 };
 
 // The deepest depth in node `c`'s clade: its stored edge count on a
@@ -481,6 +528,10 @@ fn vs_tree_wedge(@builtin(vertex_index) vid: u32, @builtin(instance_index) i: u3
     out.polar_px = polar_clip_offset(tf, out.pos.xy);
     out.polar_limits = polar_clip_limits(tf);
     out.polar_sector = polar_clip_sector(tf);
+    out.color = tree_params.wedge_color;
+    if ((tree_params.flags & TREE_WEDGE_BY_NODE) != 0u) {
+        out.color = tree_node_color(c, style.color_premul) * tree_params.wedge_color;
+    }
     return out;
 }
 
@@ -489,7 +540,7 @@ fn fs_tree_wedge(in: TreeWedgeOut) -> @location(0) vec4<f32> {
     if (!polar_fragment_visible(in.polar_px, in.polar_limits, in.polar_sector)) {
         discard;
     }
-    return tree_params.wedge_color;
+    return in.color;
 }
 
 // ───── Typed data pick (compute entry) ─────

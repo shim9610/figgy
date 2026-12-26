@@ -92,6 +92,54 @@ pub struct TreeSeries {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub wedge_color: Option<Color>,
+    /// Colours by node (#664): each node's edge (from its parent), its dot
+    /// and its collapsed wedge take the colour its row of an index column
+    /// picks from a table, as the host codes its clades. `None` (omitted
+    /// from JSON) draws every node in the line colour.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub node_colors: Option<TreeColors>,
+}
+
+/// Colours by node for a tree series ([`TreeSeries::node_colors`], #664).
+///
+/// Row `v` of `column` is node `v`'s index into `table`. The host computes
+/// the codes (a clade's nodes share one, by its own walk of the tree); the
+/// renderer only looks each one up. A row that is not a whole number in
+/// `0..table.len()`, and a node past the column's rows, keeps the series'
+/// own colours.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct TreeColors {
+    /// The colours, at least one. Shared storage; any number (rule 10).
+    pub table: std::sync::Arc<[Color]>,
+    /// The index column, one row per node in the tree column's order.
+    pub column: ColumnId,
+}
+
+impl TreeColors {
+    /// Node `v` coloured by `table[column[v]]`.
+    pub fn new(table: impl Into<std::sync::Arc<[Color]>>, column: impl Into<ColumnId>) -> Self {
+        Self {
+            table: table.into(),
+            column: column.into(),
+        }
+    }
+
+    /// Sets [`Self::table`], for chained construction.
+    pub fn with_table(mut self, table: impl Into<std::sync::Arc<[Color]>>) -> Self {
+        self.table = table.into();
+        self
+    }
+
+    /// Sets [`Self::column`], for chained construction.
+    pub fn with_column(mut self, column: impl Into<ColumnId>) -> Self {
+        self.column = column.into();
+        self
+    }
 }
 
 impl TreeSeries {
@@ -107,6 +155,7 @@ impl TreeSeries {
             nodes: None,
             collapsed: None,
             wedge_color: None,
+            node_colors: None,
         }
     }
 
@@ -155,6 +204,12 @@ impl TreeSeries {
     /// Sets [`Self::wedge_color`], for chained construction.
     pub fn with_wedge_color(mut self, wedge_color: Option<Color>) -> Self {
         self.wedge_color = wedge_color;
+        self
+    }
+
+    /// Sets [`Self::node_colors`], for chained construction.
+    pub fn with_node_colors(mut self, node_colors: Option<TreeColors>) -> Self {
+        self.node_colors = node_colors;
         self
     }
 
@@ -316,7 +371,8 @@ impl TreeSeries {
     ///   non-negative width;
     /// - a dot radius is finite and non-negative;
     /// - its collapsed rows are strictly ascending (the renderer checks
-    ///   that each names a node).
+    ///   that each names a node);
+    /// - its node colours name their column and have at least one colour.
     pub fn validate(&self, series: &SeriesConfig) -> Result<(), crate::ConfigError> {
         self.validate_rule(series)
             .map_err(|kind| crate::ConfigError::chart("render_type", kind))
@@ -351,6 +407,14 @@ impl TreeSeries {
             && rows.windows(2).any(|pair| pair[0] >= pair[1])
         {
             return Err(crate::RuleKind::TreeCollapsedOrder);
+        }
+        if let Some(colors) = &self.node_colors {
+            if colors.column.is_empty() {
+                return Err(crate::RuleKind::TreeColorColumn);
+            }
+            if colors.table.is_empty() {
+                return Err(crate::RuleKind::TreeColorTable);
+            }
         }
         Ok(())
     }
@@ -497,6 +561,27 @@ mod tests {
             check(TreeSeries::new(line()).with_nodes(Some(TreeNodes::new(TreeNodeSet::All, -1.0)))),
             Err(crate::RuleKind::TreeNodeRadius)
         );
+        assert_eq!(
+            check(
+                TreeSeries::new(line())
+                    .with_node_colors(Some(TreeColors::new(vec![Color::WHITE], "")))
+            ),
+            Err(crate::RuleKind::TreeColorColumn)
+        );
+        assert_eq!(
+            check(
+                TreeSeries::new(line())
+                    .with_node_colors(Some(TreeColors::new(Vec::<Color>::new(), "clade")))
+            ),
+            Err(crate::RuleKind::TreeColorTable)
+        );
+        let colored = series(
+            TreeSeries::new(line())
+                .with_node_colors(Some(TreeColors::new(vec![Color::WHITE], "clade"))),
+        );
+        let mut visited = Vec::new();
+        colored.visit_columns(&mut |id| visited.push(id.to_owned()));
+        assert!(visited.iter().any(|id| id == "clade"), "{visited:?}");
         let mut unnamed = series(TreeSeries::new(line()));
         unnamed.y_column.clear();
         assert_eq!(
@@ -552,6 +637,7 @@ mod tests {
         assert!(!json.contains("depth"), "{json}");
         assert!(!json.contains("align_tips"), "{json}");
         assert!(!json.contains("collapsed"), "{json}");
+        assert!(!json.contains("node_colors"), "{json}");
         let full = TreeSeries::new(line())
             .with_shape(TreeShape::Slanted)
             .with_depth(TreeDepth::Topology)
@@ -561,7 +647,11 @@ mod tests {
                 TreeNodes::new(TreeNodeSet::Leaves, 3.0).with_color(Some(Color::WHITE)),
             ))
             .with_collapsed(Some(vec![1, 4].into()))
-            .with_wedge_color(Some(Color::BLACK));
+            .with_wedge_color(Some(Color::BLACK))
+            .with_node_colors(Some(TreeColors::new(
+                vec![Color::WHITE, Color::BLACK],
+                "clade",
+            )));
         let item = series(full);
         let json = serde_json::to_string(&item).unwrap();
         let back: SeriesConfig = serde_json::from_str(&json).unwrap();

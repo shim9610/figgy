@@ -147,7 +147,9 @@ pub use feynman::{
     FeynmanVertex, MomentumArrow, MomentumSide, ParticleLine, Propagator, TimeDirection,
     VertexMarker, VertexRole, Wiggle,
 };
-pub use hierarchy::{TreeAxis, TreeDepth, TreeNodeSet, TreeNodes, TreeSeries, TreeShape};
+pub use hierarchy::{
+    TreeAxis, TreeColors, TreeDepth, TreeNodeSet, TreeNodes, TreeSeries, TreeShape,
+};
 pub use molecule::{
     MoleculeBonds, MoleculeColor, MoleculeRepresentation, MoleculeSeries, MoleculeStyle,
 };

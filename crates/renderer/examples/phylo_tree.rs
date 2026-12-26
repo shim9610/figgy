@@ -6,14 +6,15 @@
 //!   names are the leaf axis' categories. Beside the tips, two docked
 //!   tracks share the leaf axis: a strip coloured by sampling region (a
 //!   one-column tile matrix) and the count of mutations from the root (bars).
-//!   One clade is collapsed into a wedge.
+//!   Each branch takes its region's colour (`TreeSeries::node_colors`), and
+//!   one clade is collapsed into a wedge in its colour.
 //! - `gallery-phylo-circular.png`: the same tree as a circular tree on a
 //!   polar chart, the dates along the radius and the tip names round the
 //!   rim.
 //!
 //! The host computes every value read as data (CLAUDE.md rule 1): the
-//! topology, each node's date, the tip order, the regions and the mutation
-//! counts. The renderer lays the tree out (leaf `r` of the pre-order input
+//! topology, each node's date, the tip order, each node's region and the
+//! mutation counts. The renderer lays the tree out (leaf `r` of the pre-order input
 //! in slot `r`) and draws it; the tracks line up because their rows follow
 //! the same leaf order. The data is synthetic.
 //!
@@ -34,7 +35,7 @@ use renderer::data_config::{
     TileMatrixSeries,
 };
 use renderer::format::{CalendarStep, LabelFormat, TimestampLabelFormat, TimestampLabelMode};
-use renderer::hierarchy::{TreeAxis, TreeSeries};
+use renderer::hierarchy::{TreeAxis, TreeColors, TreeSeries};
 use renderer::{
     CategoryBarSeries, CellRef, Chart, Color, Config, DataLineStyleConfig, DataRenderType,
     DockSide, ExportOptions, ExportSource, Renderer, SeriesConfig, Subplot, TREE_ROOT, TreeSource,
@@ -73,6 +74,8 @@ struct Phylogeny {
     parent: Vec<u32>,
     date: Vec<f64>,
     mutations: Vec<f64>,
+    /// Each node's region code, for its branch colour.
+    node_region: Vec<u32>,
     tip_region: Vec<u32>,
     tip_mutations: Vec<f64>,
     tip_names: Vec<String>,
@@ -101,6 +104,7 @@ impl Phylogeny {
         self.parent.push(parent);
         self.date.push(parent_date + days * DAY);
         self.mutations.push(mutations);
+        self.node_region.push(region);
         if tips == 1 {
             let index = self.tip_region.len();
             self.tip_region.push(region);
@@ -289,6 +293,7 @@ fn rectangular(r: &mut Renderer, tree: &Phylogeny) -> Result<(Chart, Vec<SeriesC
     r.add_column("phylo.region", &tree.tip_region)?;
     r.add_column("phylo.tip_mutations", &tree.tip_mutations)?;
     let collapsed = tree.collapsed.map(|row| Arc::from([row]));
+    let region_colors: Arc<[Color]> = REGIONS.iter().map(|&(_, color)| rgb(color)).collect();
     let series = vec![
         SeriesConfig::new(
             "tree",
@@ -297,7 +302,7 @@ fn rectangular(r: &mut Renderer, tree: &Phylogeny) -> Result<(Chart, Vec<SeriesC
             DataRenderType::Tree(
                 TreeSeries::new(edges())
                     .with_collapsed(collapsed)
-                    .with_wedge_color(Some(Color::from_rgb8(150, 150, 160).with_alpha(0.5))),
+                    .with_node_colors(Some(TreeColors::new(region_colors, "phylo.node_region"))),
             ),
         ),
         SeriesConfig::new(
@@ -347,7 +352,17 @@ fn circular(tree: &Phylogeny) -> (Chart, Vec<SeriesConfig>) {
         "tree",
         "phylo.tree",
         "phylo.date",
-        DataRenderType::Tree(TreeSeries::new(edges()).with_depth_axis(TreeAxis::Y)),
+        DataRenderType::Tree(
+            TreeSeries::new(edges())
+                .with_depth_axis(TreeAxis::Y)
+                .with_node_colors(Some(TreeColors::new(
+                    REGIONS
+                        .iter()
+                        .map(|&(_, color)| rgb(color))
+                        .collect::<Arc<[Color]>>(),
+                    "phylo.node_region",
+                ))),
+        ),
     )];
     chart.fit_layout();
     (chart, series)
@@ -377,6 +392,7 @@ fn main() -> Result {
         },
     )?;
     r.add_column("phylo.date", &tree.date)?;
+    r.add_column("phylo.node_region", &tree.node_region)?;
     let (chart, series) = rectangular(&mut r, &tree)?;
     save(
         &mut r,
