@@ -60,9 +60,6 @@ impl Page {
 }
 
 fn show(ui: &mut egui::Ui, page: &mut Page) {
-    if FiggyContext::get(ui.ctx()).is_none() {
-        unreachable!("installed by the harness");
-    }
     let (xs, ys) = (page.xs.as_slice(), page.ys.as_slice());
     let (bars, revision) = (page.bars, page.revision);
     let r = Plot::new("region")
