@@ -28,7 +28,8 @@
 //! grouped rose with automatic labels, one wedge at the ring; `vector-fit`
 //! (#712) 1,000 data-scaled arrows centred on their anchors, whose line
 //! adds the first and a later `autoFitAll` (the first compiles the GPU
-//! extent kernel).
+//! extent kernel). `tree` (#646) is a balanced binary tree of
+//! 512 leaves (1,023 nodes) drawn as elbow edges.
 
 use renderer::config::{Category, TickVisibility};
 use renderer::data_config::{
@@ -266,6 +267,7 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
         "points-linear" | "points-probability" | "points-mercator" | "points-genomic" => {
             points(name, config)
         }
+        "tree" => tree_scene(config),
         "line" => {
             config.bottom_x.min = 0.0;
             config.bottom_x.max = 100.0;
@@ -430,6 +432,46 @@ fn hexbin(mut config: Config) -> (Config, Vec<SeriesConfig>) {
     (config, vec![series])
 }
 
+/// The `tree` scene's tree (#646): a balanced binary tree of 512 leaves
+/// (1,023 nodes) in pre-order, each node's distance its edge count.
+fn tree_columns() -> (Vec<u32>, Vec<f64>) {
+    fn grow(parent: u32, depth: u32, parents: &mut Vec<u32>, distances: &mut Vec<f64>) {
+        let row = parents.len() as u32;
+        parents.push(parent);
+        distances.push(f64::from(depth));
+        if depth < 9 {
+            grow(row, depth + 1, parents, distances);
+            grow(row, depth + 1, parents, distances);
+        }
+    }
+    let (mut parents, mut distances) = (Vec::new(), Vec::new());
+    grow(renderer::TREE_ROOT, 0, &mut parents, &mut distances);
+    (parents, distances)
+}
+
+/// The `tree` scene (#646): the tree's elbow edges, depth along x.
+fn tree_scene(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    config.bottom_x.min = -0.5;
+    config.bottom_x.max = 10.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = -0.5;
+        axis.max = 511.5;
+    }
+    let line = renderer::data_config::DataLineStyleConfig::new()
+        .with_line_style(renderer::line::LineStylePreset::Solid)
+        .with_line_color(Color::from_rgb8(200, 40, 40))
+        .with_line_width(1.0)
+        .with_fill(None)
+        .with_interpolation(renderer::data_config::LineInterpolation::Linear);
+    let series = SeriesConfig::new(
+        "tree",
+        "tree.distance",
+        "tree.nodes",
+        DataRenderType::Tree(renderer::hierarchy::TreeSeries::new(line)),
+    );
+    (config, vec![series])
+}
+
 /// The `points-*` scenes (#699), as in `value_label_measure.rs`: 1,000
 /// markers on a linear, a normal probability or a Web Mercator y axis.
 fn points_columns() -> Vec<(&'static str, Vec<f64>)> {
@@ -550,6 +592,13 @@ async fn first_frame_and_first_pick() {
     .chain(candle_columns())
     {
         chart.register_column_f64(id, &values).unwrap();
+    }
+    if name == "tree" {
+        let (parents, distances) = tree_columns();
+        chart.register_tree("tree.nodes", &parents).unwrap();
+        chart
+            .register_column_f64("tree.distance", &distances)
+            .unwrap();
     }
     if name == "hexbin" {
         for (k, (id, values)) in hex_columns().into_iter().enumerate() {
