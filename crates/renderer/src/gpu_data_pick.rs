@@ -624,14 +624,18 @@ pub(crate) enum DataPickKernel {
     /// genomic ribbon module's entry, with the start table beside the
     /// transform in group 0.
     RibbonGenomic,
-    /// The polygons of a polygon series (#650), over the polygon layout.
+    /// The polygons of a polygon series (#650), over the polygon layout:
+    /// every edge walked.
     Polygon,
+    /// The same through the edge index, for a series with a polygon that
+    /// can hold a run.
+    PolygonIndexed,
     /// The second pass of a polygon pick (#650).
     ReducePolygon,
 }
 
 impl DataPickKernel {
-    pub(crate) const ALL: [Self; 31] = [
+    pub(crate) const ALL: [Self; 32] = [
         Self::Histogram,
         Self::FieldContour,
         Self::FieldCell,
@@ -662,6 +666,7 @@ impl DataPickKernel {
         Self::Ribbon,
         Self::RibbonGenomic,
         Self::Polygon,
+        Self::PolygonIndexed,
         Self::ReducePolygon,
     ];
 
@@ -684,7 +689,7 @@ impl DataPickKernel {
             | Self::ValueLabelsRange => Some(Self::ReduceValueLabels),
             Self::Parallel => Some(Self::ReduceParallel),
             Self::TriMesh => Some(Self::ReduceTriMesh),
-            Self::Polygon => Some(Self::ReducePolygon),
+            Self::Polygon | Self::PolygonIndexed => Some(Self::ReducePolygon),
             Self::Tree => Some(Self::ReduceTree),
             Self::TileMatrix => Some(Self::ReduceTileMatrix),
             _ => None,
@@ -746,6 +751,7 @@ impl DataPickKernel {
             Self::ReduceParallel => "pick_reduce_parallel",
             Self::ReduceTriMesh => "pick_reduce_tri_mesh",
             Self::Polygon => "pick_polygon",
+            Self::PolygonIndexed => "pick_polygon_indexed",
             Self::ReducePolygon => "pick_reduce_polygon",
             Self::Tree => "pick_tree",
             Self::ReduceTree => "pick_reduce_tree",
@@ -783,6 +789,7 @@ impl DataPickKernel {
             Self::ReduceParallel => "figgy parallel data pick reduction pipeline",
             Self::ReduceTriMesh => "figgy triangle mesh data pick reduction pipeline",
             Self::Polygon => "figgy polygon data pick pipeline",
+            Self::PolygonIndexed => "figgy indexed polygon data pick pipeline",
             Self::ReducePolygon => "figgy polygon data pick reduction pipeline",
             Self::Tree => "figgy tree data pick pipeline",
             Self::ReduceTree => "figgy tree data pick reduction pipeline",
@@ -833,7 +840,7 @@ impl DataPickKernel {
             #[cfg(not(feature = "tile_matrix"))]
             Self::TileMatrix | Self::ReduceTileMatrix => String::new(),
             Self::StreamReduceData | Self::StreamReducePoint => STREAM_REDUCE_SHADER.to_owned(),
-            Self::Polygon | Self::ReducePolygon => {
+            Self::Polygon | Self::PolygonIndexed | Self::ReducePolygon => {
                 crate::data_render::polygon::POLYGON_SHADER_BY_SET
                     .of(set)
                     .source()
@@ -951,9 +958,11 @@ fn oracle_{entry}(@builtin(local_invocation_index) local_index: u32) {{
                     .of(set)
                     .source()
             }
-            DataPickKernel::Polygon => crate::data_render::polygon::POLYGON_SHADER_BY_SET
-                .of(set)
-                .source(),
+            DataPickKernel::Polygon | DataPickKernel::PolygonIndexed => {
+                crate::data_render::polygon::POLYGON_SHADER_BY_SET
+                    .of(set)
+                    .source()
+            }
             #[cfg(feature = "hierarchy")]
             DataPickKernel::Tree => crate::data_render::TREE_SHADER_BY_SET.of(set).source(),
             _ => crate::data_render::BAR_SHADER_BY_SET.of(set).source(),
@@ -1042,7 +1051,7 @@ fn oracle_pick_tri_mesh(@builtin(local_invocation_index) local_index: u32) {
 }
 "#
             .to_owned(),
-            DataPickKernel::Polygon => r#"
+            DataPickKernel::Polygon | DataPickKernel::PolygonIndexed => r#"
 @compute @workgroup_size(64)
 fn oracle_pick_polygon(@builtin(local_invocation_index) local_index: u32) {
     figgy_zero_workgroup(local_index);
@@ -1277,7 +1286,9 @@ impl DataPickKernels {
                 | DataPickKernel::ValueLabelsBoxes
                 | DataPickKernel::ValueLabelsRadar
                 | DataPickKernel::ValueLabelsRange => (&bundle.value_label_layout, &bundle.bar),
-                DataPickKernel::Polygon | DataPickKernel::ReducePolygon => (
+                DataPickKernel::Polygon
+                | DataPickKernel::PolygonIndexed
+                | DataPickKernel::ReducePolygon => (
                     &bundle.polygon_layout,
                     &*polygon_module.get_or_insert_with(|| {
                         crate::data_render::polygon::shader_module(device, bundle.set)
@@ -2551,6 +2562,9 @@ impl DataPickPipelineBundle {
                 PreparedKind::ValueLabels(_, kernel) => *kernel,
                 PreparedKind::Parallel(_) => DataPickKernel::Parallel,
                 PreparedKind::TriMesh(_) => DataPickKernel::TriMesh,
+                PreparedKind::Polygon(pick) if pick.index.is_some() => {
+                    DataPickKernel::PolygonIndexed
+                }
                 PreparedKind::Polygon(..) => DataPickKernel::Polygon,
                 PreparedKind::Tree(_) => DataPickKernel::Tree,
             };

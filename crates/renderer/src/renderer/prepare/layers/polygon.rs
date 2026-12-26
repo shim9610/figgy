@@ -126,12 +126,6 @@ impl PrepareContext<'_> {
             Some(scratch) => &scratch.buffers,
             None => self.neutral_point_value_map_buffers,
         };
-        let index = pipelines
-            .polygon_index
-            .as_ref()
-            .ok_or(FiggyError::internal(
-                "prepare ensured the polygon index pipelines",
-            ))?;
         let indexed = polygon_indexed(&self.pool, cfg);
         let data_render::polygon::PolygonBindGroups {
             bind_group: polygon_bg,
@@ -141,7 +135,7 @@ impl PrepareContext<'_> {
             &self.gpu_ledger,
             &self.device,
             self.polygon_bgl,
-            &index.bgl,
+            self.polygon_index_bgl,
             column_buffer,
             &params,
             color_map,
@@ -156,6 +150,12 @@ impl PrepareContext<'_> {
                 label: Some("figgy polygon index"),
             });
         let recorded = !indexed || {
+            let index = pipelines
+                .polygon_index
+                .as_ref()
+                .ok_or(FiggyError::internal(
+                    "prepare ensured the polygon index pipelines",
+                ))?;
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("figgy polygon index"),
                 timestamp_writes: None,
@@ -180,7 +180,7 @@ impl PrepareContext<'_> {
             self.queue.submit([encoder.finish()]);
         }
         let pipeline = |pass: data_render::polygon::PolygonPass| {
-            pipelines.polygon[pass as usize]
+            pipelines.polygon[pass.slot(indexed)]
                 .as_ref()
                 .ok_or(FiggyError::internal(
                     "prepare ensured the polygon pipelines",

@@ -120,17 +120,42 @@ pub enum PolygonPass {
     Selection,
 }
 
-// `TargetPipelines::polygon` has `ALL.len()` slots indexed by
-// `pass as usize`: the last discriminant is the last slot.
+// `TargetPipelines::polygon` has `SLOTS` slots, two per pass (plain and
+// indexed), indexed by [`PolygonPass::slot`].
 const _: () = assert!(PolygonPass::Selection as usize + 1 == PolygonPass::ALL.len());
 
 impl PolygonPass {
     pub const ALL: [PolygonPass; 2] = [PolygonPass::Fill, PolygonPass::Selection];
 
-    fn entries(self) -> (&'static str, &'static str) {
-        match self {
-            PolygonPass::Fill => ("vs_polygon", "fs_polygon"),
-            PolygonPass::Selection => ("vs_polygon_selection", "fs_polygon_selection"),
+    /// The pipeline slots: each pass plain and indexed.
+    pub(crate) const SLOTS: usize = 2 * Self::ALL.len();
+
+    /// The slot of the pass's plain or `indexed` pipeline.
+    pub(crate) const fn slot(self, indexed: bool) -> usize {
+        self as usize * 2 + indexed as usize
+    }
+
+    /// The entries of the plain pipeline, which walks every edge, or of the
+    /// `indexed` one, which walks through the edge index (a series with a
+    /// polygon that can hold a run).
+    fn entries(self, indexed: bool) -> (&'static str, &'static str) {
+        match (self, indexed) {
+            (PolygonPass::Fill, false) => ("vs_polygon", "fs_polygon"),
+            (PolygonPass::Fill, true) => ("vs_polygon_indexed", "fs_polygon_indexed"),
+            (PolygonPass::Selection, false) => ("vs_polygon_selection", "fs_polygon_selection"),
+            (PolygonPass::Selection, true) => (
+                "vs_polygon_selection_indexed",
+                "fs_polygon_selection_indexed",
+            ),
+        }
+    }
+
+    /// The label of the plain or `indexed` pipeline.
+    pub(crate) const fn variant_label(self, indexed: bool) -> &'static str {
+        match (self, indexed) {
+            (_, false) => self.label(),
+            (PolygonPass::Fill, true) => "figgy indexed polygon pipeline",
+            (PolygonPass::Selection, true) => "figgy selected indexed polygon pipeline",
         }
     }
 
@@ -302,6 +327,7 @@ pub(crate) fn create_polygon_pipeline(
     target_format: wgpu::TextureFormat,
     sample_count: u32,
     pass: PolygonPass,
+    indexed: bool,
 ) -> wgpu::RenderPipeline {
     let group1 = match pass {
         PolygonPass::Fill => None,
@@ -313,10 +339,10 @@ pub(crate) fn create_polygon_pipeline(
         &[Some(transform_bgl), group1, Some(polygon_bgl)],
     );
     super::RenderPipelineSpec {
-        label: pass.label(),
+        label: pass.variant_label(indexed),
         layout: &layout,
         shader,
-        entries: pass.entries(),
+        entries: pass.entries(indexed),
         buffers: &[],
         topology: wgpu::PrimitiveTopology::TriangleList,
         depth_stencil: None,

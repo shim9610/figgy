@@ -1735,6 +1735,7 @@ impl Renderer {
             &self.polygon_bgl,
             export_format,
             items,
+            |cfg| super::prepare::polygon_indexed(&self.pool, cfg),
         );
         export_target_pipelines.ensure_styles_for_items(
             &self.device,

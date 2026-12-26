@@ -108,6 +108,9 @@ pub(super) struct PrepareContext<'a> {
     pub(super) region_bgl: &'a wgpu::BindGroupLayout,
     /// Group 2 of the polygon entries (`create_polygon_bind_group_layout`).
     pub(super) polygon_bgl: &'a wgpu::BindGroupLayout,
+    /// The polygon edge index build's group 2
+    /// (`create_polygon_index_bind_group_layout`).
+    pub(super) polygon_index_bgl: &'a wgpu::BindGroupLayout,
     pub(super) vector_bgl: &'a wgpu::BindGroupLayout,
     pub(super) molecule_bgl: &'a wgpu::BindGroupLayout,
     pub(super) category_bar_data_bgl: &'a wgpu::BindGroupLayout,
@@ -321,6 +324,7 @@ impl PrepareContext<'_> {
             self.polygon_bgl,
             self.surface_format,
             items,
+            |cfg| polygon_indexed(&self.pool, cfg),
         );
         self.pipelines.ensure_styles_for_items(
             &self.device,

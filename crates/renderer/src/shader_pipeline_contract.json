@@ -5691,7 +5691,19 @@
         "layout": 43
       },
       "kind": "compute",
-      "source": "cd89f105323bf760"
+      "source": "9317e8115dd3d597"
+    },
+    {
+      "descriptor": {
+        "compute": {
+          "constants": {},
+          "entryPoint": "pick_polygon_indexed"
+        },
+        "label": "figgy indexed polygon data pick pipeline",
+        "layout": 43
+      },
+      "kind": "compute",
+      "source": "9317e8115dd3d597"
     },
     {
       "descriptor": {
@@ -5799,7 +5811,7 @@
         "layout": 43
       },
       "kind": "compute",
-      "source": "cd89f105323bf760"
+      "source": "9317e8115dd3d597"
     },
     {
       "descriptor": {
@@ -5979,7 +5991,7 @@
         "layout": 54
       },
       "kind": "compute",
-      "source": "cd89f105323bf760"
+      "source": "9317e8115dd3d597"
     },
     {
       "descriptor": {
@@ -21411,7 +21423,7 @@
         }
       },
       "kind": "render",
-      "source": "cd89f105323bf760"
+      "source": "9317e8115dd3d597"
     },
     {
       "descriptor": {
@@ -21457,7 +21469,99 @@
         }
       },
       "kind": "render",
-      "source": "cd89f105323bf760"
+      "source": "9317e8115dd3d597"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_polygon_indexed",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy indexed polygon pipeline",
+        "layout": 55,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_polygon_indexed"
+        }
+      },
+      "kind": "render",
+      "source": "9317e8115dd3d597"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_polygon_indexed",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy indexed polygon pipeline",
+        "layout": 55,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_polygon_indexed"
+        }
+      },
+      "kind": "render",
+      "source": "9317e8115dd3d597"
     },
     {
       "descriptor": {
@@ -21503,7 +21607,7 @@
         }
       },
       "kind": "render",
-      "source": "cd89f105323bf760"
+      "source": "9317e8115dd3d597"
     },
     {
       "descriptor": {
@@ -21549,7 +21653,99 @@
         }
       },
       "kind": "render",
-      "source": "cd89f105323bf760"
+      "source": "9317e8115dd3d597"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_polygon_selection_indexed",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy selected indexed polygon pipeline",
+        "layout": 53,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_polygon_selection_indexed"
+        }
+      },
+      "kind": "render",
+      "source": "9317e8115dd3d597"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_polygon_selection_indexed",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy selected indexed polygon pipeline",
+        "layout": 53,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_polygon_selection_indexed"
+        }
+      },
+      "kind": "render",
+      "source": "9317e8115dd3d597"
     },
     {
       "descriptor": {

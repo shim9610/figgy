@@ -475,7 +475,7 @@ struct PolygonOut {
 
 /// One quad over polygon `p`'s box grown by `pad` pixels, or a hidden
 /// vertex when fewer than three of its vertices can be placed.
-fn polygon_quad(p: u32, vertex: u32, pad: f32) -> PolygonOut {
+fn polygon_quad(p: u32, vertex: u32, pad: f32, use_index: bool) -> PolygonOut {
     var out: PolygonOut;
     out.polygon = p;
     out.px = vec2<f32>(0.0);
@@ -492,7 +492,7 @@ fn polygon_quad(p: u32, vertex: u32, pad: f32) -> PolygonOut {
     let spans_base = chunks + polygon_blocks();
     // A polygon too short to hold a run reads every vertex.
     let boundary = (range.x + POLYGON_CHUNK - 1u) / POLYGON_CHUNK * POLYGON_CHUNK;
-    let indexed = boundary + POLYGON_CHUNK < range.y;
+    let indexed = use_index && boundary + POLYGON_CHUNK < range.y;
     var lo = vec2<f32>(3.0e38);
     var hi = vec2<f32>(-3.0e38);
     var placed = 0u;
@@ -541,20 +541,26 @@ fn polygon_quad(p: u32, vertex: u32, pad: f32) -> PolygonOut {
     return out;
 }
 
+// Each pass has two entries: the plain one walks every edge and never
+// reads the edge index, so a series whose polygons hold no run compiles
+// none of the indexed walk; the `_indexed` one walks through the index.
+
 @vertex
 fn vs_polygon(@builtin(instance_index) p: u32, @builtin(vertex_index) vertex: u32) -> PolygonOut {
-    return polygon_quad(p, vertex, polygon.look.y + 1.0);
+    return polygon_quad(p, vertex, polygon.look.y + 1.0, false);
 }
 
-/// The fill and the outline of the fragment's polygon, premultiplied.
-@fragment
-fn fs_polygon(in: PolygonOut) -> @location(0) vec4<f32> {
-    let tf = transform;
-    let shade = polygon_shade(tf, in.polygon, in.px, polygon.look.y + 1.0);
+@vertex
+fn vs_polygon_indexed(@builtin(instance_index) p: u32, @builtin(vertex_index) vertex: u32) -> PolygonOut {
+    return polygon_quad(p, vertex, polygon.look.y + 1.0, true);
+}
+
+/// The fill and the outline of polygon `p` from its `shade`, premultiplied.
+fn polygon_fill(p: u32, shade: vec3<f32>) -> vec4<f32> {
     if (shade.z < 3.0) {
         return vec4<f32>(0.0);
     }
-    let own = polygon_color(in.polygon);
+    let own = polygon_color(p);
     let fill = own * (polygon_even_odd(shade.x) * clamp(polygon.look.x, 0.0, 1.0));
     let half = polygon.look.y;
     if (half <= 0.0) {
@@ -570,6 +576,19 @@ fn fs_polygon(in: PolygonOut) -> @location(0) vec4<f32> {
     return s + fill * (1.0 - s.a);
 }
 
+/// The fill and the outline of the fragment's polygon, premultiplied.
+@fragment
+fn fs_polygon(in: PolygonOut) -> @location(0) vec4<f32> {
+    let tf = transform;
+    return polygon_fill(in.polygon, polygon_shade_all(tf, polygon_range(in.polygon), in.px));
+}
+
+@fragment
+fn fs_polygon_indexed(in: PolygonOut) -> @location(0) vec4<f32> {
+    let tf = transform;
+    return polygon_fill(in.polygon, polygon_shade(tf, in.polygon, in.px, polygon.look.y + 1.0));
+}
+
 /// The selection's stroke width over the outline's, in render pixels.
 fn polygon_selection_half() -> f32 {
     let width = data_selection.metrics.x;
@@ -581,7 +600,25 @@ fn polygon_selection_half() -> f32 {
 
 @vertex
 fn vs_polygon_selection(@builtin(instance_index) p: u32, @builtin(vertex_index) vertex: u32) -> PolygonOut {
-    return polygon_quad(p, vertex, polygon_selection_half() + 1.0);
+    return polygon_quad(p, vertex, polygon_selection_half() + 1.0, false);
+}
+
+@vertex
+fn vs_polygon_selection_indexed(@builtin(instance_index) p: u32, @builtin(vertex_index) vertex: u32) -> PolygonOut {
+    return polygon_quad(p, vertex, polygon_selection_half() + 1.0, true);
+}
+
+/// Whether the selection strokes a polygon at all.
+fn polygon_selection_drawn(half: f32) -> bool {
+    return data_selection.indices.x == DATA_SELECTION_KIND_POLYGON && half > 0.0;
+}
+
+/// The highlight's colour from the polygon's `shade`.
+fn polygon_selection_stroke(shade: vec3<f32>, half: f32) -> vec4<f32> {
+    if (shade.z < 3.0) {
+        return vec4<f32>(0.0);
+    }
+    return data_selection.color_premul * clamp(half + 0.5 - shade.y, 0.0, 1.0);
 }
 
 /// The picked polygon's highlight: a stroke along every ring in the
@@ -590,16 +627,21 @@ fn vs_polygon_selection(@builtin(instance_index) p: u32, @builtin(vertex_index) 
 @fragment
 fn fs_polygon_selection(in: PolygonOut) -> @location(0) vec4<f32> {
     let half = polygon_selection_half();
-    if (data_selection.indices.x != DATA_SELECTION_KIND_POLYGON || half <= 0.0) {
+    if (!polygon_selection_drawn(half)) {
         return vec4<f32>(0.0);
     }
     let tf = transform;
-    let shade = polygon_shade(tf, in.polygon, in.px, half + 1.0);
-    if (shade.z < 3.0) {
+    return polygon_selection_stroke(polygon_shade_all(tf, polygon_range(in.polygon), in.px), half);
+}
+
+@fragment
+fn fs_polygon_selection_indexed(in: PolygonOut) -> @location(0) vec4<f32> {
+    let half = polygon_selection_half();
+    if (!polygon_selection_drawn(half)) {
         return vec4<f32>(0.0);
     }
-    let cover = clamp(half + 0.5 - shade.y, 0.0, 1.0);
-    return data_selection.color_premul * cover;
+    let tf = transform;
+    return polygon_selection_stroke(polygon_shade(tf, in.polygon, in.px, half + 1.0), half);
 }
 
 // ───── Typed data pick (compute entry) ──────────────────────────────────────
@@ -641,16 +683,20 @@ fn polygon_pick_cursor(t: Transform) -> vec2<f32> {
     return data_pick_query.cursor_ndc_t.xy / t.pixel_to_ndc;
 }
 
-fn polygon_pick_candidate(p: u32, cursor: vec2<f32>) -> DataPickCandidate {
-    // The edges answer within the pick reach of the drawn outline, or of
-    // the fill's boundary: the distance past the stroke's edge.
+/// The stroke half width the pick measures past, and the pick reach: the
+/// edges answer within the reach of the drawn outline, or of the fill's
+/// boundary, with the distance past the stroke's edge.
+fn polygon_pick_reach() -> vec2<f32> {
     var half = 0.0;
     if (polygon.look.y > 0.0 && polygon.look.z > 0.0) {
         half = polygon.look.y;
     }
-    let reach = max(data_pick_query.limits.x, 0.0);
-    let tf = transform;
-    let shade = polygon_shade(tf, p, cursor, half + reach);
+    return vec2<f32>(half, max(data_pick_query.limits.x, 0.0));
+}
+
+/// Polygon `p`'s answer from its `shade` at the cursor.
+fn polygon_pick_answer(p: u32, shade: vec3<f32>, reach: vec2<f32>) -> DataPickCandidate {
+    let half = reach.x;
     if (shade.z < 3.0) {
         return polygon_pick_invalid();
     }
@@ -658,13 +704,20 @@ fn polygon_pick_candidate(p: u32, cursor: vec2<f32>) -> DataPickCandidate {
     if (polygon.look.x > 0.0 && polygon_even_odd(shade.x) > 0.5) {
         distance = 0.0;
     }
-    if ((half > 0.0 || polygon.look.x > 0.0) && shade.y <= half + reach) {
+    if ((half > 0.0 || polygon.look.x > 0.0) && shade.y <= half + reach.y) {
         distance = min(distance, max(shade.y - half, 0.0));
     }
     if (distance > 1.0e38) {
         return polygon_pick_invalid();
     }
     return DataPickCandidate(1u, data_pick_query.data.y, DATA_PICK_KIND_POLYGON, p, 0u, 0u, distance, p);
+}
+
+/// Polygon `p`'s answer at `cursor` through the edge index (the oracle's).
+fn polygon_pick_candidate(p: u32, cursor: vec2<f32>) -> DataPickCandidate {
+    let reach = polygon_pick_reach();
+    let tf = transform;
+    return polygon_pick_answer(p, polygon_shade(tf, p, cursor, reach.x + reach.y), reach);
 }
 
 fn polygon_pick_better(candidate: DataPickCandidate, incumbent: DataPickCandidate) -> bool {
@@ -695,6 +748,18 @@ fn polygon_pick_fold(local_index: u32, best: DataPickCandidate) -> DataPickCandi
     return polygon_pick_shared[0];
 }
 
+/// The polygon this invocation tests, or one past the polygons.
+fn polygon_pick_index(local_index: u32, group: u32) -> u32 {
+    return group * POLYGON_PICK_WORKGROUP_SIZE + local_index;
+}
+
+fn polygon_pick_store(local_index: u32, group: u32, best: DataPickCandidate) {
+    let folded = polygon_pick_fold(local_index, best);
+    if (local_index == 0u) {
+        data_pick_partials[group] = folded;
+    }
+}
+
 @compute @workgroup_size(64)
 fn pick_polygon(
     @builtin(local_invocation_index) local_index: u32,
@@ -703,16 +768,31 @@ fn pick_polygon(
 ) {
     figgy_zero_workgroup(local_index);
     let group = workgroup_id.x + workgroup_id.y * groups.x;
-    let p = group * POLYGON_PICK_WORKGROUP_SIZE + local_index;
+    let p = polygon_pick_index(local_index, group);
+    var best = polygon_pick_invalid();
+    if (p < polygon.bases.w) {
+        let tf = transform;
+        let shade = polygon_shade_all(tf, polygon_range(p), polygon_pick_cursor(tf));
+        best = polygon_pick_answer(p, shade, polygon_pick_reach());
+    }
+    polygon_pick_store(local_index, group, best);
+}
+
+@compute @workgroup_size(64)
+fn pick_polygon_indexed(
+    @builtin(local_invocation_index) local_index: u32,
+    @builtin(workgroup_id) workgroup_id: vec3<u32>,
+    @builtin(num_workgroups) groups: vec3<u32>,
+) {
+    figgy_zero_workgroup(local_index);
+    let group = workgroup_id.x + workgroup_id.y * groups.x;
+    let p = polygon_pick_index(local_index, group);
     var best = polygon_pick_invalid();
     if (p < polygon.bases.w) {
         let tf = transform;
         best = polygon_pick_candidate(p, polygon_pick_cursor(tf));
     }
-    let folded = polygon_pick_fold(local_index, best);
-    if (local_index == 0u) {
-        data_pick_partials[group] = folded;
-    }
+    polygon_pick_store(local_index, group, best);
 }
 
 @compute @workgroup_size(64)
