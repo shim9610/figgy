@@ -1186,6 +1186,7 @@ fn radial_ssot_fields_are_explicit() {
         text: _,
         text_generated: _,
         children: _,
+        visible: _,
     } = model::internal::fields::radial_slice(&RadialSlice::new("A", 1.0, Color::WHITE));
     let model::internal::fields::RadialOutlineFields {
         rim: _,

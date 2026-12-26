@@ -654,6 +654,15 @@ export interface FiggyRadialTarget {
     index: number;
 }
 
+/** `radialLayout`: where a radial chart is drawn (#832), in physical canvas pixels. */
+export interface FiggyRadialLayout {
+    center: [number, number];
+    inner_radius: number;
+    outer_radius: number;
+    /** Each drawn slice label, its leader line included. */
+    labels: { group: number; index: number; rect: FiggyRectTuple }[];
+}
+
 export interface FiggyTheme {
     kind: FiggyChartKind;
     chrome: FiggyChromeTheme;
@@ -1106,6 +1115,8 @@ export interface FiggyRadialSlice {
     text?: string | null;
     text_generated?: boolean;
     children?: FiggyRadialSlice[];
+    /** `false` hides the slice and keeps its place empty (#832); omitted while `true`. */
+    visible?: boolean;
 }
 
 export interface FiggyRadialSplit {
