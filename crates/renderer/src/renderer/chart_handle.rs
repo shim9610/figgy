@@ -166,8 +166,8 @@ impl<'r> ChartRef<'r> {
     /// series highlights by (`SeriesConfig::highlight_rows`): a point's,
     /// an atom's, a parallel row's, a tile matrix entry's or a tree node's
     /// index; a bar's, a box's, a bin's or an energy level's category; a
-    /// ribbon's link; a polygon; a triangle; a Feynman vertex; a matrix
-    /// cell's `y * x_cells + x` in canonical cell order. A selection of
+    /// ribbon's link; a network edge; a polygon; a triangle; a Feynman
+    /// vertex; a matrix cell's `y * x_cells + x` in canonical cell order. A selection of
     /// another element (a molecule bond, a Feynman propagator, an
     /// energy-level transition, a contour level or a label) is skipped:
     /// read it from the refs. A series the chart does not have is refused

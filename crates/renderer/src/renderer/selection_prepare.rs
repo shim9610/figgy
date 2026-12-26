@@ -332,9 +332,9 @@ impl PrepareContext<'_> {
         let cells = (primitives.field && flat) || primitives.vector;
         let mesh = primitives.mesh && flat;
         let space = registry::SelectionRowSpace::of(s.rt);
-        if space == registry::SelectionRowSpace::Triangles && !mesh
-            || space == registry::SelectionRowSpace::Cells && !cells
-            || !(cells || mesh)
+        // An edge series is a vector too (#669): its edges are not cells.
+        if !(space == registry::SelectionRowSpace::Triangles && mesh
+            || space == registry::SelectionRowSpace::Cells && cells)
         {
             return Ok(());
         }

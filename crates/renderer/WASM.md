@@ -2352,7 +2352,7 @@ order) as a new `Uint32Array`.
 
 A row is a point's, an atom's, a parallel row's, a tile matrix entry's or
 a tree node's index; a bar's, a box's, a bin's or a category's index; a
-ribbon's link; a polygon; a triangle; a matrix cell's `y * x_cells + x`; a
+ribbon's link; a network edge; a polygon; a triangle; a matrix cell's `y * x_cells + x`; a
 monotonic line's logical sample index. Energy levels
 and Feynman diagrams refuse `highlight_rows`, and a streamed series refuses
 it with an explicit error.

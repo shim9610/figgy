@@ -3538,7 +3538,8 @@ those two fields otherwise.
 |---|---|---|
 | category bars, box plots, range bars, range links, violin raw points (bar module, genomic range bars) | the selection entries, through `category_selection_row` | a category or row index |
 | violin outline | `selection_rows_hold`: instances are outline segments, so each scans the set; its cost grows with the segments times the set's length, measured and never capped (rule 10) | a category |
-| heatmap, hexbin, polar heatmap, grid vectors (`field_columnar.wgsl`) | `vs_field_selection`, `DATA_SELECTION_KIND_CELL_ROWS` (7): the cell `y * x_cells + x`, `x_cells` in `dash_len`; the quad is the cell's bounds | a cell |
+| heatmap, hexbin, polar heatmap, diagonal heatmap, channel image, grid vectors (`field_columnar.wgsl`) | `vs_field_selection`, `DATA_SELECTION_KIND_CELL_ROWS` (7): the cell `y * x_cells + x`, `x_cells` in `dash_len`; the quad is the cell's bounds, or the full quad for a polar or diagonal cell | a cell |
+| edges (`vector/edge_entry.wgsl`) | `vs_edge_selected` through `edge_selection_instance`: instance `k` draws piece `k % pieces` of edge `rows[k / pieces]` | an edge |
 | triangle mesh (`tri_mesh/mesh_entry.wgsl`) | `vs_tri_selection`, `DATA_SELECTION_KIND_TRIANGLE_ROWS` (8) | a triangle |
 | parallel coordinates (`parallel_columnar.wgsl`) | `vs_parallel_selected` reads `parallel_pool[base + segment row]`; the instance count is rows times segments | a row |
 | molecule, cartoon (`molecule_entry.wgsl`, `cartoon_entry.wgsl`) | `vs_molecule_live`, `vs_cartoon_live`: quad or piece `q` maps to `rows[q]` | an atom, a residue |

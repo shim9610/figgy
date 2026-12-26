@@ -403,7 +403,7 @@ fn vs_tree_selected(@builtin(vertex_index) vid: u32, @builtin(instance_index) in
             hidden.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
             return hidden;
         }
-        return tree_out(tree_stroke(3u * v + inst % 3u, vid));
+        return tree_out(tree_stroke(v, inst % 3u, TREE_LEADERS, vid), style.color_premul);
     }
     if (!tree_in_selected(inst)) {
         var masked: TreeVsOut;
