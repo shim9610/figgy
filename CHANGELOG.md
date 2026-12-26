@@ -55,6 +55,31 @@ at the time. The first crates.io publication is recorded below.
 
 - **Volcano and MA plots** ([#652](https://github.com/shim9610/figgy/issues/652)). A new example, `volcano_ma`, draws a differential expression study of 20,000 genes from existing parts: three marker series that the host splits by significance class, the fold change and p thresholds as reference lines, and the most significant genes named by text annotations with leaders that the host places. `tests/volcano_render.rs` pins the draw at 1x and 2x, a named gene's label and leader, picks, the picked ring and `step_selection` in a class, the MA plot as a subplot with a JSON round trip, and 3,000,000 genes drawn and picked. No new API, binding or shader.
 
+- **Large single-cell embeddings** ([#653](https://github.com/shim9610/figgy/issues/653)). A new example, `single_cell`, draws a synthetic embedding of 1,000,000 cells from existing parts. Its two views:
+  - *By cluster.* One scatter series over `f32` coordinate columns (4 bytes a value in the pool). Each cell takes its colour from a cluster code column that picks a slot of the point style table.
+  - *By expression.* The same columns, coloured by one gene's expression through the colourbar.
+
+  `--bench` measures registration, export and the first pick at 1M and 10M cells, then doubles the count until registration fails. On lavapipe (128 MiB storage binding), 10M cells (three columns, 120 MB) register, draw and pick, and 20M fail at registration. Median of three runs on lavapipe, a CPU rasterizer:
+
+  | Cells | Register | First export | Later export | First pick |
+  | --- | --- | --- | --- | --- |
+  | 1M | 64 ms | 1.46 s | 1.42 s | 1.08 s |
+  | 10M | 164 ms | 14.2 s | 16.4 s | 14.9 s |
+
+  `tests/single_cell_render.rs` covers:
+  - both colourings at 1x and 2x;
+  - picks, the picked ring and `step_selection`;
+  - a JSON round trip of both documents;
+  - 10,000,000 cells drawn and picked.
+
+  No new API, binding or shader.
+
+- **A pick no longer fails on an `f32` column in the back half of a full column pool** ([#653](https://github.com/shim9610/figgy/issues/653)).
+  - *The bug.* The pick checked each column's range at 8 bytes a value, so a single-lane column read as running past the pool's end. Every pick of its series then failed with `DeviceLimit { resource: "pick column pair range" }`. On lavapipe, ten million cells in three `f32` columns drew but did not pick.
+  - *The fix.* The check now uses each column's stored width: 4 bytes for a single lane, 8 for a pair.
+  - *Origin.* Present since single-lane columns were stored at 4 bytes (95d0594f, #630, unreleased).
+  - *Test.* `f32_columns_that_fill_the_pool_pick` fails on the old check.
+
 - **Thin error bars, stems, box plot strokes, range bar whiskers and histogram borders no longer vanish in a single-sample target** ([#765](https://github.com/shim9610/figgy/issues/765)). Error bars (stems and caps), stem series (#206), box plot whiskers, caps and medians, range bar whiskers (candle wicks) and connectors, and histogram bar borders and bodies were axis-aligned quads of the exact width filled with one colour. In a host's single-sample pass, a quad narrower than a pixel that fell between two pixel centres covered no sample and was not drawn at all: of 40 error-bar stems walking across the pixel grid, 2 vanished at 0.96 px and 22 at 0.48 px, and strokes at one height (caps, medians, connectors) vanished together, so a small figure could lose a cap here and a whisker there. The multisampled export was not affected. A stroke or side thinner than one pixel is now drawn one pixel wide with its colour weighted by its width, so it always covers one pixel centre and leaves `w` px of ink wherever it falls, fainter rather than vanishing. A stroke one pixel wide or wider draws exactly as before (byte-identical in the export), and a zero width still draws nothing. The Milkyway jet keeps its own glow. Nothing moves or changes length, and picks and the SVG and PDF marks (which carry the bare quads) are unchanged. Present since at least renderer 0.15.0. Measurements: [`ci/shader-compilation.md`](ci/shader-compilation.md#thin-stroke-one-pixel-floor-765).
 
 - **The annotation layer draws on the GPU** ([#603](https://github.com/shim9610/figgy/issues/603)). The annotation layer used to be rasterized on the CPU into two textures the size of the document and uploaded again whenever its anchor space moved, so every pan or zoom of a chart with annotations painted and uploaded the whole document area. The layer is now placed as GPU marks: tiny-skia outlines its strokes (with their dashes, caps and joins, as the canvas did) and the GPU fills every outline by its exact area coverage in 16 × 16 pixel tiles; each distinct text is baked once into an atlas and drawn texel for texel. A pan writes the moved marks into the buffers it already has and bakes no text. On lavapipe, a 1920 × 1080 chart with 60 data-anchored items costs 7.3 ms per pan frame for the layer instead of 26.3 ms (median of three runs; the same pan without annotations takes 29–30 ms both before and after), and the peak RSS falls from 257 to 247 MiB. The hit map, the selection box, the snap guides and the SVG and PDF exports are unchanged. The radial and map charts' annotation layers draw the same way.
