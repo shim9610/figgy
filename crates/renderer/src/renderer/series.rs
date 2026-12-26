@@ -1094,6 +1094,113 @@ pub(super) fn build_parallel_data(
     )
 }
 
+/// A tree series' group 3 (#646): its tree column's record, its distance
+/// column, its params at display `scale` and its collapsed rows, with the
+/// picked node `selected`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_tree_data(
+    device: &wgpu::Device,
+    ledger: &Arc<GpuLedger>,
+    layout: &wgpu::BindGroupLayout,
+    pool_buffer: &wgpu::Buffer,
+    pool: &ColumnPool,
+    series: &SeriesConfig,
+    tree: &model::hierarchy::TreeSeries,
+    scale: f32,
+    selected: Option<u32>,
+    mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+) -> Result<data_render::TreeData> {
+    use model::hierarchy::{TreeDepth, TreeNodeSet, TreeShape};
+    let invalid = |reason: crate::RuleKind| FiggyError::InvalidSeriesConfig {
+        series_id: series.series_id.clone(),
+        kind: reason,
+    };
+    let lane = |handle: &ColumnHandle| -> Result<u32> {
+        u32::try_from(handle.offset / 4).map_err(|_| FiggyError::GpuResourceLimit {
+            resource: "tree column lane",
+            requested: handle.offset / 4,
+            limit: u64::from(u32::MAX),
+        })
+    };
+    let tree_id = tree.tree_column(series);
+    let resident = pool
+        .tree(tree_id)
+        .ok_or_else(|| invalid(crate::RuleKind::TreeMissing))?;
+    let stats = resident.stats();
+    let record = resident
+        .record()
+        .ok_or_else(|| invalid(crate::RuleKind::TreeMissing))?;
+    let mut nodes = stats.nodes;
+    let mut flags = 0;
+    let mut distance_base = 0;
+    let mut tip_depth = [stats.max_depth as f32, 0.0];
+    if tree.depth == TreeDepth::Distance {
+        let column = tree
+            .distance_column(series)
+            .ok_or_else(|| invalid(crate::RuleKind::TreeDistanceColumn))?;
+        let handle = lookup(column)?;
+        nodes = nodes.min(u32::try_from(handle.len_values).unwrap_or(u32::MAX));
+        distance_base = lane(&handle)?;
+        flags |= data_render::TREE_DISTANCE;
+        // The deepest tip is the column's largest finite value: a display
+        // parameter from the column's statistics (rule 1).
+        let max = pool.slot(column).map_or(0.0, |slot| slot.max);
+        let (hi, lo) = crate::data::split_f64_to_f32_pair(if max.is_finite() { max } else { 0.0 });
+        tip_depth = [hi, lo];
+    }
+    if tree.shape == TreeShape::Slanted {
+        flags |= data_render::TREE_SLANTED;
+    }
+    if tree.depth_axis == model::hierarchy::TreeAxis::Y {
+        flags |= data_render::TREE_DEPTH_ON_Y;
+    }
+    if tree.align_tips {
+        flags |= data_render::TREE_ALIGN_TIPS;
+    }
+    let line_color = tree.line.line_color;
+    let (node_radius_px, node_color) = match &tree.nodes {
+        Some(dots) => {
+            flags |= match dots.on {
+                TreeNodeSet::Leaves => data_render::TREE_NODES_LEAVES,
+                TreeNodeSet::Internal => data_render::TREE_NODES_INTERNAL,
+                _ => data_render::TREE_NODES_LEAVES | data_render::TREE_NODES_INTERNAL,
+            };
+            (
+                dots.radius_px * scale,
+                super::style::premul_rgba(dots.color.unwrap_or(line_color)),
+            )
+        }
+        None => (0.0, [0.0; 4]),
+    };
+    let collapsed: &[u32] = tree.collapsed.as_deref().unwrap_or(&[]);
+    let params = data_render::TreeParamsGpu {
+        nodes,
+        record_base: lane(&record)?,
+        distance_base,
+        flags,
+        collapsed: u32::try_from(collapsed.len()).map_err(|_| FiggyError::GpuResourceLimit {
+            resource: "tree collapsed table",
+            requested: collapsed.len() as u64,
+            limit: u64::from(u32::MAX),
+        })?,
+        selected: selected.unwrap_or(u32::MAX),
+        max_depth: stats.max_depth,
+        node_radius_px,
+        tip_depth,
+        _pad: [0.0; 2],
+        node_color,
+        wedge_color: super::style::premul_rgba(tree.effective_wedge_color()),
+    };
+    data_render::create_tree_data_bind_group(
+        device,
+        ledger,
+        layout,
+        pool_buffer,
+        &params,
+        collapsed,
+    )
+}
+
 #[cfg(feature = "bar")]
 pub(super) fn category_bar_lanes<'c>(
     config: &Config,

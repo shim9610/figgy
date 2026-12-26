@@ -1088,6 +1088,7 @@ fn prepare_demo_declarations(
                 DataRenderType::MonotonicLine(series) => series.line.line_color,
                 // A polygon series shows its series colour (#650).
                 DataRenderType::Polygons(polygons) => polygons.color,
+                DataRenderType::Tree(tree) => tree.line.line_color,
                 DataRenderType::Ternary(TernarySeries { scatter, line, .. }) => scatter
                     .as_ref()
                     .map(|s| s.point_color)

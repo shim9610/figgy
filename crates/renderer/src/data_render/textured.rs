@@ -445,6 +445,9 @@ pub(crate) struct ShaderModules {
     /// chart's range bars.
     #[cfg(feature = "genomic")]
     range_bar_genomic: Option<wgpu::ShaderModule>,
+    /// The tree module (#646), compiled the first time a tree is drawn.
+    #[cfg(feature = "hierarchy")]
+    tree: Option<wgpu::ShaderModule>,
 }
 
 impl ShaderModules {
@@ -467,6 +470,8 @@ impl ShaderModules {
             line_genomic: None,
             #[cfg(feature = "genomic")]
             range_bar_genomic: None,
+            #[cfg(feature = "hierarchy")]
+            tree: None,
         }
     }
 
@@ -567,6 +572,23 @@ impl ShaderModules {
                             .of(set)
                             .source()
                             .into(),
+                    ),
+                },
+            )
+        })
+    }
+
+    /// The tree module (#646), compiled if missing.
+    #[cfg(feature = "hierarchy")]
+    pub(crate) fn tree(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.tree.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some("figgy tree shader"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        super::TREE_SHADER_BY_SET.of(set).source().into(),
                     ),
                 },
             )

@@ -414,6 +414,47 @@ impl Renderer {
         Ok(())
     }
 
+    /// A tree series' nodes for the typed data pick (#646), at the pick's
+    /// display scale, over the group 3 the draw builds; no node is picked.
+    pub(super) fn tree_data_pick(
+        &mut self,
+        request: GpuPickRequest,
+        cfg: &SeriesConfig,
+        paint_order: u32,
+        data_series: &mut Vec<crate::gpu_data_pick::GpuDataPickSeries>,
+    ) -> Result<()> {
+        let Some(tree) = cfg.render_type.tree() else {
+            return Ok(());
+        };
+        let lookup = |id: &str| {
+            self.pool
+                .handle_for(id)
+                .ok_or_else(|| FiggyError::UnknownColumn { id: id.into() })
+        };
+        let layout = data_render::create_tree_data_bind_group_layout(&self.device);
+        let data = build_tree_data(
+            &self.device,
+            &self.gpu_ledger,
+            &layout,
+            self.pool.buffer(),
+            &self.pool,
+            cfg,
+            tree,
+            request.display_scale,
+            None,
+            lookup,
+        )?;
+        if data.nodes != 0 {
+            data_series.push(crate::gpu_data_pick::GpuDataPickSeries {
+                source_id: cfg.source_id.clone(),
+                series_id: cfg.series_id.clone(),
+                paint_order,
+                geometry: crate::gpu_data_pick::GpuDataPickGeometry::Tree { data },
+            });
+        }
+        Ok(())
+    }
+
     /// A vector series' arrows for the typed data pick, at the pick's display transform.
     pub(super) fn vector_data_pick(
         &mut self,

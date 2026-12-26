@@ -1,4 +1,4 @@
-// ── Polygon series (#650, SHADER_COMMON.md §5.34) ───────────────────────────
+// ── Polygon series (#650, SHADER_COMMON.md §5.35) ───────────────────────────
 //
 // Many filled polygons from columns. Polygon `p` is group `p` of a ragged
 // column whose values are every vertex's x (its offsets are `u32` index
@@ -11,7 +11,7 @@
 // draw's pixel frame (`data_to_px`), grown by the stroke half width and one
 // pixel of antialiasing fringe. The vertex stage walks the polygon to find
 // the box; the fragment walks its edges once and gets, from that one loop,
-// the exact area coverage of its pixel by every ring (`edge_cover`, §5.33),
+// the exact area coverage of its pixel by every ring (`edge_cover`, §5.34),
 // folded by the even-odd rule, and its distance to the nearest edge, which
 // draws the outline with round joins. Nothing is written anywhere: the
 // pixel positions, the box, the coverage and the colour are computed on

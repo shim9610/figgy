@@ -594,7 +594,7 @@ A `TriMesh` series ([#210](https://github.com/shim9610/figgy/issues/210), [guide
 
 ### Polygon series on the GPU
 
-A `Polygons` series ([#650](https://github.com/shim9610/figgy/issues/650)) reads a ragged column (the vertices' x as its values, one group per polygon, `u32` offsets), the y column and, for a value or category colouring, one row per polygon (SHADER_COMMON §5.34).
+A `Polygons` series ([#650](https://github.com/shim9610/figgy/issues/650)) reads a ragged column (the vertices' x as its values, one group per polygon, `u32` offsets), the y column and, for a value or category colouring, one row per polygon (SHADER_COMMON §5.35).
 - Group 2 is the polygon layout: the pool, `PolygonParams` (lane bases, counts, opacities, the outline half width) and the colour map's params and stops. The stops are the colourbar's ramp or the category colours, uploaded by the value-map cache (`ensure_polygon_color_map`, keyed by the colourbar and the category table), never per polygon.
 - Draw: one instance per polygon, six vertices, no vertex buffer (`POLYGON_SHADER_BY_SET`). The vertex stage walks the polygon for its pixel box; the fragment walks its edges once for the exact even-odd area coverage (`common/area_coverage.wgsl`, shared with the annotation marks) and the nearest-edge distance of the outline. Precise draw style only, like the field and the mesh. The highlight is the same instance drawn by the selection pipeline over a `ColumnFieldSelectionLayer`.
 - Pick: `pick_polygon`, one invocation per polygon over `ceil(N / 64)` workgroups, folded by `pick_reduce_polygon` (`GpuDataPickGeometry::Polygon`); it builds its own group 2 with the neutral colour map, from the same pool columns.

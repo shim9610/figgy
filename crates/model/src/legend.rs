@@ -590,6 +590,13 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
             None,
             Some(line.line_width),
         ),
+        // A tree reads as its edges' line (#646).
+        DataRenderType::Tree(tree) => line_symbol(
+            tree.line.line_color,
+            tree.line.line_style,
+            None,
+            Some(tree.line.line_width),
+        ),
         // A category bar is a filled swatch like a histogram bar.
         DataRenderType::CategoryBars(CategoryBarSeries { color, .. }) => {
             scatter_symbol(&ScatterShape::SquareFilled, *color)

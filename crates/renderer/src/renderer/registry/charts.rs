@@ -85,6 +85,8 @@ impl Renderer {
                             .or_else(|| {
                                 pool.ragged_stats(column).map(|stats| stats.groups as usize)
                             })
+                            // A tree column (#646) holds one row per node.
+                            .or_else(|| pool.tree(column).map(|tree| tree.stats().nodes as usize))
                     })
                     .map_err(|kind| FiggyError::InvalidConfig {
                         field: "picked_data",

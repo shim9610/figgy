@@ -1,4 +1,4 @@
-// ── Exact area coverage of a pixel by a closed path (SHADER_COMMON.md §5.33)
+// ── Exact area coverage of a pixel by a closed path (SHADER_COMMON.md §5.34)
 //
 // The signed area each straight edge of a closed path covers of a pixel
 // square, summed over the path's edges, is the path's winding number

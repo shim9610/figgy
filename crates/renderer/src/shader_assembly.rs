@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 130;
+pub const FRAGMENT_COUNT: usize = 131;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -199,6 +199,7 @@ fragment_table!(
     "data_render/surface_mesh/surface_input_mesh.wgsl",
     "data_render/surface_mesh/surface_params.wgsl",
     "data_render/ternary_region.wgsl",
+    "data_render/tree_columnar.wgsl",
     "data_render/tile_matrix/tile_entry.wgsl",
     "data_render/tile_matrix/tile_input.wgsl",
     "data_render/tri_mesh/mesh_entry.wgsl",
@@ -449,6 +450,8 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "line_genomic",
         crate::data_render::LINE_GENOMIC_SHADER_BY_SET.full,
     ),
+    #[cfg(feature = "hierarchy")]
+    ("tree", crate::data_render::TREE_SHADER_BY_SET.full),
     (
         "line_emit",
         crate::data_render::LINE_EMIT_SHADER_BY_SET.full,
@@ -562,6 +565,8 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         "scatter_emit",
         crate::data_render::SCATTER_EMIT_SHADER_BY_SET,
     ),
+    #[cfg(feature = "hierarchy")]
+    ("tree", crate::data_render::TREE_SHADER_BY_SET),
     ("line", crate::data_render::LINE_SHADER_BY_SET),
     #[cfg(feature = "genomic")]
     (

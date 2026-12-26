@@ -34,6 +34,8 @@
 //! `cells` (#650) is 2,000 hexagonal polygons coloured by category with an
 //! outline, as in `value_label_measure.rs`.
 //! `tiles` (#648) is an oncoprint tile matrix of 40 samples by 10 genes.
+//! `tree` (#646) is a balanced binary tree of 512 leaves (1,023 nodes)
+//! drawn as elbow edges.
 //! With `FIGGY_MEASURE_EXPORTS` set at build time (#795), every scene's
 //! line adds two PNG exports and a PDF export after the first pick.
 
@@ -278,6 +280,7 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
         "track-linear" | "track-genomic" | "genes-linear" | "genes-genomic" => {
             genomic_scene(name, config)
         }
+        "tree" => tree_scene(config),
         "line" => {
             config.bottom_x.min = 0.0;
             config.bottom_x.max = 100.0;
@@ -438,6 +441,46 @@ fn hexbin(mut config: Config) -> (Config, Vec<SeriesConfig>) {
                     .with_opacity(1.0),
             )),
         ),
+    );
+    (config, vec![series])
+}
+
+/// The `tree` scene's tree (#646): a balanced binary tree of 512 leaves
+/// (1,023 nodes) in pre-order, each node's distance its edge count.
+fn tree_columns() -> (Vec<u32>, Vec<f64>) {
+    fn grow(parent: u32, depth: u32, parents: &mut Vec<u32>, distances: &mut Vec<f64>) {
+        let row = parents.len() as u32;
+        parents.push(parent);
+        distances.push(f64::from(depth));
+        if depth < 9 {
+            grow(row, depth + 1, parents, distances);
+            grow(row, depth + 1, parents, distances);
+        }
+    }
+    let (mut parents, mut distances) = (Vec::new(), Vec::new());
+    grow(renderer::TREE_ROOT, 0, &mut parents, &mut distances);
+    (parents, distances)
+}
+
+/// The `tree` scene (#646): the tree's elbow edges, depth along x.
+fn tree_scene(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    config.bottom_x.min = -0.5;
+    config.bottom_x.max = 10.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = -0.5;
+        axis.max = 511.5;
+    }
+    let line = renderer::data_config::DataLineStyleConfig::new()
+        .with_line_style(renderer::line::LineStylePreset::Solid)
+        .with_line_color(Color::from_rgb8(200, 40, 40))
+        .with_line_width(1.0)
+        .with_fill(None)
+        .with_interpolation(renderer::data_config::LineInterpolation::Linear);
+    let series = SeriesConfig::new(
+        "tree",
+        "tree.distance",
+        "tree.nodes",
+        DataRenderType::Tree(renderer::hierarchy::TreeSeries::new(line)),
     );
     (config, vec![series])
 }
@@ -787,6 +830,13 @@ async fn first_frame_and_first_pick() {
         chart.register_ragged("cells.x", &xs, &offsets).unwrap();
         chart.register_column_f64("cells.y", &ys).unwrap();
         chart.register_column_f64("cells.cat", &cat).unwrap();
+    }
+    if name == "tree" {
+        let (parents, distances) = tree_columns();
+        chart.register_tree("tree.nodes", &parents).unwrap();
+        chart
+            .register_column_f64("tree.distance", &distances)
+            .unwrap();
     }
     if name == "hexbin" {
         for (k, (id, values)) in hex_columns().into_iter().enumerate() {

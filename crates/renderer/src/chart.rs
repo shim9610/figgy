@@ -908,6 +908,37 @@ pub fn box_plot_value_extent(
     Ok((extent, groups.direction))
 }
 
+/// The leaf-axis and depth-axis extents a tree series fits (#646): its
+/// leaf slots `0..leaves` and its depths, the distance column's range (0
+/// included, the root's side) or the edge counts `0..=max_depth` of a
+/// cladogram. Display parameters from the columns' statistics (rule 1).
+pub(crate) fn tree_fit_extents(
+    pool: &(impl AsRef<ColumnPool> + ?Sized),
+    series: &SeriesConfig,
+    tree: &model::hierarchy::TreeSeries,
+) -> Result<(FitExtent, FitExtent)> {
+    let pool = pool.as_ref();
+    let id = tree.tree_column(series);
+    let stats = pool
+        .tree_stats(id)
+        .ok_or_else(|| FiggyError::UnknownColumn { id: id.to_string() })?;
+    let span = |lo: f64, hi: f64| FitExtent {
+        min: lo,
+        max: hi,
+        min_positive: [lo, hi].into_iter().filter(|v| *v > 0.0).reduce(f64::min),
+    };
+    let leaf = span(0.0, f64::from(stats.leaves.saturating_sub(1)));
+    let depth = match (tree.depth, tree.distance_column(series)) {
+        (model::hierarchy::TreeDepth::Distance, Some(column)) => {
+            let mut depth = Chart::slot_extent(pool, column)?;
+            depth.union(&FitExtent::point(0.0));
+            depth
+        }
+        _ => span(0.0, f64::from(stats.max_depth)),
+    };
+    Ok((leaf, depth))
+}
+
 /// The x and y extents a Feynman series fits: the bounding box of its
 /// vertices' positions, committed or laid out (#234). A display parameter
 /// read from the SSOT. `None` for any other series and for a diagram
@@ -2090,6 +2121,23 @@ impl Chart {
                 let (along_x, along_y) = match direction {
                     crate::data_config::CategoryBarDirection::Vertical => (position, value),
                     crate::data_config::CategoryBarDirection::Horizontal => (value, position),
+                };
+                if fit_x {
+                    x.union(&along_x);
+                }
+                if fit_y {
+                    y.union(&along_y);
+                }
+                continue;
+            }
+            // A tree fits its leaf axis to its leaf slots and its depth axis
+            // to its depths (#646): the tree column's and the distance
+            // column's statistics, read without a rescan.
+            if let Some(tree) = cfg.render_type.tree() {
+                let (leaf, depth) = tree_fit_extents(pool, cfg, tree)?;
+                let (along_x, along_y) = match tree.depth_axis {
+                    model::hierarchy::TreeAxis::Y => (leaf, depth),
+                    _ => (depth, leaf),
                 };
                 if fit_x {
                     x.union(&along_x);

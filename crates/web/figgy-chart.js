@@ -47,7 +47,9 @@ const PAGE_CALLS = new Set([
   "registerFont",
   "registerRagged",
   "registerRecord",
+  "registerTree",
   "registerTriangles",
+  "removeTree",
   "removeTriangles",
   "requireShaderSet",
   "setPoolAutoGrowth",
@@ -3781,6 +3783,10 @@ export class FiggyChartElement extends HTMLElement {
     return this.#mutateChart("registerTriangles", id, indices);
   }
   removeTriangles(id) { return this.#mutateChart("removeTriangles", id); }
+  // A tree column (#646): `parents`, a Uint32Array of each node's parent
+  // row in pre-order, 0xFFFFFFFF for a root.
+  registerTree(id, parents) { return this.#mutateChart("registerTree", id, parents); }
+  removeTree(id) { return this.#mutateChart("removeTree", id); }
 }
 
 if (!customElements.get("figgy-chart")) {

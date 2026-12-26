@@ -40,6 +40,16 @@ impl ColumnPool {
         self.triangles.get(id).map(|slot| slot.stats)
     }
 
+    /// The tree column `id`, when one is resident (#646).
+    pub fn tree(&self, id: &str) -> Option<TreeRef<'_>> {
+        self.trees.get(id).map(|slot| TreeRef { pool: self, slot })
+    }
+
+    /// The scalar statistics of the tree column `id`.
+    pub fn tree_stats(&self, id: &str) -> Option<TreeStats> {
+        self.trees.get(id).map(|slot| slot.stats)
+    }
+
     /// The allocation epoch of the record, ragged or triangle column `id`:
     /// the epoch its upload gave its first member, new with every upload
     /// (#570): a generation, never an identity (ARCHITECTURE "Identity and
@@ -51,6 +61,7 @@ impl ColumnPool {
             .map(|slot| slot.epoch)
             .or_else(|| self.raggeds.get(id).map(|slot| slot.epoch))
             .or_else(|| self.triangles.get(id).map(|slot| slot.epoch))
+            .or_else(|| self.trees.get(id).map(|slot| slot.epoch))
     }
 
     /// What `id` names when it is a record, a ragged or triangle column or
@@ -62,8 +73,10 @@ impl ColumnPool {
             Some("a ragged column")
         } else if self.triangles.contains_key(id) {
             Some("a triangle index column")
+        } else if self.trees.contains_key(id) {
+            Some("a tree column")
         } else if self.is_member_column(id) {
-            Some("a member column of a record, ragged or triangle column")
+            Some("a member column of a record, ragged, triangle or tree column")
         } else {
             None
         }
@@ -81,6 +94,9 @@ impl ColumnPool {
         if let Some(triangles) = self.triangles.get(owner) {
             return triangles.indices == id;
         }
+        if let Some(tree) = self.trees.get(owner) {
+            return tree.record == id;
+        }
         self.raggeds
             .get(owner)
             .is_some_and(|ragged| ragged.values == id || ragged.offsets == id)
@@ -96,6 +112,8 @@ impl ColumnPool {
             Some("a ragged column")
         } else if kind != "triangle index column" && self.triangles.contains_key(id) {
             Some("a triangle index column")
+        } else if kind != "tree column" && self.trees.contains_key(id) {
+            Some("a tree column")
         } else {
             None
         };
@@ -584,6 +602,139 @@ impl ColumnPool {
         let value = prepare(&*removal.pool)?;
         removal.commit();
         self.triangles.remove(id);
+        Ok(Some(value))
+    }
+
+    test_internals_pub! {
+        /// Insert or replace the tree column `id` (failure-atomic, #646).
+        ///
+        /// The tree uploads as one member column, its layout record
+        /// (`tree_layout.rs`), which the record's own source writes while it
+        /// reads the host's parents once, in row order. Parents that are not
+        /// integers, out of order, not in pre-order, or a first row that is
+        /// not a root are rejected before anything is published. A
+        /// replacement needs room for the new member while the old one is
+        /// live, as [`Self::upsert_record`] describes.
+        test fn upsert_tree(
+            &mut self,
+            id: impl Into<TreeId>,
+            source: &TreeSource<'_>,
+            ctx: GpuAllocCtx<'_>,
+        ) -> crate::Result<TreeId> {
+            let id = id.into();
+            self.upsert_tree_with(id.clone(), source, ctx, |_, _| Ok(()))?;
+            Ok(id)
+        }
+    }
+
+    /// [`Self::upsert_tree`] with a `prepare` step, as
+    /// [`Self::upsert_record_with`].
+    pub(crate) fn upsert_tree_with<T>(
+        &mut self,
+        id: TreeId,
+        source: &TreeSource<'_>,
+        ctx: GpuAllocCtx<'_>,
+        prepare: impl FnOnce(&ColumnPool, bool) -> crate::Result<T>,
+    ) -> crate::Result<T> {
+        self.check_composite_id(&id, "tree column")?;
+        self.check_composite_kind_free(&id, "tree column")?;
+        let nodes = source.parent.len();
+        if nodes == 0 {
+            return Err(composite_error(&id, crate::RuleKind::TreeEmpty));
+        }
+        // The shader reads node `v`'s record at pair `4v + k` and stores
+        // rows as `u32`, so the record's pair count is the index space.
+        let max = u64::from(u32::MAX) / TREE_RECORD_PAIRS as u64;
+        if nodes as u64 > max {
+            return Err(composite_error(
+                &id,
+                crate::RuleKind::TreeNodesOverflow {
+                    max,
+                    count: nodes as u64,
+                },
+            ));
+        }
+
+        let token = self.member_token()?;
+        let record_id = format!("{id}{MEMBER_SEPARATOR}{token}{MEMBER_SEPARATOR}record");
+        let layout = TreeLayoutSource::new(source.parent);
+        let columns: [(&str, &dyn ColumnSource); 1] = [(record_id.as_str(), &layout)];
+        let old = self.trees.get(&id).map(|slot| slot.record.clone());
+        let old_members: [&str; 1] = [old.as_deref().unwrap_or("")];
+        let old_count = usize::from(old.is_some());
+
+        self.trees
+            .try_reserve(1)
+            .map_err(|error| crate::FiggyError::StateAllocationFailed {
+                resource: "tree column registry",
+                reason: error.to_string(),
+            })?;
+        let layout_before = self.layout_generation;
+        let batch = self.begin_add_columns_observed(&columns, ctx, None, None)?;
+        // Rejections below drop `batch`, which un-inserts the member; its
+        // bytes went to a region that was free, so nothing live changed.
+        let stats = match layout.outcome.take() {
+            Some(Ok(stats)) => stats,
+            Some(Err(error)) => {
+                let kind = match error {
+                    TreeLayoutError::ParentNotIndex { row } => {
+                        crate::RuleKind::TreeParentIndex { row: row as u64 }
+                    }
+                    TreeLayoutError::Order => crate::RuleKind::TreeParentsOrder,
+                    TreeLayoutError::FirstNotRoot => crate::RuleKind::TreeFirstNotRoot,
+                    TreeLayoutError::NotPreOrder { row } => {
+                        crate::RuleKind::TreeNotPreOrder { row: row as u64 }
+                    }
+                    TreeLayoutError::Allocation => crate::RuleKind::TreeLayoutAllocation,
+                };
+                return Err(composite_error(&id, kind));
+            }
+            None => return Err(composite_error(&id, crate::RuleKind::TreeParentsOrder)),
+        };
+        let relocated = batch.pool.layout_generation != layout_before;
+        let epoch = batch
+            .pool
+            .allocation_epoch(&record_id)
+            .ok_or(crate::FiggyError::internal(
+                "a provisional member has an allocation epoch",
+            ))?;
+        let value = finish_member_batch(batch, &old_members[..old_count], |pool| {
+            prepare(pool, relocated)
+        })?;
+        self.trees.insert(
+            id,
+            TreeSlot {
+                record: record_id,
+                epoch,
+                stats,
+            },
+        );
+        Ok(value)
+    }
+
+    test_internals_pub! {
+        /// Delete the tree column `id` and free its member column. `false`
+        /// when no such column is resident.
+        test fn remove_tree(&mut self, id: &str) -> crate::Result<bool> {
+            Ok(self.remove_tree_with(id, |_| Ok(()))?.is_some())
+        }
+    }
+
+    /// [`Self::remove_tree`] with a `prepare` step, as
+    /// [`Self::remove_record_with`].
+    pub(crate) fn remove_tree_with<T>(
+        &mut self,
+        id: &str,
+        prepare: impl FnOnce(&ColumnPool) -> crate::Result<T>,
+    ) -> crate::Result<Option<T>> {
+        let Some(slot) = self.trees.get(id) else {
+            return Ok(None);
+        };
+        let record = slot.record.clone();
+        let removal = self.begin_remove_columns(&[record.as_str()])?;
+        let value = prepare(&*removal.pool)?;
+        removal.commit();
+        self.trees.remove(id);
         Ok(Some(value))
     }
 }

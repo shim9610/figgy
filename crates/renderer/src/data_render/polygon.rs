@@ -1,5 +1,5 @@
 //! Polygon series (#650): many filled polygons read from columns, drawn by
-//! analytic area coverage (`polygon.wgsl`, SHADER_COMMON.md §5.34).
+//! analytic area coverage (`polygon.wgsl`, SHADER_COMMON.md §5.35).
 //!
 //! A series' vertices are a ragged column (its values every vertex's x, one
 //! group per polygon) and a plain y column index-aligned with the ragged

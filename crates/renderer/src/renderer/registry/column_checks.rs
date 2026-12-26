@@ -18,6 +18,10 @@ pub(in crate::renderer) trait ColumnRegistration {
     /// when `id` is not one. Triangle columns are resident only.
     fn triangle_stats(&self, id: &str) -> Option<crate::data_render::column_pool::TriangleStats>;
 
+    /// The statistics of resident tree column `id` (#646); `None` when
+    /// `id` is not one. Tree columns are resident only.
+    fn tree_stats(&self, id: &str) -> Option<crate::data_render::column_pool::TreeStats>;
+
     /// The smallest and largest finite value of resident column `id` (its
     /// scalar statistics); `None` for a streamed or unknown column.
     fn value_range(&self, id: &str) -> Option<(f64, f64)>;
@@ -51,6 +55,10 @@ impl ColumnRegistration for ColumnPool {
         ColumnPool::triangle_stats(self, id)
     }
 
+    fn tree_stats(&self, id: &str) -> Option<crate::data_render::column_pool::TreeStats> {
+        ColumnPool::tree_stats(self, id)
+    }
+
     fn value_range(&self, id: &str) -> Option<(f64, f64)> {
         self.slot(id)
             .filter(|_| !self.is_member_column(id))
@@ -76,6 +84,10 @@ impl ColumnRegistration for (&ColumnPool, &HashMap<ColumnId, RegisteredStreamCol
 
     fn triangle_stats(&self, id: &str) -> Option<crate::data_render::column_pool::TriangleStats> {
         self.0.triangle_stats(id)
+    }
+
+    fn tree_stats(&self, id: &str) -> Option<crate::data_render::column_pool::TreeStats> {
+        self.0.tree_stats(id)
     }
 
     fn value_range(&self, id: &str) -> Option<(f64, f64)> {

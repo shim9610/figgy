@@ -42,6 +42,8 @@
 //! hexagonal hole) coloured by eight categories, with an outline.
 //! axes. `tiles` (#648) is an oncoprint tile matrix of 40 samples by 10
 //! genes: 200 entries of three glyphs over grey background cells.
+//! `tree` (#646) is a balanced binary tree of 512 leaves (1,023 nodes)
+//! drawn as elbow edges.
 
 use test_gpu::BlockOn as _;
 #[path = "support/gpu.rs"]
@@ -272,6 +274,46 @@ fn points(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
             .with_x_segment_column(Some("pseg".into()));
         return (config, vec![series]);
     }
+    (config, vec![series])
+}
+
+/// The `tree` scene's tree (#646): a balanced binary tree of 512 leaves
+/// (1,023 nodes) in pre-order, each node's distance its edge count.
+fn tree_columns() -> (Vec<u32>, Vec<f64>) {
+    fn grow(parent: u32, depth: u32, parents: &mut Vec<u32>, distances: &mut Vec<f64>) {
+        let row = parents.len() as u32;
+        parents.push(parent);
+        distances.push(f64::from(depth));
+        if depth < 9 {
+            grow(row, depth + 1, parents, distances);
+            grow(row, depth + 1, parents, distances);
+        }
+    }
+    let (mut parents, mut distances) = (Vec::new(), Vec::new());
+    grow(renderer::TREE_ROOT, 0, &mut parents, &mut distances);
+    (parents, distances)
+}
+
+/// The `tree` scene (#646): the tree's elbow edges, depth along x.
+fn tree_scene(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    config.bottom_x.min = -0.5;
+    config.bottom_x.max = 10.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = -0.5;
+        axis.max = 511.5;
+    }
+    let line = renderer::data_config::DataLineStyleConfig::new()
+        .with_line_style(renderer::line::LineStylePreset::Solid)
+        .with_line_color(Color::from_rgb8(200, 40, 40))
+        .with_line_width(1.0)
+        .with_fill(None)
+        .with_interpolation(renderer::data_config::LineInterpolation::Linear);
+    let series = SeriesConfig::new(
+        "tree",
+        "tree.distance",
+        "tree.nodes",
+        DataRenderType::Tree(renderer::hierarchy::TreeSeries::new(line)),
+    );
     (config, vec![series])
 }
 
@@ -673,6 +715,7 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
         "track-linear" | "track-genomic" | "genes-linear" | "genes-genomic" => {
             genomic_scene(name, base_config())
         }
+        "tree" => tree_scene(base_config()),
         // Flat bars without labels, which the SVG export with marks writes
         // (#752): `bars-flat` the `bars-labels` bars with rounded corners
         // and an outline, `histogram-bins` 256 bordered bins.
@@ -1031,6 +1074,12 @@ fn first_frame_and_first_pick() {
         for (id, values) in hex_columns() {
             r.add_column(id.as_str(), &values).unwrap();
         }
+    }
+    if name == "tree" {
+        let (parents, distances) = tree_columns();
+        r.upsert_tree("tree.nodes", &renderer::TreeSource { parent: &parents })
+            .unwrap();
+        r.add_column("tree.distance", &distances).unwrap();
     }
     let (config, series) = scene(&name);
     // The GPU extent of the fit (#712), before the first frame: the first

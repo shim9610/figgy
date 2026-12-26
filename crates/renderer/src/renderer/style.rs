@@ -1144,6 +1144,9 @@ pub(super) struct EffectiveSeriesPrimitives {
     /// A parallel coordinates series' rows (#141). Precise mode only, like
     /// fields: its stroke has no stylized entry.
     pub(super) parallel: bool,
+    /// A tree series' edges, markers and wedges (#646). Precise mode only,
+    /// like parallel rows.
+    pub(super) tree: bool,
     /// A triangle mesh series' fill (#210). Precise mode only, like fields:
     /// a stylized mode has no mesh entry.
     pub(super) mesh: bool,
@@ -1176,6 +1179,7 @@ pub(super) fn effective_series_primitives(
             box_points: false,
             vector: false,
             parallel: false,
+            tree: false,
             mesh: false,
             mesh_contour: false,
             polygon: false,
@@ -1227,6 +1231,8 @@ pub(super) fn effective_series_primitives(
         vector: matches!(draw_style, DrawStyle::Precise) && has_vector(render_type),
         // A parallel series' rows are precise for the same reason.
         parallel: matches!(draw_style, DrawStyle::Precise) && render_type.parallel().is_some(),
+        // A tree's edges are precise for the same reason.
+        tree: matches!(draw_style, DrawStyle::Precise) && tree_series(render_type).is_some(),
         // A triangle mesh is a field over triangles: precise for the
         // field's reason (#210).
         mesh: matches!(draw_style, DrawStyle::Precise)
@@ -1325,6 +1331,13 @@ pub(super) fn constellation_supports(rt: &DataRenderType) -> bool {
         | DataRenderType::MonotonicLine(_) => false,
         _ => false,
     }
+}
+
+/// The tree series of `rt` (#646): `None` for every other kind, and for
+/// every series without the `hierarchy` feature, whose validation refuses a
+/// tree.
+pub(super) fn tree_series(rt: &DataRenderType) -> Option<&model::hierarchy::TreeSeries> {
+    rt.tree()
 }
 
 /// How [`Renderer::create_style_for_series`] sizes a style (#498).
@@ -1427,7 +1440,8 @@ impl Renderer {
         // `extract_line` answers none for it, since its rows are not the
         // polyline through `(x_column, y_column)`.
         let line_style = extract_line(render_type)
-            .or_else(|| render_type.parallel().map(|p| Cow::Borrowed(&p.line)));
+            .or_else(|| render_type.parallel().map(|p| Cow::Borrowed(&p.line)))
+            .or_else(|| tree_series(render_type).map(|t| Cow::Borrowed(&t.line)));
         let line = match line_style
             .as_deref()
             .map(model::internal::fields::data_line_style_config)

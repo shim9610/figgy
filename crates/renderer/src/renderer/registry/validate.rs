@@ -55,6 +55,31 @@ pub(in crate::renderer) fn validate_renderer_series(
             validate_polygon_series(pool, config, item, polygons)?;
             continue;
         }
+        // A tree reads a resident tree column, its distance column unless
+        // it is a cladogram, and collapses rows of its own tree (#646).
+        if let Some(tree) = item.render_type.tree() {
+            let invalid = |kind| FiggyError::InvalidSeriesConfig {
+                series_id: item.series_id.clone(),
+                kind,
+            };
+            let stats = pool
+                .tree_stats(tree.tree_column(item))
+                .ok_or_else(|| invalid(crate::RuleKind::TreeMissing))?;
+            if tree.depth == model::hierarchy::TreeDepth::Distance
+                && let Some(column) = tree.distance_column(item)
+            {
+                validate_registered_column(pool, column)?;
+            }
+            if let Some(&row) = tree.collapsed.as_deref().and_then(<[u32]>::last)
+                && row >= stats.nodes
+            {
+                return Err(invalid(crate::RuleKind::TreeCollapsedRow {
+                    row: u64::from(row),
+                    nodes: u64::from(stats.nodes),
+                }));
+            }
+            continue;
+        }
         // A tile matrix (#648): its index columns (none in the dense
         // layout), glyph and value columns, one value per entry each.
         if let Some(tiles) = item.render_type.tile_matrix() {

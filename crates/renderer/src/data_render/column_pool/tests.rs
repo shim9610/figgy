@@ -3988,7 +3988,7 @@ fn a_triangle_column_uploads_its_indices_as_index_lanes_with_statistics() {
     assert!(pool.is_member_column(&triangles.slot().indices));
     assert_eq!(
         pool.composite_kind(&triangles.slot().indices),
-        Some("a member column of a record, ragged or triangle column")
+        Some("a member column of a record, ragged, triangle or tree column")
     );
     assert!(
         pool.column_ids().next().is_none(),
@@ -5505,4 +5505,136 @@ fn queued_staging_matches_mapped_staging() {
     let queued = staged_pool_state(true).expect("a second device");
     assert_eq!(queued.1, mapped.1);
     assert!(queued.0 == mapped.0, "queued staging changed pool bytes");
+}
+
+/// A tree column (#646) lays the tree out from its parents, in pre-order,
+/// into one record member: per node its parent, edge depth, subtree end,
+/// leaves before it, its `y` (leaf slots, an internal node at the midpoint
+/// of its first and last child) and its clade's deepest edge count.
+#[test]
+fn a_tree_column_lays_out_its_nodes_into_one_record_member() {
+    let Some((device, queue, ledger, mut pool)) = mk_pool(16 * ALIGN) else {
+        return;
+    };
+    let ctx = || GpuAllocCtx::new(&device, &queue, &ledger);
+    const R: u32 = TREE_ROOT;
+    // ((a, b), c, (d, (e, f))) and a second root with one leaf g:
+    //   0 root
+    //   1 ├ (a, b)      2 a   3 b
+    //   4 ├ c
+    //   5 └ (d, (e,f))  6 d   7 (e, f)   8 e   9 f
+    //  10 root2        11 g
+    let parents: Vec<u32> = vec![R, 0, 1, 1, 0, 0, 5, 5, 7, 7, R, 10];
+    pool.upsert_tree("t", &TreeSource { parent: &parents }, ctx())
+        .unwrap();
+    let tree = pool.tree("t").unwrap();
+    assert_eq!(
+        tree.stats(),
+        TreeStats {
+            nodes: 12,
+            leaves: 7,
+            roots: 2,
+            max_depth: 3,
+        }
+    );
+    let words = read_column_words(ctx(), &pool, tree.record().unwrap());
+    assert_eq!(words.len(), 12 * TREE_RECORD_PAIRS * 2);
+    let node = |v: usize| {
+        let w = &words[v * 8..v * 8 + 8];
+        let y = f32::from_bits(w[4]) as f64 + f32::from_bits(w[5]) as f64;
+        (w[0], w[1], w[2], w[3], y, w[6])
+    };
+    // (parent, depth, end, leaves before, y, clade max depth)
+    let leaf_ab = 0.5;
+    let ef = 4.5;
+    let def = (3.0 + ef) / 2.0;
+    let root = (leaf_ab + def) / 2.0;
+    let expected = [
+        (R, 0, 9, 0, root, 3),
+        (0, 1, 3, 0, leaf_ab, 2),
+        (1, 2, 2, 0, 0.0, 2),
+        (1, 2, 3, 1, 1.0, 2),
+        (0, 1, 4, 2, 2.0, 1),
+        (0, 1, 9, 3, def, 3),
+        (5, 2, 6, 3, 3.0, 2),
+        (5, 2, 9, 4, ef, 3),
+        (7, 3, 8, 4, 4.0, 3),
+        (7, 3, 9, 5, 5.0, 3),
+        (R, 0, 11, 6, 6.0, 1),
+        (10, 1, 11, 6, 6.0, 1),
+    ];
+    for (v, want) in expected.iter().enumerate() {
+        assert_eq!(node(v), *want, "node {v}");
+    }
+    assert_eq!(pool.composite_kind("t"), Some("a tree column"));
+    assert!(pool.is_member_column(&tree.slot().record));
+    assert!(
+        pool.column_ids().next().is_none(),
+        "the member is no column"
+    );
+
+    // Replacing it publishes a new member; removing frees it.
+    let single: Vec<u32> = vec![R];
+    pool.upsert_tree("t", &TreeSource { parent: &single }, ctx())
+        .unwrap();
+    assert_eq!(pool.tree_stats("t").unwrap().leaves, 1);
+    assert!(pool.remove_tree("t").unwrap());
+    assert!(pool.tree("t").is_none());
+    assert!(!pool.remove_tree("t").unwrap());
+}
+
+/// Parents that are not a pre-order tree are refused before anything is
+/// published, each with its own rule.
+#[test]
+fn a_tree_column_refuses_parents_that_are_not_a_pre_order_tree() {
+    let Some((device, queue, ledger, mut pool)) = mk_pool(16 * ALIGN) else {
+        return;
+    };
+    let ctx = || GpuAllocCtx::new(&device, &queue, &ledger);
+    const R: u32 = TREE_ROOT;
+    let mut refuse =
+        |parents: Vec<f64>| match pool.upsert_tree("t", &TreeSource { parent: &parents }, ctx()) {
+            Err(crate::FiggyError::InvalidSeriesConfig { kind, .. }) => kind,
+            other => panic!("expected a refusal, got {:?}", other.map(|_| ())),
+        };
+    assert_eq!(refuse(vec![]), crate::RuleKind::TreeEmpty);
+    assert_eq!(refuse(vec![0.0]), crate::RuleKind::TreeFirstNotRoot);
+    assert_eq!(
+        refuse(vec![R as f64, 0.5]),
+        crate::RuleKind::TreeParentIndex { row: 1 }
+    );
+    // Row 3's parent 1 is closed: row 2 started the second subtree of 0.
+    assert_eq!(
+        refuse(vec![R as f64, 0.0, 0.0, 1.0]),
+        crate::RuleKind::TreeNotPreOrder { row: 3 }
+    );
+    // A later row as parent.
+    assert_eq!(
+        refuse(vec![R as f64, 2.0, 0.0]),
+        crate::RuleKind::TreeNotPreOrder { row: 1 }
+    );
+    assert!(pool.tree("t").is_none());
+    assert_eq!(pool.used_bytes(), 0);
+}
+
+/// A ladder tree as deep as it is long lays out with a stack as deep as
+/// the tree and no cap (CLAUDE.md rule 10).
+#[test]
+fn a_tree_column_lays_out_a_ladder_a_hundred_thousand_deep() {
+    let Some((device, queue, ledger, mut pool)) = mk_pool(64 << 20) else {
+        return;
+    };
+    let ctx = || GpuAllocCtx::new(&device, &queue, &ledger);
+    // A path: every node the one child of the row before it.
+    let spine = 100_000u32;
+    let mut parents = Vec::with_capacity(2 * spine as usize);
+    for k in 0..spine {
+        parents.push(if k == 0 { TREE_ROOT } else { k - 1 });
+    }
+    pool.upsert_tree("ladder", &TreeSource { parent: &parents }, ctx())
+        .unwrap();
+    let stats = pool.tree_stats("ladder").unwrap();
+    assert_eq!(stats.nodes, spine);
+    assert_eq!(stats.leaves, 1);
+    assert_eq!(stats.max_depth, spine - 1);
 }

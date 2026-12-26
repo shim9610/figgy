@@ -30,7 +30,7 @@ serde = { version = "1", features = ["derive", "rc"], optional = true }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [features]
-default = ["helpers", "feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "genomic", "tile_matrix", "tracks", "polygon"]
+default = ["helpers", "feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "genomic", "hierarchy", "tile_matrix", "tracks", "polygon"]
 # Series kinds (#620), on by default. Without one, the model keeps the
 # kind's types and their serialization, so every document parses, and
 # refuses a series of that kind by name (`RuleKind::FeatureDisabled`).
@@ -64,6 +64,8 @@ ternary = []
 # Genomic coordinate axes (#645): segment tables on an axis and the
 # segment columns of the series placed on them.
 genomic = []
+# Trees and dendrograms (#646): tree series over a tree column.
+hierarchy = []
 # Tile matrices (#648): oncoprints, UpSet matrices, alignment views and
 # dot plots.
 tile_matrix = []
