@@ -951,10 +951,10 @@ export interface FiggySubplot {
     dock?: FiggyTrackDock | null;
 }
 
-/** Where a docked track sits (#647): `gap` and `thickness` in logical pixels. */
+/** Where a docked track sits (#647): `gap` and `thickness` in logical pixels. `"Outer"` and `"Inner"` dock a ring round a polar parent's ring or inside its hole (#666). */
 export interface FiggyTrackDock {
     parent: FiggyCellRef;
-    side: "Left" | "Right" | "Top" | "Bottom";
+    side: "Left" | "Right" | "Top" | "Bottom" | "Outer" | "Inner";
     gap?: number;
     thickness: number;
 }

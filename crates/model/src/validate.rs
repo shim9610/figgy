@@ -782,8 +782,9 @@ impl Config {
     }
 
     /// Whether `item` can be drawn on this chart's polar axes; always `Ok`
-    /// on a chart without them. Points, lines, radar series and category
-    /// bars (as a rose, #133) are; a polar arc interpolation needs a
+    /// on a chart without them. Points, lines, radar series, category
+    /// bars (as a rose, #133) and range bars (as annular sectors, #666) are;
+    /// a polar arc interpolation needs a
     /// linearly interpolated line, since a step draws chords.
     pub(crate) fn validate_series_on_polar(
         &self,
@@ -829,8 +830,18 @@ impl Config {
             DataRenderType::BoxPlot(_) => {
                 return Err(crate::RuleKind::PolarBoxPlot);
             }
-            DataRenderType::RangeBars(_) => {
-                return Err(crate::RuleKind::PolarRangeBars);
+            // Annular sectors (#666): the body only. A whisker, a
+            // connector, a progress split or a label has no polar form.
+            DataRenderType::RangeBars(bars) => {
+                if bars.whiskers.is_some()
+                    || bars.connector.is_some()
+                    || bars.progress.is_some()
+                    || (bars.labels.placement != crate::data_config::CategoryBarLabels::None
+                        && !bars.labels.text.is_empty())
+                {
+                    return Err(crate::RuleKind::PolarRangeBars);
+                }
+                None
             }
             DataRenderType::RangeLinks(_) => {
                 return Err(crate::RuleKind::PolarRangeLinks);

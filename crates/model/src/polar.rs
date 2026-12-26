@@ -569,6 +569,19 @@ impl Config {
             area.y as f32 + area.height as f32 * 0.5,
         ];
         let half = (area.width.min(area.height) as f32) * 0.5;
+        // The rings docked outside this chart (#666) stand between its ring
+        // and its angle labels.
+        let radius = (half - self.polar_label_band() - self.docked_ring_band()).max(0.0);
+        Some(PolarGeometry {
+            center,
+            radius,
+            inner_radius: radius * self.polar_inner_fraction(),
+        })
+    }
+
+    /// The band of angular tick marks and labels a polar chart keeps
+    /// inside its data area round its ring, in logical pixels.
+    pub(crate) fn polar_label_band(&self) -> f32 {
         let axis = &self.bottom_x;
         let labels = &axis.label_style;
         // One band of angular tick labels fits inside the data area on every
@@ -579,18 +592,12 @@ impl Config {
         // third of one as clearance (6 px at the default 18 px); without them,
         // a ninth of the font size (2 px at 18 px).
         let font_size = labels.font_size.max(0.0);
-        let band = axis.major_tick_length.max(0.0)
+        axis.major_tick_length.max(0.0)
             + if labels.visible && labels.label_visible {
                 font_size * 1.4 + font_size / 3.0
             } else {
                 font_size / 9.0
-            };
-        let radius = (half - band).max(0.0);
-        Some(PolarGeometry {
-            center,
-            radius,
-            inner_radius: radius * self.polar()?.inner_radius_fraction,
-        })
+            }
     }
 
     /// Validate `polar` against the axes it reads; `None` always passes.

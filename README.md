@@ -144,6 +144,9 @@ images are actual native renderer output. GIFs show exported animation frames.
 <tr>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#forest-plot"><img src="crates/renderer/assets/thumbs/gallery-forest.png" alt="Forest plot of nine studies' hazard ratios with estimate and weight columns" width="160"></a><br><sub>Forest plot</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#sequence-logo"><img src="crates/renderer/assets/thumbs/gallery-sequence-logo.png" alt="Sequence logo of a 16-position transcription factor binding motif" width="160"></a><br><sub>Sequence logo</sub></td>
+
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#multiple-sequence-alignment"><img src="crates/renderer/assets/thumbs/gallery-msa.png" alt="Multiple sequence alignment of 24 protein sequences coloured by residue with a conservation track" width="160"></a><br><sub>Sequence alignment</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#circos-plot"><img src="crates/renderer/assets/thumbs/gallery-circos.png" alt="Circos plot of a synthetic human genome: cytoband ideogram, copy-number, heatmap and coverage rings, and structural-variant links" width="160"></a><br><sub>Circos plot</sub></td>
 </tr>
 </table>
 

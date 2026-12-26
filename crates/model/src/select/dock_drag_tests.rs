@@ -154,3 +154,38 @@ fn tracks_follow_a_parent_plot_drag_and_resize() {
     let p = cfg.data_area().unwrap().0;
     assert_eq!(plot(&cfg).width, p.width);
 }
+
+/// A ring drags radially (#666): moving it changes its gap, an edge its
+/// thickness; an inner ring moves the other way.
+#[test]
+fn a_ring_drags_radially() {
+    let mut cfg = crate::layout::dock_tests::polar_parent();
+    cfg.subplots
+        .push(crate::layout::dock_tests::ring(DockSide::Outer, 30.0, 4.0));
+    cfg.subplots
+        .push(crate::layout::dock_tests::ring(DockSide::Inner, 30.0, 4.0));
+    cfg.place_docked_tracks();
+    let c = cfg.polar_geometry().unwrap().center;
+    let at = [c[0] + 300.0, c[1]];
+    let moved = cfg.nudge_from(Element::SubplotFrame(0), &LaysOut, Some(at), 10.0, 0.0);
+    assert_eq!(moved, NudgeResult::Moved);
+    assert_eq!(cfg.subplots[0].dock.unwrap().gap, 14.0);
+    let g = cfg.subplot_config(0).unwrap().polar_geometry().unwrap();
+    let parent = cfg.polar_geometry().unwrap();
+    assert!(
+        (g.inner_radius - parent.radius - 14.0).abs() <= 1.0,
+        "{g:?} {parent:?}"
+    );
+    cfg.nudge_from(
+        Element::SubplotFrameEdge(0, Side::Top),
+        &LaysOut,
+        Some(at),
+        -5.0,
+        0.0,
+    );
+    assert_eq!(cfg.subplots[0].dock.unwrap().thickness, 25.0);
+    // Outward on an inner ring moves it towards the parent: less gap.
+    let at = [c[0] + 100.0, c[1]];
+    cfg.nudge_from(Element::SubplotFrame(1), &LaysOut, Some(at), 3.0, 0.0);
+    assert_eq!(cfg.subplots[1].dock.unwrap().gap, 1.0);
+}
