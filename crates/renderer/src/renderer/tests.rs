@@ -16612,8 +16612,9 @@ fn panel_storage_is_parallel_to_its_source_items() {
 
 /// EXPORT_ITEMS_MATCH_PANELS (#152): a document export frame holds one
 /// prepared item per panel, and every data pass `Passes` names over its
-/// panels ends within the items; a panel export frame holds one item and
-/// one panel (it used to keep every expanded panel config). Single-layer
+/// panels ends within the items; a panel export frame holds the base panel
+/// and its line offset members' panels, one item each (it used to keep
+/// every expanded panel config; #681 keeps the members). Single-layer
 /// documents with 0 and 1 series and a layered one (2 overlays, 120 line
 /// offset members, 2 subplots) at 1x and 2x, then the public SVG, PDF and
 /// PNG exports of the layered one.
@@ -16654,8 +16655,20 @@ fn export_frames_hold_one_item_per_panel() {
             let frame = renderer
                 .prepare_export_frame(&chart, series, scale, ExportScope::Panel)
                 .unwrap();
-            assert_eq!(frame.items.len(), 1);
-            assert_eq!(frame.panels().len(), 1);
+            let base = config
+                .panel_layers()
+                .iter()
+                .enumerate()
+                .filter(|(index, layer)| *index == 0 || **layer == crate::LayerRef::Base)
+                .count();
+            assert_eq!(frame.items.len(), base);
+            assert_eq!(frame.panels().len(), base);
+            let mut passes = Passes::new();
+            while let Some(pass) = passes.next(frame.chart.config(), frame.panels()) {
+                if let Pass::Data(range) = pass {
+                    assert!(range.start < range.end && range.end <= frame.items.len());
+                }
+            }
             drop(frame);
             renderer.end_gpu_frame();
         }
