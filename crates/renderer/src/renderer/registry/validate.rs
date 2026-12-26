@@ -70,7 +70,6 @@ pub(in crate::renderer) fn validate_renderer_series(
                         series_id: item.series_id.clone(),
                         kind: reason.into_kind(),
                     })?;
-                    })?;
             }
             continue;
         }
