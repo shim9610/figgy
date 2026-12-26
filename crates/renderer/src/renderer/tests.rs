@@ -8012,6 +8012,27 @@ fn streamed_series_are_rejected_per_family() {
             line.clone(),
             RuleKind::StreamedExtraTicks,
         ),
+        (
+            "label place (#797)",
+            {
+                let mut config = base.clone();
+                config.bottom_x.cross_at = Some(0.5);
+                config.bottom_x.label_place = crate::config::AxisPlace::Line;
+                config
+            },
+            line.clone(),
+            RuleKind::StreamedAxisPlace,
+        ),
+        (
+            "title place (#797)",
+            {
+                let mut config = base.clone();
+                config.left_y.title_place = crate::config::AxisTitlePlace::End;
+                config
+            },
+            line.clone(),
+            RuleKind::StreamedAxisPlace,
+        ),
     ];
     for (family, config, series, want) in refused {
         let result = PrepareContext::validate_stream_series(&config, &series);

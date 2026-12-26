@@ -65,6 +65,10 @@ pub(crate) fn axis_options_colorbar() -> AxisOptions {
         category_bands: None,
         genomic: None,
         extra_ticks: Vec::new(),
+        tick_place: AxisPlace::Edge,
+        label_place: AxisPlace::Edge,
+        title_place: AxisTitlePlace::Edge,
+        crossing_label: CrossingLabel::Omit,
     }
 }
 
@@ -99,6 +103,10 @@ pub(crate) fn axis_options_x() -> AxisOptions {
         category_bands: None,
         genomic: None,
         extra_ticks: Vec::new(),
+        tick_place: AxisPlace::Edge,
+        label_place: AxisPlace::Edge,
+        title_place: AxisTitlePlace::Edge,
+        crossing_label: CrossingLabel::Omit,
     }
 }
 
@@ -133,6 +141,10 @@ pub(crate) fn axis_options_y() -> AxisOptions {
         category_bands: None,
         genomic: None,
         extra_ticks: Vec::new(),
+        tick_place: AxisPlace::Edge,
+        label_place: AxisPlace::Edge,
+        title_place: AxisTitlePlace::Edge,
+        crossing_label: CrossingLabel::Omit,
     }
 }
 

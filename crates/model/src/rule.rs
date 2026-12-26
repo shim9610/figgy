@@ -301,6 +301,7 @@ rule_kinds! {
         ExtraTickValue => "an extra tick needs a finite value",
         ExtraTickText => "an extra tick's text is out of the rich text limits",
         StreamedExtraTicks => "extra ticks are not drawn on a streamed chart; streamed sources are not supported",
+        StreamedAxisPlace => "ticks, labels and titles on a moved axis line are not drawn on a streamed chart; streamed sources are not supported",
         BreakCategorical => "a categorical axis cannot be broken",
         BreakCount => "an axis can cut out at most three ranges",
         BreakRange => "a cut range needs finite bounds with from < to",
@@ -1901,6 +1902,10 @@ mod tests {
             (
                 RuleKind::StreamedExtraTicks,
                 "extra ticks are not drawn on a streamed chart; streamed sources are not supported",
+            ),
+            (
+                RuleKind::StreamedAxisPlace,
+                "ticks, labels and titles on a moved axis line are not drawn on a streamed chart; streamed sources are not supported",
             ),
             (
                 RuleKind::BreakCategorical,

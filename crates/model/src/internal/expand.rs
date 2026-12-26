@@ -861,6 +861,11 @@ impl Config {
                 genomic: _,
                 // The hidden left axis draws no ticks.
                 extra_ticks: _,
+                // Where the ticks, labels and title stand (#797): style.
+                tick_place: _,
+                label_place: _,
+                title_place: _,
+                crossing_label: _,
             } = left_y;
             let mut left = hidden_axis(followed_y, crate::defaults::axis_options_y());
             left.out_margin = *out_margin;
@@ -1149,6 +1154,11 @@ fn hidden_colorbar(bar: &ColorBarOptions) -> ColorBarOptions {
         genomic: _,
         // The hidden colourbar draws no ticks.
         extra_ticks: _,
+        // Where the ticks, labels and title stand (#797): style.
+        tick_place: _,
+        label_place: _,
+        title_place: _,
+        crossing_label: _,
     } = axis;
     let mut hidden = crate::defaults::color_bar_options();
     hidden.visible = false;
@@ -1223,6 +1233,11 @@ fn copy_axis_range(from: &AxisOptions, to: &mut AxisOptions) {
         genomic,
         // Chosen ticks are ticks too (#772): linked axes place the same.
         extra_ticks,
+        // Where the ticks, labels and title stand (#797): style.
+        tick_place: _,
+        label_place: _,
+        title_place: _,
+        crossing_label: _,
     } = from;
     to.scale = scale.clone();
     to.min = *min;
@@ -1312,6 +1327,11 @@ fn same_axis_range(a: &AxisOptions, b: &AxisOptions) -> bool {
             genomic,
             // Ticks, not the range: they travel with the edited range.
             extra_ticks: _,
+            // Where the ticks, labels and title stand (#797): style.
+            tick_place: _,
+            label_place: _,
+            title_place: _,
+            crossing_label: _,
         } = axis;
         (
             scale.clone(),
@@ -1384,6 +1404,11 @@ fn hidden_axis(axis: &AxisOptions, template: AxisOptions) -> AxisOptions {
         genomic,
         // A hidden axis draws no ticks.
         extra_ticks: _,
+        // Where the ticks, labels and title stand (#797): style.
+        tick_place: _,
+        label_place: _,
+        title_place: _,
+        crossing_label: _,
     } = axis;
     let AxisOptions {
         scale: _,
@@ -1413,6 +1438,11 @@ fn hidden_axis(axis: &AxisOptions, template: AxisOptions) -> AxisOptions {
         category_bands: _,
         genomic: _,
         extra_ticks: _,
+        // Where the ticks, labels and title stand (#797): style.
+        tick_place: _,
+        label_place: _,
+        title_place: _,
+        crossing_label: _,
     } = template;
     let (min, max) = axis.data_range();
     with_hidden_text(AxisOptions {
@@ -1443,6 +1473,10 @@ fn hidden_axis(axis: &AxisOptions, template: AxisOptions) -> AxisOptions {
         category_bands: None,
         genomic: genomic.clone(),
         extra_ticks: Vec::new(),
+        tick_place: crate::config::AxisPlace::Edge,
+        label_place: crate::config::AxisPlace::Edge,
+        title_place: crate::config::AxisTitlePlace::Edge,
+        crossing_label: crate::config::CrossingLabel::Omit,
     })
 }
 

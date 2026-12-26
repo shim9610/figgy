@@ -782,6 +782,14 @@ export interface FiggyAxisOptions {
     category_bands?: FiggyCategoryBands | null;
     /** Ticks at chosen values (#772); omitted when empty. */
     extra_ticks?: FiggyExtraTick[];
+    /** Where the ticks stand when `cross_at` moves the line (#797); omitted at "Edge". */
+    tick_place?: "Edge" | "Line";
+    /** Where the tick labels stand when `cross_at` moves the line (#797); omitted at "Edge". */
+    label_place?: "Edge" | "Line";
+    /** Where the title stands when `cross_at` moves the line (#797); omitted at "Edge". */
+    title_place?: "Edge" | "End";
+    /** The label at the other axis' moved line, with `label_place: "Line"` (#797); omitted at "Omit". */
+    crossing_label?: "Omit" | "Keep";
 }
 
 export interface FiggyColor {
