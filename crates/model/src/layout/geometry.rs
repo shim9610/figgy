@@ -68,16 +68,26 @@ pub fn axis_anchor(side: Side, plot: &RectF, cross: Option<f32>) -> ((f32, f32),
 /// `bottom_x` for the left and right ones. `None` without a crossing, for a
 /// value with no position on that axis, and on a polar chart.
 pub(crate) fn axis_cross(config: &Config, side: &Side) -> Option<f32> {
+    let axis = match side {
+        Side::Top => &config.top_x,
+        Side::Bottom => &config.bottom_x,
+        Side::Left => &config.left_y,
+        Side::Right => &config.right_y,
+    };
+    axis_cross_at(config, side, axis.cross_at?)
+}
+
+/// Where an axis on `side` crossing the perpendicular axis at `value`
+/// runs, as [`axis_cross`] places `cross_at`: a stacked genomic row's axis
+/// (#668) crosses at its row.
+pub(crate) fn axis_cross_at(config: &Config, side: &Side, value: f64) -> Option<f32> {
     if config.polar().is_some() {
         return None;
     }
-    let (axis, perpendicular) = match side {
-        Side::Top => (&config.top_x, &config.left_y),
-        Side::Bottom => (&config.bottom_x, &config.left_y),
-        Side::Left => (&config.left_y, &config.bottom_x),
-        Side::Right => (&config.right_y, &config.bottom_x),
+    let perpendicular = match side {
+        Side::Top | Side::Bottom => &config.left_y,
+        Side::Left | Side::Right => &config.bottom_x,
     };
-    let value = axis.cross_at?;
     let t = if perpendicular.categories.is_some() {
         let (min, max) = perpendicular.data_range();
         span_fraction(value, min, max, &AxisScale::Linear)

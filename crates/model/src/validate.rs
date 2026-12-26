@@ -120,6 +120,7 @@ fn validate_axis_range(field: &'static str, axis: &AxisOptions) -> Result<(), Co
                 crate::genomic::GenomicAxisError::GapFraction => {
                     crate::RuleKind::GenomicGapFraction
                 }
+                crate::genomic::GenomicAxisError::Rows => crate::RuleKind::GenomicRows,
             });
         }
         // A genomic axis is linear in the drawn genome coordinate (#645).
@@ -286,6 +287,14 @@ impl Config {
                         field,
                         crate::RuleKind::GenomicAxisPlacement,
                     ));
+                }
+                // Stacked rows (#668) run along the x axis of a
+                // rectangular chart, one at each y value.
+                if axis.genomic.as_ref().is_some_and(|g| g.rows.is_some())
+                    && (field != "bottom_x"
+                        || !matches!(self.coordinates, crate::coordinates::Coordinates::Cartesian))
+                {
+                    return Err(ConfigError::chart(field, crate::RuleKind::GenomicRows));
                 }
                 // The stylized draw styles have no genomic entries.
                 if !matches!(self.draw_style, crate::config::DrawStyle::Precise) {
@@ -744,6 +753,10 @@ impl Config {
         if xy.line.is_some() && x.is_some() && y.is_some() {
             return Err(("render_type", crate::RuleKind::GenomicLineTwoAxes));
         }
+        // A line on stacked rows would join rows (#668).
+        if xy.line.is_some() && x.is_some_and(|x| x.rows.is_some()) {
+            return Err(("render_type", crate::RuleKind::GenomicRowLine));
+        }
         Ok(())
     }
 
@@ -1186,6 +1199,23 @@ mod tests {
                 c.set_polar(Some(crate::defaults::polar_options()));
             }),
             Err(("left_y", crate::RuleKind::GenomicAxisPlacement))
+        );
+        // Stacked rows (#668): bottom_x of a rectangular chart only.
+        let rows = || {
+            let row = crate::genomic::GenomicRow::new("A", vec![0]);
+            genomic().with_rows(Some(vec![row].into()))
+        };
+        assert_eq!(with(&|c| c.bottom_x.genomic = Some(rows())), Ok(()));
+        assert_eq!(
+            with(&|c| c.left_y.genomic = Some(rows())),
+            Err(("left_y", crate::RuleKind::GenomicRows))
+        );
+        assert_eq!(
+            with(&|c| {
+                c.bottom_x.genomic = Some(rows());
+                c.set_polar(Some(crate::defaults::polar_options()));
+            }),
+            Err(("bottom_x", crate::RuleKind::GenomicRows))
         );
     }
 

@@ -202,6 +202,18 @@ Two synthetic genomes as the segments of one circular genomic axis (#668, #649):
 
 **Run:** `cargo run --locked --release -p figgy-renderer --example comparative_genomics -- target/comparative-genomics`
 
+## Linear synteny plot
+
+<a href="../examples/comparative_genomics.rs"><img src="../assets/gallery-linear-synteny.png" alt="Three genomes stacked as rows with syntenic blocks between them" width="760"></a>
+
+Three synthetic genomes stacked as the rows of one genomic axis (#668): each row lays its chromosomes out from the left with the same scale and names them on its own line, the left axis names the rows, and the blocks between neighbouring rows are ribbons, coloured by the upper chromosome. The chromosomes are horizontal range bars.
+
+**Code:** [comparative_genomics.rs](../examples/comparative_genomics.rs), `linear_synteny`
+
+**Theme:** the documented look (`Theme::default()`)
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example comparative_genomics -- target/comparative-genomics`
+
 ## Genome dot plot
 
 <a href="../examples/comparative_genomics.rs"><img src="../assets/gallery-genome-dot-plot.png" alt="Whole-genome dot plot of genome A against genome B" width="760"></a>

@@ -134,6 +134,9 @@ images are actual native renderer output. GIFs show exported animation frames.
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#sankey-diagram"><img src="crates/renderer/assets/thumbs/gallery-sankey.png" alt="Sankey diagram of haematopoietic differentiation" width="160"></a><br><sub>Sankey diagram</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#chord-diagram"><img src="crates/renderer/assets/thumbs/gallery-chord.png" alt="Chord diagram of ligand-receptor interactions between cell types" width="160"></a><br><sub>Chord diagram</sub></td>
 </tr>
+<tr>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#linear-synteny-plot"><img src="crates/renderer/assets/thumbs/gallery-linear-synteny.png" alt="Three genomes stacked as rows with syntenic blocks between them" width="160"></a><br><sub>Linear synteny</sub></td>
+</tr>
 </table>
 
 ### [Layouts and annotations](crates/renderer/gallery/layouts.md)

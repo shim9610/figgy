@@ -178,8 +178,8 @@ fn issue_starts_stamp() -> crate::Result<u64> {
     })
 }
 
-/// Whether two axes are the same tables: shared segment and order storage
-/// and the same gap fraction.
+/// Whether two axes are the same tables: shared segment, order and row
+/// storage and the same gap fraction.
 fn same_axis(
     a: Option<&model::genomic::GenomicAxis>,
     b: Option<&model::genomic::GenomicAxis>,
@@ -194,6 +194,12 @@ fn same_axis(
                     _ => false,
                 }
                 && a.gap_fraction.to_bits() == b.gap_fraction.to_bits()
+                // Stacked rows (#668): each row starts again at 0.
+                && match (&a.rows, &b.rows) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                    _ => false,
+                }
         }
         _ => false,
     }

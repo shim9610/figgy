@@ -20,7 +20,7 @@ use harness::{
 use harness::ShowForPick as _;
 use renderer::config::{DataSelectionsConfig, PickedDataRef, TickVisibility};
 use renderer::data_config::{DataLineStyleConfig, LineFill, PointSizeMap, XySeries};
-use renderer::genomic::{GenomicAxis, GenomicSegment};
+use renderer::genomic::{GenomicAxis, GenomicRow, GenomicSegment};
 use renderer::layout::{ChartArea, Rect};
 use renderer::{
     ArcSide, Chart, Color, ColumnSource, Config, DataRenderType, PolarInterpolation, PolarOptions,
@@ -443,4 +443,192 @@ fn two_hundred_thousand_junctions_over_a_million_bins_draw() {
     let img = export(&mut r, &chart, &sashimi_series(), 1.0);
     save("sashimi-scale", &img);
     assert!(is_blue(&pixel_at(&img, apex(&chart, 1, 1.0))[..]));
+}
+
+/// Genome B (B1, B2) in row 0 and genome A (A1, A2) in row 1 of one
+/// stacked axis (#668).
+fn stacked_genomes() -> GenomicAxis {
+    two_genomes().with_rows(Some(
+        vec![
+            GenomicRow::new("genome B", vec![2u32, 3]),
+            GenomicRow::new("genome A", vec![0u32, 1]),
+        ]
+        .into(),
+    ))
+}
+
+/// One block from A2 50..100 (row 1) to B1 100..150 (row 0), between
+/// lanes 0.9 and 0.1.
+fn stacked_block(r: &mut Renderer) -> SeriesConfig {
+    add(
+        r,
+        &[
+            ("a0", &vec![50.0]),
+            ("a1", &vec![100.0]),
+            ("aseg", &vec![1u32]),
+            ("b0", &vec![100.0]),
+            ("b1", &vec![150.0]),
+            ("bseg", &vec![2u32]),
+        ],
+    );
+    let end = |from: &str, to: &str, seg: &str, lane: f64| {
+        RibbonEnd::new(from, Some(to.into()), RibbonLane::Fixed(lane))
+            .with_segment(Some(seg.into()))
+    };
+    SeriesConfig::of_kind(
+        "block",
+        "",
+        "",
+        DataRenderType::Ribbon(RibbonSeries::new(
+            end("a0", "a1", "aseg", 0.9),
+            end("b0", "b1", "bseg", 0.1),
+            RibbonMode::Band,
+            RED,
+        )),
+    )
+}
+
+fn stacked_config(genomic: &GenomicAxis) -> Config {
+    let mut config = bare_config();
+    let (min, max) = genomic.full_range();
+    config.bottom_x.min = min;
+    config.bottom_x.max = max;
+    config.bottom_x.genomic = Some(genomic.clone());
+    config.left_y.min = -0.2;
+    config.left_y.max = 1.2;
+    config
+}
+
+/// #668: each end of a block lies in its own row's segment, placed from
+/// that row's start, at 1x and 2x; a block end is not where the segment
+/// would be on one unstacked axis.
+#[test]
+fn stacked_rows_place_each_block_end_in_its_row() {
+    let mut r = renderer();
+    let genomic = stacked_genomes();
+    let block = stacked_block(&mut r);
+    let chart = Chart::new(stacked_config(&genomic));
+    let series = [block];
+    // Each row starts at 0: B1 is the first segment of row 0, A2 the
+    // second of row 1.
+    assert_eq!(genomic.locate(2, 125.0), Some(125.0));
+    let a2 = genomic.locate(1, 75.0).unwrap();
+    assert!(a2 > 300.0, "A2 follows A1 in its row");
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, &series, scale);
+        save(&format!("synteny-rows-{scale}x"), &img);
+        let px = |x: f64, y: f64| pixel_at(&img, data_to_px(&chart, x, y, f64::from(scale)));
+        assert!(is_red(&px(a2, 0.87)[..]), "A2 end at {scale}x");
+        assert!(is_red(&px(125.0, 0.13)[..]), "B1 end at {scale}x");
+        // On one unstacked axis B1 would start after A1 and A2.
+        let unstacked = two_genomes().locate(2, 125.0).unwrap();
+        assert!(
+            !is_red(&px(unstacked, 0.13)[..]),
+            "B1 is not at its unstacked place at {scale}x"
+        );
+    }
+}
+
+/// #668: a stacked axis survives a JSON round trip, a line on it is
+/// refused by name, and so is a stacked y axis.
+#[test]
+fn stacked_rows_round_trip_and_refuse_lines() {
+    let genomic = stacked_genomes();
+    let config = stacked_config(&genomic);
+    let json = serde_json::to_string(&config).unwrap();
+    assert!(json.contains("\"rows\""));
+    let back: Config = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, config);
+
+    let mut r = renderer();
+    add(
+        &mut r,
+        &[
+            ("lx", &vec![0.0, 100.0]),
+            ("ly", &vec![0.0, 0.0]),
+            ("ls", &vec![2u32, 2]),
+        ],
+    );
+    let line = SeriesConfig::new(
+        "line",
+        "lx",
+        "ly",
+        DataRenderType::Xy(XySeries::line(DataLineStyleConfig::new())),
+    )
+    .with_x_segment_column(Some("ls".into()));
+    let error = r.register_chart(config.clone(), vec![line]).unwrap_err();
+    assert!(
+        format!("{error}").contains("not drawn on a genomic axis with rows"),
+        "{error}"
+    );
+    let mut y = config;
+    y.left_y.genomic = y.bottom_x.genomic.take();
+    assert!(r.register_chart(y, Vec::new()).is_err());
+}
+
+/// #668, rule 10: a thousand rows of a hundred scaffolds each, and a
+/// block from each row's first scaffold to the next row's 51st, draw.
+#[test]
+fn a_thousand_stacked_rows_draw() {
+    let mut r = renderer();
+    let rows = 1_000u32;
+    let per = 100u32;
+    let segments: Vec<GenomicSegment> = (0..rows * per)
+        .map(|k| GenomicSegment::new(format!("s{k}"), 10.0 + f64::from(k % 7)))
+        .collect();
+    let row_list: Vec<GenomicRow> = (0..rows)
+        .map(|r| {
+            GenomicRow::new(
+                format!("g{r}"),
+                (r * per..(r + 1) * per).collect::<Vec<u32>>(),
+            )
+        })
+        .collect();
+    let genomic = GenomicAxis::new(segments).with_rows(Some(row_list.into()));
+    let links = (rows - 1) as usize;
+    // Every link spans the whole stack, so the overlapping bands make ink
+    // at any pixel size of a row.
+    let lane0 = vec![0.0; links];
+    let lane1 = vec![f64::from(rows) - 1.0; links];
+    add(
+        &mut r,
+        &[
+            ("s0", &vec![0.0; links]),
+            ("s1", &vec![5.0; links]),
+            (
+                "sseg",
+                &(0..rows - 1).map(|k| k * per).collect::<Vec<u32>>(),
+            ),
+            ("t0", &vec![2.0; links]),
+            ("t1", &vec![8.0; links]),
+            (
+                "tseg",
+                &(1..rows).map(|k| k * per + 50).collect::<Vec<u32>>(),
+            ),
+            ("l0", &lane0),
+            ("l1", &lane1),
+        ],
+    );
+    let end = |from: &str, to: &str, seg: &str, lane: &str| {
+        RibbonEnd::new(from, Some(to.into()), RibbonLane::Column(lane.into()))
+            .with_segment(Some(seg.into()))
+    };
+    let series = [SeriesConfig::of_kind(
+        "links",
+        "",
+        "",
+        DataRenderType::Ribbon(RibbonSeries::new(
+            end("s0", "s1", "sseg", "l0"),
+            end("t0", "t1", "tseg", "l1"),
+            RibbonMode::Band,
+            RED,
+        )),
+    )];
+    let mut config = stacked_config(&genomic);
+    config.left_y.min = -0.5;
+    config.left_y.max = f64::from(rows) - 0.5;
+    let chart = Chart::new(config);
+    let img = export(&mut r, &chart, &series, 1.0);
+    let red = img.rgba.chunks_exact(4).filter(|p| is_red(p)).count();
+    assert!(red > 0, "the links draw");
 }

@@ -4241,7 +4241,37 @@ fn ssot_genomic_axis_edits_rewrite_the_start_table_without_upload() {
     fn genomic(c: &mut Config) -> &mut crate::genomic::GenomicAxis {
         c.bottom_x.genomic.as_mut().unwrap()
     }
-    let cases: [(&str, fn(&mut Config), bool); 5] = [
+    let cases: [(&str, fn(&mut Config), bool); 8] = [
+        (
+            "genomic.rows (stacked, #668)",
+            |c| {
+                genomic(c).rows = Some(Arc::from([
+                    crate::genomic::GenomicRow::new("a", vec![0u32, 1]),
+                    crate::genomic::GenomicRow::new("b", vec![2u32]),
+                ]))
+            },
+            true,
+        ),
+        (
+            "genomic.rows (other split)",
+            |c| {
+                genomic(c).rows = Some(Arc::from([
+                    crate::genomic::GenomicRow::new("a", vec![1u32]),
+                    crate::genomic::GenomicRow::new("b", vec![2u32, 0]),
+                ]))
+            },
+            true,
+        ),
+        (
+            "genomic.rows (hide chr2 in one row)",
+            |c| {
+                genomic(c).rows = Some(Arc::from([crate::genomic::GenomicRow::new(
+                    "a",
+                    vec![0u32, 2],
+                )]))
+            },
+            true,
+        ),
         (
             "genomic.order (reverse)",
             |c| genomic(c).order = Some(Arc::from([2u32, 1, 0])),

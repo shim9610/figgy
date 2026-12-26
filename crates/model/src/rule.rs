@@ -207,6 +207,8 @@ rule_kinds! {
         GenomicSegmentLength => "a genomic segment's length must be finite and positive",
         GenomicOrder => "a genomic axis order names each segment of the table at most once",
         GenomicGapFraction => "a genomic axis gap fraction must lie in 0..1",
+        GenomicRows => "a genomic axis' rows each draw at least one segment, each segment in at most one row, and replace its order; only bottom_x of a rectangular chart has rows",
+        GenomicRowLine => "a line or fill is not drawn on a genomic axis with rows",
         GenomicAxisPlacement => "only bottom_x and left_y of a rectangular chart, or the angle axis of a polar chart, can be genomic",
         GenomicAxisScale => "a genomic axis is linear, with no categories, breaks or unit",
         GenomicSegmentColumnMissing => "a series on a genomic axis names a segment column for it",
@@ -1762,6 +1764,14 @@ mod tests {
             (
                 RuleKind::GenomicGapFraction,
                 "a genomic axis gap fraction must lie in 0..1",
+            ),
+            (
+                RuleKind::GenomicRows,
+                "a genomic axis' rows each draw at least one segment, each segment in at most one row, and replace its order; only bottom_x of a rectangular chart has rows",
+            ),
+            (
+                RuleKind::GenomicRowLine,
+                "a line or fill is not drawn on a genomic axis with rows",
             ),
             (
                 RuleKind::GenomicAxisPlacement,

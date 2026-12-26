@@ -77,6 +77,45 @@ pub struct GenomicAxis {
         serde(default, skip_serializing_if = "is_zero_fraction")
     )]
     pub gap_fraction: f64,
+    /// Stacked rows (#668): each row draws its own segments, in its own
+    /// order, from the axis' start, one row above the next. A row's
+    /// segments are indices into [`Self::segments`], each in at most one
+    /// row; a segment in no row is hidden. The rows replace
+    /// [`Self::order`], which must then be `None`, and share one scale
+    /// and one gap (the gap fraction of every row's segments together),
+    /// so a base pair is as wide in every row. Row `r` is drawn at the
+    /// value `r` of the y axis: its axis runs at `y = r` with its
+    /// segments' names or positions, and a row is named by the y axis'
+    /// label there. Only `bottom_x` of a rectangular chart takes rows.
+    /// `None` (omitted from JSON) draws one row, as before.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub rows: Option<Arc<[GenomicRow]>>,
+}
+
+/// One row of a stacked genomic axis ([`GenomicAxis::rows`], #668): a
+/// genome or an assembly, its name and the segments it draws, in order.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct GenomicRow {
+    /// The row's name, which the y axis labels it with, such as a genome.
+    pub name: String,
+    /// The segments the row draws, as indices into
+    /// [`GenomicAxis::segments`], in drawing order.
+    pub segments: Arc<[u32]>,
+}
+
+impl GenomicRow {
+    /// The row `name`, drawing `segments` in that order.
+    pub fn new(name: impl Into<String>, segments: impl Into<Arc<[u32]>>) -> Self {
+        Self {
+            name: name.into(),
+            segments: segments.into(),
+        }
+    }
 }
 
 #[cfg(feature = "serde")]
@@ -133,6 +172,9 @@ pub enum GenomicAxisError {
     Order,
     /// The gap fraction is not in `0..1`.
     GapFraction,
+    /// Rows with an order too, an empty row, or a row that names an
+    /// index past the table or a segment another row names.
+    Rows,
 }
 
 impl GenomicAxis {
@@ -143,6 +185,7 @@ impl GenomicAxis {
             segments: segments.into(),
             order: None,
             gap_fraction: 0.0,
+            rows: None,
         }
     }
 
@@ -156,6 +199,44 @@ impl GenomicAxis {
     pub fn with_gap_fraction(mut self, gap_fraction: f64) -> Self {
         self.gap_fraction = gap_fraction;
         self
+    }
+
+    /// Sets [`Self::rows`], for chained construction.
+    pub fn with_rows(mut self, rows: Option<Arc<[GenomicRow]>>) -> Self {
+        self.rows = rows;
+        self
+    }
+
+    /// Row `row` of a stacked axis as an axis of its own: the same table,
+    /// drawing the row's segments in its order with the stacked axis' gap.
+    /// `None` past the rows or without rows. The row's ticks, labels and
+    /// hover read this axis; nothing is copied but the `Arc`s.
+    pub fn row_axis(&self, row: usize) -> Option<GenomicAxis> {
+        let drawn = self.rows.as_ref()?.get(row)?;
+        let gap = self.layout().gap;
+        let (count, total) = drawn
+            .segments
+            .iter()
+            .fold((0usize, 0.0f64), |(count, total), &index| {
+                (count + 1, total + self.length_of(index))
+            });
+        // The row's own fraction that gives the shared gap.
+        let gap_fraction = if total > 0.0 {
+            gap * count as f64 / total
+        } else {
+            0.0
+        };
+        Some(GenomicAxis {
+            segments: self.segments.clone(),
+            order: Some(drawn.segments.clone()),
+            gap_fraction,
+            rows: None,
+        })
+    }
+
+    /// The row count of a stacked axis, 1 without rows.
+    pub fn row_count(&self) -> usize {
+        self.rows.as_ref().map_or(1, |rows| rows.len())
     }
 
     /// Checks the table: at least one drawn segment, every length finite
@@ -188,6 +269,29 @@ impl GenomicAxis {
                 seen[word] |= bit;
             }
         }
+        if let Some(rows) = &self.rows {
+            if self.order.is_some() || rows.is_empty() {
+                return Err(GenomicAxisError::Rows);
+            }
+            // One bit per segment, freed when the check returns.
+            let mut seen = vec![0u64; self.segments.len().div_ceil(64)];
+            for row in rows.iter() {
+                if row.segments.is_empty() {
+                    return Err(GenomicAxisError::Rows);
+                }
+                for &index in row.segments.iter() {
+                    let i = index as usize;
+                    if i >= self.segments.len() {
+                        return Err(GenomicAxisError::Rows);
+                    }
+                    let (word, bit) = (i / 64, 1u64 << (i % 64));
+                    if seen[word] & bit != 0 {
+                        return Err(GenomicAxisError::Rows);
+                    }
+                    seen[word] |= bit;
+                }
+            }
+        }
         if self.drawn_count() == 0 {
             return Err(GenomicAxisError::Empty);
         }
@@ -196,19 +300,33 @@ impl GenomicAxis {
 
     /// How many segments are drawn.
     pub fn drawn_count(&self) -> usize {
+        if let Some(rows) = &self.rows {
+            return rows.iter().map(|row| row.segments.len()).sum();
+        }
         match &self.order {
             Some(order) => order.len(),
             None => self.segments.len(),
         }
     }
 
-    /// The indices of the drawn segments, in drawing order.
+    /// The indices of the drawn segments, in drawing order: row by row on
+    /// a stacked axis.
     fn drawn_indices(&self) -> impl Iterator<Item = u32> + '_ {
-        let all = self.order.is_none().then(|| 0..self.segments.len() as u32);
-        let ordered = self.order.as_deref().map(|order| order.iter().copied());
+        let all =
+            (self.order.is_none() && self.rows.is_none()).then(|| 0..self.segments.len() as u32);
+        let ordered = self
+            .order
+            .as_deref()
+            .filter(|_| self.rows.is_none())
+            .map(|order| order.iter().copied());
+        let rows = self
+            .rows
+            .as_deref()
+            .map(|rows| rows.iter().flat_map(|row| row.segments.iter().copied()));
         all.into_iter()
             .flatten()
             .chain(ordered.into_iter().flatten())
+            .chain(rows.into_iter().flatten())
     }
 
     /// The drawn layout's scalars: the drawn count, their total length and
@@ -237,10 +355,26 @@ impl GenomicAxis {
     /// Every drawn segment with its start, in drawing order: the first
     /// starts at 0 and each later one a gap after the end of the one before
     /// it. Walks the configuration; nothing is stored.
+    ///
+    /// On a stacked axis ([`Self::rows`]) each row starts again at 0: a
+    /// segment's start is its place in its own row.
     pub fn starts(&self) -> impl Iterator<Item = DrawnSegment> + '_ {
         let gap = self.layout().gap;
         let mut next = 0.0f64;
+        // The first index of the next row, on a stacked axis.
+        let mut rows = self
+            .rows
+            .as_deref()
+            .into_iter()
+            .flat_map(|rows| rows.iter().map(|row| row.segments.len()));
+        let mut row_end = rows.next().unwrap_or(usize::MAX);
+        let mut at = 0usize;
         self.drawn_indices().map(move |index| {
+            if at == row_end {
+                next = 0.0;
+                row_end = row_end.saturating_add(rows.next().unwrap_or(usize::MAX));
+            }
+            at += 1;
             let length = self.length_of(index);
             let start = next;
             next = start + length + gap;
@@ -254,10 +388,24 @@ impl GenomicAxis {
 
     /// The range a linear axis shows by default: every drawn segment, with
     /// half a gap of margin at each end.
+    ///
+    /// A stacked axis spans its widest row.
     pub fn full_range(&self) -> (f64, f64) {
         let layout = self.layout();
         let half = layout.gap * 0.5;
-        (-half, layout.extent() - half)
+        let extent = match &self.rows {
+            Some(rows) => rows
+                .iter()
+                .map(|row| {
+                    row.segments
+                        .iter()
+                        .map(|&index| self.length_of(index) + layout.gap)
+                        .sum::<f64>()
+                })
+                .fold(0.0f64, f64::max),
+            None => layout.extent(),
+        };
+        (-half, extent - half)
     }
 
     /// The drawn genome coordinate of `position` base pairs into segment
@@ -278,10 +426,14 @@ impl GenomicAxis {
     /// The segment and the position in it at drawn genome coordinate `g`:
     /// the inverse of [`Self::locate`] over the drawn segments, as a hover
     /// reads `chr:position`. `None` inside a gap, before the first segment
-    /// or after the last.
+    /// or after the last. On a stacked axis the coordinate of one row's
+    /// segment: [`Self::row_axis`] resolves in the row under the pointer.
     pub fn resolve(&self, g: f64) -> Option<(u32, f64)> {
         if !g.is_finite() {
             return None;
+        }
+        if let Some(first) = self.row_axis(0) {
+            return first.resolve(g);
         }
         self.starts()
             .take_while(|drawn| drawn.start <= g)
@@ -330,7 +482,14 @@ impl Iterator for GenomicBoundaries {
 impl GenomicAxis {
     /// The boundaries of the drawn segments, in drawing order: where a
     /// genomic axis ticks and its grid lines run.
+    ///
+    /// A stacked axis ([`Self::rows`]) answers for its first row: the grid
+    /// of a stacked axis follows row 0, and each row draws its own ticks
+    /// from [`Self::row_axis`].
     pub fn boundaries(&self) -> GenomicBoundaries {
+        if let Some(first) = self.row_axis(0) {
+            return first.boundaries();
+        }
         GenomicBoundaries {
             axis: self.clone(),
             at: 0,
@@ -348,6 +507,9 @@ impl GenomicAxis {
     /// two or more segments, or only gaps.
     #[cfg_attr(not(feature = "genomic"), allow(dead_code))]
     pub(crate) fn segment_in_view(&self, min: f64, max: f64) -> Option<DrawnSegment> {
+        if let Some(first) = self.row_axis(0) {
+            return first.segment_in_view(min, max);
+        }
         let (low, high) = (min.min(max), min.max(max));
         if !(low.is_finite() && high.is_finite() && low < high) {
             return None;
@@ -361,7 +523,8 @@ impl GenomicAxis {
     }
 
     /// The name and the midpoint of each drawn segment, in drawing order:
-    /// where a genomic axis labels its segments.
+    /// where a genomic axis labels its segments. Every row's segments on
+    /// a stacked axis, each at its place in its row.
     pub fn labels(&self) -> impl Iterator<Item = (&str, f64)> + '_ {
         self.starts().filter_map(|drawn| {
             let segment = self.segments.get(drawn.index as usize)?;
@@ -549,6 +712,64 @@ mod tests {
         let alone = axis.clone().with_order(Some(vec![2].into()));
         let (min, max) = alone.full_range();
         assert_eq!(alone.segment_in_view(min, max).map(|d| d.index), Some(2));
+    }
+
+    #[test]
+    fn rows_start_again_and_share_one_gap() {
+        // Rows [chr1, chr3] and [chr2]: total 200 over 3 segments, gap
+        // 0.3 * 200 / 3 = 20 in every row.
+        let rows: Arc<[GenomicRow]> = vec![
+            GenomicRow::new("A", vec![0, 2]),
+            GenomicRow::new("B", vec![1]),
+        ]
+        .into();
+        let axis = axis().with_gap_fraction(0.3).with_rows(Some(rows));
+        assert_eq!(axis.validate(), Ok(()));
+        let starts: Vec<_> = axis.starts().map(|d| (d.index, d.start)).collect();
+        assert_eq!(starts, [(0, 0.0), (2, 120.0), (1, 0.0)]);
+        assert_eq!(axis.locate(1, 5.0), Some(5.0));
+        assert_eq!(axis.locate(2, 5.0), Some(125.0));
+        // The widest row: 100 + 20 + 50 + 20, half a gap off each end.
+        assert_eq!(axis.full_range(), (-10.0, 180.0));
+        let b = axis.row_axis(1).unwrap();
+        assert_eq!(b.layout().gap, 20.0);
+        assert_eq!(b.labels().collect::<Vec<_>>(), [("chr2", 25.0)]);
+        let a = axis.row_axis(0).unwrap();
+        assert_eq!(
+            a.boundaries().collect::<Vec<_>>(),
+            [0.0, 100.0, 120.0, 170.0]
+        );
+        assert!(axis.row_axis(2).is_none());
+        assert_eq!(axis.row_count(), 2);
+    }
+
+    #[test]
+    fn validate_refuses_bad_rows() {
+        let rows = |rows: Vec<GenomicRow>| axis().with_rows(Some(rows.into()));
+        assert_eq!(
+            rows(vec![
+                GenomicRow::new("A", vec![0]),
+                GenomicRow::new("B", vec![0])
+            ])
+            .validate(),
+            Err(GenomicAxisError::Rows),
+            "one segment in two rows"
+        );
+        assert_eq!(
+            rows(vec![GenomicRow::new("A", vec![3])]).validate(),
+            Err(GenomicAxisError::Rows)
+        );
+        assert_eq!(
+            rows(vec![GenomicRow::new("A", Vec::<u32>::new())]).validate(),
+            Err(GenomicAxisError::Rows)
+        );
+        assert_eq!(rows(vec![]).validate(), Err(GenomicAxisError::Rows));
+        assert_eq!(
+            rows(vec![GenomicRow::new("A", vec![0])])
+                .with_order(Some(vec![0].into()))
+                .validate(),
+            Err(GenomicAxisError::Rows)
+        );
     }
 
     #[test]
