@@ -45,6 +45,47 @@ fn category_bar_mode_all_lists_every_variant() {
     assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
+/// The order a stacked group's bars of one category stand in (#671).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum StackOrder {
+    /// Series order, the first series nearest the zero line (the default).
+    #[default]
+    Series,
+    /// By size in each category: the bar with the smallest magnitude
+    /// nearest the zero line and the largest at the stack's end, equal
+    /// ones in series order, as a sequence logo stacks its letters. The
+    /// renderer orders the bars on every draw; the values are not moved.
+    Ascending,
+}
+
+impl StackOrder {
+    /// One value of every variant, in declaration order: the list the
+    /// renderer's tests drive through each `match` that takes a wildcard
+    /// arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::Series, Self::Ascending];
+}
+
+/// [`StackOrder::ALL`] lists every variant once, in declaration order.
+#[cfg(test)]
+#[test]
+fn stack_order_all_lists_every_variant() {
+    const ARMS: usize = 2;
+    let position = |value: &StackOrder| match value {
+        StackOrder::Series => 0,
+        StackOrder::Ascending => 1,
+    };
+    let positions: Vec<usize> = StackOrder::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
+}
+
+#[cfg(feature = "serde")]
+fn is_series_order(order: &StackOrder) -> bool {
+    *order == StackOrder::Series
+}
+
 /// The direction bars grow in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -139,6 +180,12 @@ pub struct CategoryBarStyle {
     /// The brightness a picked bar gains. A highlight keeps the bar's data
     /// end; it never grows or lifts the bar.
     pub emphasis_brightness: f32,
+    /// A line or dot pattern over the fill and material (#790).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub pattern: Option<crate::FillPattern>,
 }
 
 impl CategoryBarStyle {
@@ -200,6 +247,12 @@ impl CategoryBarStyle {
     /// Sets [`Self::emphasis_brightness`], for chained construction.
     pub fn with_emphasis_brightness(mut self, emphasis_brightness: f32) -> Self {
         self.emphasis_brightness = emphasis_brightness;
+        self
+    }
+
+    /// Sets [`Self::pattern`], for chained construction.
+    pub fn with_pattern(mut self, pattern: Option<crate::FillPattern>) -> Self {
+        self.pattern = pattern;
         self
     }
 }
@@ -374,6 +427,10 @@ impl CategoryBarStyle {
             && finite_in(self.texture_scale, 0.1, 8.0)
             && finite_in(self.gloss, 0.0, 1.0)
             && finite_in(self.emphasis_brightness, 0.0, 0.5)
+            && self
+                .pattern
+                .as_ref()
+                .is_none_or(crate::FillPattern::is_valid)
         {
             Ok(())
         } else {
@@ -583,6 +640,14 @@ pub struct BarGroups {
         serde(default, skip_serializing_if = "crate::annotation::is_false")
     )]
     pub across_layers: bool,
+    /// The order of a stacked or percent stacked group's bars in each
+    /// category (#671). [`StackOrder::Series`] (the default, omitted from
+    /// JSON) or [`StackOrder::Ascending`]; a grouped layer ignores it.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "is_series_order")
+    )]
+    pub stack_order: StackOrder,
 }
 
 impl BarGroups {
@@ -620,6 +685,12 @@ impl BarGroups {
     /// Sets [`Self::across_layers`], for chained construction.
     pub fn with_across_layers(mut self, across_layers: bool) -> Self {
         self.across_layers = across_layers;
+        self
+    }
+
+    /// Sets [`Self::stack_order`], for chained construction.
+    pub fn with_stack_order(mut self, stack_order: StackOrder) -> Self {
+        self.stack_order = stack_order;
         self
     }
 }
@@ -675,6 +746,20 @@ pub struct CategoryBarSeries {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub overrides: Option<Vec<CategoryBarOverride>>,
+    /// A letter each bar draws in place of its rectangle (#671): the
+    /// bundled bold sans face's outline of the character, stretched to
+    /// fill the bar, in the bar's fill colour. A sequence logo is one
+    /// series per letter, stacked with [`StackOrder::Ascending`]. The bar
+    /// keeps its place, pick, highlight, labels and overrides. `None` (the
+    /// default, omitted from JSON) draws bars. Needs the `sequence`
+    /// feature; not whitespace or a control character, and only on a
+    /// rectangular chart (a character the face cannot draw is refused when
+    /// the series is drawn).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub letter: Option<char>,
 }
 
 impl CategoryBarSeries {
@@ -686,6 +771,7 @@ impl CategoryBarSeries {
             labels: crate::defaults::category_bar_series_labels(),
             label_format: crate::defaults::category_bar_label_format(),
             overrides: None,
+            letter: None,
         }
     }
 
@@ -716,6 +802,12 @@ impl CategoryBarSeries {
     /// Sets [`Self::overrides`], for chained construction.
     pub fn with_overrides(mut self, overrides: Option<Vec<CategoryBarOverride>>) -> Self {
         self.overrides = overrides;
+        self
+    }
+
+    /// Sets [`Self::letter`], for chained construction.
+    pub fn with_letter(mut self, letter: Option<char>) -> Self {
+        self.letter = letter;
         self
     }
 }
@@ -1005,6 +1097,16 @@ impl crate::config::Config {
             }
             for (k, item) in members().enumerate() {
                 validate_category_bar_series(item, categories)?;
+                if let Some(letter) = item.render_type.category_bars().and_then(|b| b.letter) {
+                    if cfg!(not(feature = "sequence")) {
+                        return Err(crate::RuleKind::FeatureDisabled {
+                            feature: "sequence".into(),
+                        });
+                    }
+                    if letter.is_whitespace() || letter.is_control() || chart.polar().is_some() {
+                        return Err(crate::RuleKind::CategoryBarLetter);
+                    }
+                }
                 let (_, values) = item.category_bar_columns(groups.direction);
                 if members()
                     .take(k)

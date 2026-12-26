@@ -103,6 +103,11 @@ fn assert_written_as_drawn(r: &mut Renderer, chart: &Chart, series: &[SeriesConf
         let drawn = png(r, chart, series, scale);
         if let Ok(dir) = std::env::var("FIGGY_PICTURE_DUMP") {
             std::fs::write(format!("{dir}/{name}_{scale}.svg"), &text).unwrap();
+            let pdf = r
+                .export_pdf(ExportSource::Chart { chart, series }, marks(scale))
+                .block_on()
+                .expect("PDF export");
+            std::fs::write(format!("{dir}/{name}_{scale}.pdf"), pdf).unwrap();
             std::fs::write(
                 format!("{dir}/{name}_{scale}.png"),
                 renderer::encode_png(&drawn).unwrap(),
@@ -408,6 +413,71 @@ fn range_bars_are_written_as_the_png_draws_them() {
             "{name}: a picked bar's faded part brightens its backdrop"
         );
     }
+}
+
+/// Fill patterns (#790) are written as tiling patterns over flat fills:
+/// every kind on category bars (one coloured, one in the automatic
+/// contrast on a dark fill), with outlines, rounded corners, picks and
+/// on range bars, painted as the PNG draws them at 1x and 2x.
+#[test]
+fn fill_patterns_are_written_as_the_png_draws_them() {
+    use renderer::{FillPattern, FillPatternKind};
+    let mut r = renderer_with(POOL_BYTES);
+    upload(&mut r, "pos", vec![0.0, 1.0, 2.0]);
+    upload(&mut r, "one", vec![10.0, 20.0, 5.0]);
+    upload(&mut r, "two", vec![20.0, -10.0, 15.0]);
+    let direction = CategoryBarDirection::Vertical;
+    for (k, kind) in FillPatternKind::ALL.iter().enumerate() {
+        let pattern = FillPattern::new(*kind)
+            .with_spacing(7.0)
+            .with_line_width(2.0);
+        let series = vec![
+            category_bars(
+                "one",
+                direction,
+                Color::from_rgb8(220, 60, 50),
+                flat_style()
+                    .with_corner_radius(6.0)
+                    .with_outline(true)
+                    .with_outline_width(2.0)
+                    .with_outline_color(Color::new(0.1, 0.1, 0.1, 0.8))
+                    .with_pattern(Some(
+                        pattern.with_color(Some(Color::from_rgb8(250, 240, 90))),
+                    )),
+            ),
+            category_bars(
+                "two",
+                direction,
+                Color::from_rgb8(20, 30, 60),
+                flat_style().with_pattern(Some(pattern)),
+            ),
+        ];
+        let mut chart = category_chart(CategoryBarMode::Grouped, direction, (-15.0, 40.0));
+        let name = format!("pattern_{kind:?}");
+        let text = svg(&mut r, &chart, &series, marks(1.0)).expect("SVG export");
+        assert!(text.contains("<pattern id=\"p2\""), "{name}: two tiles");
+        assert_written_as_drawn(&mut r, &chart, &series, &name);
+        if k == 0 {
+            chart.config_mut().picked_data = Some(picked("one", &[1]));
+            assert_written_as_drawn(&mut r, &chart, &series, &format!("{name}_picked"));
+        }
+    }
+    // A range bar's body.
+    upload(&mut r, "start", vec![20.0, 70.0, 30.0]);
+    upload(&mut r, "end", vec![60.0, 40.0, 80.0]);
+    let bars = RangeBarSeries::new(Color::from_rgb8(40, 120, 200), "start")
+        .with_style(flat_style().with_corner_radius(5.0).with_pattern(Some(
+            FillPattern::new(FillPatternKind::Cross).with_spacing(6.0),
+        )))
+        .with_labels(CategoryBarSeriesLabels::default());
+    let series = vec![SeriesConfig::new(
+        "ranges",
+        "pos",
+        "end",
+        DataRenderType::RangeBars(bars),
+    )];
+    let chart = category_chart(CategoryBarMode::Grouped, direction, (0.0, 100.0));
+    assert_written_as_drawn(&mut r, &chart, &series, "pattern_range");
 }
 
 #[test]

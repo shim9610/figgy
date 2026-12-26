@@ -599,6 +599,17 @@ impl Config {
                     },
                 });
             }
+            // Without the `network` feature the renderer draws no edge
+            // series, so it refuses one by name (#669).
+            if cfg!(not(feature = "network")) && item.render_type.is_network_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "network".into(),
+                    },
+                });
+            }
             // Without the `polygon` feature the renderer draws no polygon
             // series, so it refuses one by name (#650).
             if cfg!(not(feature = "polygon")) && item.render_type.is_polygon_kind() {
@@ -634,7 +645,7 @@ impl Config {
             })?;
         }
         type Rule = fn(&Config, &[SeriesConfig]) -> Result<(), crate::RuleKind>;
-        let rules: [(&'static str, Rule); 22] = [
+        let rules: [(&'static str, Rule); 24] = [
             ("category_bars", Config::validate_category_bars),
             ("box_plots", Config::validate_box_plots),
             ("range_bars", Config::validate_range_bars),
@@ -646,11 +657,13 @@ impl Config {
             ("energy_levels", Config::validate_energy_levels),
             ("tri_mesh", Config::validate_tri_mesh_series),
             ("polygons", Config::validate_polygon_series),
+            ("edges", Config::validate_edge_series),
             ("molecule", Config::validate_molecule_series),
             ("cartoon", Config::validate_cartoon_series),
             ("feynman", Config::validate_feynman),
             ("view_3d", Config::validate_view3d_series),
             ("hexagonal", Config::validate_hexagonal_series),
+            ("diagonal", Config::validate_diagonal_series),
             ("rgb_image", Config::validate_rgb_image_series),
             ("line_offsets", Config::validate_line_offsets),
             ("monotonic", Config::validate_monotonic_series),
@@ -783,8 +796,9 @@ impl Config {
     }
 
     /// Whether `item` can be drawn on this chart's polar axes; always `Ok`
-    /// on a chart without them. Points, lines, radar series and category
-    /// bars (as a rose, #133) are; a polar arc interpolation needs a
+    /// on a chart without them. Points, lines, radar series, category
+    /// bars (as a rose, #133) and range bars (as annular sectors, #666) are;
+    /// a polar arc interpolation needs a
     /// linearly interpolated line, since a step draws chords.
     pub(crate) fn validate_series_on_polar(
         &self,
@@ -821,7 +835,7 @@ impl Config {
                 }
                 None
             }
-            DataRenderType::RgbImage(_) => {
+            DataRenderType::RgbImage(_) | DataRenderType::ChannelImage(_) => {
                 return Err(crate::RuleKind::PolarImage);
             }
             DataRenderType::Vector(_) => {
@@ -830,8 +844,18 @@ impl Config {
             DataRenderType::BoxPlot(_) => {
                 return Err(crate::RuleKind::PolarBoxPlot);
             }
-            DataRenderType::RangeBars(_) => {
-                return Err(crate::RuleKind::PolarRangeBars);
+            // Annular sectors (#666): the body only. A whisker, a
+            // connector, a progress split or a label has no polar form.
+            DataRenderType::RangeBars(bars) => {
+                if bars.whiskers.is_some()
+                    || bars.connector.is_some()
+                    || bars.progress.is_some()
+                    || (bars.labels.placement != crate::data_config::CategoryBarLabels::None
+                        && !bars.labels.text.is_empty())
+                {
+                    return Err(crate::RuleKind::PolarRangeBars);
+                }
+                None
             }
             DataRenderType::RangeLinks(_) => {
                 return Err(crate::RuleKind::PolarRangeLinks);
@@ -852,6 +876,9 @@ impl Config {
             }
             DataRenderType::Polygons(_) => {
                 return Err(crate::RuleKind::PolarPolygons);
+            }
+            DataRenderType::Edges(_) => {
+                return Err(crate::RuleKind::EdgeCoordinates);
             }
             DataRenderType::Molecule(_) => {
                 return Err(crate::RuleKind::MoleculeNeedsView3d);
@@ -1104,6 +1131,7 @@ mod tests {
                 labels: None,
             }),
             surface: None,
+            projection: crate::data_config::FieldProjection::Grid,
         });
         series
     }

@@ -818,6 +818,7 @@ mod tests {
                 labels: Some(ContourLabelConfig::default()),
             }),
             surface: None,
+            projection: crate::data_config::FieldProjection::Grid,
         }));
         for item in [&xy, &histogram, &field] {
             config

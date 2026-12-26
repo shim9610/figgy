@@ -334,7 +334,16 @@ impl Config {
                 crate::coordinates::Coordinates::Cartesian
             )
         };
-        if !rectangular(parent) || !rectangular(&subplot.config) {
+        // A track docks to a side of a rectangular plot, a ring (#666) to
+        // a polar chart's ring.
+        let fits = |chart: &Config| {
+            if dock.side.is_ring() {
+                chart.polar().is_some()
+            } else {
+                rectangular(chart)
+            }
+        };
+        if !fits(parent) || !fits(&subplot.config) {
             return Err(crate::RuleKind::SubplotDockChart);
         }
         let link = if dock.side.shares_x() {
@@ -519,8 +528,14 @@ impl Config {
         config.active_layer = LayerRef::Base;
         config.annotations = AnnotationLayer::empty();
         // The tracks docked to this subplot (#647) move its decorations out.
-        config.docked_bands =
-            crate::layout::DOCK_SIDES.map(|side| self.docked_extent(CellRef::Subplot(index), side));
+        // A docked ring (#666) draws its derived annulus, and the rings
+        // docked outside this subplot shrink its ring.
+        config.docked_bands = crate::layout::DockedBands {
+            sides: crate::layout::DOCK_SIDES
+                .map(|side| self.docked_extent(CellRef::Subplot(index), side)),
+            ring: self.docked_extent(CellRef::Subplot(index), crate::layer::DockSide::Outer),
+            annulus: self.docked_annulus(index),
+        };
         let scale = self.subplot_text_factor(index);
         if scale != 1.0 {
             config.scale_text_sizes(None, scale);
@@ -3202,6 +3217,7 @@ mod tests {
         let color = crate::Color::from_rgb8(40, 120, 200);
         [
             series(DataRenderType::CategoryBars(CategoryBarSeries {
+                letter: None,
                 color,
                 style: crate::defaults::category_bar_style(),
                 labels: crate::defaults::category_bar_series_labels(),

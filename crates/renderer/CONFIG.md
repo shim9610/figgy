@@ -487,6 +487,7 @@ Overlay elements are addressed as `DecorationId::Overlay { layer, inner }`
 | `Rect` | `from: Anchor`, `to: Anchor`, `style: ShapeStyle` | The axis-aligned rectangle between the two anchors, clipped to the plot area (or the panel with `style.area = Panel`, #799); a rectangle with nothing left inside is skipped. Overlay, or the underlay with `style.below` (#138) |
 | `Ellipse` | `from: Anchor`, `to: Anchor`, `style: ShapeStyle` | The ellipse inscribed in that rectangle, drawn as `ELLIPSE_SEGMENTS` (64) chords in the raster and the vector export alike, clipped to the plot area or the panel (`style.area`) |
 | `Polygon` | `vertices: Vec<Anchor>` (at least three), `style: ShapeStyle` | The closed polygon through the anchors in order, concave or not, clipped to the plot area or the panel (`style.area`) |
+| `Table` | `TableAnnotation { axis, side: DockSide, offset: f32, positions: Vec<f64>, lines: Vec<TableLine { label, cells }>, title: Option<RichText>, style: TableStyle }` | Single-line text cells laid along `axis` outside the plot (#655, #676): an `X` table's lines are rows under (`Bottom`) or over (`Top`) the plot, each cell centred on its position, labels left of the plot; a `Y` table's lines are columns right (`Right`) or left (`Left`) of it, each cell on its position's row, labels as headers over the plot. `offset` logical pixels from the plot edge (0..4096); a cell whose position is outside the drawn span is not drawn. A fitted layout keeps room for the table; a drag moves `offset` only. Overlay |
 
 `AnnotationAxis` is `X` (horizontal on screen) or `Y` (vertical) in every
 family. Cartesian charts map them to `bottom_x` / `left_y`, the axes the data
@@ -520,7 +521,8 @@ The styles are `serde(default)` with these defaults:
 |---|---|
 | `AnnotationLineStyle` | `color` (dark grey), `width: f32` (1.5), `style: LineStylePreset` (`Solid`) |
 | `BoxStyle` | `fill` (white, alpha 0.9), `border_color` (dark grey), `border_width` (1.0), `padding` (4.0) between border and text |
-| `ArrowStyle` | `line: AnnotationLineStyle`, `head_length` (10.0), `head_width` (8.0) |
+| `ArrowStyle` | `line: AnnotationLineStyle`, `head_length` (10.0), `head_width` (8.0), `head: ArrowHead` at `to` (`Filled`, omitted while default), `tail: ArrowHead` at `from` (`None`, omitted while default). `ArrowHead` is `Filled`, `Open` (two strokes), `Barbed` (notched to 60 % of its depth), `Round` (a disc `head_width` across on the end), `Flat` (a bar across the end, for inhibition) or `None` (#830); with both ends set, each takes at most half the shaft |
+| `TableStyle` | `font: String` (empty: the bundled font), `font_size: f32` (12, 6..160), `color` (dark grey), `line_gap: f32` (6, 0..1024) between rows of an `X` table or columns of a `Y` table |
 | `ShapeStyle` | `fill: Option<Color>` (`None`: outline only), `border: AnnotationLineStyle` (a zero width or a transparent colour draws none; dash patterns run around the corners), `below: bool` (`false`: the overlay; `true`: the underlay below the data, as a span), `area: ShapeArea` (`Plot`, the default and omitted from JSON: clipped to the plot area; `Panel`: clipped to the panel, so a shape can frame an axis label or run into the margin, #799) |
 
 Every pixel dimension (strokes, text sizes, padding, arrow heads) scales with
@@ -944,6 +946,7 @@ Consequences:
 | `group_width` | f32 | Share of a category slot the bars of the slot cover, `0.1..=0.95` (default 0.7) |
 | `bar_gap` | f32 | Logical pixels between grouped bars, `0..=24` (default 3) |
 | `across_layers` | bool | `true`: the chart's overlays count their bars into the same slots as the base layer's, so bars on the left and the right Y axis stand side by side (#770); `false` (default, omitted): each layer places its own |
+| `stack_order` | `StackOrder` | The order of a `Stacked` or `PercentStacked` group's bars in each category (#671): `Series` (default, omitted) or `Ascending`, by size with the smallest magnitude nearest zero, as a sequence logo stacks its letters. The renderer orders the bars on every draw; a grouped layer ignores it |
 
 The `CategoryBars` series of one layer (the base chart, an overlay, a
 subplot) form its bar group, any number of series and of bars. A subplot reads
@@ -1082,12 +1085,13 @@ name.
 | `ScatterErrorbarXY { scatter, err_x, err_y, err_style }` | scatter + errorbar | Points + X/Y errorbars |
 | `LineScatterErrorbarX / Y / XY` | line + scatter + errorbar | The above + connecting line |
 | `Histogram { bar }` | bar | Bars from host-binned `(edges, counts)`. `bar.orientation` alone decides which column is which: `Vertical` = `x_column` edges / `y_column` counts, `Horizontal` the reverse. The `edges = counts + 1` length relation is never used to guess |
-| `Heatmap { matrix, fill, surface? }` | fill | Filled field only; a surface on a 3D chart (`surface` its look, see [`View3d`](#view3d-configview_3d)) |
+| `Heatmap { matrix, fill, surface?, projection? }` | fill | Filled field only; a surface on a 3D chart (`surface` its look, see [`View3d`](#view3d-configview_3d)); `projection: "Diagonal"` turns the cells 45° ([Diagonal fields](#diagonal-fields-hi-c-contact-maps)) |
 | `RgbImage { red, green, blue, range, shading, opacity }` | fill | A colour image: three matrices on one lattice, each channel mapped linearly from `range` to 0..1; no colourbar. See [Colour images](#colour-images-imshow) |
+| `ChannelImage { channels, shading, opacity }` | fill | A multichannel (fluorescence) image: one grayscale matrix per channel on one lattice, each shown through its window in its colour and added; no colourbar. See [Channel images](#channel-images-fluorescence) |
 | `Contour { matrix, contour }` | contour | Contour lines only; on a 3D chart's floor |
 | `HeatmapContour { matrix, fill, contour, surface? }` | fill + contour | Filled field with lines over it; on a 3D chart, the surface with the lines on the floor |
 | `Vector { components, style }` | vector | An arrow per sample: `components` is a (u, v) column pair aligned with the x / y anchors (`Points`) or two matrices over the coordinate columns (`Grid`); `style` is the arrow's colour, sizes, pivot, scale and optional colour map. On a 3D chart a `Points` vector also reads `w` and the series' `z_column` ([Vector fields in 3D](#vector-fields-in-3d)). See [Vector fields](#vector-fields) |
-| `CategoryBars { color, style, labels, label_format, overrides? }` | category bar | One bar per category of the chart's categorical axis: the positions column `0..n` and one value per category (NaN = missing), roles by `Config::bar_groups`' direction. `style` is a `CategoryBarStyle` (material, corners, outline, texture, gloss, emphasis); `overrides` restyle single bars by category id; `labels.text` holds the value label strings `format_labels` writes, drawn at the bar ends; `labels.offsets` holds each label's drag offset. On a polar chart with a categorical angle axis the bars are wedges, a rose ([POLAR.md](POLAR.md#roses-polar-bars)). See [Categorical bars](CATEGORICAL.md) |
+| `CategoryBars { color, style, labels, label_format, overrides?, letter? }` | category bar | One bar per category of the chart's categorical axis: the positions column `0..n` and one value per category (NaN = missing), roles by `Config::bar_groups`' direction. `style` is a `CategoryBarStyle` (material, corners, outline, texture, gloss, emphasis); `overrides` restyle single bars by category id; `labels.text` holds the value label strings `format_labels` writes, drawn at the bar ends; `labels.offsets` holds each label's drag offset. `letter` (#671, `sequence` feature) draws each bar as that character of the bundled bold face stretched to the bar, in its fill colour: a sequence logo is one series per letter stacked `Ascending`. On a polar chart with a categorical angle axis the bars are wedges, a rose ([POLAR.md](POLAR.md#roses-polar-bars)). See [Categorical bars](CATEGORICAL.md) |
 | `BoxPlot { color, style, labels, outliers?, overrides?, violin?, points? }` | box plot | One box per category of the chart's categorical axis: `x_column` the positions column `0..n`, `y_column` the id of a record of box statistics (`BOX_PLOT_RECORD`, one row per category, NaN = missing; empty for a violin without boxes), `outliers` an optional ragged column with one group per category; the roles do not swap with the direction. `style` is a `BoxPlotStyle` (material, outline, median, whiskers and caps, notch, mean and outlier markers); `overrides` restyle single boxes (and their violins) by category id; `labels.text` holds the label strings the host writes (`format_box_plot_labels`), drawn past the top of each box; `labels.offsets` holds each label's drag offset. `violin` draws the host's density curves behind the boxes (`ViolinBody::Symmetric` or `Split`, a ragged curve and an index-aligned density column per half, `box_width` the box's share of the slot); `points` draws the raw points jittered across the slot (a raincloud). Unordered statistics are clamped, not checked. See [Box plots](BOXPLOT.md) |
 | `RangeBars { color, style, start, whiskers?, color_by?, progress?, connector?, slot_width?, labels }` | range bar | One bar per row from its `start` to its end (`y_column`) at its position (`x_column`), whatever the direction: waterfalls, candlesticks, state timelines and Gantt charts. `whiskers` adds a low-to-high stroke, `color_by` colours by the series, the direction of the given ends (with a total flag column) or a state index, `progress` shades the unfinished share, `connector` joins each end to the next bar, `slot_width` sizes a slot on a numeric (time) position axis. The host supplies every value. `labels.text` holds one host string per row. See [Range bars](RANGEBARS.md) |
 | `Ternary { c_column, scatter?, line?, region? }` | ternary | A sample of three components on a ternary chart (`Config.ternary`): `x_column`, `y_column` and `c_column` name the components, unnormalized; each sample is placed at its components weighted onto the triangle's corners. `scatter` draws markers (every scatter style, table, override and map), `line` a linear, unfilled line (every dash pattern), `region` (`TernaryRegionStyle { color, opacity }`) fills the closed polygons the samples outline (a NaN row separates polygons; even-odd within a series, so a polygon inside another is a hole) under every series' markers and lines; at least one is set, and each is omitted from JSON when unset. A sample with a negative or non-finite component or a sum of zero or less is not drawn and breaks the line. Streamed sources are rejected. See [Ternary plots](TERNARY.md) |
@@ -1459,6 +1463,43 @@ resident (streamed sources are rejected). Hover, click, `step_selection`
 and the picked outline are the heatmap's; `selectionDetails()` reports the
 raised centre of an odd column.
 
+<a id="diagonal-fields-hi-c-contact-maps"></a>
+
+#### Diagonal fields (Hi-C contact maps)
+
+`FieldSeries::projection` ([#663](https://github.com/shim9610/figgy/issues/663))
+is `FieldProjection::Grid` by default: each cell covers its x cell by its y
+cell. `FieldProjection::Diagonal` reads a matrix whose x and y coordinates are
+positions on one axis, such as the bins of a chromosome region in a Hi-C
+contact map, and draws its upper triangle turned 45°: cell `(i, j)` is the
+diamond whose corners are the cell's corners `(a, b)` drawn at
+`((a + b) / 2, b − a)`, so its centre is at `((x_i + y_j) / 2, y_j − x_i)`.
+The chart's x axis is the position and its y axis the distance between the
+two positions; the diagonal lies along x and cells with a negative distance
+(the mirror half) are not drawn. Genome tracks docked below the plot
+(docked tracks, `Subplot::dock`) share its x axis.
+
+The host uploads the matrix as it is, one column per bin under
+`ColumnsAreX`, with `Edges` or `Centers` coordinates; the renderer maps each
+pixel back to its cell, so nothing is resampled or copied. The fill (flat or
+interpolated shading, continuous or bands), the cell pick, the picked outline
+(the diamond's four edges) and `step_selection` read the same back-mapped
+cell, and the pick reports the matrix indices `(x_index, y_index)`;
+`selectionDetails()` on a web page reports the two bins' coordinates `x_i`
+and `y_j` as `x` and `y`, not the drawn point.
+`step_selection` walks every cell of the matrix as for a grid heatmap,
+including the mirror half, whose highlight is not drawn. The auto-fit covers
+the diamonds: x from `(x_min + y_min) / 2` to `(x_max + y_max) / 2`, y from 0
+to `y_max − x_min`. A distance range below the full span crops the triangle at
+the plot's edge, as browsers do.
+
+The rules: a `Heatmap` only (`RuleKind::DiagonalContours` for contour lines),
+a rectangular lattice (`DiagonalHexagonalGrid`), linear and unbroken x and y
+axes without categories (`DiagonalAxes`), a flat rectangular chart
+(`DiagonalChart` on a 3D or polar chart), and resident columns
+(`StreamedDiagonal`). The JSON key is `"projection": "Diagonal"` on a
+`Heatmap`; it is omitted while `Grid`. See the example `hic_contact_map`.
+
 <a id="colour-images-imshow"></a>
 
 #### Colour images (imshow)
@@ -1487,6 +1528,48 @@ channels have the same number of columns, orientation and grid layout,
 `opacity` is `0..=1`, the chart is flat (no `view_3d`) and rectangular
 ("images are not drawn on polar axes"), and the columns are resident
 (streamed sources are rejected).
+
+<a id="channel-images-fluorescence"></a>
+
+#### Channel images (fluorescence)
+
+`DataRenderType::ChannelImage(ChannelImageSeries { channels, shading, opacity })`
+([#662](https://github.com/shim9610/figgy/issues/662)) draws a multichannel
+microscope image: one grayscale matrix per channel (a nuclear stain, a
+membrane marker, a probe), each shown in its own colour and added, as an
+image viewer does. Each `ImageChannel { name, matrix, color, window, gamma,
+visible }` is a `MatrixRef` on the series' lattice (every channel shares its
+column count, orientation and grid layout, as an `RgbImage`'s do). At each
+pixel a visible channel adds
+`color · clamp((v − window[0]) / (window[1] − window[0]), 0, 1)^gamma`; the
+sum is clamped to 1 and drawn at `opacity`. A non-finite value adds
+nothing; a pixel where no visible channel has a value is unpainted and not
+picked. `Flat` and `Interpolated` shading are an `RgbImage`'s. `gamma`
+defaults to 1 and `visible` to true; a hidden channel keeps its matrix and
+settings. `name` is the channel's legend label: the image itself has no
+legend mark, and a host lists each channel with a swatch of its colour
+(`symbol_segments` with `append_legend_entry`).
+
+There is no channel count limit (rule 10): the channels' column tables are
+one grid table and their windows, colours and gammas one channel table of
+32 bytes a channel (the field bindings' `levels` and `level_colors`).
+Editing a channel's colour, window, gamma or visibility rewrites that small
+table; the matrices are never copied or uploaded again. The draw cost grows
+with the number of visible channels per pixel and is not capped. Pool
+memory is the matrices' own: a 2,048² image of five f32 channels is 80 MiB.
+
+Hover, click, `step_selection` and the picked outline are the heatmap's
+cell interactions; a picked cell's `selectionDetails()` reports every
+channel's value, hidden ones too, in channel order as `channels`. The drawn
+extent is the smallest of the visible channels'.
+
+The rules (`Config::validate_rgb_image_series`, at registration): at least
+one channel (`ImageNoChannels`), the channels' lattices match
+(`ImageChannelColumns`, `ImageChannelLattice`), every window is finite with a
+smaller low end (`ImageChannelWindow`), every gamma finite and positive
+(`ImageChannelGamma`), `opacity` is `0..=1`, the chart is flat and
+rectangular, and the columns are resident (streamed sources are rejected
+with `StreamedImage`).
 
 <!-- contour-contract: scope=config-en max-levels=1024 -->
 `ContourConfig.levels` is always an explicit list in data units; there is no
@@ -1963,7 +2046,7 @@ pub struct Config {
 |---|---|
 | `AnnotationLineStyle` | `color`(짙은 회색), `width: f32`(1.5), `style: LineStylePreset`(`Solid`) |
 | `BoxStyle` | `fill`(흰색, 알파 0.9), `border_color`(짙은 회색), `border_width`(1.0), 테두리와 글자 사이 `padding`(4.0) |
-| `ArrowStyle` | `line: AnnotationLineStyle`, `head_length`(10.0), `head_width`(8.0) |
+| `ArrowStyle` | `line: AnnotationLineStyle`, `head_length`(10.0), `head_width`(8.0), `to` 끝의 `head: ArrowHead`(기본값 `Filled`, 생략), `from` 끝의 `tail: ArrowHead`(기본값 `None`, 생략). `ArrowHead`는 `Filled`, `Open`(선 두 개), `Barbed`(깊이의 60 %까지 파인 촉), `Round`(끝에 놓인 지름 `head_width`의 원), `Flat`(끝을 가로지르는 막대, 억제 표시), `None` 중 하나다(#830). 양 끝을 모두 쓰면 각 끝은 화살대의 절반까지만 차지한다 |
 
 선 굵기·글자 크기·여백·화살표 머리 같은 픽셀 치수는 `Config::scaled`로 차트의 다른 치수와
 함께 배율이 적용되므로 2배 출력은 1배 히트 맵과 같은 기준으로 2배 크기로 그린다. 값과 앵커는
@@ -2182,6 +2265,7 @@ pub struct Config {
 | `group_width` | f32 | 범주 칸에서 막대 묶음이 차지하는 비율, `0.1..=0.95`(기본 0.7) |
 | `bar_gap` | f32 | 묶음 안 막대 사이의 논리 픽셀, `0..=24`(기본 3) |
 | `across_layers` | bool | `true`면 차트의 오버레이 막대도 기본 레이어 막대와 같은 칸 배치를 함께 써서 왼쪽 축과 오른쪽 축의 막대가 나란히 선다(#770). `false`(기본, 생략)면 레이어마다 따로 배치한다 |
+| `stack_order` | `StackOrder` | `Stacked`·`PercentStacked` 묶음에서 범주마다 막대를 쌓는 순서(#671). `Series`(기본, 생략)는 시리즈 순서, `Ascending`은 크기 순서로 절댓값이 가장 작은 막대를 0에 가장 가깝게 둔다(서열 로고처럼). 렌더러가 그릴 때마다 순서를 정하며 `Grouped` 레이어는 무시한다 |
 
 한 레이어(기본 차트, 오버레이, 서브플롯)의 `CategoryBars` 시리즈가 그 레이어의 묶음이며 시리즈 수와
 막대 수에는 상한이 없다. 서브플롯은 자기 `bar_groups`를, 오버레이는 부모 차트의 것을 쓴다.
@@ -2304,10 +2388,11 @@ pub struct Config {
 | `Histogram { bar }` | bar | 호스트가 집계한 경계·빈도 `(edges, counts)`로 막대를 그린다. `bar.orientation`이 `Vertical`이면 X컬럼이 경계, Y컬럼이 빈도이며 `Horizontal`은 반대다. `edges = counts + 1`이라는 길이 관계로 역할을 추측하지 않는다. |
 | `Heatmap { matrix, fill, surface? }` | fill | 면만. 3D 차트에서는 곡면 |
 | `RgbImage { red, green, blue, range, shading, opacity }` | fill | 컬러 이미지. 같은 격자 위의 행렬 세 개를 R·G·B 채널로 읽어 `range`를 0..1로 선형 매핑한다. 색상 막대를 쓰지 않는다 |
+| `ChannelImage { channels, shading, opacity }` | fill | 다채널(형광) 이미지. 같은 격자 위의 회색조 행렬을 채널마다 창(window)과 색으로 보여 주고 더한다. 색상 막대를 쓰지 않는다 |
 | `Contour { matrix, contour }` | contour | 선만. 3D 차트에서는 바닥에 |
 | `HeatmapContour { matrix, fill, contour, surface? }` | fill + contour | 면 + 그 위의 선. 3D 차트에서는 곡면과 바닥의 선 |
 | `Vector { components, style }` | vector | 표본마다 화살표 하나. `components`는 X·Y 앵커와 정렬된 (u, v) 컬럼 쌍(`Points`) 또는 좌표 컬럼 위의 행렬 두 개(`Grid`)이고, `style`은 색·크기·피벗·스케일·선택적 색상 매핑이다. 3D 차트에서 `Points` 벡터는 `w`와 시리즈의 `z_column`도 읽는다([3D 벡터장](#3d-벡터장)). [벡터장](#벡터장) 참고 |
-| `CategoryBars { color, style, labels, label_format, overrides? }` | category bar | 차트의 범주형 축에서 범주마다 막대 하나. 위치 컬럼 `0..n`과 범주마다 값 하나(NaN은 누락)를 읽으며 두 컬럼의 역할은 `Config::bar_groups`의 방향이 정한다. `style`은 `CategoryBarStyle`(재질·모서리·외곽선·질감·광택·강조), `overrides`는 범주 ID로 막대 하나의 모양을 바꾼다. `labels.text`는 `format_labels`가 기록한 값 라벨 문자열이며 막대 끝에 그린다. `labels.offsets`는 라벨마다 끌어 옮긴 거리다. 범주형 각도 축을 가진 극좌표 차트에서는 막대가 쐐기, 즉 로즈([POLAR.md](POLAR.md#로즈극좌표-막대))가 된다. [범주형 막대](CATEGORICAL.md#한국어-사용법) 참고 |
+| `CategoryBars { color, style, labels, label_format, overrides?, letter? }` | category bar | 차트의 범주형 축에서 범주마다 막대 하나. 위치 컬럼 `0..n`과 범주마다 값 하나(NaN은 누락)를 읽으며 두 컬럼의 역할은 `Config::bar_groups`의 방향이 정한다. `style`은 `CategoryBarStyle`(재질·모서리·외곽선·질감·광택·강조), `overrides`는 범주 ID로 막대 하나의 모양을 바꾼다. `labels.text`는 `format_labels`가 기록한 값 라벨 문자열이며 막대 끝에 그린다. `labels.offsets`는 라벨마다 끌어 옮긴 거리다. `letter`(#671, `sequence` 기능)를 두면 막대마다 내장 굵은 글꼴의 그 글자를 막대 크기로 늘여 채움 색으로 그린다. 서열 로고는 글자마다 시리즈 하나를 두고 `Ascending`으로 쌓는다. 범주형 각도 축을 가진 극좌표 차트에서는 막대가 쐐기, 즉 로즈([POLAR.md](POLAR.md#로즈극좌표-막대))가 된다. [범주형 막대](CATEGORICAL.md#한국어-사용법) 참고 |
 | `BoxPlot { color, style, labels, outliers?, overrides?, violin?, points? }` | box plot | 차트의 범주형 축에서 범주마다 상자 하나. `x_column`은 위치 컬럼 `0..n`, `y_column`은 상자 통계 레코드(`BOX_PLOT_RECORD`, 범주마다 한 행, NaN은 누락)의 ID, `outliers`는 범주마다 이상치 묶음 하나를 담은 가변 길이 컬럼이며 방향이 바뀌어도 역할은 그대로다. `style`은 `BoxPlotStyle`(재질·외곽선·중앙값·수염과 캡·노치·평균과 이상치 표식), `overrides`는 범주 ID로 상자 하나(와 그 바이올린)의 모양을 바꾼다. `labels.text`는 호스트가 기록한 라벨 문자열(`format_box_plot_labels`)이며 상자 꼭대기 위에 그린다. `labels.offsets`는 라벨마다 끌어 옮긴 거리다. `violin`은 호스트가 준 밀도 곡선을 상자 뒤에 그리고(`ViolinBody::Symmetric` 또는 `Split`, 반쪽마다 가변 길이 곡선과 인덱스가 맞는 밀도 컬럼, `box_width`는 칸에서 상자가 차지하는 비율, 상자 없는 바이올린이면 `y_column`은 비움), `points`는 원시 점을 칸 안에 흩뜨려 그린다(레인클라우드). 순서가 맞지 않는 통계는 검사하지 않고 그릴 때 맞춘다. [박스플롯](BOXPLOT.md) 참고 |
 | `RangeBars { color, style, start, whiskers?, color_by?, progress?, connector?, slot_width?, labels }` | range bar | 행마다 위치(`x_column`)에서 `start`부터 끝(`y_column`)까지 막대 하나를 방향과 관계없이 그린다. 폭포 차트, 캔들스틱, 상태 타임라인, 간트 차트에 쓴다. `whiskers`는 저점에서 고점까지 선을 더하고, `color_by`는 시리즈, 주어진 두 끝의 방향(합계 표시 컬럼 포함), 상태 인덱스 중 하나로 색을 정한다. `progress`는 끝나지 않은 몫을 음영으로 표시하고, `connector`는 각 끝을 다음 막대와 이으며, `slot_width`는 수치(시간) 위치 축에서 칸 크기를 정한다. 모든 값은 호스트가 준다. `labels.text`는 행마다 호스트 문자열 하나다. [범위 막대](RANGEBARS.md) 참고 |
 | `Ternary { c_column, scatter?, line?, region? }` | ternary | 삼각 좌표 차트(`Config.ternary`)의 세 성분 표본. `x_column`, `y_column`, `c_column`이 정규화하지 않은 세 성분이며, 각 표본은 성분을 삼각형 꼭짓점에 가중해 놓는다. `scatter`는 마커(모든 산점도 스타일·표·개별 설정·매핑), `line`은 직선 보간에 채움 없는 선(모든 점선 형식)을 그리고, `region`(`TernaryRegionStyle { color, opacity }`)은 표본이 그리는 닫힌 다각형을 모든 시리즈의 마커와 선 아래에 채운다(NaN 행이 다각형을 나누며, 한 시리즈 안에서는 짝홀 규칙이라 다른 다각형 안의 다각형은 구멍이 된다). 적어도 하나를 지정해야 하며 지정하지 않은 것은 JSON에서 생략한다. 성분이 음수이거나 유한하지 않거나 합이 0 이하인 표본은 그리지 않고 선을 끊는다. 스트리밍 소스는 거부한다. [삼각 좌표 플롯](TERNARY.md) 참고 |
@@ -2474,6 +2559,10 @@ pub struct Config {
 
 행렬 기반 세 형식은 등록된 컬럼 ID를 격자 순서대로 나열한 `MatrixRef { columns, orientation, grid_layout }`로 격자를 지정한다. `Heatmap`은 비상주(스트리밍) 컬럼도 쓸 수 있으며, 이때는 등록된 원본을 구간별로 나누어 다시 읽는다.
 `grid_layout`은 좌표가 셀 경계(`Edges`, n+1개)인지, 중심(`Centers`, n개)인지, 육각 격자의 중심(`Hexagonal`, n개)인지 명시하며 배열 길이로 추측하지 않는다. 선언과 데이터의 크기가 다르면 공통으로 사용할 수 있는 범위까지만 그리고 잘림 여부를 알린다.
+
+`ChannelImage`([#662](https://github.com/shim9610/figgy/issues/662))는 다채널 현미경 이미지다. 채널마다 회색조 행렬(`ImageChannel::matrix`, 시리즈의 격자를 공유)을 자기 색으로 보여 주고 더한다. 픽셀마다 보이는 채널이 `color · clamp((v − window[0]) / (window[1] − window[0]), 0, 1)^gamma`를 더하고 합은 1에서 자른다. 유한하지 않은 값은 아무것도 더하지 않고, 보이는 채널 어느 것에도 값이 없는 픽셀은 그리지 않고 피킹도 하지 않는다. `gamma` 기본값은 1, `visible` 기본값은 `true`이며, `name`은 범례 이름이다. 이미지 자체에는 범례 기호가 없고 호스트가 채널 색 견본으로 채널마다 항목을 쓴다. 채널 개수 제한은 없다(규칙 10). 색·창·감마·보이기를 바꾸면 채널당 32바이트인 채널 표만 다시 쓰고 행렬은 복사하지 않는다. 피킹한 셀의 `selectionDetails()`는 숨긴 채널을 포함해 모든 채널의 값을 `channels`로 보고한다. 채널이 없거나(`ImageNoChannels`), 격자가 다르거나(`ImageChannelColumns`, `ImageChannelLattice`), 창(`ImageChannelWindow`)이나 감마(`ImageChannelGamma`)가 잘못됐거나, 3D·극좌표 차트이거나, 스트리밍 소스(`StreamedImage`)이면 거부한다.
+
+`FieldSeries::projection`의 기본값은 `Grid`다. `Diagonal`([#663](https://github.com/shim9610/figgy/issues/663))은 x·y 좌표가 같은 축의 위치인 행렬(Hi-C 접촉 지도처럼 염색체 구간의 bin)의 위쪽 삼각형을 45° 돌려 그린다. 셀 `(i, j)`는 중심이 `((x_i + y_j) / 2, y_j − x_i)`인 마름모가 되고, x축은 위치, y축은 두 위치 사이의 거리다. 거리가 음수인 아래쪽 절반은 그리지 않는다. 호스트는 행렬을 그대로 올리고, 렌더러가 픽셀마다 원래 셀을 거꾸로 찾으므로 다시 표본화하거나 복사하지 않는다. 채우기·피킹·선택 외곽선·`step_selection`이 같은 셀을 읽고, 피킹은 행렬 인덱스를 보고한다. 자동 맞춤은 x를 `(x_min + y_min) / 2`부터 `(x_max + y_max) / 2`까지, y를 0부터 `y_max − x_min`까지로 잡는다. `Heatmap`에서만 쓰며, 등고선(`DiagonalContours`), 육각 격자(`DiagonalHexagonalGrid`), 로그·끊긴·범주 축(`DiagonalAxes`), 3D·극좌표 차트(`DiagonalChart`), 스트리밍 소스(`StreamedDiagonal`)는 거부한다. JSON에서는 `Heatmap`의 `"projection": "Diagonal"`이며 `Grid`이면 생략한다.
 
 <!-- contour-contract: scope=config-ko max-levels=1024 -->
 `ContourConfig.levels`에는 데이터 단위의 등고선 값을 명시적으로 나열한다. 렌더링 중 임의로 레벨을 만들지 않는다. `per_level_color: None`이면 모든 선에 `line.line_color`를 적용하며 색상표에서 색을 자동으로 고르지 않는다. 레벨 수는 `0..=1024`개다. 1025개 이상이면 오류를 반환하며 일부를 잘라서 그리지 않는다.

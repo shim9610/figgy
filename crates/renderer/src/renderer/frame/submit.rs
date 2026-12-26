@@ -506,6 +506,25 @@ impl Renderer {
                 complete &= ready;
                 drawn.push(self.require_resident_series(series).is_ok() && ready);
             }
+            // An edge series (#669) reads its ends and marker sizes from its
+            // node series: it is left out of a pass its nodes are not in.
+            #[cfg(feature = "network")]
+            {
+                let start = drawn.len() - state.series.len();
+                for (index, series) in state.series.iter().enumerate() {
+                    let Some(edges) = series.render_type.edges() else {
+                        continue;
+                    };
+                    let nodes_drawn = state
+                        .series
+                        .iter()
+                        .position(|s| s.series_id == edges.nodes)
+                        .is_some_and(|n| drawn[start + n]);
+                    if !nodes_drawn {
+                        drawn[start + index] = false;
+                    }
+                }
+            }
             // A 3D panel's lighting pass (#564): the series draw without it
             // until it compiles, and the frame is not complete till then.
             complete &= self.registered_lighting_compiled(state);

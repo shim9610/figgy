@@ -42,12 +42,17 @@ impl PrepareContext<'_> {
                 data_render::vector::VectorInput::Points3d => {
                     pipelines.view3d[View3dPipeline::Vector as usize].as_ref()
                 }
+                #[cfg(feature = "network")]
+                data_render::vector::VectorInput::Edges => {
+                    pipelines.precise(PrecisePipeline::VectorEdges)
+                }
             }
             .ok_or(FiggyError::internal("prepare ensured vector pipeline"))?;
             // A 3D chart's arrows (#211) bind the panel's camera.
             let view3d = (scratch.input == data_render::vector::VectorInput::Points3d)
                 .then(|| camera_binding(false))
                 .transpose()?;
+            let selected = self.edge_selection(s, scratch);
             Some(data_render::vector::ColumnVectorLayer {
                 pipeline,
                 transform_bg: &view.transform_bg,
@@ -57,6 +62,7 @@ impl PrepareContext<'_> {
                 count: scratch.count,
                 indirect: None,
                 view3d,
+                selected,
             })
         } else if primitives.line
             && phase.is_none()
@@ -94,10 +100,67 @@ impl PrepareContext<'_> {
                     count: scratch.count,
                     indirect: Some((&slots.indirect, &slots.vs_bg)),
                     view3d: None,
+                    selected: None,
                 })
         } else {
             None
         };
         Ok(vector)
+    }
+
+    /// An edge series' picked edge (#669): the edge selection of the
+    /// series, redrawn over the edges in the selection's colour with its
+    /// outline width added to the shaft. The edge's instances are its
+    /// pieces; an edge past the drawn ones has none.
+    #[cfg(feature = "network")]
+    fn edge_selection<'a>(
+        &'a self,
+        s: &SeriesInputs<'a, '_>,
+        scratch: &VectorScratch,
+    ) -> Option<(
+        &'a wgpu::RenderPipeline,
+        wgpu::BindGroup,
+        std::ops::Range<u32>,
+    )> {
+        if scratch.input != data_render::vector::VectorInput::Edges {
+            return None;
+        }
+        let visual = selection_prepare::edge_selection_visuals(
+            s.chart_config,
+            s.cfg,
+            selection_prepare::SelectionRows::RESIDENT.refs,
+        )
+        .next()?;
+        let pipeline = s.pipelines.precise(PrecisePipeline::VectorEdgesSelection)?;
+        let pieces = scratch
+            .signature
+            .grid
+            .get(3)
+            .map_or(1, |entry| entry.len.max(1));
+        let edge = u32::try_from(visual.edge_index).ok()?;
+        let start = edge.checked_mul(pieces)?;
+        let end = start.checked_add(pieces)?;
+        if end > scratch.count {
+            return None;
+        }
+        let scale = s.series.style.display_scale;
+        let style = PrimitiveStyle::from_color_with_width(visual.color, visual.width_px * scale);
+        let buffer = data_render::create_style_uniform_buffer(&self.device, &style);
+        let style_bg = data_render::create_style_bind_group(&self.device, self.style_bgl, &buffer);
+        Some((pipeline, style_bg, start..end))
+    }
+
+    #[cfg(not(feature = "network"))]
+    #[allow(clippy::unused_self)]
+    fn edge_selection<'a>(
+        &'a self,
+        _: &SeriesInputs<'a, '_>,
+        _: &VectorScratch,
+    ) -> Option<(
+        &'a wgpu::RenderPipeline,
+        wgpu::BindGroup,
+        std::ops::Range<u32>,
+    )> {
+        None
     }
 }

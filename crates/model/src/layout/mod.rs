@@ -53,6 +53,25 @@ pub enum Side {
     Right,
 }
 
+/// What the tracks docked to a chart do to it when it is drawn as a
+/// resolved panel (#647, #666): a display parameter derived from the
+/// document's docks, never serialized. A document's own config keeps the
+/// default and reads its docks from its subplot list.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct DockedBands {
+    /// Logical pixels the decorations on each side are moved out by, in
+    /// [`DOCK_SIDES`] order: `[top, bottom, left, right]`.
+    pub(crate) sides: [f32; 4],
+    /// Logical pixels the rings docked outside a polar chart take past its
+    /// ring (#666): its ring shrinks by them and its angle labels stand
+    /// past them.
+    pub(crate) ring: f32,
+    /// A docked ring's own annulus (#666): its inner radius as a fraction
+    /// of its outer one, in place of `inner_radius_fraction`, which the
+    /// dock owns. `None` for every other chart.
+    pub(crate) annulus: Option<f32>,
+}
+
 /// The dock sides in the order of `Config::docked_bands` (#647).
 pub(crate) const DOCK_SIDES: [crate::layer::DockSide; 4] = [
     crate::layer::DockSide::Top,
@@ -472,7 +491,7 @@ fn axis_dims_feasible(axis: &AxisOptions) -> Result<(), LayoutError> {
 // Invariant tests (data_area / margins / validate).
 
 #[cfg(all(test, feature = "tracks"))]
-mod dock_tests;
+pub(crate) mod dock_tests;
 
 #[cfg(test)]
 mod inset_order_tests {

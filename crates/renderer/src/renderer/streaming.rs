@@ -190,6 +190,7 @@ pub(super) fn stream_config_equal(left: &Config, right: &Config, series: &[Serie
             | DataRenderType::MonotonicLine(_)
             // Never streamed either; its colours are its data.
             | DataRenderType::RgbImage(_)
+            | DataRenderType::ChannelImage(_)
             | DataRenderType::Field(crate::data_config::FieldSeries { fill: None, .. }) => false,
             _ => false,
         })

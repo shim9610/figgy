@@ -55,26 +55,35 @@ impl PrepareContext<'_> {
                 bars,
                 series.style.display_scale,
             )?;
+            // A letter's outline follows the group's value lanes (#671).
+            let letter_words = category_bar_letter_words(cfg)?;
             let data = data_render::create_category_bar_data_bind_group(
                 &self.device,
                 self.gpu_ledger,
                 self.category_bar_data_bgl,
                 column_buffer,
                 &params,
-                params.members as usize,
-                |push| category_bar_lanes(chart_config, group, cfg, &mut lookup, push),
+                (params.members as usize).saturating_add(letter_words),
+                |push| {
+                    category_bar_lanes(chart_config, group, cfg, &mut lookup, &mut *push)?;
+                    push_category_bar_letter(cfg, push);
+                    Ok(())
+                },
                 style_map,
             )?;
+            let kind = if letter_words > 0 {
+                PrecisePipeline::CategoryBarLetter
+            } else {
+                PrecisePipeline::CategoryBar
+            };
             Some((
                 data,
                 params.count,
                 data_render::BarLayerKind::CategoryBars,
                 data_render::CATEGORY_BAR_VERTICES,
-                pipelines
-                    .precise(PrecisePipeline::CategoryBar)
-                    .ok_or(FiggyError::internal(
-                        "prepare ensured category bar pipeline",
-                    ))?,
+                pipelines.precise(kind).ok_or(FiggyError::internal(
+                    "prepare ensured category bar pipeline",
+                ))?,
             ))
         } else if primitives.box_plot && phase.is_none() {
             // Box plots: the group is this panel's box plot series; the
@@ -152,12 +161,18 @@ impl PrepareContext<'_> {
                 &mut lookup,
             )?;
             // On a genomic value axis the genomic entry places each value
-            // at its row's segment start (#645).
+            // at its row's segment start (#645); on a polar chart each bar
+            // is a sector, through entries of its own (#666).
+            let polar = chart_config.polar().is_some();
             let pipeline = if crate::renderer::device::series_on_genomic_axis(cfg) {
                 pipelines
                     .genomic_lanes(
-                        GenomicPipeline::RangeBar
-                            .on(crate::data_render::genomic_compressed(chart_config)),
+                        if polar {
+                            GenomicPipeline::RangeBarPolar
+                        } else {
+                            GenomicPipeline::RangeBar
+                        }
+                        .on(crate::data_render::genomic_compressed(chart_config)),
                     )
                     .ok_or(FiggyError::internal(
                         "prepare ensured the genomic range bar pipeline",
@@ -165,7 +180,11 @@ impl PrepareContext<'_> {
                     .pairs
             } else {
                 pipelines
-                    .precise(PrecisePipeline::RangeBar)
+                    .precise(if polar {
+                        PrecisePipeline::RangeBarPolar
+                    } else {
+                        PrecisePipeline::RangeBar
+                    })
                     .ok_or(FiggyError::internal("prepare ensured range bar pipeline"))?
             };
             Some((

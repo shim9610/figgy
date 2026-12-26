@@ -515,15 +515,91 @@ pub struct BarStyleSlotGpu {
     pub material: [f32; 4],
     /// Category bars only: `(corner_radius_px, emphasis brightness, 0, 0)`.
     pub finish: [f32; 4],
+    /// Under `BAR_STYLE_MASK_PATTERN` (#790): `(kind, spacing, line width,
+    /// has colour)`, spacing and width in logical pixels
+    /// (`fill_pattern.wgsl`, SHADER_COMMON.md §5.37).
+    pub pattern: [f32; 4],
+    /// The pattern's premultiplied colour when `pattern[3]` is 1.
+    pub pattern_color: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<BarStyleSlotGpu>() == 80);
+const _: () = assert!(std::mem::size_of::<BarStyleSlotGpu>() == 112);
 
 /// `BarStyleSlotGpu::params[3]` bit: the record sets the material and the
 /// finish of a category bar (`bar_columnar.wgsl`'s
 /// `BAR_STYLE_MASK_MATERIAL`).
 #[cfg(any(test, feature = "bar"))]
 pub(crate) const BAR_STYLE_MASK_MATERIAL: u32 = 32;
+/// `BarStyleSlotGpu::params[3]` bit: the record sets the fill pattern
+/// (#790, `BAR_STYLE_MASK_PATTERN`).
+#[cfg(any(test, feature = "bar"))]
+pub(crate) const BAR_STYLE_MASK_PATTERN: u32 = 64;
+
+/// The GPU lanes of a fill pattern (#790): `(kind, spacing, line width,
+/// has colour)` and the premultiplied colour; kind 0 (no pattern) for
+/// `None`. Kinds are `FillPatternKind` in declaration order from 1.
+#[cfg(any(feature = "bar", feature = "radial"))]
+pub(crate) fn fill_pattern_lanes(pattern: Option<&model::FillPattern>) -> [[f32; 4]; 2] {
+    let Some(pattern) = pattern else {
+        return [[0.0; 4]; 2];
+    };
+    let kind = match pattern.kind {
+        model::FillPatternKind::Diagonal => 1.0,
+        model::FillPatternKind::AntiDiagonal => 2.0,
+        model::FillPatternKind::Horizontal => 3.0,
+        model::FillPatternKind::Vertical => 4.0,
+        model::FillPatternKind::Cross => 5.0,
+        model::FillPatternKind::DiagonalCross => 6.0,
+        model::FillPatternKind::Dots => 7.0,
+        // #551: a kind this renderer does not know draws no pattern;
+        // covered by `FillPatternKind::ALL`.
+        _ => 0.0,
+    };
+    let color = pattern.color.map(|c| {
+        let a = c.a.clamp(0.0, 1.0);
+        [c.r * a, c.g * a, c.b * a, a]
+    });
+    [
+        [
+            kind,
+            pattern.spacing,
+            pattern.line_width,
+            if color.is_some() { 1.0 } else { 0.0 },
+        ],
+        color.unwrap_or([0.0; 4]),
+    ]
+}
+/// The colour a fill pattern's lines take over `base` where they cover it
+/// fully (#790): the pattern's own colour, or the automatic contrast of
+/// `fill_pattern_apply` (`fill_pattern.wgsl`): `base` darkened by
+/// `FILL_PATTERN_AUTO_AMOUNT`, or lightened when its luminance is below
+/// `FILL_PATTERN_DARK`. For the geometry a legend swatch and a vector
+/// export draw the pattern with; the draw's fill computes it per pixel.
+pub(crate) fn fill_pattern_ink(pattern: &model::FillPattern, base: model::Color) -> model::Color {
+    pattern.color.unwrap_or_else(|| fill_pattern_auto_ink(base))
+}
+
+/// The automatic contrast of a fill pattern without a colour over `base`
+/// ([`fill_pattern_ink`]).
+pub(crate) fn fill_pattern_auto_ink(base: model::Color) -> model::Color {
+    const AMOUNT: f32 = 0.45;
+    const DARK: f32 = 0.2;
+    let luma = 0.2126 * base.r + 0.7152 * base.g + 0.0722 * base.b;
+    let to = |c: f32| {
+        if luma < DARK {
+            c + (1.0 - c) * AMOUNT
+        } else {
+            c * (1.0 - AMOUNT)
+        }
+    };
+    model::Color {
+        r: to(base.r),
+        g: to(base.g),
+        b: to(base.b),
+        a: base.a,
+    }
+}
+
 /// `BarStyleSlotGpu::params[3]` bits of `bar_columnar.wgsl`: the record sets
 /// the fill, the border colour, the border width, the gap or the width
 /// ratio.
@@ -551,9 +627,13 @@ pub struct BarStyleOverrideGpu {
     pub material: [f32; 4],
     /// See [`BarStyleSlotGpu::finish`].
     pub finish: [f32; 4],
+    /// See [`BarStyleSlotGpu::pattern`].
+    pub pattern: [f32; 4],
+    /// See [`BarStyleSlotGpu::pattern_color`].
+    pub pattern_color: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<BarStyleOverrideGpu>() == 96);
+const _: () = assert!(std::mem::size_of::<BarStyleOverrideGpu>() == 128);
 
 pub type BarStyleMapMeta = ScatterStyleMapMeta;
 

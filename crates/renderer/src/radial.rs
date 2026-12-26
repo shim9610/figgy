@@ -17,6 +17,7 @@ use wgpu::util::DeviceExt;
 #[cfg(any(test, feature = "test-internals", feature = "radial"))]
 pub(crate) const RADIAL_SHADER: crate::shader_assembly::Assembled = crate::shader_assembly::assembled!(
     "data_render/common/material.wgsl",
+    "data_render/common/fill_pattern.wgsl",
     "data_render/common/radial_sector.wgsl",
     "radial.wgsl",
 );
@@ -145,6 +146,9 @@ pub(crate) struct Sector {
     // map by it and the shader moves the inside glyphs by it.
     pub(crate) effects: [f32; 4],
     pub(crate) light: [f32; 4],
+    /// The fill pattern and its colour (#790): `fill_pattern_lanes`.
+    pub(crate) pattern: [f32; 4],
+    pub(crate) pattern_color: [f32; 4],
 }
 #[cfg_attr(not(feature = "radial"), allow(dead_code))]
 #[repr(C)]
@@ -158,7 +162,7 @@ struct Globals {
     meta: [f32; 4],
 }
 const _: () =
-    assert!(std::mem::size_of::<Sector>() == 176 && std::mem::size_of::<Globals>() == 112);
+    assert!(std::mem::size_of::<Sector>() == 208 && std::mem::size_of::<Globals>() == 112);
 
 /// The radial pick's query (`RadialPickQuery` of `radial_pick.wgsl`).
 #[repr(C)]

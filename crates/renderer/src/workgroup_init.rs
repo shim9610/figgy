@@ -23,6 +23,7 @@ pub(super) const EXPLICIT_ZERO_ENTRIES: &[&str] = &[
     "pick_category_bar",
     "pick_box_plot",
     "pick_range_bar",
+    "pick_range_bar_polar",
     "pick_range_links",
     "pick_ribbon",
     "pick_violin",

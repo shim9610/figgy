@@ -761,7 +761,14 @@ impl Renderer {
                     self.tree_data_pick(request, cfg, paint_order, &mut data_series)?;
                 }
                 DataPickRoute::Vector => {
-                    self.vector_data_pick(&config, request, cfg, paint_order, &mut data_series)?;
+                    self.vector_data_pick(
+                        &config,
+                        series,
+                        request,
+                        cfg,
+                        paint_order,
+                        &mut data_series,
+                    )?;
                 }
                 DataPickRoute::Mesh => self.mesh_data_pick(
                     &config,
@@ -1112,9 +1119,20 @@ fn series_data_pick_kernels(
     // Range bars on a genomic value axis pick through their genomic entry
     // (#645).
     #[cfg(feature = "bar")]
-    if primitives.range_bars && crate::renderer::device::series_on_genomic_axis(cfg) {
+    if primitives.range_bars {
         use crate::gpu_data_pick::{DataPickKernel as K, DataPickKernelSet as Set};
-        needed = Set::EMPTY.with(K::RangeBarGenomic);
+        // On a polar chart the bars are sectors, through the polar entries
+        // (#666).
+        let polar = panel.polar().is_some();
+        if crate::renderer::device::series_on_genomic_axis(cfg) {
+            needed = Set::EMPTY.with(if polar {
+                K::RangeBarPolarGenomic
+            } else {
+                K::RangeBarGenomic
+            });
+        } else if polar {
+            needed = Set::EMPTY.with(K::RangeBarPolar);
+        }
     }
     // A ribbon along a genomic axis picks through its genomic entry
     // (#649).

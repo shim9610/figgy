@@ -39,16 +39,30 @@
 //! genomic x of four segments; `genes-linear` and `genes-genomic` 1,000
 //! horizontal range bars with whiskers on four tracks, on the same two x
 //! axes; `track-compressed` (#670) the genomic track with two kept
-//! intervals in each segment and the rest squeezed. `ribbon-bands`, `ribbon-genomic`, `ribbon-chords` and
+//! intervals in each segment and the rest squeezed; `genes-polar` (#666)
+//! the genomic genes without whiskers on a polar chart, as annular
+//! sectors. `ribbon-bands`, `ribbon-genomic`, `ribbon-chords` and
 //! `ribbon-arcs` (#649) are 1,000 ribbons: bands between two lanes on a
 //! linear and on a genomic x, chords on a polar chart, and dashed arcs
 //! over one lane.
 //! `cells` (#650) is 2,000 hexagonal polygons (every fifth with a
 //! hexagonal hole) coloured by eight categories, with an outline.
+//! `edges` (#669) is 1,000 nodes and 3,000 edges: 2,000 straight with a
+//! bar head and 1,000 bent with an arrow head.
 //! `tiles` (#648) is an oncoprint tile matrix of 40 samples by 10
 //! genes: 200 entries of three glyphs over grey background cells.
 //! `tree` (#646) is a balanced binary tree of 512 leaves (1,023 nodes)
-//! drawn as elbow edges.
+//! drawn as elbow edges; `tree-colors` (#664) draws it with each node's
+//! edge in one of four colours by a code column; `tree-leaders` (#664)
+//! draws it with dotted tip leaders.
+//! `heatmap` (#663) is a 200 × 200 grid heatmap,
+//! `hic-diagonal` the same matrix turned 45° (`FieldProjection::Diagonal`).
+//! `rgb-image` (#662) reads that matrix as each channel of an RGB image and
+//! `channel-image` as four channels of a channel image, each with its own
+//! colour and window.
+//! `contours-mercator` is a 64 x 48 grid filled and contoured at five
+//! levels on a Web Mercator y axis (the full shader set): its first pick
+//! compiles the field contour pick.
 
 use test_gpu::BlockOn as _;
 #[path = "support/gpu.rs"]
@@ -205,6 +219,93 @@ fn hexbin(mut config: Config) -> (Config, Vec<SeriesConfig>) {
     (config, vec![series])
 }
 
+/// The `heatmap` and `hic-diagonal` scenes' matrix (#663): `HIC_BINS`
+/// bins of width 1 on centres, read by both coordinate columns, with a
+/// contact-like decay from the diagonal.
+const HIC_BINS: usize = 200;
+
+fn hic_columns() -> Vec<(String, Vec<f64>)> {
+    let mut columns = vec![(
+        "hic.bins".to_string(),
+        (0..HIC_BINS).map(|k| k as f64 + 0.5).collect(),
+    )];
+    for i in 0..HIC_BINS {
+        columns.push((
+            format!("hic{i}"),
+            (0..HIC_BINS)
+                .map(|j| 100.0 / (1.0 + i.abs_diff(j) as f64))
+                .collect(),
+        ));
+    }
+    columns
+}
+
+/// The `rgb-image` and `channel-image` scenes (#662): the `hic_columns`
+/// matrix read as every channel of an RGB image, or of a four-channel
+/// image with its own colours and windows.
+fn image_scene(mut config: Config, channels: bool) -> (Config, Vec<SeriesConfig>) {
+    use renderer::data_config::{MatrixOrientation, MatrixRef};
+    config.colorbar = None;
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = HIC_BINS as f64;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = 0.0;
+        axis.max = HIC_BINS as f64;
+    }
+    let matrix = || {
+        MatrixRef::new(
+            (0..HIC_BINS).map(|i| format!("hic{i}")).collect(),
+            MatrixOrientation::ColumnsAreX,
+        )
+    };
+    let render_type = if channels {
+        {
+            let tint = |r: u8, g: u8, b: u8| renderer::Color::from_rgb8(r, g, b);
+            DataRenderType::ChannelImage(renderer::ChannelImageSeries::new(vec![
+                renderer::ImageChannel::new(matrix(), tint(40, 90, 255), [0.0, 100.0]),
+                renderer::ImageChannel::new(matrix(), tint(40, 230, 60), [5.0, 60.0])
+                    .with_gamma(0.8),
+                renderer::ImageChannel::new(matrix(), tint(255, 40, 220), [10.0, 40.0]),
+                renderer::ImageChannel::new(matrix(), tint(255, 60, 40), [0.0, 20.0]),
+            ]))
+        }
+    } else {
+        DataRenderType::RgbImage(
+            renderer::RgbImageSeries::new(matrix(), matrix(), matrix()).with_range([0.0, 100.0]),
+        )
+    };
+    let series = SeriesConfig::new("img", "hic.bins", "hic.bins", render_type);
+    (config, vec![series])
+}
+
+/// A heatmap of the `hic_columns` matrix, on its grid or turned 45°.
+fn hic(mut config: Config, diagonal: bool) -> (Config, Vec<SeriesConfig>) {
+    use renderer::data_config::{FieldFillConfig, FieldSeries, FillMode, MatrixRef, Shading};
+    let mut bar = renderer::default::default_colorbar_options();
+    bar.axis.min = 0.0;
+    bar.axis.max = 100.0;
+    config.colorbar = Some(bar);
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = HIC_BINS as f64;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = 0.0;
+        axis.max = HIC_BINS as f64;
+    }
+    let ids = (0..HIC_BINS).map(|i| format!("hic{i}")).collect();
+    let matrix = MatrixRef::new(ids, renderer::data_config::MatrixOrientation::ColumnsAreX);
+    let mut field = FieldSeries::new(matrix).with_fill(Some(
+        FieldFillConfig::new()
+            .with_mode(FillMode::Continuous)
+            .with_shading(Shading::Flat)
+            .with_opacity(1.0),
+    ));
+    if diagonal {
+        field = field.with_projection(renderer::data_config::FieldProjection::Diagonal);
+    }
+    let series = SeriesConfig::new("hic", "hic.bins", "hic.bins", DataRenderType::Field(field));
+    (config, vec![series])
+}
+
 /// The `points-*` scenes (#699): a line with markers through 1,000 rows on
 /// a linear, a normal probability or a Web Mercator y axis. The first is
 /// drawn by the basic shader set, the other two by the full one.
@@ -282,6 +383,71 @@ fn points(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
     (config, vec![series])
 }
 
+/// The `contours-mercator` scene's columns: a 64 x 48 grid over longitude
+/// and latitude, one column of 48 values per longitude.
+fn contour_columns() -> Vec<(String, Vec<f64>)> {
+    let lon: Vec<f64> = (0..64).map(|c| -180.0 + 360.0 * c as f64 / 63.0).collect();
+    let lat: Vec<f64> = (0..48).map(|r| -60.0 + 135.0 * r as f64 / 47.0).collect();
+    let mut columns = vec![
+        ("cx".to_string(), lon.clone()),
+        ("cy".to_string(), lat.clone()),
+    ];
+    for (c, x) in lon.iter().enumerate() {
+        columns.push((
+            format!("cz{c}"),
+            lat.iter()
+                .map(|y| (x.to_radians() * 2.0).sin() * (y.to_radians() * 3.0).cos())
+                .collect(),
+        ));
+    }
+    columns
+}
+
+/// The `contours-mercator` series: the grid filled and contoured at five
+/// levels on a Web Mercator y axis, which the full shader set draws.
+fn contours(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::config::AxisScale;
+    use renderer::data_config::{
+        ContourConfig, DataLineStyleConfig, FieldFillConfig, FieldSeries, FillMode,
+        MatrixOrientation, MatrixRef, Shading,
+    };
+    config.colorbar = Some(renderer::default::default_colorbar_options());
+    config.bottom_x.min = -180.0;
+    config.bottom_x.max = 180.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.scale = AxisScale::WebMercator;
+        axis.min = -60.0;
+        axis.max = 75.0;
+        axis.major_spacing = 20.0;
+    }
+    let ids = (0..64).map(|c| format!("cz{c}")).collect();
+    let line = DataLineStyleConfig::new()
+        .with_line_style(renderer::line::LineStylePreset::Solid)
+        .with_line_color(Color::from_rgb8(20, 20, 20))
+        .with_line_width(1.5)
+        .with_fill(None)
+        .with_fill_color(None);
+    let series = SeriesConfig::new(
+        "contours",
+        "cx",
+        "cy",
+        DataRenderType::Field(
+            FieldSeries::new(MatrixRef::new(ids, MatrixOrientation::ColumnsAreX))
+                .with_fill(Some(
+                    FieldFillConfig::new()
+                        .with_mode(FillMode::Continuous)
+                        .with_shading(Shading::Flat)
+                        .with_opacity(1.0),
+                ))
+                .with_contour(Some(ContourConfig::new(
+                    vec![-0.6, -0.3, 0.0, 0.3, 0.6],
+                    line,
+                ))),
+        ),
+    );
+    (config, vec![series])
+}
+
 /// The `tree` scene's tree (#646): a balanced binary tree of 512 leaves
 /// (1,023 nodes) in pre-order, each node's distance its edge count.
 fn tree_columns() -> (Vec<u32>, Vec<f64>) {
@@ -299,8 +465,10 @@ fn tree_columns() -> (Vec<u32>, Vec<f64>) {
     (parents, distances)
 }
 
-/// The `tree` scene (#646): the tree's elbow edges, depth along x.
-fn tree_scene(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+/// The `tree` scene (#646): the tree's elbow edges, depth along x; with
+/// `colors` (`tree-colors`, #664) each node's edge in its code's colour;
+/// with `leaders` (`tree-leaders`, #664) dotted leaders from every tip.
+fn tree_scene(mut config: Config, colors: bool, leaders: bool) -> (Config, Vec<SeriesConfig>) {
     config.bottom_x.min = -0.5;
     config.bottom_x.max = 10.0;
     for axis in [&mut config.left_y, &mut config.right_y] {
@@ -313,11 +481,29 @@ fn tree_scene(mut config: Config) -> (Config, Vec<SeriesConfig>) {
         .with_line_width(1.0)
         .with_fill(None)
         .with_interpolation(renderer::data_config::LineInterpolation::Linear);
+    let leader = line
+        .clone()
+        .with_line_style(renderer::line::LineStylePreset::Dot)
+        .with_line_color(Color::from_rgb8(150, 150, 160));
     let series = SeriesConfig::new(
         "tree",
         "tree.distance",
         "tree.nodes",
-        DataRenderType::Tree(renderer::hierarchy::TreeSeries::new(line)),
+        DataRenderType::Tree(
+            renderer::hierarchy::TreeSeries::new(line)
+                .with_node_colors(colors.then(|| {
+                    renderer::hierarchy::TreeColors::new(
+                        vec![
+                            Color::from_rgb8(200, 40, 40),
+                            Color::from_rgb8(40, 120, 200),
+                            Color::from_rgb8(40, 160, 80),
+                            Color::from_rgb8(200, 140, 20),
+                        ],
+                        "tree.clade",
+                    )
+                }))
+                .with_tip_leaders(leaders.then_some(leader)),
+        ),
     );
     (config, vec![series])
 }
@@ -503,7 +689,9 @@ fn genomic_scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) 
     use renderer::genomic::{GenomicAxis, GenomicSegment};
     use renderer::line::LineStylePreset;
     let compressed = name.ends_with("-compressed");
-    let genomic = name.ends_with("-genomic") || compressed;
+    // `genes-polar` (#666): the genomic genes as annular sectors.
+    let polar = name == "genes-polar";
+    let genomic = name.ends_with("-genomic") || compressed || polar;
     config.bottom_x.min = 0.0;
     config.bottom_x.max = 10.0;
     if genomic {
@@ -576,9 +764,14 @@ fn genomic_scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) 
         DataRenderType::RangeBars(
             RangeBarSeries::new(Color::from_rgb8(40, 80, 200), start)
                 .with_slot_width(Some(1.0))
-                .with_whiskers(Some(RangeWhiskers::new(low, high, 1.0))),
+                .with_whiskers((!polar).then(|| RangeWhiskers::new(low, high, 1.0))),
         ),
     );
+    if polar {
+        config.set_polar(Some(
+            renderer::PolarOptions::default().with_inner_radius_fraction(0.3),
+        ));
+    }
     (config, vec![segment(series, "gene.seg")])
 }
 
@@ -788,6 +981,82 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
                 );
             (config, vec![series])
         }
+        // A DNA logo of 16 positions (#671): four letter bar series
+        // stacked by size; `logo-large` 30,000 positions by 20 letters.
+        #[cfg(feature = "sequence")]
+        "logo" | "logo-large" => {
+            use renderer::data_config::StackOrder;
+            let (positions, letters) = if name == "logo" {
+                (16, 4)
+            } else {
+                (30_000, 20)
+            };
+            let mut config = base_config();
+            config.bottom_x.categories = Some(categories(positions));
+            config.bottom_x.label_style.visible = false;
+            config.set_bar_groups(Some(
+                BarGroups::new()
+                    .with_mode(CategoryBarMode::Stacked)
+                    .with_group_width(0.95)
+                    .with_stack_order(StackOrder::Ascending),
+            ));
+            for axis in [&mut config.left_y, &mut config.right_y] {
+                axis.min = 0.0;
+                axis.max = 2.2;
+            }
+            let series = "ACDEFGHIKLMNPQRSTVWY"
+                .chars()
+                .take(letters)
+                .enumerate()
+                .map(|(k, letter)| {
+                    SeriesConfig::new(
+                        letter.to_string(),
+                        "logo.pos",
+                        format!("logo.{k}"),
+                        DataRenderType::CategoryBars(
+                            CategoryBarSeries::new(Color::from_rgb8((k * 12) as u8, 60, 200))
+                                .with_style(
+                                    renderer::CategoryBarStyle::new()
+                                        .with_material(renderer::Material::Flat)
+                                        .with_corner_radius(0.0)
+                                        .with_outline(false),
+                                )
+                                .with_letter(Some(letter)),
+                        ),
+                    )
+                })
+                .collect();
+            (config, series)
+        }
+        // An alignment's residue letters (#672): a dense tile matrix of 60
+        // columns by 12 rows, each cell's letter its residue.
+        #[cfg(all(feature = "tile_matrix", feature = "sequence"))]
+        "tile-letters" => {
+            use renderer::data_config::{TileGlyph, TileMatrixSeries, TileShape};
+            let mut config = base_config();
+            config.bottom_x.categories = Some(categories(60));
+            config.left_y.categories = Some(categories(12));
+            config.bottom_x.label_style.visible = false;
+            let series = SeriesConfig::new(
+                "letters",
+                "",
+                "",
+                DataRenderType::TileMatrix(
+                    TileMatrixSeries::new(
+                        "ACDEFGHIKLMNPQRSTVWY"
+                            .chars()
+                            .map(|c| {
+                                TileGlyph::new(c.to_string(), Color::from_rgb8(30, 30, 40))
+                                    .with_shape(TileShape::Letter(c))
+                            })
+                            .collect::<Vec<_>>(),
+                    )
+                    .with_glyph_column(Some("tile.residue".into()))
+                    .with_dense_columns(Some(60)),
+                ),
+            );
+            (config, vec![series])
+        }
         "bars-labels" => {
             let mut config = base_config();
             config.bottom_x.categories = Some(categories(3));
@@ -860,29 +1129,41 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
         "vector-fit" => vector_fit(base_config()),
         "candles" | "candles-inked" => candles(name, base_config()),
         "hexbin" => hexbin(base_config()),
+        "heatmap" => hic(base_config(), false),
+        "hic-diagonal" => hic(base_config(), true),
+        "rgb-image" => image_scene(base_config(), false),
+        "channel-image" => image_scene(base_config(), true),
+        "contours-mercator" => contours(base_config()),
         "points-linear" | "points-probability" | "points-mercator" | "points-genomic" => {
             points(name, base_config())
         }
         "xy-linear" | "xy-probability" => xy(name, base_config()),
+        "edges" => edges_scene(base_config()),
         "cells" => cells(base_config()),
         "track-linear" | "track-genomic" | "track-compressed" | "genes-linear"
-        | "genes-genomic" => genomic_scene(name, base_config()),
+        | "genes-genomic" | "genes-polar" => genomic_scene(name, base_config()),
         #[cfg(feature = "ribbon")]
         "ribbon-bands" | "ribbon-genomic" | "ribbon-chords" | "ribbon-arcs" => {
             ribbon_scene(name, base_config())
         }
         #[cfg(feature = "ribbon")]
         "flow-sankey" => flow_scene(base_config()),
-        "tree" => tree_scene(base_config()),
+        "tree" | "tree-colors" | "tree-leaders" => {
+            tree_scene(base_config(), name == "tree-colors", name == "tree-leaders")
+        }
         // Flat bars without labels, which the SVG export with marks writes
         // (#752): `bars-flat` the `bars-labels` bars with rounded corners
         // and an outline, `histogram-bins` 256 bordered bins.
-        "bars-flat" => {
+        "bars-flat" | "bars-stacked" => {
             let mut config = base_config();
             config.bottom_x.categories = Some(categories(3));
             config.set_bar_groups(Some(
                 BarGroups::new()
-                    .with_mode(CategoryBarMode::Grouped)
+                    .with_mode(if name == "bars-stacked" {
+                        CategoryBarMode::Stacked
+                    } else {
+                        CategoryBarMode::Grouped
+                    })
                     .with_direction(CategoryBarDirection::Vertical)
                     .with_group_width(0.8)
                     .with_bar_gap(4.0),
@@ -1083,6 +1364,55 @@ fn cells(mut config: Config) -> (Config, Vec<SeriesConfig>) {
     (config, vec![series])
 }
 
+/// The `edges` scene's columns (#669): 1,000 nodes on a 40 × 25 grid, and
+/// edges as `f32` node rows: 2,000 straight with a bar head, 1,000 bent
+/// with an arrow head.
+fn edge_columns() -> (Vec<f64>, Vec<f64>, [Vec<f32>; 4]) {
+    let xs: Vec<f64> = (0..1000).map(|k| (k % 40) as f64 + 0.5).collect();
+    let ys: Vec<f64> = (0..1000).map(|k| (k / 40) as f64 + 0.5).collect();
+    let mut rows: [Vec<f32>; 4] = Default::default();
+    for k in 0..3000usize {
+        let (a, b) = (k % 1000, (k * 37 + 11) % 1000);
+        let (s, t) = if k < 2000 { (0, 1) } else { (2, 3) };
+        rows[s].push(a as f32);
+        rows[t].push(b as f32);
+    }
+    (xs, ys, rows)
+}
+
+fn edges_scene(mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = 40.0;
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = 0.0;
+        axis.max = 25.0;
+    }
+    let edges = |id: &str, style: renderer::EdgeSeries| {
+        SeriesConfig::new(
+            id,
+            format!("{id}.src"),
+            format!("{id}.dst"),
+            DataRenderType::Edges(style),
+        )
+    };
+    let series = vec![
+        edges(
+            "edges.links",
+            renderer::EdgeSeries::new("edges.nodes", Color::from_rgb8(60, 70, 90), 1.2)
+                .with_head(renderer::EdgeHead::Bar),
+        ),
+        edges(
+            "edges.bent",
+            renderer::EdgeSeries::new("edges.nodes", Color::from_rgb8(200, 40, 40), 1.2)
+                .with_head(renderer::EdgeHead::Arrow)
+                .with_bend(0.3),
+        ),
+        SeriesConfig::scatter("edges.nodes", "edges.x", "edges.y")
+            .marker(renderer::data_config::ScatterShape::CircleFilled, 6.0),
+    ];
+    (config, series)
+}
+
 /// The categories of the `box-plots` and `violins` scenes.
 const BOX_GROUPS: usize = 8;
 
@@ -1200,7 +1530,7 @@ fn first_frame_and_first_pick() {
     let mut r = Renderer::try_new(
         RendererDevice::new(device, queue).expect("figgy poll thread"),
         wgpu::TextureFormat::Rgba8Unorm,
-        4 * 1024 * 1024,
+        if name == "logo-large" { 64 } else { 4 } * 1024 * 1024,
     )
     .expect("renderer init");
     for (id, values) in [
@@ -1229,6 +1559,56 @@ fn first_frame_and_first_pick() {
     if name == "cells" {
         upload_cells(&mut r);
     }
+    if name == "edges" {
+        let (xs, ys, rows) = edge_columns();
+        r.add_column("edges.x", &xs).unwrap();
+        r.add_column("edges.y", &ys).unwrap();
+        for (id, values) in [
+            "edges.links.src",
+            "edges.links.dst",
+            "edges.bent.src",
+            "edges.bent.dst",
+        ]
+        .into_iter()
+        .zip(&rows)
+        {
+            r.add_column(id, values).unwrap();
+        }
+    }
+    if name == "heatmap" || name == "hic-diagonal" || name == "rgb-image" || name == "channel-image"
+    {
+        for (id, values) in hic_columns() {
+            r.add_column(id.as_str(), &values).unwrap();
+        }
+    }
+    // The logos' heights (#671): letter k at position p, a different
+    // order at each position; the alignment's residues (#672).
+    if name == "logo" || name == "logo-large" {
+        let (positions, letters) = if name == "logo" {
+            (16, 4)
+        } else {
+            (30_000, 20)
+        };
+        r.add_column(
+            "logo.pos",
+            &(0..positions).map(|p| p as f32).collect::<Vec<_>>(),
+        )
+        .unwrap();
+        for k in 0..letters {
+            let heights: Vec<f32> = (0..positions)
+                .map(|p| (((p * 7 + k * 13) % letters) + 1) as f32 / (letters * 5) as f32)
+                .collect();
+            r.add_column(format!("logo.{k}").as_str(), &heights)
+                .unwrap();
+        }
+    }
+    if name == "tile-letters" {
+        r.add_column(
+            "tile.residue",
+            &(0..720u32).map(|i| (i * 7) % 20).collect::<Vec<_>>(),
+        )
+        .unwrap();
+    }
     if name == "hexbin" {
         for (id, values) in hex_columns() {
             r.add_column(id.as_str(), &values).unwrap();
@@ -1248,11 +1628,21 @@ fn first_frame_and_first_pick() {
         )
         .unwrap();
     }
-    if name == "tree" {
+    if name == "contours-mercator" {
+        for (id, values) in contour_columns() {
+            r.add_column(id.as_str(), &values).unwrap();
+        }
+    }
+    if name.starts_with("tree") {
         let (parents, distances) = tree_columns();
         r.upsert_tree("tree.nodes", &renderer::TreeSource { parent: &parents })
             .unwrap();
         r.add_column("tree.distance", &distances).unwrap();
+        // Each node's code: its row's quarter of the tree.
+        let clade: Vec<u32> = (0..parents.len() as u32)
+            .map(|v| v * 4 / parents.len() as u32)
+            .collect();
+        r.add_column("tree.clade", &clade).unwrap();
     }
     let (config, series) = scene(&name);
     // The GPU extent of the fit (#712), before the first frame: the first
@@ -1294,7 +1684,11 @@ fn first_frame_and_first_pick() {
     r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
         .unwrap();
     let id = r.register_chart(config.clone(), series.clone()).unwrap();
-    if name.starts_with("points-") || name.starts_with("xy-") || name.starts_with("track-") {
+    if name.starts_with("points-")
+        || name.starts_with("xy-")
+        || name.starts_with("track-")
+        || name == "edges"
+    {
         // A marker's pick reads the ink an on-screen prepare drew (#381):
         // show the chart once, outside the timed pick.
         let mut view = r
@@ -1328,7 +1722,7 @@ fn first_frame_and_first_pick() {
     let bar_marks = std::env::var_os("FIGGY_MEASURE_MARKS").is_some()
         && matches!(
             name.as_str(),
-            "bars-flat" | "histogram-bins" | "candles" | "box-plots" | "violins"
+            "bars-flat" | "bars-stacked" | "histogram-bins" | "candles" | "box-plots" | "violins"
         );
     let marks = if (name.starts_with("points-") && name != "points-genomic")
         || name.starts_with("xy-")

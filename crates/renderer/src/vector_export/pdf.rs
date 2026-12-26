@@ -28,7 +28,7 @@ use flate2::write::ZlibEncoder;
 use swash::FontRef;
 
 use super::svg::channel;
-use super::{Emphases, Emphasis, PathPaint, VectorOut, segment_is_finite};
+use super::{Emphases, Emphasis, FillTile, PathPaint, VectorOut, segment_is_finite};
 use crate::color::Color;
 use crate::error::{FiggyError, Result};
 use crate::layout::{Rect, RectF};
@@ -103,8 +103,13 @@ pub(crate) struct PdfOut {
     image_objects: Vec<u32>,
     form_objects: Vec<u32>,
     /// The open transparency group: where its content starts, the alpha
-    /// bytes and the first image it paints with.
-    group: Option<(usize, [bool; 256], u32)>,
+    /// bytes, the first image it paints with and its first fill pattern.
+    group: Option<(usize, [bool; 256], u32, u32)>,
+    /// Each fill pattern's (#790) object number, by its name's index
+    /// (`/P1` first), and its tile's key with whether it was written for a
+    /// group (whose space is the page's pixels) or the page.
+    pattern_objects: Vec<u32>,
+    pattern_keys: Vec<([u32; 9], bool)>,
     /// The page's size in physical pixels: a form's bounding box.
     size: (u32, u32),
     /// Whether a form could not be written (the file passed 4 GiB):
@@ -157,6 +162,8 @@ impl PdfOut {
             image_objects: Vec::new(),
             form_objects: Vec::new(),
             group: None,
+            pattern_objects: Vec::new(),
+            pattern_keys: Vec::new(),
             size,
             failed: false,
             path: None,
@@ -222,7 +229,7 @@ impl PdfOut {
         }
         self.alpha[self.depth] = byte;
         self.alphas[byte as usize] = true;
-        if let Some((_, alphas, _)) = self.group.as_mut() {
+        if let Some((_, alphas, _, _)) = self.group.as_mut() {
             alphas[byte as usize] = true;
         }
         put(&mut self.content, format_args!("/A{byte} gs\n"));
@@ -255,24 +262,30 @@ impl PdfOut {
     }
 
     fn push_segment(&mut self, segment: PathSegment) {
-        let content = &mut self.content;
-        match segment {
-            PathSegment::Move(p) => {
-                push_nums(content, &[p.0, p.1]);
-                content.extend_from_slice(b"m\n");
-            }
-            PathSegment::Line(p) => {
-                push_nums(content, &[p.0, p.1]);
-                content.extend_from_slice(b"l\n");
-            }
-            PathSegment::Cubic(c1, c2, p) => {
-                push_nums(content, &[c1.0, c1.1, c2.0, c2.1, p.0, p.1]);
-                content.extend_from_slice(b"c\n");
-            }
-            PathSegment::Close => content.extend_from_slice(b"h\n"),
-        }
+        push_path_segment(&mut self.content, segment);
     }
+}
 
+/// Write `segment` as its path operator.
+fn push_path_segment(content: &mut Vec<u8>, segment: PathSegment) {
+    match segment {
+        PathSegment::Move(p) => {
+            push_nums(content, &[p.0, p.1]);
+            content.extend_from_slice(b"m\n");
+        }
+        PathSegment::Line(p) => {
+            push_nums(content, &[p.0, p.1]);
+            content.extend_from_slice(b"l\n");
+        }
+        PathSegment::Cubic(c1, c2, p) => {
+            push_nums(content, &[c1.0, c1.1, c2.0, c2.1, p.0, p.1]);
+            content.extend_from_slice(b"c\n");
+        }
+        PathSegment::Close => content.extend_from_slice(b"h\n"),
+    }
+}
+
+impl PdfOut {
     /// The finished file: the content stream, the page and its parents,
     /// the cross-reference table and the trailer.
     pub(crate) fn finish(mut self) -> Result<Vec<u8>> {
@@ -302,6 +315,8 @@ impl PdfOut {
             &self.image_objects,
             1,
             &self.form_objects,
+            &self.pattern_objects,
+            1,
         );
         put(
             &mut self.out,
@@ -338,13 +353,17 @@ impl PdfOut {
 }
 
 /// A resource dictionary: the images `images` (named from `/Im{first}`),
-/// the forms `forms` (from `/Fm1`) and one ExtGState per alpha byte used.
+/// the forms `forms` (from `/Fm1`), the fill patterns `patterns` (from
+/// `/P{first_pattern}`) and one ExtGState per alpha byte used.
+#[allow(clippy::too_many_arguments)]
 fn push_resources(
     out: &mut Vec<u8>,
     alphas: &[bool; 256],
     images: &[u32],
     first: u32,
     forms: &[u32],
+    patterns: &[u32],
+    first_pattern: u32,
 ) {
     out.extend_from_slice(b"/Resources << /XObject <<");
     for (k, number) in (first..).zip(images) {
@@ -363,7 +382,15 @@ fn push_resources(
             out.extend_from_slice(b" >>");
         }
     }
-    out.extend_from_slice(b" >> >>");
+    out.extend_from_slice(b" >>");
+    if !patterns.is_empty() {
+        out.extend_from_slice(b" /Pattern <<");
+        for (k, number) in (first_pattern..).zip(patterns) {
+            put(out, format_args!(" /P{k} {number} 0 R"));
+        }
+        out.extend_from_slice(b" >>");
+    }
+    out.extend_from_slice(b" >>");
 }
 
 /// The PNG Paeth predictor of one sample from its left, upper and
@@ -459,7 +486,12 @@ impl PdfOut {
     /// carry theirs; a group starts at alpha 1).
     fn begin_group(&mut self) {
         self.set_alpha(1.0);
-        self.group = Some((self.content.len(), [false; 256], self.images + 1));
+        self.group = Some((
+            self.content.len(),
+            [false; 256],
+            self.images + 1,
+            self.pattern_objects.len() as u32 + 1,
+        ));
         // The form's own state, not written: it starts at alpha 1.
         if self.depth + 1 < MAX_DEPTH {
             self.alpha[self.depth + 1] = 255;
@@ -470,7 +502,7 @@ impl PdfOut {
     /// Close the open transparency group: its content becomes a form
     /// object, drawn in its place.
     fn end_group(&mut self) {
-        let Some((start, alphas, first_image)) = self.group.take() else {
+        let Some((start, alphas, first_image, first_pattern)) = self.group.take() else {
             return;
         };
         self.depth = self.depth.saturating_sub(1);
@@ -482,6 +514,8 @@ impl PdfOut {
         let mut content = std::mem::take(&mut self.content);
         let image_objects = std::mem::take(&mut self.image_objects);
         let images = &image_objects[(first_image as usize - 1).min(image_objects.len())..];
+        let pattern_objects = std::mem::take(&mut self.pattern_objects);
+        let patterns = &pattern_objects[(first_pattern as usize - 1).min(pattern_objects.len())..];
         let written = self.stream_object(
             number,
             |out| {
@@ -492,13 +526,22 @@ impl PdfOut {
                          /Group << /S /Transparency /I true >> "
                     ),
                 );
-                push_resources(out, &alphas, images, first_image, &[]);
+                push_resources(
+                    out,
+                    &alphas,
+                    images,
+                    first_image,
+                    &[],
+                    patterns,
+                    first_pattern,
+                );
             },
             |encoder| encoder.write_all(&content[start..]),
         );
         content.truncate(start);
         self.content = content;
         self.image_objects = image_objects;
+        self.pattern_objects = pattern_objects;
         if written.is_err() {
             // The file is past its size: `finish` reports it.
             self.failed = true;
@@ -509,6 +552,83 @@ impl PdfOut {
             &mut self.content,
             format_args!("/Fm{} Do\n", self.form_objects.len()),
         );
+    }
+}
+
+impl PdfOut {
+    /// The name index (`/P{k}`) of a fill pattern's tiling pattern (#790)
+    /// in the current resource dictionary, written as an object on first
+    /// use there: a coloured tiling pattern of the tile's lines or dots,
+    /// its cell the tile, its matrix placing the tile's corner on its
+    /// origin. A pattern's matrix maps to the default space of where it
+    /// paints: the page's (points, y up) on the page, the page's pixels in
+    /// a group's form. `None` when the file could not take the object.
+    fn pattern_name(&mut self, tile: &FillTile) -> Option<u32> {
+        let key = (tile.key(), self.group.is_some());
+        let first = self.group.map_or(1, |g| g.3) as usize;
+        if let Some(k) = self.pattern_keys[(first - 1).min(self.pattern_keys.len())..]
+            .iter()
+            .position(|k| *k == key)
+        {
+            return Some((first + k) as u32);
+        }
+        let number = self.offsets.len() as u32 + 1;
+        let d = tile.size();
+        let [ox, oy] = tile.origin;
+        let matrix = if key.1 {
+            [1.0, 0.0, 0.0, 1.0, ox, oy]
+        } else {
+            let sx = self.page[0] / self.size.0.max(1) as f32;
+            let sy = self.page[1] / self.size.1.max(1) as f32;
+            [sx, 0.0, 0.0, -sy, ox * sx, self.page[1] - oy * sy]
+        };
+        let byte = channel(tile.color.a);
+        let mut cell = Vec::with_capacity(512);
+        put(&mut cell, format_args!("/A{byte} gs\n"));
+        push_nums(
+            &mut cell,
+            &[
+                channel(tile.color.r) as f32 / 255.0,
+                channel(tile.color.g) as f32 / 255.0,
+                channel(tile.color.b) as f32 / 255.0,
+            ],
+        );
+        cell.extend_from_slice(b"rg\n");
+        tile.path(&mut |segment| {
+            if segment_is_finite(&segment) {
+                push_path_segment(&mut cell, segment);
+            }
+        });
+        cell.extend_from_slice(b"f\n");
+        let written = self.stream_object(
+            number,
+            |out| {
+                out.extend_from_slice(
+                    b" /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 ",
+                );
+                push_nums(out, &[d, d]);
+                out.extend_from_slice(b"] /XStep ");
+                push_num(out, d);
+                out.extend_from_slice(b" /YStep ");
+                push_num(out, d);
+                out.extend_from_slice(b" /Matrix [");
+                push_nums(out, &matrix);
+                put(
+                    out,
+                    format_args!("] /Resources << /ExtGState << /A{byte} << /Type /ExtGState /ca "),
+                );
+                push_num(out, byte as f32 / 255.0);
+                out.extend_from_slice(b" >> >> >>");
+            },
+            |encoder| encoder.write_all(&cell),
+        );
+        if written.is_err() {
+            self.failed = true;
+            return None;
+        }
+        self.pattern_objects.push(number);
+        self.pattern_keys.push(key);
+        Some(self.pattern_objects.len() as u32)
     }
 }
 
@@ -525,6 +645,19 @@ impl VectorOut for PdfOut {
         };
         let mut round = false;
         let fill = match paint {
+            PathPaint::Pattern(tile) => {
+                let Some(name) = tile.is_drawn().then(|| self.pattern_name(&tile)).flatten() else {
+                    self.path = None;
+                    return;
+                };
+                // The pattern's cell carries its colour's alpha.
+                self.set_alpha(1.0);
+                put(
+                    &mut self.content,
+                    format_args!("/Pattern cs /P{name} scn\n"),
+                );
+                true
+            }
             PathPaint::Fill(color) => {
                 self.set_alpha(color.a);
                 self.color(color, b"rg");

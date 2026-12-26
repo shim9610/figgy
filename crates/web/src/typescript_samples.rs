@@ -33,6 +33,7 @@ fn text(value: &str) -> Value {
 /// One series of every builder (#357 families), with a label.
 fn every_series() -> Vec<SeriesConfig> {
     use renderer::data_config::{GridLayout, MatrixOrientation, MatrixRef};
+    use renderer::{Color, ImageChannel};
     let matrix = || {
         MatrixRef::new(
             vec!["m0".into(), "m1".into()],
@@ -50,6 +51,18 @@ fn every_series() -> Vec<SeriesConfig> {
         SeriesConfig::contours("contours", "hx", "hy", matrix(), vec![0.5, 1.0]),
         SeriesConfig::hexbin("hexbin", "hx", "hy", matrix()),
         SeriesConfig::rgb_image("image", "hx", "hy", matrix(), matrix(), matrix()),
+        SeriesConfig::channel_image(
+            "channels",
+            "hx",
+            "hy",
+            vec![
+                ImageChannel::new(matrix(), Color::from_rgb8(0, 0, 255), [100.0, 3000.0])
+                    .with_name("DAPI")
+                    .with_gamma(0.8),
+                ImageChannel::new(matrix(), Color::from_rgb8(0, 255, 0), [80.0, 1500.0])
+                    .with_visible(false),
+            ],
+        ),
         SeriesConfig::vectors("vectors", "x", "y", "u", "v"),
         SeriesConfig::streamlines("streamlines", "x", "y"),
         SeriesConfig::category_bars("bars", "positions", "values"),
@@ -84,6 +97,20 @@ fn every_series() -> Vec<SeriesConfig> {
                 .with_curvature(Some(0.5))
                 .with_arc_side(renderer::ArcSide::Negative)
                 .with_weight(Some("w".into())),
+            ),
+        ),
+        SeriesConfig::of_kind(
+            "edges",
+            "from",
+            "to",
+            renderer::DataRenderType::Edges(
+                renderer::EdgeSeries::new("scatter", renderer::Color::BLACK, 1.5)
+                    .with_head(renderer::EdgeHead::Arrow)
+                    .with_bend(0.25)
+                    .with_color_map(Some(renderer::data_config::PointColorMap::new("score")))
+                    .with_width_map(Some(renderer::data_config::PointSizeMap::new(
+                        "weight", 0.0, 1.0, 0.5, 4.0,
+                    ))),
             ),
         ),
         SeriesConfig::radar("radar", "categories", "values"),
@@ -215,6 +242,37 @@ fn samples() -> Vec<(String, &'static str, Value)> {
         );
     }
     let mut series = every_series();
+    // Fill patterns (#790): a patterned bar series, a box series with a
+    // coloured pattern, and a legend whose swatch draws the pattern.
+    {
+        use renderer::{DataRenderType, FillPattern, FillPatternKind};
+        let mut bars = SeriesConfig::category_bars("patterned_bars", "positions", "values");
+        let mut boxes = SeriesConfig::box_plot("patterned_boxes", "positions", "records");
+        if let DataRenderType::CategoryBars(b) = &mut bars.render_type {
+            b.style.pattern = Some(FillPattern::new(FillPatternKind::DiagonalCross));
+        }
+        if let DataRenderType::BoxPlot(b) = &mut boxes.render_type {
+            b.style.pattern = Some(
+                FillPattern::new(FillPatternKind::Dots)
+                    .with_spacing(6.0)
+                    .with_color(Some(renderer::Color::BLACK)),
+            );
+        }
+        let mut legend = renderer::default::default_config();
+        legend.legend.content.segments.clear();
+        renderer::config::append_legend_entry(
+            &mut legend.legend.content,
+            renderer::config::series_symbol_segments(&bars, None),
+            "patterned",
+        );
+        push(
+            "config_patterned_legend".into(),
+            "FiggyConfig",
+            serde_json::to_value(&legend).unwrap(),
+        );
+        series.push(bars);
+        series.push(boxes);
+    }
     for (index, item) in document_series().into_iter().enumerate() {
         series.push(serde_json::from_value(item).unwrap_or_else(|e| panic!("series {index}: {e}")));
     }
@@ -395,6 +453,12 @@ fn samples() -> Vec<(String, &'static str, Value)> {
             series_id: "cells".into(),
             polygon_index: 3,
             distance_px: 0.0,
+        },
+        renderer::PickedData::Edge {
+            source_id: None,
+            series_id: "links".into(),
+            edge_index: 7,
+            distance_px: 0.5,
         },
     ];
     for (index, picked) in picks.iter().enumerate() {

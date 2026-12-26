@@ -106,6 +106,12 @@ pub struct BoxPlotStyle {
     pub gloss: f32,
     /// The brightness a picked box gains.
     pub emphasis_brightness: f32,
+    /// A line or dot pattern over the fill and material (#790).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub pattern: Option<crate::FillPattern>,
 }
 
 impl BoxPlotStyle {
@@ -265,6 +271,12 @@ impl BoxPlotStyle {
         self.emphasis_brightness = emphasis_brightness;
         self
     }
+
+    /// Sets [`Self::pattern`], for chained construction.
+    pub fn with_pattern(mut self, pattern: Option<crate::FillPattern>) -> Self {
+        self.pattern = pattern;
+        self
+    }
 }
 
 impl BoxPlotStyle {
@@ -308,6 +320,7 @@ impl BoxPlotStyle {
             texture_scale,
             gloss,
             emphasis_brightness,
+            pattern,
         } = self;
         if !material.supported_on_flat_body() {
             return Err(crate::RuleKind::BoxMaterial);
@@ -333,6 +346,7 @@ impl BoxPlotStyle {
             ]
             .into_iter()
             .all(|c| valid_bar_color(c, false))
+            && pattern.as_ref().is_none_or(crate::FillPattern::is_valid)
         {
             Ok(())
         } else {
@@ -1046,6 +1060,28 @@ impl DataRenderType {
             DataRenderType::RgbImage(RgbImageSeries {
                 red, green, blue, ..
             }) => Some([red, green, blue]),
+            _ => None,
+        }
+    }
+
+    /// How many grids an image series draws from: three for an
+    /// [`RgbImage`](DataRenderType::RgbImage), one per channel for a
+    /// [`ChannelImage`](DataRenderType::ChannelImage) (#662), zero for every
+    /// other kind.
+    pub fn image_grid_count(&self) -> usize {
+        match self {
+            DataRenderType::RgbImage(_) => 3,
+            DataRenderType::ChannelImage(image) => image.channels.len(),
+            _ => 0,
+        }
+    }
+
+    /// Grid `k` of an image series (red, green, blue, or the `k`-th
+    /// channel), or `None` past [`Self::image_grid_count`].
+    pub fn image_grid(&self, k: usize) -> Option<&MatrixRef> {
+        match self {
+            DataRenderType::RgbImage(_) => self.rgb_image().and_then(|grids| grids.get(k).copied()),
+            DataRenderType::ChannelImage(image) => image.channels.get(k).map(|c| &c.matrix),
             _ => None,
         }
     }

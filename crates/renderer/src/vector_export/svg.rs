@@ -15,7 +15,8 @@ use swash::FontRef;
 
 use super::marks::{Marker, MarkerKind, MarkerOutline};
 use super::{
-    EMPTY_BOUNDS, Emphases, Emphasis, PathPaint, VectorOut, grow_bounds, segment_is_finite,
+    EMPTY_BOUNDS, Emphases, Emphasis, FillTile, PathPaint, VectorOut, grow_bounds,
+    segment_is_finite,
 };
 use crate::color::Color;
 use crate::error::Result;
@@ -208,6 +209,9 @@ pub(crate) struct SvgOut {
     /// the outline slot and its arm per unit radius (zero for an outline
     /// without arms) to the `<defs>` id.
     markers: HashMap<(u32, u32), u32>,
+    /// The fill patterns' tiles (#790), written once each: the tile's key
+    /// ([`FillTile::key`]) to the `<defs>` id.
+    patterns: HashMap<[u32; 9], u32>,
     path: Option<OpenPath>,
     /// The last path's stroke key and where its text ends: a path of the
     /// same opaque stroke right after it joins it as more subpaths.
@@ -247,6 +251,7 @@ impl SvgOut {
             defs: String::new(),
             glyphs: HashMap::new(),
             markers: HashMap::new(),
+            patterns: HashMap::new(),
             path: None,
             last: None,
             clips: 0,
@@ -307,6 +312,43 @@ impl SvgOut {
             }
         });
         self.defs.push_str("\"/>\n");
+        id
+    }
+
+    /// The `<defs>` id of a fill pattern's tile (#790), written on first
+    /// use: a `<pattern>` in user space, its corner on the tile's origin,
+    /// holding the tile's lines or dots in their colour.
+    fn pattern_id(&mut self, tile: &FillTile) -> u32 {
+        let key = tile.key();
+        if let Some(id) = self.patterns.get(&key) {
+            return *id;
+        }
+        let id = self.patterns.len() as u32 + 1;
+        self.patterns.insert(key, id);
+        let d = tile.size();
+        let defs = &mut self.defs;
+        put(
+            defs,
+            format_args!("<pattern id=\"p{id}\" patternUnits=\"userSpaceOnUse\" x=\""),
+        );
+        push_num(defs, tile.origin[0]);
+        defs.push_str("\" y=\"");
+        push_num(defs, tile.origin[1]);
+        defs.push_str("\" width=\"");
+        push_num(defs, d);
+        defs.push_str("\" height=\"");
+        push_num(defs, d);
+        defs.push_str("\"><path fill=\"");
+        push_color(defs, tile.color);
+        defs.push('"');
+        push_opacity(defs, "fill-opacity", tile.color);
+        defs.push_str(" d=\"");
+        tile.path(&mut |segment| {
+            if segment_is_finite(&segment) {
+                push_segment(defs, segment);
+            }
+        });
+        defs.push_str("\"/></pattern>\n");
         id
     }
 
@@ -477,9 +519,17 @@ impl VectorOut for SvgOut {
             joined: false,
             key,
         });
+        let pattern = match paint {
+            PathPaint::Pattern(tile) if tile.is_drawn() => Some(self.pattern_id(&tile)),
+            _ => None,
+        };
         let svg = &mut self.svg;
         svg.push_str("<path");
         match paint {
+            PathPaint::Pattern(_) => match pattern {
+                Some(id) => put(svg, format_args!(" fill=\"url(#p{id})\"")),
+                None => svg.push_str(" fill=\"none\""),
+            },
             PathPaint::Fill(color) => {
                 svg.push_str(" fill=\"");
                 push_color(svg, color);

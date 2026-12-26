@@ -35,6 +35,7 @@ impl DataRenderType {
             DataRenderType::Histogram(_)
             | DataRenderType::Field(_)
             | DataRenderType::RgbImage(_)
+            | DataRenderType::ChannelImage(_)
             | DataRenderType::CategoryBars(_)
             | DataRenderType::RangeBars(_)
             | DataRenderType::RangeLinks(_)
@@ -46,6 +47,8 @@ impl DataRenderType {
             | DataRenderType::TriMesh(_)
             // Its polygons step by their own rule (#650).
             | DataRenderType::Polygons(_)
+            // Its edges step by their own rule (#669).
+            | DataRenderType::Edges(_)
             // Its vertices and propagators step by their own rule (#234).
             | DataRenderType::Feynman(_)
             // Its kept points step through the renderer, which holds its
@@ -89,6 +92,8 @@ impl crate::config::Config {
     ///   series and `dy` moves across the triangle mesh series, in series
     ///   order. For a triangle index column `column_len` answers its index
     ///   count, three per triangle.
+    /// - An edge (#669) steps by `dx` over the edges of its series and `dy`
+    ///   moves across the edge series, in series order.
     /// - A polygon (#650) steps by `dx` over the polygons of its series and
     ///   `dy` moves across the polygon series, in series order. For a ragged
     ///   column `column_len` answers its group count, one per polygon.
@@ -366,6 +371,11 @@ impl crate::config::Config {
                     DataRenderType::Field(crate::data_config::FieldSeries { matrix, .. }) => matrix,
                     // An image steps over its red grid, which the others match.
                     DataRenderType::RgbImage(RgbImageSeries { red, .. }) => red,
+                    // A channel image over its first channel's (#662).
+                    DataRenderType::ChannelImage(image) => match image.channels.first() {
+                        Some(channel) => &channel.matrix,
+                        None => return Err(crate::RuleKind::SelectedMatrixGone),
+                    },
                     DataRenderType::Vector(VectorSeries {
                         components: VectorComponents::Grid { u, .. },
                         ..
@@ -444,6 +454,28 @@ impl crate::config::Config {
                     series_id: next.series_id.clone(),
                     source_id: next.source_id.clone(),
                     polygon_index: shift(*polygon_index, dx, count),
+                })
+            }
+            PickedDataRef::Edge {
+                series_id,
+                edge_index,
+                ..
+            } => {
+                let edges = || series.iter().filter(|s| s.render_type.edges().is_some());
+                let Some(index) = edges().position(|s| s.series_id == *series_id) else {
+                    return Ok(None);
+                };
+                let Some(next) = edges().nth(shift(index, dy, edges().count())) else {
+                    return Ok(None);
+                };
+                let count = len(&next.x_column).min(len(&next.y_column));
+                if count == 0 {
+                    return Ok(None);
+                }
+                Some(PickedDataRef::Edge {
+                    series_id: next.series_id.clone(),
+                    source_id: next.source_id.clone(),
+                    edge_index: shift(*edge_index, dx, count),
                 })
             }
             PickedDataRef::MoleculeBond {

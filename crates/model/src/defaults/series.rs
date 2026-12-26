@@ -16,6 +16,7 @@ pub(crate) fn bar_groups() -> BarGroups {
         group_width: 0.7,
         bar_gap: 3.0,
         across_layers: false,
+        stack_order: crate::data_config::StackOrder::Series,
     }
 }
 
@@ -73,6 +74,7 @@ pub(crate) fn box_plot_style() -> BoxPlotStyle {
         texture_scale: 1.0,
         gloss: 0.45,
         emphasis_brightness: 0.08,
+        pattern: None,
     }
 }
 
@@ -148,6 +150,7 @@ pub(crate) fn category_bar_style() -> CategoryBarStyle {
         texture_scale: 1.0,
         gloss: 0.45,
         emphasis_brightness: 0.08,
+        pattern: None,
     }
 }
 
@@ -334,6 +337,11 @@ pub(crate) fn image_range() -> [f64; 2] {
 /// An image series' shading where a document omits it.
 pub(crate) fn image_shading() -> Shading {
     Shading::Flat
+}
+
+/// A channel image's channel gamma where a document omits it (#662).
+pub(crate) fn channel_gamma() -> f32 {
+    1.0
 }
 
 /// An image series' opacity where a document omits it.

@@ -445,7 +445,7 @@ pub(crate) struct ShaderModules {
     /// The assembled vector modules (`vector.rs`), one per input form, in
     /// [`vector::VectorInput`] order: points, grid, the streamline
     /// arrowheads' path and a 3D chart's arrows (#211).
-    vectors: [Option<wgpu::ShaderModule>; 4],
+    vectors: [Option<wgpu::ShaderModule>; 5],
     /// The genomic scatter module (#645), compiled by the first genomic
     /// chart's markers.
     #[cfg(feature = "genomic")]
@@ -453,6 +453,9 @@ pub(crate) struct ShaderModules {
     /// The tile matrix module (#648), compiled by the first tile matrix.
     #[cfg(feature = "tile_matrix")]
     tile_matrix: Option<wgpu::ShaderModule>,
+    /// The letter bar module (#671), compiled by the first letter bar.
+    #[cfg(feature = "sequence")]
+    bar_letter: Option<wgpu::ShaderModule>,
     /// The genomic line module (#645), compiled by the first genomic
     /// chart's line or fill.
     #[cfg(feature = "genomic")]
@@ -461,6 +464,12 @@ pub(crate) struct ShaderModules {
     /// chart's range bars.
     #[cfg(feature = "genomic")]
     range_bar_genomic: Option<wgpu::ShaderModule>,
+    /// The polar range bar module (#666), compiled by the first polar
+    /// chart's range bars.
+    range_bar_polar: Option<wgpu::ShaderModule>,
+    /// The genomic polar range bar module (#666, #645).
+    #[cfg(feature = "genomic")]
+    range_bar_polar_genomic: Option<wgpu::ShaderModule>,
     /// The ribbon module (#649), compiled by the first ribbon drawn.
     #[cfg(feature = "ribbon")]
     ribbon: Option<wgpu::ShaderModule>,
@@ -486,15 +495,20 @@ impl ShaderModules {
             errorbar: None,
             bar: None,
             field: None,
-            vectors: [None, None, None, None],
+            vectors: [None, None, None, None, None],
             #[cfg(feature = "genomic")]
             scatter_genomic: None,
             #[cfg(feature = "tile_matrix")]
             tile_matrix: None,
+            #[cfg(feature = "sequence")]
+            bar_letter: None,
             #[cfg(feature = "genomic")]
             line_genomic: None,
             #[cfg(feature = "genomic")]
             range_bar_genomic: None,
+            range_bar_polar: None,
+            #[cfg(feature = "genomic")]
+            range_bar_polar_genomic: None,
             #[cfg(feature = "ribbon")]
             ribbon: None,
             #[cfg(all(feature = "ribbon", feature = "genomic"))]
@@ -579,6 +593,23 @@ impl ShaderModules {
             .get_or_insert_with(|| super::tile_matrix::shader_module(device, set))
     }
 
+    /// The letter bar module (#671), compiled if missing.
+    #[cfg(feature = "sequence")]
+    pub(crate) fn bar_letter(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.bar_letter.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some("figgy letter bar shader"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        super::BAR_LETTER_SHADER_BY_SET.of(set).source().into(),
+                    ),
+                },
+            )
+        })
+    }
+
     /// The genomic line module (#645), compiled if missing.
     #[cfg(feature = "genomic")]
     pub(crate) fn line_genomic(&mut self) -> &wgpu::ShaderModule {
@@ -607,6 +638,44 @@ impl ShaderModules {
                     label: Some("figgy range bar genomic shader"),
                     source: wgpu::ShaderSource::Wgsl(
                         super::RANGE_BAR_GENOMIC_SHADER_BY_SET
+                            .of(set)
+                            .source()
+                            .into(),
+                    ),
+                },
+            )
+        })
+    }
+
+    /// The polar range bar module (#666), compiled if missing.
+    #[cfg_attr(not(feature = "bar"), allow(dead_code))]
+    pub(crate) fn range_bar_polar(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.range_bar_polar.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some("figgy range bar polar shader"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        super::RANGE_BAR_POLAR_SHADER_BY_SET.of(set).source().into(),
+                    ),
+                },
+            )
+        })
+    }
+
+    /// The genomic polar range bar module (#666, #645), compiled if
+    /// missing.
+    #[cfg(feature = "genomic")]
+    pub(crate) fn range_bar_polar_genomic(&mut self) -> &wgpu::ShaderModule {
+        let (device, set) = (&self.device, self.set);
+        self.range_bar_polar_genomic.get_or_insert_with(|| {
+            crate::gpu_compile::shader_module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some("figgy range bar polar genomic shader"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        super::RANGE_BAR_POLAR_GENOMIC_SHADER_BY_SET
                             .of(set)
                             .source()
                             .into(),
@@ -748,6 +817,8 @@ impl ShaderModules {
             vector::VectorInput::Grid => 1,
             vector::VectorInput::Path => 2,
             vector::VectorInput::Points3d => 3,
+            #[cfg(feature = "network")]
+            vector::VectorInput::Edges => 4,
         };
         self.vectors[slot].get_or_insert_with(|| vector::shader_module(device, input, set))
     }

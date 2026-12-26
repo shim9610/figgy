@@ -100,6 +100,8 @@ pub(super) fn scatter_style(rt: &DataRenderType) -> Option<&renderer::DataScatte
         | DataRenderType::TriMesh(_)
         // A polygon is a filled area (#650): no markers.
         | DataRenderType::Polygons(_)
+        // Edges join markers of their node series (#669): none of their own.
+        | DataRenderType::Edges(_)
         // A molecule's colours are computed per atom (#560): no markers.
         | DataRenderType::Molecule(_)
         // A cartoon's sections are computed per residue (#562): no markers.
@@ -112,6 +114,7 @@ pub(super) fn scatter_style(rt: &DataRenderType) -> Option<&renderer::DataScatte
         | DataRenderType::Tree(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Vector(_) => None,
         _ => None,
     }

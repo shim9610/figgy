@@ -135,6 +135,53 @@ pub(in crate::renderer) fn colorbar_stops(
     Ok(ColorbarStops { stops, stop_count })
 }
 
+/// An image's channel table (#139, #662): for each drawn channel (an RGB
+/// image's three, a channel image's visible ones, in order) its window as
+/// the f32 pairs of its two ends, `[lo.hi, lo.lo, hi.hi, hi.lo]`, and its
+/// colour with its gamma in place of alpha; then the drawn channel count.
+/// Sized by the channel count, which nothing caps (rule 10).
+fn image_tables(rt: &DataRenderType) -> Result<(Vec<f32>, Vec<[f32; 4]>, u32)> {
+    let pair = |v: f64| crate::data::split_f64_to_f32_pair(v);
+    let count = rt.image_grid_count();
+    let mut levels = Vec::new();
+    let mut colors = Vec::new();
+    levels
+        .try_reserve_exact(count.max(1) * 4)
+        .and_then(|()| colors.try_reserve_exact(count.max(1)))
+        .map_err(|error| FiggyError::StateAllocationFailed {
+            resource: "image channel table",
+            reason: error.to_string(),
+        })?;
+    let mut push = |window: [f64; 2], color: [f32; 3], gamma: f32| {
+        let (lo_hi, lo_lo) = pair(window[0]);
+        let (hi_hi, hi_lo) = pair(window[1]);
+        levels.extend_from_slice(&[lo_hi, lo_lo, hi_hi, hi_lo]);
+        colors.push([color[0], color[1], color[2], gamma]);
+    };
+    match rt {
+        DataRenderType::RgbImage(RgbImageSeries { range, .. }) => {
+            push(*range, [1.0, 0.0, 0.0], 1.0);
+            push(*range, [0.0, 1.0, 0.0], 1.0);
+            push(*range, [0.0, 0.0, 1.0], 1.0);
+        }
+        DataRenderType::ChannelImage(series) => {
+            for channel in series.channels.iter().filter(|c| c.visible) {
+                let c = channel.color;
+                push(channel.window, [c.r, c.g, c.b], channel.gamma);
+            }
+        }
+        _ => return Err(FiggyError::internal("an image series has channels")),
+    }
+    let drawn = u32::try_from(colors.len()).unwrap_or(u32::MAX);
+    // A storage binding is never empty: an image with no visible channel
+    // binds one padding entry and draws nothing.
+    if colors.is_empty() {
+        levels.extend_from_slice(&[0.0; 4]);
+        colors.push([0.0; 4]);
+    }
+    Ok((levels, colors, drawn))
+}
+
 impl PrepareContext<'_> {
     pub(in crate::renderer) fn ensure_field_scratches(
         &mut self,
@@ -613,9 +660,9 @@ impl PrepareContext<'_> {
         let rt = &cfg.render_type;
         let matrix =
             extract_matrix(rt).ok_or(FiggyError::internal("a field series has a matrix"))?;
-        // An image (#139) has no fill config: its shading and opacity are
-        // its own fields, its mode continuous.
-        let image = rt.rgb_image();
+        // An image (#139, #662) has no fill config: its shading and opacity
+        // are its own fields, its mode continuous.
+        let image = rt.image_grid_count() > 0;
         let image_fill;
         let fill = match (extract_field_fill(rt), rt) {
             (Some(fill), _) => fill,
@@ -631,31 +678,50 @@ impl PrepareContext<'_> {
                     .with_opacity(*opacity);
                 &image_fill
             }
+            (None, DataRenderType::ChannelImage(series)) => {
+                image_fill = crate::data_config::FieldFillConfig::new()
+                    .with_mode(crate::data_config::FillMode::Continuous)
+                    .with_shading(series.shading.clone())
+                    .with_opacity(series.opacity);
+                &image_fill
+            }
             (None, _) => return Err(FiggyError::internal("a field series has a fill config")),
         };
         validate_contour_level_count(cfg.series_id.as_str(), rt)?;
         // A field reads its z range and colours from the colourbar; an image
         // reads none (its colours are its data).
         let bar = match image {
-            Some(_) => None,
-            None => Some(chart_config.colorbar.as_ref().ok_or_else(|| {
+            true => None,
+            false => Some(chart_config.colorbar.as_ref().ok_or_else(|| {
                 FiggyError::InvalidSeriesConfig {
                     series_id: cfg.series_id.clone(),
                     kind: crate::RuleKind::FieldColorbarRequired,
                 }
             })?),
         };
-        let mut resolved = self.resolve_grid(cfg, matrix)?;
-        // An image's green and blue tables follow the red one in the same
-        // table, `stride` entries apart; the drawn extent is the smallest
-        // of the three.
+        // An image's drawn channels (#139, #662): an RGB image's three, a
+        // channel image's visible ones. Their tables follow each other in
+        // one table, `stride` entries apart, the first at the start; the
+        // drawn extent is the smallest of them.
+        let drawn = |k: usize| match rt {
+            DataRenderType::ChannelImage(series) => series.channels[k].visible,
+            _ => true,
+        };
+        let mut image_grids = (0..rt.image_grid_count())
+            .filter(|&k| drawn(k))
+            .filter_map(|k| rt.image_grid(k));
+        let first = match image {
+            true => image_grids.next().unwrap_or(matrix),
+            false => matrix,
+        };
+        let mut resolved = self.resolve_grid(cfg, first)?;
         let mut image_stride = 0u32;
-        if let Some([red, green, blue]) = image {
-            if !red.columns.is_empty() {
-                resolved.grid.truncate(red.columns.len());
+        if image {
+            if !first.columns.is_empty() {
+                resolved.grid.truncate(first.columns.len());
             }
-            image_stride = u32::try_from(red.columns.len()).unwrap_or(u32::MAX);
-            for channel in [green, blue] {
+            image_stride = u32::try_from(first.columns.len()).unwrap_or(u32::MAX);
+            for channel in image_grids {
                 let other = self.resolve_grid(cfg, channel)?;
                 resolved.extent.cols = resolved.extent.cols.min(other.extent.cols);
                 resolved.extent.rows = resolved.extent.rows.min(other.extent.rows);
@@ -710,6 +776,9 @@ impl PrepareContext<'_> {
         if resolved.hexagonal {
             flags |= data_render::FIELD_FLAG_HEXAGONAL;
         }
+        if crate::data_render::field_is_diagonal(rt) {
+            flags |= data_render::FIELD_FLAG_DIAGONAL;
+        }
         let interpolated = matches!(fill.shading, crate::data_config::Shading::Interpolated);
         if interpolated {
             flags |= data_render::FIELD_FLAG_INTERPOLATED;
@@ -736,7 +805,7 @@ impl PrepareContext<'_> {
                     bar.nan_color,
                 )
             }
-            (None, DataRenderType::RgbImage(RgbImageSeries { range, .. })) => {
+            (None, DataRenderType::RgbImage(_) | DataRenderType::ChannelImage(_)) => {
                 flags |= data_render::FIELD_FLAG_RGB;
                 let pair = |v: f64| {
                     let (hi, lo) = crate::data::split_f64_to_f32_pair(v);
@@ -750,9 +819,11 @@ impl PrepareContext<'_> {
                         reason: error.to_string(),
                     })?;
                 stops.push([0.0; 4]);
+                // The windows are the channel table's (`image_tables`); the
+                // z range is unread.
                 (
-                    pair(range[0]),
-                    pair(range[1]),
+                    pair(0.0),
+                    pair(0.0),
                     stops,
                     0,
                     Color::new(0.0, 0.0, 0.0, 0.0),
@@ -765,7 +836,14 @@ impl PrepareContext<'_> {
             }
         };
 
-        let levels = contour_levels(rt)?;
+        // An image's channel table (#139, #662): each drawn channel's
+        // window as two f32 pairs in `levels` and its colour, with its gamma
+        // in place of alpha, in `level_colors`.
+        let (levels, level_colors, image_channels) = if image {
+            image_tables(rt)?
+        } else {
+            (contour_levels(rt)?, Vec::new(), 0)
+        };
         let level_count = u32::try_from(declared_level_count(rt)).unwrap_or(u32::MAX);
         // A hexagonal grid's lattice is checked again when a coordinate
         // column is replaced (#692): the "allocation identity" pattern.
@@ -796,7 +874,14 @@ impl PrepareContext<'_> {
             level_color_count: 0,
             z_min,
             z_max,
-            image: [image_stride, 0, 0, 0],
+            // An RGB image paints only where all three channels have a
+            // value; a channel image's missing value adds nothing.
+            image: [
+                image_stride,
+                0,
+                image_channels,
+                u32::from(matches!(rt, DataRenderType::RgbImage(_))),
+            ],
         };
         let signature = FieldSignature {
             pool_layout_generation: self.pool.layout_generation(),
@@ -813,7 +898,7 @@ impl PrepareContext<'_> {
                 nan.b.to_bits(),
                 nan.a.to_bits(),
             ],
-            level_colors: Vec::new(),
+            level_colors,
             lattice_epochs,
         };
 
@@ -823,26 +908,31 @@ impl PrepareContext<'_> {
             return Ok(Arc::clone(&scratch.sources));
         }
 
-        // The receipt names every column the table reads: a surface's
-        // colour grid or an image's two other channels after the matrix.
-        let extra: [Option<&crate::data_config::MatrixRef>; 2] = match (color_matrix, image) {
-            (Some(color), _) => [Some(color), None],
-            (None, Some([_, green, blue])) => [Some(green), Some(blue)],
-            (None, None) => [None, None],
-        };
+        // The receipt names every column the table reads, in its order: a
+        // surface's colour grid after the matrix, or an image's drawn
+        // channels.
+        let extra = color_matrix.into_iter();
+        let image_receipt = (0..rt.image_grid_count())
+            .filter(|&k| drawn(k))
+            .filter_map(|k| rt.image_grid(k))
+            .skip(1);
         let mut all;
-        let receipt_matrix = if extra.iter().all(Option::is_none) {
-            matrix
+        let receipt_matrix = if color_matrix.is_none() && image_receipt.clone().next().is_none() {
+            first
         } else {
-            all = matrix.clone();
-            let added: usize = extra.iter().flatten().map(|m| m.columns.len()).sum();
+            all = first.clone();
+            let added: usize = extra
+                .clone()
+                .chain(image_receipt.clone())
+                .map(|m| m.columns.len())
+                .sum();
             all.columns
                 .try_reserve(added)
                 .map_err(|error| FiggyError::StateAllocationFailed {
                     resource: "field grid receipt",
                     reason: error.to_string(),
                 })?;
-            for m in extra.iter().flatten() {
+            for m in extra.chain(image_receipt) {
                 all.columns.extend(m.columns.iter().cloned());
             }
             &all
