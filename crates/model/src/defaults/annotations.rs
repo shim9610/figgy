@@ -106,6 +106,7 @@ pub(crate) fn shape_style() -> ShapeStyle {
         fill: None,
         border: annotation_line_style(),
         below: false,
+        area: crate::annotation::ShapeArea::Plot,
     }
 }
 
