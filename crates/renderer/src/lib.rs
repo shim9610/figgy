@@ -281,7 +281,7 @@ pub use renderer::{
     ResolvedAutoFitAll, ResolvedLinkExitFit, ResolvedRadialLabelFit, Series, SeriesDrawInfo,
     StreamingOperation, StreamingSelectionRequest, StreamingSelectionTicket, StyleOptions,
     VECTOR_MARKS_CHUNK_BYTES, VectorData, VectorDocument, VectorExport, VectorExportStep,
-    VectorMarks, VectorMarksTicket, ViewOptions, WindowOptions, WindowedRenderer,
+    VectorMarks, VectorMarksTicket, VectorText, ViewOptions, WindowOptions, WindowedRenderer,
     clamp_export_scale, display_config_for_surface, dpi_to_scale, draw_style_supports, encode_png,
     energy_level_records, fit_display_panel, place_document,
 };
