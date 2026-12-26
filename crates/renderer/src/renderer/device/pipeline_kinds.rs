@@ -705,7 +705,7 @@ thread_local! {
 }
 
 /// The precise pipelines (`TargetPipelines::precise`, #341).
-pub(in crate::renderer) const PRECISE_PIPELINES: usize = 51;
+pub(in crate::renderer) const PRECISE_PIPELINES: usize = 52;
 
 /// One of a target's precise (unstyled) pipelines (`TargetPipelines::precise`,
 /// #341): the one table that frame preparation, the prewarm and the format
@@ -789,11 +789,13 @@ pub(in crate::renderer) enum PrecisePipeline {
     TreeDot = 49,
     /// A tree series' collapsed wedges.
     TreeWedge = 50,
+    /// The edges of a tree series coloured by node (#664).
+    TreeColored = 51,
 }
 
 // `TargetPipelines::precise` is indexed by `kind as usize`: the last
 // discriminant is the last slot (#152).
-const _: () = assert!(PrecisePipeline::TreeWedge as usize + 1 == PRECISE_PIPELINES);
+const _: () = assert!(PrecisePipeline::TreeColored as usize + 1 == PRECISE_PIPELINES);
 
 impl PrecisePipeline {
     /// Every kind, in the order the prewarm creates them.
@@ -849,6 +851,7 @@ impl PrecisePipeline {
         Self::TreeSelection,
         Self::TreeDot,
         Self::TreeWedge,
+        Self::TreeColored,
     ];
 
     /// The prewarm's progress stage for this kind (#299).
@@ -903,6 +906,7 @@ impl PrecisePipeline {
             Self::TreeSelection => "selected tree clade",
             Self::TreeDot => "tree nodes",
             Self::TreeWedge => "collapsed tree wedges",
+            Self::TreeColored => "tree edges by node colour",
             Self::TileMatrix => "tile matrix",
             Self::TileMatrixSelection => "selected tile matrix entry",
         }
@@ -962,6 +966,7 @@ impl PrecisePipeline {
             Self::TreeSelection => "figgy selected tree clade pipeline",
             Self::TreeDot => "figgy tree node pipeline",
             Self::TreeWedge => "figgy tree wedge pipeline",
+            Self::TreeColored => "figgy tree coloured edge pipeline",
             Self::TileMatrix => "figgy tile matrix pipeline",
             Self::TileMatrixSelection => "figgy selected tile matrix entry pipeline",
         }
@@ -1103,7 +1108,11 @@ impl PrecisePipeline {
             Self::FieldSelectionLabelled => "field_selection_labelled",
             Self::ContourLabel => "contour_label",
             Self::RangeLink | Self::RangeLinkSelection => "bar_range_link",
-            Self::Tree | Self::TreeSelection | Self::TreeDot | Self::TreeWedge => "tree",
+            Self::Tree
+            | Self::TreeSelection
+            | Self::TreeDot
+            | Self::TreeWedge
+            | Self::TreeColored => "tree",
             Self::TileMatrix | Self::TileMatrixSelection => "tile_matrix",
         }
     }
@@ -1424,9 +1433,14 @@ pub(super) fn create_precise_pipeline(
             )
         }
         #[cfg(feature = "hierarchy")]
-        K::Tree | K::TreeSelection | K::TreeDot | K::TreeWedge => {
+        K::Tree | K::TreeSelection | K::TreeDot | K::TreeWedge | K::TreeColored => {
             let (vs, fs, topology) = match kind {
                 K::Tree => ("vs_tree", "fs_tree", wgpu::PrimitiveTopology::TriangleStrip),
+                K::TreeColored => (
+                    "vs_tree_colored",
+                    "fs_tree",
+                    wgpu::PrimitiveTopology::TriangleStrip,
+                ),
                 K::TreeSelection => (
                     "vs_tree_selected",
                     "fs_tree",
@@ -1463,7 +1477,7 @@ pub(super) fn create_precise_pipeline(
             )
         }
         #[cfg(not(feature = "hierarchy"))]
-        K::Tree | K::TreeSelection | K::TreeDot | K::TreeWedge => return None,
+        K::Tree | K::TreeSelection | K::TreeDot | K::TreeWedge | K::TreeColored => return None,
         K::Scatter | K::PickRing => {
             let entries = if kind == K::Scatter {
                 ("vs_main", "fs_main")

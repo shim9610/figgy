@@ -5753,7 +5753,7 @@
         "layout": 47
       },
       "kind": "compute",
-      "source": "2ec8368b3f12a92f"
+      "source": "98231047b87c1168"
     },
     {
       "descriptor": {
@@ -5813,7 +5813,7 @@
         "layout": 47
       },
       "kind": "compute",
-      "source": "2ec8368b3f12a92f"
+      "source": "98231047b87c1168"
     },
     {
       "descriptor": {
@@ -24049,7 +24049,7 @@
         }
       },
       "kind": "render",
-      "source": "2ec8368b3f12a92f"
+      "source": "98231047b87c1168"
     },
     {
       "descriptor": {
@@ -24095,7 +24095,99 @@
         }
       },
       "kind": "render",
-      "source": "2ec8368b3f12a92f"
+      "source": "98231047b87c1168"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_tree",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy tree coloured edge pipeline",
+        "layout": 38,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_tree_colored"
+        }
+      },
+      "kind": "render",
+      "source": "98231047b87c1168"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_tree",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy tree coloured edge pipeline",
+        "layout": 38,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_tree_colored"
+        }
+      },
+      "kind": "render",
+      "source": "98231047b87c1168"
     },
     {
       "descriptor": {
@@ -24141,7 +24233,7 @@
         }
       },
       "kind": "render",
-      "source": "2ec8368b3f12a92f"
+      "source": "98231047b87c1168"
     },
     {
       "descriptor": {
@@ -24187,7 +24279,7 @@
         }
       },
       "kind": "render",
-      "source": "2ec8368b3f12a92f"
+      "source": "98231047b87c1168"
     },
     {
       "descriptor": {
@@ -24233,7 +24325,7 @@
         }
       },
       "kind": "render",
-      "source": "2ec8368b3f12a92f"
+      "source": "98231047b87c1168"
     },
     {
       "descriptor": {
@@ -24279,7 +24371,7 @@
         }
       },
       "kind": "render",
-      "source": "2ec8368b3f12a92f"
+      "source": "98231047b87c1168"
     },
     {
       "descriptor": {
@@ -24325,7 +24417,7 @@
         }
       },
       "kind": "render",
-      "source": "2ec8368b3f12a92f"
+      "source": "98231047b87c1168"
     },
     {
       "descriptor": {
@@ -24371,7 +24463,7 @@
         }
       },
       "kind": "render",
-      "source": "2ec8368b3f12a92f"
+      "source": "98231047b87c1168"
     },
     {
       "descriptor": {

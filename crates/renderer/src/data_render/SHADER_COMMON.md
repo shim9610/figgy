@@ -3193,7 +3193,10 @@ once). `tree_node_color(v, fallback)` reads row `v` of the host's code
 column (`color_base`, `color_rows`) through the lane helpers and returns
 the entry it names, or `fallback` for a row past the column or a code that
 is not a whole number inside the table. An edge instance takes its node's
-colour (`vs_tree`; `vs_tree_selected` keeps the selection's), a marker its
+colour in its own entry, `vs_tree_colored` (pipeline `TreeColored`, used
+only by a series with node colours; inlined into `vs_tree` the lookup
+slowed every uncoloured frame on lavapipe), while `vs_tree` and
+`vs_tree_selected` keep the series' and the selection's colour; a marker its
 node's with `TREE_DOTS_BY_NODE`, and a wedge its collapsed node's times
 `wedge_color` with `TREE_WEDGE_BY_NODE`. The colour is a flat varying, so
 the fragment stages read no table.

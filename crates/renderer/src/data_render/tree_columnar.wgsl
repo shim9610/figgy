@@ -359,6 +359,14 @@ fn tree_out(stroke: VsOut, color: vec4<f32>) -> TreeVsOut {
 
 @vertex
 fn vs_tree(@builtin(vertex_index) vid: u32, @builtin(instance_index) inst: u32) -> TreeVsOut {
+    return tree_out(tree_stroke(inst, vid), style.color_premul);
+}
+
+// The edges coloured by node (#664): its own entry, so a tree without node
+// colours runs none of the lookup (measured: the lookup inlined into
+// `vs_tree` slowed every uncoloured frame on lavapipe).
+@vertex
+fn vs_tree_colored(@builtin(vertex_index) vid: u32, @builtin(instance_index) inst: u32) -> TreeVsOut {
     return tree_out(tree_stroke(inst, vid), tree_node_color(inst / 3u, style.color_premul));
 }
 

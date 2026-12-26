@@ -179,8 +179,14 @@ impl PrepareContext<'_> {
         tree: &model::hierarchy::TreeSeries,
         lookup: impl FnMut(&str) -> Result<ColumnHandle>,
     ) -> Result<Option<data_render::ColumnTreeLayer<'a>>> {
+        // Edges coloured by node draw from their own entry (#664).
+        let edge_kind = if tree.node_colors.is_some() {
+            PrecisePipeline::TreeColored
+        } else {
+            PrecisePipeline::Tree
+        };
         let (Some(edges), Some(dots), Some(wedges)) = (
-            pipelines.precise(PrecisePipeline::Tree),
+            pipelines.precise(edge_kind),
             pipelines.precise(PrecisePipeline::TreeDot),
             pipelines.precise(PrecisePipeline::TreeWedge),
         ) else {
