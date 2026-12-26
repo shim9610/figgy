@@ -367,8 +367,9 @@ impl<'r> ChartMut<'r> {
     ///
     /// Flat xy series only: markers, lines (by their points), stems and
     /// error bars by their anchors, point vectors, ternary series and a box
-    /// plot's raw points, on rectangular and polar panels. Any other series
-    /// (3D, genomic axes, every family the nearest pick does not place) is
+    /// plot's raw points, on rectangular and polar panels and on genomic
+    /// axes (each row at its segment's start plus its position, #645). Any
+    /// other series (3D, every family the nearest pick does not place) is
     /// refused with [`crate::GpuPickError::RegionNotSupported`], a non-finite
     /// vertex with [`crate::GpuPickError::InvalidRegion`], and a chart that
     /// reads a streamed source with `ColumnNotResident` (rule 8). The cost

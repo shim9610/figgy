@@ -16,6 +16,8 @@
 //! column (`Renderer::upsert_row_set`), which a series highlights by
 //! naming it in `SeriesConfig::highlight_rows` (#651).
 
+#[cfg(feature = "genomic")]
+use super::engine::pick_gpu_error;
 use super::engine::{
     GPU_PICK_GATE_WORD_POINTS, create_bind_group_checked, create_buffer_checked,
     gate_dispatch_layout, lane_base, query_params,
@@ -40,6 +42,64 @@ pub(crate) const REGION_SELECT_MODULE: (&str, AssembledBySet) = (
         "gpu_pick/region_entry.wgsl",
     ),
 );
+
+/// The region selection of a series on a genomic axis (#645, #684): the
+/// genomic nearest pick's placement (`nearest_project_genomic.wgsl`) with
+/// the same entry, so a row is inside exactly where the genomic draw puts
+/// it. Its group 2 holds the region (binding 0) beside the start table and
+/// the segment columns (bindings 5 and 6). Created on the first selection
+/// of a genomic series only.
+#[cfg(feature = "genomic")]
+pub(crate) const REGION_SELECT_GENOMIC_MODULE: (&str, AssembledBySet) = (
+    "figgy GPU region selection genomic shader",
+    assembled_by_set!(
+        "gpu_pick/core.wgsl",
+        "data_render/common/column_lanes.wgsl",
+        set,
+        "data_render/common/projection.wgsl",
+        "data_render/common/sample_validity.wgsl",
+        "data_render/common/genomic.wgsl",
+        "gpu_pick/nearest_project_genomic.wgsl",
+        "gpu_pick/region_entry.wgsl",
+    ),
+);
+
+/// Group 2 of the genomic region kernel: the region, the start table and
+/// the segment columns. Two storage buffers, as the arc group it takes the
+/// place of, so a stage binds no more than the exact layout does.
+#[cfg(feature = "genomic")]
+const GENOMIC_REGION_ENTRIES: [wgpu::BindGroupLayoutEntry; 3] = [
+    wgpu::BindGroupLayoutEntry {
+        binding: 0,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    },
+    wgpu::BindGroupLayoutEntry {
+        binding: 5,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    },
+    wgpu::BindGroupLayoutEntry {
+        binding: 6,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    },
+];
 
 /// Rows per mask word the kernel writes: one `vec2<u32>`.
 const REGION_WORD_ROWS: u32 = 64;
@@ -382,6 +442,10 @@ impl RegionSelectTicket {
 pub(crate) struct RegionSelectPipeline {
     set: ShaderSet,
     pipeline: Option<wgpu::ComputePipeline>,
+    /// The genomic kernel and its group 2 layout, on the first selection
+    /// of a genomic series.
+    #[cfg(feature = "genomic")]
+    genomic: Option<(wgpu::ComputePipeline, wgpu::BindGroupLayout)>,
 }
 
 impl RegionSelectPipeline {
@@ -389,6 +453,8 @@ impl RegionSelectPipeline {
         Self {
             set,
             pipeline: None,
+            #[cfg(feature = "genomic")]
+            genomic: None,
         }
     }
 
@@ -401,36 +467,91 @@ impl RegionSelectPipeline {
     #[cfg(test)]
     pub(crate) fn ensure_for_capture(&mut self, bundle: &PickPipelineBundle) {
         self.ensure(bundle);
+        #[cfg(feature = "genomic")]
+        self.ensure_genomic(bundle);
+    }
+
+    /// The genomic kernel and its group 2 layout.
+    #[cfg(feature = "genomic")]
+    fn ensure_genomic(
+        &mut self,
+        bundle: &PickPipelineBundle,
+    ) -> &(wgpu::ComputePipeline, wgpu::BindGroupLayout) {
+        let set = self.set;
+        self.genomic.get_or_insert_with(|| {
+            let bgl = crate::gpu_compile::bind_group_layout(
+                &bundle.device,
+                &wgpu::BindGroupLayoutDescriptor {
+                    label: Some("figgy GPU region selection genomic bgl"),
+                    entries: &GENOMIC_REGION_ENTRIES,
+                },
+            );
+            let layout = crate::gpu_compile::pipeline_layout(
+                &bundle.device,
+                &wgpu::PipelineLayoutDescriptor {
+                    label: Some("figgy GPU region selection genomic layout"),
+                    bind_group_layouts: &[
+                        Some(&bundle.query_data_bgl),
+                        Some(&bundle.query_work_bgl),
+                        Some(&bgl),
+                    ],
+                    immediate_size: 0,
+                },
+            );
+            let pipeline = Self::create(
+                bundle,
+                set,
+                REGION_SELECT_GENOMIC_MODULE,
+                "figgy GPU region selection genomic pipeline",
+                &layout,
+            );
+            (pipeline, bgl)
+        })
     }
 
     fn ensure(&mut self, bundle: &PickPipelineBundle) -> &wgpu::ComputePipeline {
         let set = self.set;
         self.pipeline.get_or_insert_with(|| {
-            let device = &bundle.device;
-            let shader = crate::gpu_compile::shader_module(
-                device,
-                wgpu::ShaderModuleDescriptor {
-                    label: Some(REGION_SELECT_MODULE.0),
-                    source: wgpu::ShaderSource::Wgsl(
-                        REGION_SELECT_MODULE.1.of(set).source().into(),
-                    ),
-                },
-            );
-            crate::gpu_compile::compute_pipeline(
-                device,
-                bundle.pipeline_cache.as_ref(),
-                &wgpu::ComputePipelineDescriptor {
-                    label: Some("figgy GPU region selection pipeline"),
-                    layout: Some(&bundle.exact_layout),
-                    module: &shader,
-                    entry_point: Some("pick_select_region"),
-                    // On DX12 the entry zeroes its workgroup memory itself
-                    // (`figgy_zero_workgroup`), as the nearest kernel does.
-                    compilation_options: crate::gpu_compile::workgroup_options(device),
-                    cache: None,
-                },
+            Self::create(
+                bundle,
+                set,
+                REGION_SELECT_MODULE,
+                "figgy GPU region selection pipeline",
+                &bundle.exact_layout,
             )
         })
+    }
+
+    /// The kernel of `module` for `set` on `layout`, named `label`.
+    fn create(
+        bundle: &PickPipelineBundle,
+        set: ShaderSet,
+        module: (&str, AssembledBySet),
+        label: &str,
+        layout: &wgpu::PipelineLayout,
+    ) -> wgpu::ComputePipeline {
+        let device = &bundle.device;
+        let shader = crate::gpu_compile::shader_module(
+            device,
+            wgpu::ShaderModuleDescriptor {
+                label: Some(module.0),
+                source: wgpu::ShaderSource::Wgsl(module.1.of(set).source().into()),
+            },
+        );
+        crate::gpu_compile::compute_pipeline(
+            device,
+            bundle.pipeline_cache.as_ref(),
+            &wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: Some(layout),
+                module: &shader,
+                entry_point: Some("pick_select_region"),
+                // On DX12 the entry zeroes its workgroup memory itself
+                // (`figgy_zero_workgroup`), as the nearest kernel does.
+                compilation_options: crate::gpu_compile::workgroup_options(device),
+                cache: None,
+            },
+        )
     }
 }
 
@@ -496,9 +617,10 @@ impl GpuPickEngine {
         if slot.view3d.is_some() || slot.bonds.is_some() {
             return Err(unsupported("a 3D series is not region-selectable"));
         }
+        #[cfg(not(feature = "genomic"))]
         if slot.genomic.is_some() {
             return Err(unsupported(
-                "a series on a genomic axis is not region-selectable",
+                "a series on a genomic axis is not region-selectable without the genomic feature",
             ));
         }
         if self.registry.pool_layout_generation != pool.layout_generation() {
@@ -629,24 +751,69 @@ impl GpuPickEngine {
             },
             "region selection data bind group",
         )?;
-        let region_bg = create_bind_group_checked(
-            device,
-            &wgpu::BindGroupDescriptor {
-                label: Some("figgy GPU region selection vertices bg"),
-                layout: &self.bundle.arc_bgl,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: polygon.as_entire_binding(),
+        // Group 2: the region, beside the genomic placement's start table
+        // and segment columns for a series on a genomic axis (#645).
+        let (kernel, region_bg) = match &slot.genomic {
+            #[cfg(feature = "genomic")]
+            Some(genomic) => {
+                let (kernel, bgl) = pipeline.ensure_genomic(&self.bundle);
+                let [(x_base, x_len), (y_base, y_len)] = genomic.segments;
+                let segments = charged_buffer_init(
+                    &tally,
+                    device,
+                    &wgpu::util::BufferInitDescriptor {
+                        label: Some("figgy GPU region selection genomic segments"),
+                        contents: bytemuck::cast_slice(&[x_base, y_base, x_len, y_len]),
+                        usage: wgpu::BufferUsages::UNIFORM,
                     },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: self.bundle.arc_placeholder_buffer.as_entire_binding(),
+                )
+                .map_err(|error| pick_gpu_error("region selection genomic segments", error))?;
+                let region_bg = create_bind_group_checked(
+                    device,
+                    &wgpu::BindGroupDescriptor {
+                        label: Some("figgy GPU region selection genomic bg"),
+                        layout: bgl,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: polygon.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 5,
+                                resource: genomic.starts.buffer().as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 6,
+                                resource: segments.as_entire_binding(),
+                            },
+                        ],
                     },
-                ],
-            },
-            "region selection vertices bind group",
-        )?;
+                    "region selection genomic bind group",
+                )?;
+                (kernel, region_bg)
+            }
+            _ => {
+                let region_bg = create_bind_group_checked(
+                    device,
+                    &wgpu::BindGroupDescriptor {
+                        label: Some("figgy GPU region selection vertices bg"),
+                        layout: &self.bundle.arc_bgl,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: polygon.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: self.bundle.arc_placeholder_buffer.as_entire_binding(),
+                            },
+                        ],
+                    },
+                    "region selection vertices bind group",
+                )?;
+                (pipeline.ensure(&self.bundle), region_bg)
+            }
+        };
         let mut params = query_params(
             series,
             series_id,
@@ -667,7 +834,6 @@ impl GpuPickEngine {
         self.bundle
             .queue
             .write_buffer(&series.query_params, 0, bytemuck::bytes_of(&params));
-        let pipeline = pipeline.ensure(&self.bundle);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("figgy GPU region selection encoder"),
         });
@@ -676,7 +842,7 @@ impl GpuPickEngine {
                 label: Some("figgy GPU region selection"),
                 timestamp_writes: None,
             });
-            pass.set_pipeline(pipeline);
+            pass.set_pipeline(kernel);
             pass.set_bind_group(0, &data_bg, &[]);
             pass.set_bind_group(1, &series.query_work_bg, &[]);
             pass.set_bind_group(2, &region_bg, &[]);

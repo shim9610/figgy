@@ -1357,3 +1357,204 @@ fn highlighted_genomic_range_bars_outline_as_picked_bars() {
         harness::RowRefs::Bins,
     );
 }
+
+/// A lasso and a box over a Manhattan-like cloud on a genomic x axis
+/// (#684) select the rows drawn inside them, each at its segment's start
+/// plus its position, at 1x and 2x: past any count a fixed size could
+/// hold (rule 10), over many segments.
+#[cfg(feature = "region_select")]
+#[test]
+fn a_lasso_selects_the_rows_drawn_inside_on_a_genomic_axis() {
+    use renderer::{RegionSelectRequest, SelectionRegion};
+
+    let genome = GenomicAxis::new(
+        (0..23)
+            .map(|k| GenomicSegment::new(format!("chr{}", k + 1), 250.0 - 8.0 * f64::from(k)))
+            .collect::<Vec<_>>(),
+    );
+    // A scrambled cloud: neighbours in data order are far apart on screen.
+    let rows: Vec<(u32, f64, f64)> = (0..120_007u32)
+        .map(|i| {
+            let f = f64::from(i);
+            let seg = (i * 7) % 23;
+            let length = 250.0 - 8.0 * f64::from(seg);
+            (
+                seg,
+                (f * 0.618_033_988_75).fract() * length,
+                (f * 0.414_213_562_37).fract() * 100.0,
+            )
+        })
+        .collect();
+    let mut r = renderer();
+    upload(&mut r, &rows);
+    let config = bare_config(genome.clone());
+    let chart = Chart::new(config.clone());
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
+    let id = r.register_chart(config.clone(), vec![series()]).unwrap();
+    let inside = |polygon: &[[f32; 2]], p: [f32; 2]| {
+        let mut inside = false;
+        let mut previous = polygon[polygon.len() - 1];
+        for &current in polygon {
+            if (current[1] > p[1]) != (previous[1] > p[1]) {
+                let t = (p[1] - current[1]) / (previous[1] - current[1]);
+                if p[0] < current[0] + t * (previous[0] - current[0]) {
+                    inside = !inside;
+                }
+            }
+            previous = current;
+        }
+        inside
+    };
+    let edge = |polygon: &[[f32; 2]], p: [f32; 2]| {
+        let mut best = f32::INFINITY;
+        let mut previous = polygon[polygon.len() - 1];
+        for &current in polygon {
+            let (ex, ey) = (current[0] - previous[0], current[1] - previous[1]);
+            let (px, py) = (p[0] - previous[0], p[1] - previous[1]);
+            let t = ((px * ex + py * ey) / (ex * ex + ey * ey).max(1e-12)).clamp(0.0, 1.0);
+            best = best.min(((px - t * ex).powi(2) + (py - t * ey).powi(2)).sqrt());
+            previous = current;
+        }
+        best
+    };
+    for scale in [1.0f32, 2.0] {
+        let panel = Rect {
+            x: 0,
+            y: 0,
+            width: (WIDTH as f32 * scale) as u32,
+            height: (HEIGHT as f32 * scale) as u32,
+        };
+        let s = f64::from(scale);
+        let at = |x: f64, y: f64| {
+            let (px, py) = data_to_px(&chart, x, y, s);
+            [px as f32, py as f32]
+        };
+        let (lo, hi) = genome.full_range();
+        let full = hi - lo;
+        let lasso: Vec<[f32; 2]> = (0..48)
+            .map(|k| {
+                let t = f64::from(k) / 48.0 * std::f64::consts::TAU;
+                // A lobed loop across segment boundaries.
+                let radius = 0.3 + 0.08 * (3.0 * t).cos();
+                at(
+                    lo + full * (0.5 + radius * t.cos()),
+                    50.0 + 100.0 * radius * t.sin(),
+                )
+            })
+            .collect();
+        let [x0, y0] = at(lo + full * 0.1, 80.0);
+        let [x1, y1] = at(lo + full * 0.35, 15.0);
+        let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        for (what, region, polygon) in [
+            ("lasso", SelectionRegion::Lasso(&lasso), &lasso[..]),
+            ("box", SelectionRegion::Box([x0, y0, x1, y1]), &corners[..]),
+        ] {
+            let request = renderer::GpuPickRequest::new(polygon[0], panel, scale, 0.0);
+            let selection = r
+                .shown(id, &request)
+                .chart_mut(id)
+                .unwrap()
+                .select_region(RegionSelectRequest::new("points", region, panel, scale))
+                .unwrap()
+                .resolve_blocking()
+                .unwrap();
+            assert_eq!(selection.series_len(), rows.len() as u32);
+            let (mut wanted, mut checked) = (0, 0);
+            for (i, &(seg, pos, val)) in rows.iter().enumerate() {
+                let p = at(genome.locate(seg, pos).expect("drawn"), val);
+                if edge(polygon, p) < 1.5 * scale {
+                    continue;
+                }
+                checked += 1;
+                let expect = inside(polygon, p);
+                wanted += usize::from(expect);
+                assert_eq!(
+                    selection.contains(i as u32),
+                    expect,
+                    "{what} {scale}x: row {i} (segment {seg}, {pos}) at {p:?}"
+                );
+            }
+            assert!(wanted > 5_000, "{what} {scale}x: {wanted} rows inside");
+            assert!(checked > rows.len() / 2, "{what} {scale}x: {checked}");
+        }
+    }
+}
+
+/// The measurement for `ci/shader-compilation.md` (run alone, in a fresh
+/// process each time, `--ignored --nocapture`): the genomic region
+/// module's size in both sets, the first genomic selection of a process
+/// (the registry, the pipeline's compile and the dispatch), a later one,
+/// and the peak RSS, over 100,000 rows on 23 segments with a 64-vertex
+/// lasso.
+#[cfg(feature = "region_select")]
+#[test]
+#[ignore = "measurement"]
+fn measure_genomic_region_selection() {
+    use renderer::{RegionSelectRequest, SelectionRegion};
+
+    for set in [renderer::ShaderSet::Basic, renderer::ShaderSet::Full] {
+        let source =
+            renderer::shader_assembly::module_by_set("pick_select_region_genomic", set).unwrap();
+        eprintln!("measure: module {set:?} {} bytes", source.len());
+    }
+    let genome = GenomicAxis::new(
+        (0..23)
+            .map(|k| GenomicSegment::new(format!("chr{}", k + 1), 200.0))
+            .collect::<Vec<_>>(),
+    );
+    let rows: Vec<(u32, f64, f64)> = (0..100_000u32)
+        .map(|i| {
+            let f = f64::from(i);
+            (
+                i % 23,
+                (f * 0.618_033_988_75).fract() * 200.0,
+                (f * 0.414_213_562_37).fract() * 100.0,
+            )
+        })
+        .collect();
+    let mut r = renderer();
+    upload(&mut r, &rows);
+    let config = bare_config(genome);
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
+    let id = r.register_chart(config, vec![series()]).unwrap();
+    let panel = Rect {
+        x: 0,
+        y: 0,
+        width: WIDTH,
+        height: HEIGHT,
+    };
+    let lasso: Vec<[f32; 2]> = (0..64)
+        .map(|k| {
+            let angle = k as f32 / 64.0 * std::f32::consts::TAU;
+            [240.0 + 150.0 * angle.cos(), 160.0 + 120.0 * angle.sin()]
+        })
+        .collect();
+    let request = renderer::GpuPickRequest::new(lasso[0], panel, 1.0, 0.0);
+    r.shown(id, &request);
+    for label in ["first", "later"] {
+        let started = std::time::Instant::now();
+        let selection = r
+            .chart_mut(id)
+            .unwrap()
+            .select_region(RegionSelectRequest::new(
+                "points",
+                SelectionRegion::Lasso(&lasso),
+                panel,
+                1.0,
+            ))
+            .unwrap()
+            .resolve_blocking()
+            .unwrap();
+        eprintln!(
+            "measure: {label} selection {:.3} s ({} rows)",
+            started.elapsed().as_secs_f64(),
+            selection.len()
+        );
+    }
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    if let Some(line) = status.lines().find(|line| line.starts_with("VmHWM")) {
+        eprintln!("measure: peak {line}");
+    }
+}

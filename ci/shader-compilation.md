@@ -5204,3 +5204,31 @@ Cost with the data (`a_million_rows_with_large_lassos`, lavapipe): one
 million rows take 40–46 ms with a 64-vertex lasso and 0.51–0.68 s with a
 1024-vertex one (rows times vertices; nothing is capped, rule 10). Chromium
 with SwiftShader is measured in the 0.20 final run.
+
+### Genomic axes (#684, #645)
+
+A series on a genomic axis selects through `pick_select_region_genomic`:
+the genomic nearest pick's fragments (`common/genomic.wgsl`,
+`nearest_project_genomic.wgsl`) and the same `region_entry.wgsl`, with
+one compute pipeline per shader set and one bind group layout (group 2:
+the region, the start table and the segment columns), created by the
+first selection of a genomic series and never prewarmed. No fragment
+changed; a chart that selects no genomic series compiles nothing new.
+
+| Module | Basic | Full |
+|---|---:|---:|
+| Genomic region selection, WGSL bytes | 51,033 | 68,424 |
+
+`crates/renderer/tests/genomic_render.rs`,
+`measure_genomic_region_selection` (ignored; run alone with
+`--ignored --nocapture`): 100,000 rows on 23 segments, a 64-vertex lasso,
+three fresh processes on lavapipe (Mesa 25.2.8,
+`MESA_SHADER_CACHE_DISABLE=true`), 2026-12-26. The peak RSS is the test
+process's, which also draws the chart for its pick ink, so it is not
+comparable with the flat measurement above.
+
+| | Median (min–max) |
+|---|---:|
+| First genomic selection | 0.148 s (0.140–0.150) |
+| Later selection | 0.009 s (0.007–0.009) |
+| Peak RSS of the process | 282.8 MiB (282.8–283.1) |

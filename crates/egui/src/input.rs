@@ -715,7 +715,7 @@ pub(crate) fn routes_annotations(config: &Config) -> bool {
 /// or box (the first and last of `vertices`), in document pixels, joined
 /// into the plot's region selection by `mode` (#684). Each series the
 /// region selection takes (points and lines on flat axes) is asked; one it
-/// refuses (bars, a genomic axis, 3D) keeps no selection. The rows are
+/// refuses (bars, 3D) keeps no selection. The rows are
 /// read back now, as a press pick is. A live plot selects nothing.
 pub(crate) fn select_region(
     renderer: &mut Renderer,
