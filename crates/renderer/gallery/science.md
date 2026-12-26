@@ -213,3 +213,15 @@ One synthetic tumour's single base substitutions in the 96 trinucleotide context
 **Theme:** the documented look (`Theme::default()`), with the classes' colours
 
 **Run:** `cargo run --locked -p figgy-renderer --example sbs96 -- target/sbs96`
+
+## Multiple sequence alignment
+
+<a href="../examples/bio_matrices.rs"><img src="../assets/gallery-msa.png" alt="Multiple sequence alignment of 24 protein sequences coloured by residue with a conservation track" width="760"></a>
+
+24 synthetic sequences of a protein family over 120 alignment columns (#672): a dense tile matrix whose glyph column is the host's residue code, one glyph per amino acid coloured by property class in the manner of the ClustalX scheme, and a gap's code past the glyph table, so it leaves the background cell. The host's conservation score (the share of the column's most common residue) is a step line with a fill in a track docked above the alignment (#647). The x axis prints columns from 1 through its unit. Residue letters inside the cells wait for the letter glyphs of #671.
+
+**Code:** [bio_matrices.rs](../examples/bio_matrices.rs), `alignment`
+
+**Theme:** the documented look (`Theme::default()`), with the residue colours
+
+**Run:** `cargo run --locked -p figgy-renderer --example bio_matrices -- target/bio-matrices`

@@ -1820,3 +1820,51 @@ fn a_spectrum_colours_each_bar_as_the_band_over_it() {
         other => panic!("expected bar 6, got {other:?}"),
     }
 }
+
+/// A sequence alignment (#672): a dense tile matrix whose glyph column is
+/// the residue code. Each cell draws its residue's glyph, a gap (a code
+/// past the glyph table) leaves the background cell and picks nothing,
+/// and a residue picks its entry, at 1x and 2x.
+#[test]
+fn an_alignment_draws_residues_by_code_and_leaves_gaps_empty() {
+    const COLUMNS: usize = 3;
+    // Two sequences: R B gap / gap R B, codes 0 red, 1 blue, 2 past the table.
+    let codes = vec![0u32, 1, 2, 2, 0, 1];
+    let mut r = renderer();
+    r.add_column("residue", &codes).unwrap();
+    let series = SeriesConfig::new(
+        "msa",
+        "",
+        "",
+        DataRenderType::TileMatrix(
+            TileMatrixSeries::new(vec![TileGlyph::new("R", RED), TileGlyph::new("B", BLUE)])
+                .with_glyph_column(Some("residue".into()))
+                .with_dense_columns(Some(COLUMNS as u32))
+                .with_background(Some(GREY)),
+        ),
+    );
+    let chart = chart(COLUMNS, 2);
+    let preds: [fn(&[u8]) -> bool; 3] = [is_red, is_blue, is_grey];
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, std::slice::from_ref(&series), scale);
+        harness::save(&format!("tile_alignment_{scale}x"), &img);
+        for (i, &code) in codes.iter().enumerate() {
+            let (x, y) = ((i % COLUMNS) as f64, (i / COLUMNS) as f64);
+            let (px, py) = at(&chart, x, y, scale);
+            assert!(
+                preds[code as usize](pixel(&img, px, py)),
+                "{scale}x entry {i}: {:?}",
+                pixel(&img, px, py)
+            );
+            let hit = pick(
+                &mut r,
+                &chart,
+                std::slice::from_ref(&series),
+                scale,
+                (px, py),
+            );
+            let want = (code < 2).then(|| ("msa".to_string(), i));
+            assert_eq!(hit, want, "{scale}x pick of entry {i}");
+        }
+    }
+}

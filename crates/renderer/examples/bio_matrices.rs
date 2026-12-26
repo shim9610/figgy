@@ -22,11 +22,16 @@
 //!   and the samples as dendrograms in docked tracks, and tissue and batch
 //!   strips. Both axes' `category_order` is the trees' leaf order, so the
 //!   value column stays in the host's gene-major order.
+//! - `gallery-msa.png` (#672): 24 sequences of a protein family over 120
+//!   alignment columns, a dense tile matrix whose glyph column is the
+//!   residue code (a gap's code is past the glyph table, so it leaves the
+//!   background cell), with the host's conservation in a docked track.
 //!
 //! The host computes every value read as data (CLAUDE.md rule 1): the
 //! alterations, the gene frequencies in the gene labels, the sample order,
 //! the intersection memberships and sizes, the fractions and the means, the
-//! z-scores and the clusterings (topology, merge heights, leaf order). The
+//! z-scores and the clusterings (topology, merge heights, leaf order), the
+//! residues and the conservation scores. The
 //! renderer places, sizes and colours the glyphs. The data is synthetic.
 //! The marginal bars are category bars in tracks docked to the matrix
 //! (#647); they keep their gene and sample indices and the order the
@@ -1031,6 +1036,171 @@ fn clustered_heatmap(r: &mut Renderer) -> Result<(Chart, Vec<SeriesConfig>)> {
     Ok((chart, series))
 }
 
+/// The 20 amino acids in one-letter code, coloured by property class in
+/// the manner of the ClustalX scheme: hydrophobic blue, positive red,
+/// negative magenta, polar green, glycine orange, proline yellow,
+/// aromatic cyan, cysteine pink.
+const RESIDUES: [(char, [u8; 3]); 20] = [
+    ('A', [128, 160, 240]),
+    ('I', [128, 160, 240]),
+    ('L', [128, 160, 240]),
+    ('M', [128, 160, 240]),
+    ('V', [128, 160, 240]),
+    ('F', [128, 160, 240]),
+    ('W', [128, 160, 240]),
+    ('K', [240, 21, 5]),
+    ('R', [240, 21, 5]),
+    ('D', [192, 72, 192]),
+    ('E', [192, 72, 192]),
+    ('N', [21, 192, 21]),
+    ('Q', [21, 192, 21]),
+    ('S', [21, 192, 21]),
+    ('T', [21, 192, 21]),
+    ('G', [240, 144, 72]),
+    ('P', [192, 192, 0]),
+    ('H', [21, 164, 164]),
+    ('Y', [21, 164, 164]),
+    ('C', [240, 128, 128]),
+];
+
+const MSA_ROWS: usize = 24;
+const MSA_COLUMNS: usize = 120;
+
+/// Registers the alignment's columns and returns its chart and series: a
+/// dense tile matrix of residue codes, one glyph per amino acid and gaps
+/// left empty, with the host's conservation score over it in a docked
+/// track.
+fn alignment(r: &mut Renderer) -> Result<(Chart, Vec<SeriesConfig>)> {
+    let mut rng = Rng(0x0a11_9e0c_0de5);
+    // A synthetic protein family: an ancestor, each sequence a copy with
+    // substitutions (rarer in three conserved blocks) and a few gaps.
+    let ancestor: Vec<u32> = (0..MSA_COLUMNS)
+        .map(|_| (rng.unit() * 20.0) as u32 % 20)
+        .collect();
+    let conserved =
+        |c: usize| (20..34).contains(&c) || (58..70).contains(&c) || (95..104).contains(&c);
+    const GAP: u32 = RESIDUES.len() as u32;
+    let mut codes = Vec::with_capacity(MSA_ROWS * MSA_COLUMNS);
+    for row in 0..MSA_ROWS {
+        // Each sequence's gaps: one run in a variable region, by row.
+        let gap_start = 40 + (row * 7) % 14;
+        let gap_len = if row % 3 == 0 { 3 + row % 4 } else { 0 };
+        for (c, &residue) in ancestor.iter().enumerate() {
+            let code = if (gap_start..gap_start + gap_len).contains(&c) || (c < 3 && row % 5 == 1) {
+                GAP
+            } else if rng.unit() < if conserved(c) { 0.05 } else { 0.45 } {
+                (rng.unit() * 20.0) as u32 % 20
+            } else {
+                residue
+            };
+            codes.push(code);
+        }
+    }
+    // The host's conservation: the share of non-gap residues that are the
+    // column's most common one.
+    let conservation: Vec<f32> = (0..MSA_COLUMNS)
+        .map(|c| {
+            let mut tally = [0u32; 20];
+            for row in 0..MSA_ROWS {
+                let code = codes[row * MSA_COLUMNS + c];
+                if code < GAP {
+                    tally[code as usize] += 1;
+                }
+            }
+            let present: u32 = tally.iter().sum();
+            let top = tally.iter().copied().max().unwrap_or(0);
+            if present == 0 {
+                0.0
+            } else {
+                top as f32 / present as f32
+            }
+        })
+        .collect();
+    r.add_column("msa.residue", &codes)?;
+    r.add_column(
+        "msa.position",
+        &(0..MSA_COLUMNS).map(|c| c as f32).collect::<Vec<_>>(),
+    )?;
+    r.add_column("msa.conservation", &conservation)?;
+    let ink = Color::from_rgb8(70, 70, 80);
+    let series = vec![
+        SeriesConfig::new(
+            "alignment",
+            "",
+            "",
+            DataRenderType::TileMatrix(
+                TileMatrixSeries::new(
+                    RESIDUES
+                        .iter()
+                        .map(|&(letter, [r, g, b])| {
+                            TileGlyph::new(letter.to_string(), Color::from_rgb8(r, g, b))
+                        })
+                        .collect::<Vec<_>>(),
+                )
+                // A gap's code is past the table: it draws nothing.
+                .with_glyph_column(Some("msa.residue".into()))
+                .with_dense_columns(Some(MSA_COLUMNS as u32))
+                .with_background(Some(Color::from_rgb8(245, 245, 245))),
+            ),
+        ),
+        SeriesConfig::new(
+            "conservation",
+            "msa.position",
+            "msa.conservation",
+            DataRenderType::Xy(XySeries::line(
+                DataLineStyleConfig::new()
+                    .with_line_color(ink)
+                    .with_line_width(1.0)
+                    .with_interpolation(renderer::data_config::LineInterpolation::StepMid)
+                    .with_fill(Some(renderer::data_config::LineFill::ToBaseline(0.0)))
+                    .with_fill_color(Some(Color::from_rgb8(150, 150, 165))),
+            )),
+        ),
+    ];
+    let names: Vec<String> = (0..MSA_ROWS)
+        .map(|row| format!("seq{:02}", row + 1))
+        .collect();
+    let mut chart = Chart::sized(1300, 620)
+        .with_title("Alignment of 24 sequences of a protein family")
+        .with_x_title("Alignment column");
+    {
+        let config = chart.config_mut();
+        // Columns on a numeric axis (cell p spans p - 0.5..p + 0.5),
+        // labelled from 1.
+        config.bottom_x.min = -0.5;
+        config.bottom_x.max = MSA_COLUMNS as f64 - 0.5;
+        config.bottom_x.major_spacing = 10.0;
+        config.bottom_x.minor_count = 0;
+        config.bottom_x.unit = Some(renderer::config::AxisUnit::new(1.0, 1.0));
+        // The first sequence on top: slot 0, the bottom row, holds the
+        // last.
+        config.left_y.categories = Some(categories(&names));
+        config.left_y.category_order = Some((0..MSA_ROWS as u32).rev().collect::<Vec<_>>().into());
+        config.left_y.tick = renderer::config::TickVisibility::None;
+        config.left_y.label_style.font_size = 11.0;
+        config.grid.show_major_x = false;
+        config.grid.show_major_y = false;
+        config.grid.show_minor_x = false;
+        config.grid.show_minor_y = false;
+        config.legend.visible = false;
+        let mut track = bar_track(
+            CellRef::Parent,
+            DockSide::Top,
+            70.0,
+            6.0,
+            1.0,
+            0.5,
+            false,
+            "Cons.",
+            "conservation",
+        );
+        track.config.set_bar_groups(None);
+        config.subplots.push(track);
+    }
+    chart.fit_layout();
+    Ok((chart, series))
+}
+
 fn save(r: &mut Renderer, chart: &Chart, series: &[SeriesConfig], path: &Path) -> Result {
     r.save_blocking(
         ExportSource::chart(chart, series),
@@ -1060,5 +1230,7 @@ fn main() -> Result {
         &series,
         &out.join("gallery-clustered-heatmap.png"),
     )?;
+    let (chart, series) = alignment(&mut r)?;
+    save(&mut r, &chart, &series, &out.join("gallery-msa.png"))?;
     Ok(())
 }
