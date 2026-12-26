@@ -166,7 +166,11 @@ impl EmitEntry {
             BarLayerKind::BoxPlot => Self::BoxPlots,
             BarLayerKind::Violins => Self::Violins,
             BarLayerKind::BoxPoints => Self::BoxPoints,
-            BarLayerKind::Histogram | BarLayerKind::RangeLinks => return None,
+            // A tile matrix has no emit entry (#648): `check_marks_panel`
+            // refuses its panel.
+            BarLayerKind::Histogram | BarLayerKind::RangeLinks | BarLayerKind::TileMatrix => {
+                return None;
+            }
         })
     }
 
@@ -181,7 +185,7 @@ impl EmitEntry {
             BarLayerKind::RangeBars => Self::RangeBarSelection,
             BarLayerKind::BoxPlot => Self::BoxPlotSelection,
             BarLayerKind::Violins => Self::ViolinSelection,
-            BarLayerKind::RangeLinks => return None,
+            BarLayerKind::RangeLinks | BarLayerKind::TileMatrix => return None,
         })
     }
 
@@ -1020,7 +1024,9 @@ impl<'a> EmitSource<'a> {
                 (EmitEntry::BoxPlotSelection, BOX_HIGHLIGHT_RECORDS)
             }
             data_render::BarLayerKind::Violins => (EmitEntry::ViolinSelection, VIOLIN_RECORDS),
-            data_render::BarLayerKind::RangeLinks => return None,
+            data_render::BarLayerKind::RangeLinks | data_render::BarLayerKind::TileMatrix => {
+                return None;
+            }
         };
         let (entry, per) = entry;
         // The body style, resolved as the body draws, and the highlight's

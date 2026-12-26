@@ -152,6 +152,8 @@ pub(super) fn stream_config_equal(left: &Config, right: &Config, series: &[Serie
         && super::registry::break_geometry_equal(&left.left_y, &right.left_y)
         && super::registry::genomic_geometry_equal(&left.bottom_x, &right.bottom_x)
         && super::registry::genomic_geometry_equal(&left.left_y, &right.left_y)
+        && left.bottom_x.category_order == right.bottom_x.category_order
+        && left.left_y.category_order == right.left_y.category_order
         && left.data_area().ok().map(|area| area.0)
             == right.data_area().ok().map(|area| area.0)
         && overlay_geometry_equal(left, right)

@@ -3212,6 +3212,71 @@ compiled, where a linear chart's kernel comes from the bar module already
 in use. Later frames of a genomic chart are within the spread of a linear
 one, and no pipeline of a chart without a genomic axis changes.
 
+## Tile matrices (#648)
+
+The tile matrix adds one module, `tile_matrix` (the shared fragments,
+`tile_matrix/tile_input.wgsl` and `tile_matrix/tile_entry.wgsl`), compiled
+only when a tile matrix is first drawn or picked (and by the full
+prewarm), over the category bar pipeline layout: no binding or bind group
+layout is added or changed. Per shader set it holds two render pipelines
+(the draw and the picked entry's ring, each at the target's sample count)
+and two compute pipelines (the typed pick and its reduction). Every other
+module is byte-identical before and after (`MODULES_BY_SET`, both sets),
+and so is every existing pipeline; the prewarm contract is regenerated to
+list the new ones.
+
+| Module | Basic before | Basic after | Full before | Full after |
+|---|---:|---:|---:|---:|
+| Tile matrix (`TILE_MATRIX_SHADER_BY_SET`), WGSL bytes | – | 54,582 | – | 71,973 |
+
+Scenes `bars-flat` (lavapipe) and `bars-labels` (browser), the control,
+and the new `tiles`, an oncoprint of 40 samples by 10 genes with 200
+entries of three glyphs over grey background cells, of
+`crates/renderer/tests/value_label_measure.rs` and
+`crates/web/tests/value_label_timing.rs`. Before is integration/0.20 at
+799ef363, after is this change; each run in a fresh process or browser
+(lavapipe, Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`, release,
+480 × 360; headed Chromium with SwiftShader under Xvfb, the GPU process's
+peak RSS sampled every 0.1 s). Three runs each, medians (min–max),
+measured on 2026-12-26. The lavapipe after build registers the tile
+scene's three 200-value columns in every scene.
+
+lavapipe:
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| Bars, before | 0.441 s (0.434–0.463) | 0.383 s (0.383–0.468) | 0.283 s (0.283–0.289) | 137 MiB (136–137) |
+| Bars, after | 0.436 s (0.433–0.437) | 0.384 s (0.383–0.393) | 0.281 s (0.281–0.282) | 138 MiB (138–138) |
+| Tiles | 0.299 s (0.298–0.301) | 0.255 s (0.252–0.256) | 0.165 s (0.164–0.169) | 133 MiB (133–134) |
+
+Chromium + SwiftShader:
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| Bars, before | 1.20 s (1.16–1.40) | 0.10 s (0.09–0.10) | 0.84 s (0.83–1.01) | 417 MiB (416–425) |
+| Bars, after | 1.18 s (1.11–1.19) | 0.10 s (0.10–0.11) | 0.91 s (0.88–0.99) | 419 MiB (396–424) |
+| Tiles | 0.48 s (0.47–0.48) | 0.03 s (0.03–0.03) | 0.67 s (0.66–0.71) | 396 MiB (394–400) |
+
+The bar scene's medians lie inside each other's ranges: no existing module
+changed. The tile scene's first pick includes the compile of its own pick
+kernels, which no other chart needs.
+
+The tile matrix module's own compile, from the compilation capture
+(`all_shader_compilation_times_and_entry_coverage`, lavapipe, one run):
+
+| Pipeline | Basic, 1 sample | Basic, 4 samples | Full, 1 sample | Full, 4 samples |
+|---|---:|---:|---:|---:|
+| Tile matrix module | 3.7 ms | 4.0 ms | 5.5 ms | 6.5 ms |
+| Draw | 33 ms | 35 ms | 68 ms | 74 ms |
+| Picked entry ring | 14 ms | 14 ms | 33 ms | 35 ms |
+| Typed pick | 19 ms | – | 45 ms | – |
+| Pick reduction | 6 ms | – | 7 ms | – |
+
+The first browser measurement failed: Tint refused the draw's `fwidth`
+after a branch on a fragment input (uniform control flow), which naga, the
+validator of the WGSL tests, does not check. The derivative is now taken
+before any branch; the numbers above are after that fix.
+
 ## Export fixes (#790, #792, #795)
 
 `material_surface` and `material_texture` (`common/material.wgsl`) take the

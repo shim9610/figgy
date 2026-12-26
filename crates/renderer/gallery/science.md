@@ -105,3 +105,27 @@ A 400 kb window of chromosome 7 on a genomic x axis (#665): gene models from exi
 **Theme:** the documented look (`Theme::default()`), with the series' own colours
 
 **Run:** `cargo run --locked --release -p figgy-renderer --example genome_tracks -- target/genome-tracks`
+
+## Volcano plot
+
+<a href="../examples/volcano_ma.rs"><img src="../assets/gallery-volcano.png" alt="Volcano plot of a differential expression study" width="760"></a>
+
+A synthetic differential expression study of 20,000 genes (#652): log2 fold change against −log10 p, in three marker series the host splits by significance class, the fold change and p thresholds as dashed reference lines, and the ten most significant genes named by text annotations with leaders, placed by the host.
+
+**Code:** [volcano_ma.rs](../examples/volcano_ma.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), with the classes' own colours
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example volcano_ma -- target/volcano-ma`
+
+## MA plot
+
+<a href="../examples/volcano_ma.rs"><img src="../assets/gallery-ma.png" alt="MA plot of the same study" width="760"></a>
+
+The same genes' mean log2 expression against log2 fold change, in the same classes, with the fold change thresholds.
+
+**Code:** [volcano_ma.rs](../examples/volcano_ma.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), with the classes' own colours
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example volcano_ma -- target/volcano-ma`

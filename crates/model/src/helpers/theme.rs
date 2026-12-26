@@ -2991,6 +2991,8 @@ impl Theme {
             | DataRenderType::Molecule(_)
             // A cartoon's colours come from its structure, ids or values.
             | DataRenderType::Cartoon(_)
+            // A tile matrix's colours are its glyph table's (#648).
+            | DataRenderType::TileMatrix(_)
             | DataRenderType::RangeLinks(_) => {}
         }
         if let DataRenderType::RangeBars(RangeBarSeries {
