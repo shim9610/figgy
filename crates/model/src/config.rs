@@ -1649,6 +1649,7 @@ fn scale_axis_in_place(axis: &mut AxisOptions, s: f32) {
         cross_at: _,
         // A tick policy, not pixels.
         log_ticks: _,
+        log_base: _,
         // The gap and the mark are in pixels (#249).
         breaks,
         // Shown units, not pixels.

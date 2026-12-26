@@ -781,6 +781,8 @@ export interface FiggyAxisOptions {
     category_groups?: FiggyCategoryGroups | null;
     cross_at?: number | null;
     log_ticks?: FiggyLogTickPolicy;
+    /** The base of a logarithmic axis' ticks and power labels (#820). */
+    log_base?: FiggyLogBase;
     breaks?: FiggyAxisBreaks | null;
     unit?: FiggyAxisUnit | null;
     category_bands?: FiggyCategoryBands | null;
@@ -2771,6 +2773,8 @@ export interface FiggyPlainNumberFormat {
 }
 
 export type FiggyDurationUnit = "Seconds" | "Minutes" | "Hours";
+
+export type FiggyLogBase = "Ten" | "Two" | "E";
 
 export interface FiggyTimestampLabelFormat {
     unit: FiggyTimestampUnit;

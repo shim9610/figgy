@@ -142,6 +142,7 @@ GPU 컬럼 풀에 올리지 않는 비상주(스트리밍) 컬럼 등록, 원본
 |---|---|
 | `scale` (AxisScale) | `"Linear"` `"Logarithmic"` `{ "Probability": "Normal" }` `{ "Probability": "Weibull" }` `{ "Probability": "Logistic" }` (#209, 범위는 `(0, 1)` 안의 확률) `"WebMercator"` (#699, 데카르트 차트의 y축만, 범위는 ±85.0511287798 안의 도 단위 위도) |
 | `log_ticks` (LogTickPolicy) | `"Decades"` `"Adaptive"` |
+| `log_base` (LogBase) | `"Ten"` (기본값, 생략) `"Two"` `"E"` (#820) |
 | `breaks.style` (AxisBreakStyle) | `"Continuous"` `"Panels"` |
 | `breaks.mark` (BreakMark) | `"None"` `{ "Slash": { "size": 6.0, "width": 1.0 } }` `{ "Slash": { "size": 6.0, "color": { ... }, "width": 1.0 } }` |
 | `breaks.sizing` (PieceSizing) | `"by_value"` `"equal"` `{ "weights": [1.0, 9.0] }` (#205) |
