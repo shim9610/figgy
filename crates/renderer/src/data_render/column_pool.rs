@@ -142,6 +142,7 @@ mod alloc;
 mod expand;
 mod monitor;
 mod transactions;
+mod tree_layout;
 
 pub(crate) use alloc::COLUMN_HEADER_BYTES;
 // The map tile arena (#699) allocates with the pool's first-fit allocator.
@@ -166,6 +167,8 @@ pub(crate) use transactions::StreamedColumnUpload;
 pub use transactions::{ColumnRemoval, ColumnUpsert};
 pub(crate) use transactions::{ColumnSourcesBatch, ResidentBatchCapacityError};
 pub(crate) use transactions::{ColumnStaging, ColumnStagingError};
+pub(crate) use tree_layout::TREE_RECORD_PAIRS;
+use tree_layout::{TreeLayoutError, TreeLayoutSource};
 
 /// Alignment (in bytes) for every offset and size in the pool.
 pub const ALIGN: u64 = 256;
@@ -229,6 +232,10 @@ pub(crate) type RaggedId = ColumnId;
 /// The id of a triangle index column in the pool (#210). It shares the one id
 /// space of columns, records and ragged columns.
 pub(crate) type TriangleId = ColumnId;
+
+/// The id of a tree column in the pool (#646). It shares the one id space
+/// of columns, records, ragged and triangle columns.
+pub(crate) type TreeId = ColumnId;
 
 /// A record schema: the field names in slot order, each with whether the
 /// field is required. Static per consumer; a record's fields are checked by
@@ -306,6 +313,26 @@ pub struct TriangleSource<'a> {
     pub indices: &'a dyn ColumnSource,
 }
 
+/// A tree column (#646): one row per node, in pre-order (a node comes
+/// before its descendants and every subtree is a contiguous run of rows),
+/// row `i` holding the row of its parent, or [`TREE_ROOT`] for a root.
+/// Several roots make a forest.
+///
+/// The source writes every parent once, in row order, each an integer.
+/// [`crate::Renderer::upsert_tree`] reads it once, while it lays the tree
+/// out, and rejects with an explicit error a source that is empty, out of
+/// order, names a parent that is not on the current root path (the rows are
+/// not in pre-order), or does not start with a root. The pool keeps no
+/// parent on the CPU: the tree column's one member holds, per node, its
+/// parent and the renderer's layout record (`SHADER_COMMON.md` §5.33).
+#[derive(Clone, Copy)]
+pub struct TreeSource<'a> {
+    pub parent: &'a dyn ColumnSource,
+}
+
+/// The parent of a root in a [`TreeSource`]: `u32::MAX`.
+pub const TREE_ROOT: u32 = u32::MAX;
+
 /// One upload of a batch transaction (#311,
 /// `crate::ChartMut::begin_replace_sources`): a plain column, a record or a
 /// ragged column, inserted under its id or replacing what the id holds of
@@ -380,6 +407,20 @@ pub struct TriangleStats {
     pub max_index: u32,
 }
 
+/// The scalar statistics of a tree column (#646), measured while it was
+/// laid out: no node is kept, only these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TreeStats {
+    /// The node count: the tree column's rows.
+    pub nodes: u32,
+    /// The leaves: the slots the leaf axis spans, `0..leaves`.
+    pub leaves: u32,
+    /// The roots: 1 for a tree, more for a forest.
+    pub roots: u32,
+    /// The largest edge count from a node to its root.
+    pub max_depth: u32,
+}
+
 /// A resident record: its member columns in schema order, a fixed array with
 /// no `Vec`. `epoch` is the allocation epoch of its first member column; a
 /// replacement always has a larger one.
@@ -422,6 +463,15 @@ pub(crate) struct TriangleSlot {
     /// The allocation epoch of this upload: a fit's stamp (#570).
     pub epoch: u64,
     pub stats: TriangleStats,
+}
+
+/// A resident tree column: its one member column, the layout record.
+#[derive(Debug, Clone)]
+pub(crate) struct TreeSlot {
+    pub record: ColumnId,
+    /// The allocation epoch of this upload: a fit's stamp (#570).
+    pub epoch: u64,
+    pub stats: TreeStats,
 }
 
 /// A record looked up in the pool ([`ColumnPool::record`]).
@@ -483,6 +533,30 @@ impl<'a> RaggedRef<'a> {
     /// The offsets column; `None` as for [`Self::values`].
     pub fn offsets(&self) -> Option<ColumnHandle> {
         self.pool.handle_for(&self.slot.offsets)
+    }
+}
+
+/// A tree column looked up in the pool ([`ColumnPool::tree`], #646).
+#[derive(Clone, Copy)]
+pub struct TreeRef<'a> {
+    pool: &'a ColumnPool,
+    slot: &'a TreeSlot,
+}
+
+impl<'a> TreeRef<'a> {
+    pub(crate) fn slot(&self) -> &'a TreeSlot {
+        self.slot
+    }
+
+    pub fn stats(&self) -> TreeStats {
+        self.slot.stats
+    }
+
+    /// The layout record column: [`TREE_RECORD_PAIRS`] pairs per node.
+    /// `None` only if the member was removed from under its tree column,
+    /// which the pool's own remove and upsert reject.
+    pub fn record(&self) -> Option<ColumnHandle> {
+        self.pool.handle_for(&self.slot.record)
     }
 }
 
@@ -719,6 +793,8 @@ pub struct ColumnPool {
     raggeds: HashMap<RaggedId, RaggedSlot>,
     /// Resident triangle index columns; their member columns are in `slots`.
     triangles: HashMap<TriangleId, TriangleSlot>,
+    /// Resident tree columns (#646); their member columns are in `slots`.
+    trees: HashMap<TreeId, TreeSlot>,
     /// Kept sorted by offset (coalesce and first-fit both rely on this).
     free: Vec<FreeRegion>,
     generation: u32,
@@ -788,6 +864,7 @@ impl ColumnPool {
             records: HashMap::new(),
             raggeds: HashMap::new(),
             triangles: HashMap::new(),
+            trees: HashMap::new(),
             free: vec![FreeRegion {
                 offset: 0,
                 size: capacity,
@@ -879,6 +956,7 @@ impl ColumnPool {
             self.records.clear();
             self.raggeds.clear();
             self.triangles.clear();
+            self.trees.clear();
             self.allocation_epochs.clear();
             self.free.clear();
             self.free.push(FreeRegion {

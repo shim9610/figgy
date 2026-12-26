@@ -80,6 +80,8 @@ impl Renderer {
                                 pool.triangles(column)
                                     .map(|triangles| triangles.stats().triangles as usize * 3)
                             })
+                            // A tree column (#646) holds one row per node.
+                            .or_else(|| pool.tree(column).map(|tree| tree.stats().nodes as usize))
                     })
                     .map_err(|kind| FiggyError::InvalidConfig {
                         field: "picked_data",

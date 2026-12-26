@@ -159,7 +159,7 @@ GPU 컬럼 풀에 올리지 않는 비상주(스트리밍) 컬럼 등록, 원본
 | `line_style` (LineStylePreset) | `"Solid"` `"Dash"` `"Dot"` `"DashDot"` `"DashDotDot"` `"ShortDash"` `"ShortDot"` `"ShortDashDot"` `"LongDash"` `"LongDashDot"` `"LongDashDotDot"` |
 | `corner` (LegendCorner) | `"TopLeft"` `"TopRight"` `"BottomLeft"` `"BottomRight"` |
 | `point_shape` (ScatterShape) | `"Circle"` `"Square"` `"Triangle"` `"Diamond"` `"Cross"` `"CircleFilled"` `"SquareFilled"` `"TriangleFilled"` `"DiamondFilled"` `"TriangleDown"` `"TriangleLeft"` `"TriangleRight"` `"Plus"` `"Pentagon"` `"Hexagon"` `"Octagon"` `"Star"` `"TriangleDownFilled"` `"TriangleLeftFilled"` `"TriangleRightFilled"` `"PlusFilled"` `"CrossFilled"` `"PentagonFilled"` `"HexagonFilled"` `"OctagonFilled"` `"StarFilled"` |
-| `render_type` (DataRenderType, 태그) | `"Scatter"` `"Line"` `"ScatterLine"` `"ScatterErrorbarX"` `"ScatterErrorbarY"` `"ScatterErrorbarXY"` `"LineScatterErrorbarX"` `"LineScatterErrorbarY"` `"LineScatterErrorbarXY"` `"Histogram"` `"Heatmap"` `"Contour"` `"HeatmapContour"` `"Vector"` `"CategoryBars"` `"BoxPlot"` `"RangeBars"` `"RangeLinks"` `"Radar"` `"Ternary"` `"Streamlines"` `"RgbImage"` `"Parallel"` `"EnergyLevels"` `"TriMesh"` `"Feynman"` `"MonotonicLine"` `"Molecule"` `"Cartoon"` |
+| `render_type` (DataRenderType, 태그) | `"Scatter"` `"Line"` `"ScatterLine"` `"ScatterErrorbarX"` `"ScatterErrorbarY"` `"ScatterErrorbarXY"` `"LineScatterErrorbarX"` `"LineScatterErrorbarY"` `"LineScatterErrorbarXY"` `"Histogram"` `"Heatmap"` `"Contour"` `"HeatmapContour"` `"Vector"` `"CategoryBars"` `"BoxPlot"` `"RangeBars"` `"RangeLinks"` `"Radar"` `"Ternary"` `"Streamlines"` `"RgbImage"` `"Parallel"` `"EnergyLevels"` `"TriMesh"` `"Feynman"` `"MonotonicLine"` `"Molecule"` `"Cartoon"` `"Tree"` |
 | `err_x` / `err_y` (ErrorRef, 태그) | `"Symmetric"` (`{column}`) / `"Asymmetric"` (`{lower, upper}`) |
 | `side` (Side) | `"Top"` `"Bottom"` `"Left"` `"Right"` |
 | `align` (BarAlign, 색상 막대) | `"Start"` `"Center"` `"End"` |
@@ -1729,6 +1729,66 @@ the series names its vertex heights in `"z_column"` (rejected when absent),
 box floor. A pick answers the triangle the pixel shows, or a floor contour,
 and the picked triangle's `selectionDetails()` also carries `z` (the three
 vertex heights).
+
+<a id="tree-render_type"></a>
+
+## `Tree` render_type
+
+A tree series ([#646](https://github.com/shim9610/figgy/issues/646)) draws
+a rooted tree or a forest: a phylogram, a cladogram or a clustering
+dendrogram. Register its topology with `registerTree(id, Uint32Array)`: one
+row per node in pre-order (every node before its children), each the row of
+its parent or `0xFFFFFFFF` for a root. The series names that tree column in
+its leaf-axis slot (`y_column` when `depth_axis` is `"X"`, the default;
+`x_column` when it is `"Y"`) and, in the depth-axis slot, an ordinary
+column holding each node's distance from the root or, for a dendrogram,
+its merge height. With `"depth": "Topology"` the depth is the node's edge
+count from its root and the distance slot may be `""`.
+
+The host computes the data (the topology, the distances, the leaf order);
+the renderer only places it: the `r`-th leaf in row order sits at `r` on
+the leaf axis, so a heatmap whose rows follow the same order lines up with
+the leaves, and an internal node sits at the midpoint of its first and
+last child. Nothing is reordered.
+
+```json
+{
+  "series_id": "phylo",
+  "x_column": "distance",
+  "y_column": "nodes",
+  "render_type": {
+    "Tree": {
+      "line": { "line_style": "Solid", "line_color": { "r": 0.1, "g": 0.1, "b": 0.1, "a": 1.0 }, "line_width": 1.5 },
+      "shape": "Elbow",
+      "align_tips": true,
+      "nodes": { "on": "Internal", "radius_px": 3.0 },
+      "collapsed": [4],
+      "wedge_color": { "r": 0.2, "g": 0.4, "b": 0.8, "a": 0.4 }
+    }
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `line` | The edges' stroke: solid, linear, no fill. |
+| `shape` | `"Elbow"` (default): along the leaf axis at the parent's depth, then along the depth axis. `"Slanted"`: straight from the parent. |
+| `depth` | `"Distance"` (default): the distance column's value. `"Topology"`: the edge count from the root. |
+| `depth_axis` | `"X"` (default): depth along `bottom_x`. `"Y"`: depth along `left_y` (a dendrogram on its leaves, or a circular tree on a polar chart). |
+| `align_tips` | Extends each leaf to the deepest tip, in the same stroke. |
+| `nodes` | Dots: `on` (`"All"`, `"Leaves"` or `"Internal"`), `radius_px` and an optional `color`. |
+| `collapsed` | Rows of collapsed nodes, strictly ascending: each draws a wedge over its leaves out to its clade's deepest node in place of its clade. Positions do not move. A row past the tree is an error. |
+| `wedge_color` | The wedges' fill; the line colour, faded, when absent. |
+
+On a polar chart with `"depth_axis": "Y"` the leaves run round the angle
+axis (give it one category per leaf) and the depth along the radius; the
+elbows' leaf-axis legs are arcs. A pick answers the node whose edge or dot
+is nearest as a `"point"` (`point_index` the row); the picked node's whole
+subtree is redrawn in the selection's colour. `selectionDetails()` carries
+`index` (the row) and `distance` (the distance column's value, `null` for
+a cladogram without one); `stepSelection(dx, 0)` walks the rows in
+pre-order. Streamed tree columns are refused, and the vector SVG export
+refuses tree series.
 
 <a id="monotonicline-render_type"></a>
 

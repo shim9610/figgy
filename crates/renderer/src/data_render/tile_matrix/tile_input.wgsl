@@ -363,7 +363,8 @@ fn tile_distance(p: vec2<f32>, rect: vec4<f32>, metrics: vec4<f32>) -> vec2<f32>
         let shape = u32(metrics.y);
         let base = base_shape_id(shape);
         let filled = shape_is_filled(shape);
-        let d = shape_distance(base, q, min(half.x, half.y), filled);
+        // Marker shapes are defined y up; `p` is y down.
+        let d = shape_distance(base, vec2<f32>(q.x, -q.y), min(half.x, half.y), filled);
         return vec2<f32>(d, select(0.0, 1.0, filled));
     }
     return vec2<f32>(sd_box(q, half), 1.0);

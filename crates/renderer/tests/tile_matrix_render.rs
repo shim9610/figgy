@@ -1069,3 +1069,247 @@ fn the_whole_chart_fit_reads_dense_and_categorical_tile_matrices() {
     );
     r.chart_mut(id).unwrap().remove().unwrap();
 }
+
+/// A marker glyph keeps the marker's orientation: a filled triangle points
+/// up, as a scatter marker of that shape does. It pointed down from the
+/// tile matrix's first release (#786) until the y-down cell frame was
+/// flipped for the marker's y-up shape.
+#[test]
+fn a_triangle_glyph_points_up() {
+    let mut r = renderer();
+    r.add_column("x", &vec![0u32]).unwrap();
+    r.add_column("y", &vec![0u32]).unwrap();
+    let series = SeriesConfig::new(
+        "fusion",
+        "x",
+        "y",
+        DataRenderType::TileMatrix(TileMatrixSeries::new(vec![
+            TileGlyph::new("fusion", RED).with_shape(TileShape::Marker(
+                renderer::data_config::ScatterShape::TriangleFilled,
+            )),
+        ])),
+    );
+    let chart = chart(1, 1);
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, std::slice::from_ref(&series), scale);
+        let region = cell(&chart, 0.0, 0.0, scale);
+        let (x0, y0, x1, y1) = bbox(&img, region, is_red).expect("a triangle");
+        let width_at = |y: u32| (x0..=x1).filter(|&x| is_red(pixel(&img, x, y))).count();
+        let (top, bottom) = (width_at(y0 + (y1 - y0) / 5), width_at(y1 - (y1 - y0) / 5));
+        assert!(
+            top < bottom,
+            "{scale}x top row {top} px, bottom row {bottom} px"
+        );
+    }
+}
+
+/// An oncoprint's gene order (#660): the host sorts both axes, and each
+/// cell keeps its gene and sample while the rows and columns move.
+#[test]
+fn an_oncoprint_orders_genes_and_samples_together() {
+    let mut r = renderer();
+    let series = oncoprint(&mut r);
+    let mut chart = chart(4, 3);
+    chart.config_mut().bottom_x.category_order = Some(Arc::from([3u32, 2, 1, 0]));
+    chart.config_mut().left_y.category_order = Some(Arc::from([2u32, 1, 0]));
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, std::slice::from_ref(&series), scale);
+        // Sample 0, gene 0 (the amplification) in slot (3, 2); sample 3,
+        // gene 1 (the mutation) in slot (0, 1); sample 1, gene 2 (the
+        // deletion) in slot (2, 0).
+        assert!(
+            bbox(&img, cell(&chart, 3.0, 2.0, scale), is_red).is_some(),
+            "{scale}x amplification"
+        );
+        let (mx, my) = at(&chart, 0.0, 1.0, scale);
+        assert!(is_green(pixel(&img, mx, my)), "{scale}x mutation");
+        let (bx, by) = at(&chart, 2.0, 0.0, scale);
+        assert!(is_blue(pixel(&img, bx, by)), "{scale}x deletion");
+    }
+    // A pick reports the entry, not the slot.
+    assert_eq!(
+        pick(
+            &mut r,
+            &chart,
+            std::slice::from_ref(&series),
+            1.0,
+            at(&chart, 2.0, 0.0, 1.0)
+        ),
+        Some(("onco".into(), 2))
+    );
+}
+
+/// The bars and the matrix of an UpSet plot (#660): intersection sizes as
+/// category bars in the parent, the membership matrix in a subplot below
+/// that follows the parent's x. Each bar stands over its column of dots;
+/// a pick on the active subplot reports the membership entry.
+#[test]
+fn an_upset_plot_stands_each_bar_over_its_column_of_dots() {
+    let mut r = renderer();
+    r.add_column("pos", &vec![0.0f32, 1.0, 2.0]).unwrap();
+    r.add_column("size", &vec![3.0f32, 2.0, 1.0]).unwrap();
+    r.add_column("ix", &vec![0u32, 1, 1, 2]).unwrap();
+    r.add_column("set", &vec![0u32, 0, 1, 1]).unwrap();
+    let bars = SeriesConfig::category_bars("sizes", "pos", "size").color(RED);
+    let dots = SeriesConfig::new(
+        "dots",
+        "ix",
+        "set",
+        DataRenderType::TileMatrix(
+            TileMatrixSeries::new(vec![
+                TileGlyph::new("member", BLUE)
+                    .with_shape(TileShape::Marker(
+                        renderer::data_config::ScatterShape::CircleFilled,
+                    ))
+                    .with_bounds([0.25, 0.25, 0.75, 0.75]),
+            ])
+            .with_background(Some(GREY)),
+        ),
+    );
+    let mut parent = chart(3, 0).config().clone();
+    parent.left_y.categories = None;
+    parent.left_y.min = 0.0;
+    parent.left_y.max = 4.0;
+    let mut matrix = chart(3, 2).config().clone();
+    matrix.chart_area.0.y = HEIGHT;
+    let mut cell_ = renderer::Subplot::new(matrix.clone(), &["dots"]);
+    cell_.link_x = Some(renderer::CellRef::Parent);
+    parent.subplots.push(cell_);
+    let document = Chart::new(parent);
+    let matrix = Chart::new(matrix);
+    let series = [bars, dots];
+    for scale in [1.0f32, 2.0] {
+        let img = r
+            .export_rgba(
+                renderer::ExportSource::chart(&document, &series),
+                renderer::ExportOptions::document(scale),
+            )
+            .block_on()
+            .unwrap();
+        harness::save(&format!("tile_upset_bars_{scale}x"), &img);
+        for (i, size) in [3.0, 2.0, 1.0].into_iter().enumerate() {
+            let x = i as f64;
+            // The bar's top, and the dot below it in the same pixel column.
+            let (px, below) = to_px(&document, x, size - 0.2, scale);
+            let (_, above) = to_px(&document, x, size + 0.2, scale);
+            assert!(
+                is_red(pixel(&img, px as u32, below as u32)),
+                "{scale}x bar {i}"
+            );
+            assert!(
+                !is_red(pixel(&img, px as u32, above as u32)),
+                "{scale}x bar {i} top"
+            );
+            let set = if i == 2 { 1.0 } else { 0.0 };
+            let (dx, dy) = at(&matrix, x, set, scale);
+            assert!(
+                (dx as f64 - px).abs() <= 1.0,
+                "{scale}x column {i} {dx} vs {px}"
+            );
+            assert!(is_blue(pixel(&img, dx, dy)), "{scale}x dot {i}");
+        }
+    }
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
+    let id = r
+        .register_chart(document.config().clone(), series.to_vec())
+        .unwrap();
+    r.chart_mut(id)
+        .unwrap()
+        .set_active_layer(renderer::LayerRef::Subplot(0))
+        .unwrap();
+    let (x, y) = at(&matrix, 1.0, 1.0, 1.0);
+    let request = renderer::GpuPickRequest::new(
+        [x as f32, y as f32],
+        Rect {
+            x: 0,
+            y: 0,
+            width: WIDTH,
+            height: 2 * HEIGHT,
+        },
+        1.0,
+        4.0,
+    );
+    let hit = test_gpu::block_on(
+        r.chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
+    assert!(
+        matches!(
+            &hit,
+            Some(renderer::PickedData::Point { series_id, point_index: 2, .. }) if series_id == "dots"
+        ),
+        "{hit:?}"
+    );
+    r.chart_mut(id).unwrap().remove().unwrap();
+}
+
+/// A dot plot's size key (#654): a second tile matrix in a subplot with
+/// the same size map and cell size draws a fraction's dot as large as the
+/// plot's dot of that fraction.
+#[test]
+fn a_dot_plot_key_draws_each_fraction_as_the_plot_does() {
+    let mut r = renderer();
+    r.add_column("gene", &vec![0u32, 1]).unwrap();
+    r.add_column("cell", &vec![0u32, 0]).unwrap();
+    r.add_column("fraction", &vec![0.25f32, 1.0]).unwrap();
+    r.add_column("key", &vec![1.0f32, 0.25]).unwrap();
+    let dots = |id: &str, size: &str, color: Color| {
+        SeriesConfig::new(
+            id,
+            "gene",
+            "cell",
+            DataRenderType::TileMatrix(
+                TileMatrixSeries::new(vec![TileGlyph::new("dot", color).with_shape(
+                    TileShape::Marker(renderer::data_config::ScatterShape::CircleFilled),
+                )])
+                .with_size_map(Some(TileSizeMap::new(size, 0.0, 1.0, 0.1, 1.0))),
+            ),
+        )
+    };
+    let plot = chart(2, 1).config().clone();
+    let mut key = plot.clone();
+    key.chart_area.0.y = HEIGHT;
+    let mut document = plot.clone();
+    document
+        .subplots
+        .push(renderer::Subplot::new(key.clone(), &["key"]).with_text_scale(Default::default()));
+    let document = Chart::new(document);
+    let key = Chart::new(key);
+    let series = [dots("plot", "fraction", RED), dots("key", "key", BLUE)];
+    for scale in [1.0f32, 2.0] {
+        let img = r
+            .export_rgba(
+                renderer::ExportSource::chart(&document, &series),
+                renderer::ExportOptions::document(scale),
+            )
+            .block_on()
+            .unwrap();
+        harness::save(&format!("tile_dot_key_{scale}x"), &img);
+        let width = |region, pred: fn(&[u8]) -> bool| {
+            let b = bbox(&img, region, pred).expect("a dot");
+            b.2 - b.0
+        };
+        // The key lists the fractions the other way round.
+        let plot_small = width(cell(&document, 0.0, 0.0, scale), is_red);
+        let plot_large = width(cell(&document, 1.0, 0.0, scale), is_red);
+        let key_small = width(cell(&key, 1.0, 0.0, scale), is_blue);
+        let key_large = width(cell(&key, 0.0, 0.0, scale), is_blue);
+        assert!(plot_small < plot_large, "{scale}x");
+        // Within a logical pixel: the subplot's cell is placed on its own
+        // pixel grid, and the axis line covers a full dot's edge.
+        let tolerance = 2 * scale as u32;
+        assert!(
+            plot_small.abs_diff(key_small) <= tolerance,
+            "{scale}x {plot_small} vs {key_small}"
+        );
+        assert!(
+            plot_large.abs_diff(key_large) <= tolerance,
+            "{scale}x {plot_large} vs {key_large}"
+        );
+    }
+}

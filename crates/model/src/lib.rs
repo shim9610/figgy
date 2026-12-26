@@ -124,6 +124,7 @@ pub mod boxplot {
 pub mod cartoon;
 pub mod energy_levels;
 pub mod feynman;
+pub mod hierarchy;
 /// The series, selection and style types of the legacy chart documents,
 /// kept as readers for documents written before 0.13 (#496).
 pub mod legacy;
@@ -144,6 +145,7 @@ pub use feynman::{
     FeynmanVertex, MomentumArrow, MomentumSide, ParticleLine, Propagator, TimeDirection,
     VertexMarker, VertexRole, Wiggle,
 };
+pub use hierarchy::{TreeAxis, TreeDepth, TreeNodeSet, TreeNodes, TreeSeries, TreeShape};
 pub use molecule::{
     MoleculeBonds, MoleculeColor, MoleculeRepresentation, MoleculeSeries, MoleculeStyle,
 };

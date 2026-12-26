@@ -1,4 +1,5 @@
-//! Per-series extras: selection highlights, value labels and parallel rows.
+//! Per-series extras: selection highlights, value labels, parallel rows
+//! and trees.
 
 use super::*;
 
@@ -163,6 +164,85 @@ impl PrepareContext<'_> {
             _ => None,
         };
         Ok(value_labels)
+    }
+
+    /// A tree series' wedges, edges and markers, and its picked subtree
+    /// (#646). `None` while one of its pipelines is not created yet.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn tree_layer<'a>(
+        &'a self,
+        view: &'a ChartView,
+        chart_config: &'a Config,
+        pipelines: &'a TargetPipelines,
+        column_buffer: &'a wgpu::Buffer,
+        series: Series<'a>,
+        tree: &model::hierarchy::TreeSeries,
+        lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+    ) -> Result<Option<data_render::ColumnTreeLayer<'a>>> {
+        let (Some(edges), Some(dots), Some(wedges)) = (
+            pipelines.precise(PrecisePipeline::Tree),
+            pipelines.precise(PrecisePipeline::TreeDot),
+            pipelines.precise(PrecisePipeline::TreeWedge),
+        ) else {
+            return Ok(None);
+        };
+        let cfg = series.config;
+        let scale = series.style.display_scale;
+        // The picked node: a point selection of this series. Its subtree is
+        // redrawn in the selection's style.
+        let visual = selection_prepare::point_selection_visuals(
+            chart_config,
+            cfg,
+            selection_prepare::SelectionRows::RESIDENT.refs,
+        )
+        .into_iter()
+        .next();
+        let selected_row = visual
+            .as_ref()
+            .and_then(|visual| u32::try_from(visual.point_index).ok());
+        let tree_bgl = data_render::create_tree_data_bind_group_layout(&self.device);
+        let data = build_tree_data(
+            &self.device,
+            self.gpu_ledger,
+            &tree_bgl,
+            column_buffer,
+            self.pool,
+            cfg,
+            tree,
+            scale,
+            selected_row,
+            lookup,
+        )?;
+        let selected = visual
+            .zip(pipelines.precise(PrecisePipeline::TreeSelection))
+            .map(|(visual, pipeline)| {
+                let style =
+                    PrimitiveStyle::from_color_with_width(visual.color, visual.width_px * scale);
+                let buffer = data_render::create_style_uniform_buffer(&self.device, &style);
+                data_render::TreeSelection {
+                    pipeline,
+                    style_bg: data_render::create_style_bind_group(
+                        &self.device,
+                        self.style_bgl,
+                        &buffer,
+                    ),
+                }
+            });
+        let arcs = crate::line_step::arc_pieces(chart_config.polar());
+        let mode = crate::line_step::mode_word(model::LineInterpolation::Linear, arcs);
+        Ok(Some(data_render::ColumnTreeLayer {
+            pipelines: data_render::TreePipelines {
+                edges,
+                dots,
+                wedges,
+            },
+            transform_bg: &view.transform_bg,
+            style_bg: &series.style.line_bg,
+            data,
+            vertices: crate::line_step::strip_vertex_count(4, mode),
+            wedge_vertices: 3 * arcs.max(1),
+            selected,
+        }))
     }
 
     /// A parallel coordinates series' rows and its picked row.

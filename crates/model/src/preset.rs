@@ -713,6 +713,10 @@ pub(crate) fn recolor_series(series: &mut SeriesConfig, c: Color) {
         DataRenderType::Parallel(ParallelSeries { line, .. }) => {
             line.line_color = c;
         }
+        // A tree's edges join the cycle (#646).
+        DataRenderType::Tree(tree) => {
+            tree.line.line_color = c;
+        }
         // Each channel of a monotonic group joins the cycle (#271).
         DataRenderType::MonotonicLine(series) => {
             series.line.line_color = c;

@@ -3735,7 +3735,7 @@ test("the element forwards what hosts reached through element.kernel (#499)", as
     addAnnotation: "n", hitAnnotation: undefined, annotationHandle: "Right",
     annotationVertex: undefined, addCornerNote: "annotation-1", selectedAnnotation: undefined,
     dragAnnotation: true, zoomView: true, pressFeynman: true, pressRangeLink: true,
-    pressEnergyLabel: true, setLinkExitOffset: true, removeTriangles: true,
+    pressEnergyLabel: true, setLinkExitOffset: true, removeTriangles: true, removeTree: true,
   };
   const names = [
     "annotations", "addAnnotation", "setAnnotation", "removeAnnotation", "dragAnnotation",
@@ -3743,7 +3743,8 @@ test("the element forwards what hosts reached through element.kernel (#499)", as
     "selectAnnotation", "selectedAnnotation", "setAnnotationsVisible",
     "annotationWarnings", "pointerToAnchor", "setCategoricalDocument",
     "setBoxplotDocument", "setRadarDocument", "registerRecord", "registerRagged",
-    "registerTriangles", "removeTriangles", "setSnapModifier", "decorationBounds",
+    "registerTriangles", "removeTriangles", "registerTree", "removeTree",
+    "setSnapModifier", "decorationBounds",
     "autoFitSubplot", "zoomView", "pressFeynman", "pressRangeLink",
     "pressEnergyLabel", "setLinkExitOffset",
   ];
@@ -3788,6 +3789,9 @@ test("the element forwards what hosts reached through element.kernel (#499)", as
   element.registerRagged("g", values64, offsets);
   element.registerTriangles("t", indices);
   assert.equal(element.removeTriangles("t"), true);
+  const parents = new Uint32Array([0xffffffff, 0, 0]);
+  element.registerTree("p", parents);
+  assert.equal(element.removeTree("p"), true);
   element.setSnapModifier(true);
   assert.deepEqual(plain(element.decorationBounds("title")), { x: 1 });
   element.autoFitSubplot(1, "y", ["a"], 0.05);
@@ -3819,6 +3823,8 @@ test("the element forwards what hosts reached through element.kernel (#499)", as
     ["registerRagged", "g", { 0: 1, 1: 2 }, { 0: 0, 1: 2 }],
     ["registerTriangles", "t", { 0: 0, 1: 1, 2: 2 }],
     ["removeTriangles", "t"],
+    ["registerTree", "p", { 0: 0xffffffff, 1: 0, 2: 0 }],
+    ["removeTree", "p"],
     ["setSnapModifier", true],
     ["decorationBounds", "title"],
     ["autoFitSubplot", 1, "y", ["a"], 0.05],
@@ -3832,6 +3838,7 @@ test("the element forwards what hosts reached through element.kernel (#499)", as
   assert.equal(calls.find(([name]) => name === "registerRecord")[2], fields);
   assert.equal(calls.find(([name]) => name === "registerRagged")[2], values64);
   assert.equal(calls.find(([name]) => name === "registerTriangles")[2], indices);
+  assert.equal(calls.find(([name]) => name === "registerTree")[2], parents);
   // Objects only: JSON text is refused before the kernel is called.
   kernel.calls.length = 0;
   for (const call of [
