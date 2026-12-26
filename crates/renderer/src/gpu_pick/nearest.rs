@@ -383,6 +383,12 @@ impl NearestStarts {
             _charge: Some(table.shared_charge()),
         }
     }
+
+    /// The table's buffer, for a range bar pick's group 0.
+    #[cfg_attr(not(feature = "bar"), allow(dead_code))]
+    pub(crate) fn buffer(&self) -> &wgpu::Buffer {
+        &self.buffer
+    }
 }
 
 /// The atoms a molecule's bond slot reads (#560), or the residues of a

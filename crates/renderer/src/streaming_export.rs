@@ -189,6 +189,9 @@ impl Renderer {
             sample_count,
             self.pipelines.shaders.set,
         );
+        if chart_view.annotation_marks.draws_any() {
+            pipelines.ensure_marks(&self.device, None, &self.mark_bindings, format);
+        }
         let series: Vec<_> = completed
             .series
             .iter()
@@ -264,13 +267,10 @@ impl Renderer {
         snapshot: &Arc<AutoStreamExecutionSnapshot>,
         clear: crate::Color,
     ) -> StreamResult<(wgpu::Texture, wgpu::CommandEncoder)> {
-        let axis = &auxiliary
-            .pipelines
-            .as_ref()
-            .ok_or(FiggyError::internal(
-                "an export target is built with its pipelines",
-            ))?
-            .axis;
+        let pipelines = auxiliary.pipelines.as_ref().ok_or(FiggyError::internal(
+            "an export target is built with its pipelines",
+        ))?;
+        let axis = &pipelines.axis;
         let target = wgpu::Texture::clone(surface.prefix());
         let target_view = target.create_view(&Default::default());
         let mut encoder = self.device.create_command_encoder(&Default::default());
@@ -298,10 +298,10 @@ impl Renderer {
             pass.draw(0..3, 0..1);
             if let (Some(underlay), _) = snapshot
                 .view
-                .annotation_bind_groups(snapshot.annotations_visible())
+                .annotation_draws(snapshot.annotations_visible())
+                && let Some(marks) = &pipelines.marks
             {
-                pass.set_bind_group(0, underlay, &[]);
-                pass.draw(0..3, 0..1);
+                underlay.record(&mut pass, marks);
             }
         }
         Ok((target, encoder))

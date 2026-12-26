@@ -28,8 +28,10 @@
 //! grouped rose with automatic labels, one wedge at the ring; `vector-fit`
 //! (#712) 1,000 data-scaled arrows centred on their anchors, whose line
 //! adds the first and a later `autoFitAll` (the first compiles the GPU
-//! extent kernel). `tiles` (#648) is an oncoprint tile matrix of 40 samples
-//! by 10 genes.
+//! extent kernel). `track-linear`, `track-genomic`, `genes-linear` and
+//! `genes-genomic` (#645) are a dashed filled line and horizontal range
+//! bars on a linear and on a genomic x, as in `value_label_measure.rs`.
+//! `tiles` (#648) is an oncoprint tile matrix of 40 samples by 10 genes.
 
 use renderer::config::{Category, TickVisibility};
 use renderer::data_config::{
@@ -267,6 +269,9 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
         "xy" => xy(config),
         "points-linear" | "points-probability" | "points-mercator" | "points-genomic" => {
             points(name, config)
+        }
+        "track-linear" | "track-genomic" | "genes-linear" | "genes-genomic" => {
+            genomic_scene(name, config)
         }
         "line" => {
             config.bottom_x.min = 0.0;
@@ -508,6 +513,118 @@ fn points(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
     (config, vec![series])
 }
 
+/// The `track-*` and `genes-*` scenes' columns (#645): 4,096 samples over
+/// x in 0..10 and 1,000 bars, with their segment of four of 2.5 and their
+/// position in it.
+fn genomic_columns() -> Vec<(&'static str, Vec<f64>)> {
+    let seg = |x: f64| (x / 2.5).floor().min(3.0);
+    let n = 4096;
+    let x: Vec<f64> = (0..n).map(|i| 10.0 * i as f64 / (n - 1) as f64).collect();
+    let y = x.iter().map(|x| 0.5 + 0.4 * (x * 3.0).sin()).collect();
+    let m = 1000;
+    let start: Vec<f64> = (0..m).map(|i| 9.9 * i as f64 / m as f64).collect();
+    vec![
+        ("trk.seg", x.iter().map(|&x| seg(x)).collect()),
+        ("trk.pos", x.iter().map(|&x| x - seg(x) * 2.5).collect()),
+        ("trk.x", x),
+        ("trk.y", y),
+        ("gene.track", (0..m).map(|i| f64::from(1 + i % 4)).collect()),
+        ("gene.seg", start.iter().map(|&s| seg(s)).collect()),
+        (
+            "gene.start",
+            start.iter().map(|&s| s - seg(s) * 2.5).collect(),
+        ),
+        (
+            "gene.end",
+            start.iter().map(|&s| s - seg(s) * 2.5 + 0.02).collect(),
+        ),
+        (
+            "gene.low",
+            start.iter().map(|&s| s - seg(s) * 2.5 - 0.01).collect(),
+        ),
+        (
+            "gene.high",
+            start.iter().map(|&s| s - seg(s) * 2.5 + 0.03).collect(),
+        ),
+        ("gene.gstart", start.clone()),
+        ("gene.gend", start.iter().map(|s| s + 0.02).collect()),
+        ("gene.glow", start.iter().map(|s| s - 0.01).collect()),
+        ("gene.ghigh", start.iter().map(|s| s + 0.03).collect()),
+    ]
+}
+
+/// A coverage track or gene models (#645) on a linear x over 0..10 or on a
+/// genomic x of four segments of 2.5 (the same drawn coordinates).
+fn genomic_scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
+    use renderer::data_config::{DataLineStyleConfig, RangeBarSeries, XySeries};
+    use renderer::genomic::{GenomicAxis, GenomicSegment};
+    use renderer::line::LineStylePreset;
+    let genomic = name.ends_with("-genomic");
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = 10.0;
+    if genomic {
+        let axis = GenomicAxis::new(
+            (1..=4)
+                .map(|i| GenomicSegment::new(format!("chr{i}"), 2.5))
+                .collect::<Vec<_>>(),
+        );
+        (config.bottom_x.min, config.bottom_x.max) = axis.full_range();
+        config.bottom_x.genomic = Some(axis);
+    }
+    let segment = |series: SeriesConfig, column: &str| {
+        if genomic {
+            series.with_x_segment_column(Some(column.into()))
+        } else {
+            series
+        }
+    };
+    if name.starts_with("track-") {
+        for axis in [&mut config.left_y, &mut config.right_y] {
+            axis.min = 0.0;
+            axis.max = 1.0;
+        }
+        let series = SeriesConfig::new(
+            "track",
+            if genomic { "trk.pos" } else { "trk.x" },
+            "trk.y",
+            DataRenderType::Xy(XySeries::line(
+                DataLineStyleConfig::new()
+                    .with_line_color(Color::from_rgb8(200, 40, 40))
+                    .with_line_width(2.0)
+                    .with_line_style(LineStylePreset::Dash)
+                    .with_fill(Some(renderer::LineFill::ToBaseline(0.0))),
+            )),
+        );
+        return (config, vec![segment(series, "trk.seg")]);
+    }
+    for axis in [&mut config.left_y, &mut config.right_y] {
+        axis.min = 0.0;
+        axis.max = 5.0;
+    }
+    config.set_bar_groups(Some(
+        BarGroups::new()
+            .with_direction(CategoryBarDirection::Horizontal)
+            .with_group_width(0.6)
+            .with_bar_gap(0.0),
+    ));
+    let (start, end, low, high) = if genomic {
+        ("gene.start", "gene.end", "gene.low", "gene.high")
+    } else {
+        ("gene.gstart", "gene.gend", "gene.glow", "gene.ghigh")
+    };
+    let series = SeriesConfig::new(
+        "genes",
+        "gene.track",
+        end,
+        DataRenderType::RangeBars(
+            RangeBarSeries::new(Color::from_rgb8(40, 80, 200), start)
+                .with_slot_width(Some(1.0))
+                .with_whiskers(Some(RangeWhiskers::new(low, high, 1.0))),
+        ),
+    );
+    (config, vec![segment(series, "gene.seg")])
+}
+
 /// The `tiles` scene's columns (#648): 200 entries over 40 samples and 10
 /// genes, three glyphs.
 fn tile_columns() -> Vec<(&'static str, Vec<f64>)> {
@@ -572,6 +689,7 @@ async fn first_frame_and_first_pick() {
             points_columns()
         }
         "vector-fit" => vector_columns(),
+        "track-linear" | "track-genomic" | "genes-linear" | "genes-genomic" => genomic_columns(),
         "tiles" => tile_columns(),
         _ => Vec::new(),
     };
@@ -628,7 +746,7 @@ async fn first_frame_and_first_pick() {
     // A later frame: the value axis' top moved, so the labels and the
     // series are placed again with every pipeline compiled.
     let mut moved: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
-    if name == "line" || name.starts_with("points-") {
+    if name == "line" || name.starts_with("points-") || name == "track-linear" {
         moved.bottom_x.min += 0.2;
         moved.bottom_x.max += 0.2;
     } else {

@@ -24,6 +24,7 @@ macro_rules! kind_call {
 pub(crate) use kind_call;
 
 mod annotation;
+mod annotation_marks;
 pub mod axis_render;
 #[cfg(target_arch = "wasm32")]
 mod browser_compile;

@@ -1201,7 +1201,7 @@ dependencies = [
 
 [[package]]
 name = "figgy-model"
-version = "0.13.4"
+version = "0.14.0"
 dependencies = [
  "serde",
  "serde_json",

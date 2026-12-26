@@ -12,10 +12,10 @@ as at a hundred million, and the plot keeps no copy of them (see
 
 | Dark | Light |
 |---|---|
-| ![Gallery, dark](https://raw.githubusercontent.com/shim9610/figgy/a6a2018c1f15e02b959141bac4417e9df9de5f7a/crates/egui/assets/egui-gallery-dark.png) | ![Gallery, light](https://raw.githubusercontent.com/shim9610/figgy/a6a2018c1f15e02b959141bac4417e9df9de5f7a/crates/egui/assets/egui-gallery-light.png) |
+| ![Gallery, dark](https://raw.githubusercontent.com/shim9610/figgy/eeb46e18c2c6f874780b8dcea91d663a6c3e21a4/crates/egui/assets/egui-gallery-dark.png) | ![Gallery, light](https://raw.githubusercontent.com/shim9610/figgy/eeb46e18c2c6f874780b8dcea91d663a6c3e21a4/crates/egui/assets/egui-gallery-light.png) |
 
-*The `gallery` example in an eframe window: lines with a filled area,
-points
+*The `gallery` example in an eframe window: lines with a filled area and
+annotations (a span, a reference line, an arrow and a boxed note), points
 with error bars, bars, a histogram the host binned, a heatmap, a
 `MonotonicPlot` sliding through a million samples, box plots of the host's
 summaries, 20,000 candlesticks the widget summarises at the panel's size
@@ -131,11 +131,12 @@ if let Some(hovered) = &response.hovered_data {
   pan keeps it, and a pick of a summary candle reports
   `DataIndex::Range { first, last }` of the host rows it covers.
   `.summarize(false)` draws every candle.
-- **Annotations** (text, notes, reference lines, spans, arrows) are not
-  part of this release. The renderer's annotation layer is redrawn at the
-  plot's full size on every pan or zoom, which stutters at large sizes; it
-  is being reworked ([#603](https://github.com/shim9610/figgy/issues/603)),
-  and annotations return with it.
+- **Annotations**: `Text`, `Note` (boxed text), `HLine`, `VLine`, `Span`
+  and `Arrows`, added with `plot_ui.text(..)`, `plot_ui.note(..)` and so on,
+  and drawn on figgy's annotation layer. With `.edit_decorations(true)` a
+  click selects one (`PlotResponse::selected_annotation` names it) and a
+  drag moves it; the moved position stays, across restyles, until the host
+  changes the plot's annotations.
 - **Data**: an item takes the host's columns by reference: `&xs` for a
   `Vec<f64>`, `&xs[..]`, `xs.as_slice()` or an array, of `f64`, `f32`,
   `u32` or `Option<f64>` (`PlotData`). A host's own `ColumnSource` goes in
@@ -210,7 +211,8 @@ a port rewrites each item's constructor.
 | `BoxPlot`, `BoxElem`, `BoxSpread` | `BoxPlot` of the host's five-number summaries, in `BoxSpread` order |
 | `LineStyle::Dashed { length }`, `Dotted { spacing }` | `LineStyle::Dashed`, `LineStyle::Dotted` (no length) |
 | `PlotUi::plot_bounds()`, `pointer_coordinate()`, `response()` inside the closure | `PlotResponse::bounds`, `PlotResponse::pointer` and `PlotResponse::response` after `show` |
-| `HLine`, `VLine`, `Text`, `Polygon`, `Arrows`, `PlotImage` | not in this release (annotations, [#603](https://github.com/shim9610/figgy/issues/603)) |
+| `HLine`, `VLine`, `Text`, `Arrows` | `HLine`, `VLine`, `Text` (and the boxed `Note`), `Arrows` on figgy's annotation layer; `Span` shades an x range |
+| `Polygon`, `PlotImage` | not in this release |
 | `.data_aspect`, `.x_axis_formatter`/`.y_axis_formatter`, `.label_formatter`, `.custom_x_axes` | not in this release |
 
 ### Live plots
@@ -361,6 +363,8 @@ PieChart::new("share").donut(0.4).show(ui, |pie| {
   donut, with labels inside or outside. Its slices are the chart's
   document: figgy's radial chart holds at most 64 slices per ring and 8
   rings. A hover or click reports `DataIndex::Slice { ring, index }`.
+- On these three, annotations (`Text`, `Note`, `Arrows`) sit at fractions
+  of the plot area, the anchors polar axes and pies draw.
 
 ### 3D plots
 
@@ -402,6 +406,7 @@ Plot3D::new("terrain")
   between ticks, where the host wants its own. The renderer thins the
   labels of a box axis that is short on screen (#576), so a small plot
   needs none.
+- Annotations sit at fractions of the plot area, as on polar plots.
 
 ## Performance
 
@@ -813,7 +818,7 @@ it. Nothing changes for a host that sets nothing.
 | Arrow keys, Escape | Step the selection, clear it | `key_propagation(..)`; off with `.select(false)` |
 | Toolbox | Off | `.toolbox(true)`: Pan, Box, X, Y, Sx, Sy and Fit in the top right corner, sharing the run-time primary drag |
 | `link_axis`, `link_cursor` | Off | Plots of one group share their bounds, or draw each other's cursor |
-| Drag the title, legend, axes, labels, colour bar, plot area | Locked | `.edit_decorations(true)` (see below) |
+| Drag the title, legend, axes, labels, colour bar, plot area, annotations | Locked | `.edit_decorations(true)` (see below) |
 
 With `.hover(false)` and `.select(false)` together a plot never asks the
 renderer for a pick, for a display-only chart. On figgy-renderer 0.19 the
@@ -861,7 +866,7 @@ vertical wheel while keeping horizontal panning.
 scroll area with a propagation switch.
 
 The typesetting is locked by default: the title, legend, axes and their
-titles, tick labels, colour bar, plot area and slice labels
+titles, tick labels, colour bar, plot area, annotations and slice labels
 take no pointer and show no selection box, and a drag that starts on one
 pans (or orbits) as a drag on the plot does. Pan, zoom, box zoom, reset,
 hover, data selection, the arrow keys, a legend click and the live

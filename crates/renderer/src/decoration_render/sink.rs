@@ -11,7 +11,7 @@ use crate::color::Color;
 use crate::config::ColorBarOptions;
 use crate::decoration_render::draw_colorbar_strip;
 use crate::layout::RectF;
-use crate::raster::{Canvas, Paint};
+use crate::raster::{Canvas, Paint, Painter};
 use crate::select::{SelectionBox, SelectionOutline, part_outline};
 use crate::sink::{Border, PlacedText, Sink, Slot, StrokeStyle, TextRef};
 use crate::sketch::DecoStroker;
@@ -571,6 +571,17 @@ pub const SNAP_GUIDE_COLOR: Color = Color {
 /// every scale). Resize handles (when present) are drawn as white squares
 /// with the selection color as border, slide-editor style.
 pub fn draw_selection_box(canvas: &mut Canvas, b: &SelectionBox, origin: [f32; 2], scale: f32) {
+    paint_selection_box(canvas, b, origin, scale);
+}
+
+/// [`draw_selection_box`] onto any [`Painter`]: the canvas, or the GPU
+/// annotation layer (#603), which outline the same shapes.
+pub(crate) fn paint_selection_box(
+    canvas: &mut dyn Painter,
+    b: &SelectionBox,
+    origin: [f32; 2],
+    scale: f32,
+) {
     let map = |p: [f32; 2]| output_point(origin, scale, p);
     let rect = |r: RectF| {
         let (x, y) = map([r.x, r.y]);

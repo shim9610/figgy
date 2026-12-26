@@ -168,8 +168,7 @@ impl Renderer {
     #[cfg(feature = "bar")]
     pub(super) fn range_bar_data_pick(
         &mut self,
-        config: &Config,
-        display_config: &Config,
+        (config, display_config, ink_view): (&Config, &Config, Option<&ChartView>),
         series: &[SeriesConfig],
         slots: BarSlotScope<'_>,
         request: GpuPickRequest,
@@ -198,6 +197,15 @@ impl Renderer {
                     .ok_or_else(|| FiggyError::UnknownColumn { id: id.into() })
             },
         )?;
+        // On a genomic value axis, the panel's start table: the view's
+        // when it holds this panel's (#645).
+        let genomic = if crate::renderer::device::series_on_genomic_axis(cfg) {
+            Some(self.genomic_pick_starts(ink_view, display_config)?.ok_or(
+                FiggyError::internal("a series on a genomic axis has a panel with one"),
+            )?)
+        } else {
+            None
+        };
         if count != 0 {
             data_series.push(crate::gpu_data_pick::GpuDataPickSeries {
                 source_id: cfg.source_id.clone(),
@@ -206,6 +214,7 @@ impl Renderer {
                 geometry: crate::gpu_data_pick::GpuDataPickGeometry::RangeBars {
                     data,
                     rows: count,
+                    genomic,
                 },
             });
         }

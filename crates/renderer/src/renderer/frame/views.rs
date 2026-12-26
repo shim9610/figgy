@@ -133,21 +133,15 @@ impl Renderer {
         // pass. One layer per document, on the base view, anchored in the
         // parent's own axis space (the group data area) and covering the
         // whole document (#414).
-        let (w, h) = checked_annotation_raster_size(self.caps, chart.config(), panel_rect)?;
+        checked_annotation_raster_size(self.caps, chart.config(), panel_rect)?;
         view.annotation_rect = annotation_rect(chart.config(), panel_rect);
-        let annotations =
-            annotation_raster_for_chart(chart, None, crate::layout::SnapGuides::NONE)?;
-        view.annotation_underlay = annotations
-            .underlay
-            .as_deref()
-            .map(|rgba| self.create_layer_texture(rgba, w, h))
-            .transpose()?;
-        view.annotation_overlay = annotations
-            .overlay
-            .as_deref()
-            .map(|rgba| self.create_layer_texture(rgba, w, h))
-            .transpose()?;
-        view.annotation_map = annotations.map;
+        view.annotation_map = crate::annotation::place_marks(
+            &annotation_request_for_config(chart.config(), None, crate::layout::SnapGuides::NONE),
+            &mut view.annotation_marks,
+            self.mark_gpu(),
+            false,
+            &mut |_| Ok(()),
+        )?;
         view.annotation_key = Some(AnnotationRasterKey {
             config: chart.config().clone(),
             selected: None,
@@ -226,8 +220,7 @@ impl Renderer {
             grid_bind_group: grid.bind_group,
             decoration_texture: decoration.texture,
             decoration_bind_group: decoration.bind_group,
-            annotation_underlay: None,
-            annotation_overlay: None,
+            annotation_marks: Default::default(),
             annotation_map: crate::annotation::AnnotationMap::empty(
                 crate::annotation::pixel_space_for_config(config),
             ),
@@ -362,7 +355,7 @@ impl Renderer {
         chart: &Chart,
         panel_rect: Rect,
     ) -> Result<()> {
-        let (w, h) = checked_annotation_raster_size(self.caps, chart.config(), panel_rect)?;
+        checked_annotation_raster_size(self.caps, chart.config(), panel_rect)?;
         let key = AnnotationRasterKey {
             config: chart.config().clone(),
             selected: view.annotation_selected,
@@ -373,30 +366,24 @@ impl Renderer {
         if view.annotation_key.as_ref() == Some(&key) {
             return Ok(());
         }
-        // Unknown until the raster is uploaded: a failure leaves it stale.
+        // Unknown until the marks are written: a failure leaves it stale.
         view.annotation_key = None;
-        let raster =
-            annotation_raster_for_chart(chart, view.annotation_selected, view.annotation_guides)?;
         // A layer that drew nothing and still draws nothing writes no
-        // texture, so its stamp stays (#569): a slide of a chart without
+        // marks, so its stamp stays (#569): a slide of a chart without
         // annotations moves the anchor space but uploads nothing.
-        let written = view.annotation_underlay.is_some()
-            || view.annotation_overlay.is_some()
-            || raster.underlay.is_some()
-            || raster.overlay.is_some();
-        self.refresh_optional_layer(
-            &mut view.annotation_underlay,
-            raster.underlay.as_deref(),
-            w,
-            h,
+        let drew = view.annotation_marks.draws_any();
+        view.annotation_map = crate::annotation::place_marks(
+            &annotation_request_for_config(
+                chart.config(),
+                view.annotation_selected,
+                view.annotation_guides,
+            ),
+            &mut view.annotation_marks,
+            self.mark_gpu(),
+            true,
+            &mut |_| Ok(()),
         )?;
-        self.refresh_optional_layer(
-            &mut view.annotation_overlay,
-            raster.overlay.as_deref(),
-            w,
-            h,
-        )?;
-        view.annotation_map = raster.map;
+        let written = drew || view.annotation_marks.draws_any();
         view.annotation_rect = annotation_rect(chart.config(), panel_rect);
         if written {
             view.layer_stamps.annotations += 1;
@@ -406,25 +393,27 @@ impl Renderer {
         Ok(())
     }
 
-    pub(in crate::renderer) fn refresh_optional_layer(
-        &self,
-        slot: &mut Option<crate::annotation::LayerTexture>,
-        rgba: Option<&[u8]>,
-        w: u32,
-        h: u32,
-    ) -> Result<()> {
-        match (slot.as_mut(), rgba) {
-            (Some(layer), Some(rgba)) => {
-                self.refresh_one_layer(&mut layer.texture, &mut layer.bind_group, rgba, w, h)
-            }
-            (None, Some(rgba)) => {
-                *slot = Some(self.create_layer_texture(rgba, w, h)?);
-                Ok(())
-            }
-            (_, None) => {
-                *slot = None;
-                Ok(())
-            }
+    /// The GPU the annotation marks are written with (#603).
+    pub(in crate::renderer) fn mark_gpu(&self) -> crate::annotation_marks::MarkGpu<'_> {
+        crate::annotation_marks::MarkGpu {
+            device: &self.device,
+            queue: &self.queue,
+            ledger: &self.gpu_ledger,
+            bindings: &self.mark_bindings,
+            max_texture_dimension: self.caps.max_texture_dimension_2d,
+        }
+    }
+
+    /// Compile this target's annotation marks pipeline (#603) when a view
+    /// the caller draws itself (a stream display) `draws` marks.
+    pub(crate) fn ensure_marks_pipeline(&mut self, draws: bool) {
+        if draws {
+            self.pipelines.ensure_marks(
+                &self.device,
+                self.pipeline_cache.as_ref(),
+                &self.mark_bindings,
+                self.surface_format,
+            );
         }
     }
 

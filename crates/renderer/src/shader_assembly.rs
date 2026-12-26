@@ -97,13 +97,14 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 123;
+pub const FRAGMENT_COUNT: usize = 128;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
 // modules splice it and however many codegen units name them (#620). A
 // test checks that every listed file is spliced by some module.
 fragment_table!(
+    "annotation_marks.wgsl",
     "contour_anchor.wgsl",
     "contour_label.wgsl",
     "data_render/bar_columnar.wgsl",
@@ -158,6 +159,8 @@ fragment_table!(
     "data_render/common/range_bars.wgsl",
     "data_render/common/range_bars_entry.wgsl",
     "data_render/common/range_links.wgsl",
+    "data_render/common/range_place.wgsl",
+    "data_render/common/range_place_genomic.wgsl",
     "data_render/common/sample_validity.wgsl",
     "data_render/common/sketch_noise.wgsl",
     "data_render/common/style.wgsl",
@@ -175,9 +178,11 @@ fragment_table!(
     "data_render/lighting/lighting_depth_single.wgsl",
     "data_render/lighting/lighting_post.wgsl",
     "data_render/line_arc.wgsl",
+    "data_render/line_arc_genomic.wgsl",
     "data_render/line_columnar.wgsl",
     "data_render/line_emit.wgsl",
     "data_render/line_entry.wgsl",
+    "data_render/line_genomic_entry.wgsl",
     "data_render/molecule/molecule_element.wgsl",
     "data_render/molecule/molecule_entry.wgsl",
     "data_render/molecule/molecule_input.wgsl",
@@ -437,9 +442,19 @@ pub const MODULES: &[(&str, Assembled)] = &[
         crate::data_render::SCATTER_EMIT_SHADER_BY_SET.full,
     ),
     ("line", crate::data_render::LINE_SHADER),
+    #[cfg(feature = "genomic")]
+    (
+        "line_genomic",
+        crate::data_render::LINE_GENOMIC_SHADER_BY_SET.full,
+    ),
     (
         "line_emit",
         crate::data_render::LINE_EMIT_SHADER_BY_SET.full,
+    ),
+    #[cfg(feature = "genomic")]
+    (
+        "bar_range_genomic",
+        crate::data_render::RANGE_BAR_GENOMIC_SHADER_BY_SET.full,
     ),
     ("errorbar", crate::data_render::ERRORBAR_SHADER),
     (
@@ -481,6 +496,10 @@ pub const MODULES: &[(&str, Assembled)] = &[
     ("map", crate::map::MAP_SHADER),
     ("map_label", crate::map::MAP_LABEL_SHADER),
     ("map_label_place", crate::map::MAP_LABEL_PLACE_SHADER),
+    (
+        "annotation_marks",
+        crate::annotation_marks::ANNOTATION_MARKS_SHADER,
+    ),
     ("radial", crate::radial::RADIAL_SHADER),
     ("radial_pick", crate::radial::RADIAL_PICK_SHADER),
     (
@@ -541,7 +560,17 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         crate::data_render::SCATTER_EMIT_SHADER_BY_SET,
     ),
     ("line", crate::data_render::LINE_SHADER_BY_SET),
+    #[cfg(feature = "genomic")]
+    (
+        "line_genomic",
+        crate::data_render::LINE_GENOMIC_SHADER_BY_SET,
+    ),
     ("line_emit", crate::data_render::LINE_EMIT_SHADER_BY_SET),
+    #[cfg(feature = "genomic")]
+    (
+        "bar_range_genomic",
+        crate::data_render::RANGE_BAR_GENOMIC_SHADER_BY_SET,
+    ),
     ("errorbar", crate::data_render::ERRORBAR_SHADER_BY_SET),
     (
         "errorbar_emit",
@@ -1896,7 +1925,8 @@ mod tests {
                     wedge,
                     slot,
                     slots,
-                }; "_reserved0" = _reserved + 0, "_reserved1" = _reserved + 4, "_reserved2" = _reserved + 8
+                    genomic_segment,
+                }; "_reserved1" = _reserved + 0, "_reserved2" = _reserved + 4
             ),
             transform("bar", "Transform"),
             mirror!(

@@ -594,9 +594,13 @@ impl ChartCtx<'_> {
             bars.progress
                 .as_ref()
                 .map(|p| ("progress", p.column.as_str())),
+            // On a genomic value axis (#645), the row's segment: its index
+            // here, its name from the axis' table below.
+            series.x_segment_column.as_deref().map(|c| ("x_segment", c)),
+            series.y_segment_column.as_deref().map(|c| ("y_segment", c)),
         ];
-        let mut names = [""; 7];
-        let mut samples: [(String, usize); 7] = Default::default();
+        let mut names = [""; 9];
+        let mut samples: [(String, usize); 9] = Default::default();
         let mut count = 0;
         for (name, column) in roles.into_iter().flatten() {
             names[count] = name;
@@ -652,6 +656,22 @@ impl ChartCtx<'_> {
             result["category_label"] = serde_json::json!(category.label);
         }
         result["direction"] = serde_json::json!(groups.direction);
+        let genomic_axes = config.genomic_axes_of(series);
+        for ((axis, index_key), name_key) in genomic_axes
+            .into_iter()
+            .zip(["x_segment", "y_segment"])
+            .zip(["x_segment_name", "y_segment_name"])
+        {
+            let Some(at) = names.iter().position(|name| *name == index_key) else {
+                continue;
+            };
+            let name = axis
+                .zip(values.get(at).copied())
+                .filter(|(_, v)| *v >= 0.0 && v.fract() == 0.0)
+                .and_then(|(axis, v)| axis.segments.get(v as usize))
+                .map(|segment| segment.name.as_str());
+            result[name_key] = serde_json::json!(name);
+        }
         Ok(())
     }
 

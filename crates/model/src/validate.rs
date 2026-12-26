@@ -652,9 +652,13 @@ impl Config {
 
     /// Whether `item` can be drawn on this chart's genomic axes; always
     /// `Ok` on a chart without one. A genomic axis needs the series'
-    /// segment column for it, and any other axis refuses one. Markers are
-    /// drawn on a genomic axis; every other kind, a line and a range bar
-    /// included until their genomic entries land, is refused by name.
+    /// segment column for it, and any other axis refuses one. Markers,
+    /// lines and their fills are drawn on a genomic axis, a line or fill on
+    /// one genomic axis only (its stroke has vertex slots for one segment
+    /// column). Range bars run along a genomic value axis, from the row's
+    /// start to its end in the row's segment, on a position axis that is
+    /// not genomic, without value labels. Every other kind is refused by
+    /// name.
     pub(crate) fn validate_series_on_genomic(
         &self,
         item: &SeriesConfig,
@@ -677,12 +681,29 @@ impl Config {
         if x.is_none() && y.is_none() {
             return Ok(());
         }
-        let drawn = match &item.render_type {
-            DataRenderType::Xy(xy) => xy.line.is_none() && xy.errors.is_none() && xy.stem.is_none(),
-            _ => false,
-        };
-        if !drawn {
+        if let DataRenderType::RangeBars(bars) = &item.render_type {
+            // A gene model or a band: the values run along the genomic axis
+            // in the row's segment; the bars' position axis is a track.
+            let layer = self.layer_of_series(&item.series_id);
+            let horizontal = self.bar_groups_of(layer).direction
+                == crate::data_config::CategoryBarDirection::Horizontal;
+            let position = if horizontal { y } else { x };
+            if position.is_some() {
+                return Err(("render_type", crate::RuleKind::GenomicRangeBarPosition));
+            }
+            if !bars.labels.text.is_empty() {
+                return Err(("labels", crate::RuleKind::GenomicRangeBarLabels));
+            }
+            return Ok(());
+        }
+        let DataRenderType::Xy(xy) = &item.render_type else {
             return Err(("render_type", crate::RuleKind::GenomicSeriesKind));
+        };
+        if xy.errors.is_some() || xy.stem.is_some() {
+            return Err(("render_type", crate::RuleKind::GenomicSeriesKind));
+        }
+        if xy.line.is_some() && x.is_some() && y.is_some() {
+            return Err(("render_type", crate::RuleKind::GenomicLineTwoAxes));
         }
         Ok(())
     }
@@ -1153,15 +1174,20 @@ mod tests {
             config.validate_series(&[on_genomic_x("a"), scatter("b")]),
             Ok(())
         );
-        // A line is not drawn on a genomic axis yet.
+        // A line is drawn on one genomic axis, not on two: its stroke has
+        // vertex slots for one segment column.
         let mut line = on_genomic_x("l");
         if let DataRenderType::Xy(xy) = &mut line.render_type {
             xy.line = Some(crate::defaults::data_line_style_config());
         }
-        let error = config.validate_series(&[line]).unwrap_err();
+        assert_eq!(config.validate_series(std::slice::from_ref(&line)), Ok(()));
+        let mut two = config.clone();
+        two.left_y.genomic = two.bottom_x.genomic.clone();
+        let line = line.with_y_segment_column(Some("c".into()));
+        let error = two.validate_series(&[line]).unwrap_err();
         assert_eq!(
             (error.field, error.kind),
-            ("render_type", crate::RuleKind::GenomicSeriesKind)
+            ("render_type", crate::RuleKind::GenomicLineTwoAxes)
         );
         let mut vector = on_genomic_x("v");
         vector.render_type = DataRenderType::Streamlines(StreamlineSeries {
@@ -1174,6 +1200,54 @@ mod tests {
             (error.field, error.kind),
             ("render_type", crate::RuleKind::GenomicSeriesKind)
         );
+    }
+
+    /// #645: range bars run along a genomic value axis (vertical bars on a
+    /// genomic y, horizontal ones on a genomic x), never across one, and
+    /// draw no value labels there.
+    #[cfg(feature = "bar")]
+    #[test]
+    fn range_bars_run_along_a_genomic_axis() {
+        use crate::data_config::{BarGroups, CategoryBarDirection, RangeBarSeries};
+        let bars = |id: &str| {
+            let mut s = scatter(id);
+            let mut b = RangeBarSeries::new(crate::color::Color::rgb(0.2, 0.4, 0.8), "start");
+            // A numeric track axis: one track per slot.
+            b.slot_width = Some(1.0);
+            s.render_type = DataRenderType::RangeBars(b);
+            s
+        };
+        let mut config = crate::defaults::config();
+        config.left_y.genomic = Some(genomic());
+        let vertical = bars("v").with_y_segment_column(Some("chrom".into()));
+        assert_eq!(
+            config.validate_series(std::slice::from_ref(&vertical)),
+            Ok(())
+        );
+        let mut labelled = vertical.clone();
+        if let DataRenderType::RangeBars(b) = &mut labelled.render_type {
+            b.labels.text = vec!["BRCA1".into()];
+        }
+        let error = config.validate_series(&[labelled]).unwrap_err();
+        assert_eq!(
+            (error.field, error.kind),
+            ("labels", crate::RuleKind::GenomicRangeBarLabels)
+        );
+        // Horizontal bars on a genomic y: the position axis is genomic.
+        let mut across = config.clone();
+        across.bar_groups = Some(BarGroups {
+            direction: CategoryBarDirection::Horizontal,
+            ..crate::defaults::bar_groups()
+        });
+        let error = across.validate_series(&[vertical]).unwrap_err();
+        assert_eq!(
+            (error.field, error.kind),
+            ("render_type", crate::RuleKind::GenomicRangeBarPosition)
+        );
+        across.left_y.genomic = None;
+        across.bottom_x.genomic = Some(genomic());
+        let horizontal = bars("h").with_x_segment_column(Some("chrom".into()));
+        assert_eq!(across.validate_series(&[horizontal]), Ok(()));
     }
 
     /// #645: the segment table and the segment columns round-trip, and a

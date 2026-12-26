@@ -1404,6 +1404,7 @@ impl Renderer {
         }
         snapshot.config = config;
         copy_stream_fit_axes(&mut snapshot.document_config, &snapshot.config);
+        self.ensure_marks_pipeline(snapshot.view.annotation_marks.draws_any());
 
         let separate_grid = matches!(
             snapshot.config.draw_style,
@@ -1483,10 +1484,10 @@ impl Renderer {
                 pass.draw(0..3, 0..1);
                 if let (Some(underlay), _) = snapshot
                     .view
-                    .annotation_bind_groups(snapshot.annotations_visible())
+                    .annotation_draws(snapshot.annotations_visible())
+                    && let Some(marks) = &self.pipelines.marks
                 {
-                    pass.set_bind_group(0, underlay, &[]);
-                    pass.draw(0..3, 0..1);
+                    underlay.record(&mut pass, marks);
                 }
             }
         }
@@ -1632,6 +1633,7 @@ impl Renderer {
         };
         let panel = data_render::clamp_rect_to_target(snapshot.view.panel_rect, size);
         let axis = &self.pipelines.axis;
+        let marks = self.pipelines.marks.as_ref();
         let began = surface.begin_replay(
             &self.device,
             &self.gpu_ledger,
@@ -1654,10 +1656,10 @@ impl Renderer {
                     pass.draw(0..3, 0..1);
                     if let (Some(underlay), _) = snapshot
                         .view
-                        .annotation_bind_groups(snapshot.annotations_visible())
+                        .annotation_draws(snapshot.annotations_visible())
+                        && let Some(marks) = marks
                     {
-                        pass.set_bind_group(0, underlay, &[]);
-                        pass.draw(0..3, 0..1);
+                        underlay.record(pass, marks);
                     }
                 }
             },
@@ -3959,6 +3961,13 @@ impl Renderer {
         self.service_stream_requests();
         self.validate_stream_job(job)?;
         let auto_snapshot = self.auto_stream_snapshot(job);
+        self.ensure_marks_pipeline(
+            auto_snapshot
+                .as_ref()
+                .map_or(view, |snapshot| &snapshot.view)
+                .annotation_marks
+                .draws_any(),
+        );
         let stream_view = auto_snapshot
             .as_ref()
             .map_or(view, |snapshot| &snapshot.view);
@@ -4079,7 +4088,8 @@ impl Renderer {
         // the resident path's prepare-time capture: it needs no new snapshot.
         let annotations_visible = self.chart_states[&job.chart].config.annotations.visible;
         let (annotation_underlay, annotation_overlay) =
-            display_view.annotation_bind_groups(annotations_visible);
+            display_view.annotation_draws(annotations_visible);
+        let marks = self.pipelines.marks.as_ref();
         surface.record_display_chunks(
             runtime.transfer.as_ref().ok_or(StreamError::WrongState)?,
             &mut encoder,
@@ -4099,9 +4109,8 @@ impl Renderer {
                     pass.set_pipeline(&self.pipelines.axis);
                     pass.set_bind_group(0, &display_view.grid_bind_group, &[]);
                     pass.draw(0..3, 0..1);
-                    if let Some(underlay) = annotation_underlay {
-                        pass.set_bind_group(0, underlay, &[]);
-                        pass.draw(0..3, 0..1);
+                    if let (Some(underlay), Some(marks)) = (&annotation_underlay, marks) {
+                        underlay.record(pass, marks);
                     }
                 }
             },
@@ -4133,9 +4142,8 @@ impl Renderer {
                     pass.set_pipeline(&self.pipelines.axis);
                     pass.set_bind_group(0, &display_view.decoration_bind_group, &[]);
                     pass.draw(0..3, 0..1);
-                    if let Some(overlay) = annotation_overlay {
-                        pass.set_bind_group(0, overlay, &[]);
-                        pass.draw(0..3, 0..1);
+                    if let (Some(overlay), Some(marks)) = (&annotation_overlay, marks) {
+                        overlay.record(pass, marks);
                     }
                 }
             },

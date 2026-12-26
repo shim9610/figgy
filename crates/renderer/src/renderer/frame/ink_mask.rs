@@ -481,8 +481,7 @@ impl Renderer {
             grid_bind_group: grid.bind_group,
             decoration_texture: decoration.texture,
             decoration_bind_group: decoration.bind_group,
-            annotation_underlay: None,
-            annotation_overlay: None,
+            annotation_marks: Default::default(),
             annotation_map: crate::annotation::AnnotationMap::empty(
                 crate::annotation::pixel_space_for_config(config),
             ),

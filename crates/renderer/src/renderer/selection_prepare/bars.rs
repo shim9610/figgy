@@ -245,9 +245,11 @@ impl PrepareContext<'_> {
     ) -> Result<()> {
         let SelectionInputs {
             view,
+            chart_config,
             series,
             pipelines,
             columns,
+            cfg,
             rt,
             column_buffer,
             ..
@@ -272,14 +274,31 @@ impl PrepareContext<'_> {
         highlight.dash_len = row;
         let buffer = data_render::create_style_uniform_buffer(&self.device, &highlight);
         let style_bg = data_render::create_style_bind_group(&self.device, &self.style_bgl, &buffer);
+        // On a genomic value axis, the genomic entry and group 0 (#645).
+        let (pipeline, transform_bg) = if crate::renderer::device::series_on_genomic_axis(cfg) {
+            (
+                pipelines
+                    .genomic_lanes(GenomicPipeline::RangeBarSelection)
+                    .ok_or(FiggyError::internal(
+                        "prepare ensured the genomic range bar selection pipeline",
+                    ))?
+                    .pairs,
+                crate::renderer::prepare::genomic_group0(view, chart_config)?,
+            )
+        } else {
+            (
+                pipelines
+                    .precise(PrecisePipeline::RangeBarSelection)
+                    .ok_or(FiggyError::internal(
+                        "prepare ensured range bar selection pipeline",
+                    ))?,
+                &view.transform_bg,
+            )
+        };
         selected_bars.push(ColumnBarSelectionLayer {
             kind: data_render::BarLayerKind::RangeBars,
-            pipeline: pipelines
-                .precise(PrecisePipeline::RangeBarSelection)
-                .ok_or(FiggyError::internal(
-                    "prepare ensured range bar selection pipeline",
-                ))?,
-            transform_bg: &view.transform_bg,
+            pipeline,
+            transform_bg,
             style_bg,
             style_map_bg: None,
             pool_buffer: column_buffer,

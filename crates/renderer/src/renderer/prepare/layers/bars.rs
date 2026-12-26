@@ -151,14 +151,26 @@ impl PrepareContext<'_> {
                 series.style.display_scale,
                 &mut lookup,
             )?;
+            // On a genomic value axis the genomic entry places each value
+            // at its row's segment start (#645).
+            let pipeline = if crate::renderer::device::series_on_genomic_axis(cfg) {
+                pipelines
+                    .genomic_lanes(GenomicPipeline::RangeBar)
+                    .ok_or(FiggyError::internal(
+                        "prepare ensured the genomic range bar pipeline",
+                    ))?
+                    .pairs
+            } else {
+                pipelines
+                    .precise(PrecisePipeline::RangeBar)
+                    .ok_or(FiggyError::internal("prepare ensured range bar pipeline"))?
+            };
             Some((
                 data,
                 count,
                 data_render::BarLayerKind::RangeBars,
                 data_render::RANGE_BAR_VERTICES,
-                pipelines
-                    .precise(PrecisePipeline::RangeBar)
-                    .ok_or(FiggyError::internal("prepare ensured range bar pipeline"))?,
+                pipeline,
             ))
         } else if primitives.range_links && phase.is_none() {
             // Range links (#357): routed from the panel's range bar series
@@ -222,12 +234,19 @@ impl PrepareContext<'_> {
             }
             other => other,
         };
+        let genomic = crate::renderer::device::series_on_genomic_axis(cfg);
+        let transform_bg = if genomic && category_bars.is_some() {
+            genomic_group0(view, chart_config)?
+        } else {
+            &view.transform_bg
+        };
         Ok(
             category_bars.map(|(data, count, kind, vertices, pipeline)| {
                 data_render::ColumnCategoryBarLayer {
                     kind,
                     pipeline,
-                    transform_bg: &view.transform_bg,
+                    genomic,
+                    transform_bg,
                     style_bg: &series.style.bar_bg,
                     data,
                     count,
@@ -290,6 +309,7 @@ impl PrepareContext<'_> {
             )
             .and_then(|(data, count, _)| {
                 Ok(data_render::ColumnCategoryBarLayer {
+                    genomic: false,
                     kind,
                     pipeline: pipeline
                         .ok_or(FiggyError::internal("prepare ensured the violin pipelines"))?,

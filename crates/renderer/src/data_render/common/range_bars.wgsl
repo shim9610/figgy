@@ -16,7 +16,10 @@
 // to a row colour; it computes no value the user reads as data. Nothing per bar is stored anywhere else.
 //
 // The entry points are in `range_bars_entry.wgsl` (#752), so the vector export's bar emit
-// (`bar_emit.wgsl`) assembles these functions without them.
+// (`bar_emit.wgsl`) assembles these functions without them. A value is
+// placed on the value axis by `range_place`, which the module splices
+// after this fragment: `range_place.wgsl` passes it through,
+// `range_place_genomic.wgsl` adds its row's segment start (#645).
 
 // Lane table entries: the f32 lane bases of the end, start, low, high,
 // colour (the total flag or the state index) and progress columns
@@ -108,8 +111,11 @@ fn range_bar(row: u32, resolved: ResolvedBarStyle) -> RangeBar {
     if (end.pair.x == start.pair.x && end.pair.y == start.pair.y) {
         return out;
     }
-    out.start = start.pair;
-    out.end = end.pair;
+    // Both ends on the drawn value axis: unchanged on a plain axis, at
+    // the row's segment's start plus the value on a genomic one
+    // (`range_place`).
+    out.start = range_place(start.pair, row);
+    out.end = range_place(end.pair, row);
     let place = box_slot(out.position, out.end, resolved);
     if (!place.valid) {
         return out;
@@ -227,8 +233,8 @@ fn range_whisker(row: u32, bar: RangeBar) -> RangeRect {
     if (!bar.valid || !low.ok || !high.ok || !(half > 0.0)) {
         return RangeRect(false, vec4<f32>(0.0));
     }
-    let a = box_along(bar.position, low.pair);
-    let b = box_along(bar.position, high.pair);
+    let a = box_along(bar.position, range_place(low.pair, row));
+    let b = box_along(bar.position, range_place(high.pair, row));
     if (!bar_finite(a) || !bar_finite(b)) {
         return RangeRect(false, vec4<f32>(0.0));
     }

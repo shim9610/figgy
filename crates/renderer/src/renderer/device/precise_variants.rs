@@ -72,11 +72,20 @@ impl PreciseNeeds {
             }
             // The area fill is drawn under every style's line with the one
             // precise area pipeline.
+            // A genomic series' fill draws through its genomic entry (#645).
             for series in item.series {
-                needs.add(
-                    K::Area,
-                    series_has_line_fill(&item.chart_config.draw_style, &series.config.render_type),
-                );
+                let fill =
+                    series_has_line_fill(&item.chart_config.draw_style, &series.config.render_type);
+                if series_on_genomic_axis(series.config) {
+                    let kind = if series.config.x_segment_column.is_some() {
+                        GenomicPipeline::AreaX
+                    } else {
+                        GenomicPipeline::AreaY
+                    };
+                    needs.genomic[kind as usize] |= fill;
+                } else {
+                    needs.add(K::Area, fill);
+                }
             }
             if style_variant(&item.chart_config.draw_style).is_some() {
                 continue;
@@ -135,7 +144,10 @@ impl PreciseNeeds {
                             )
                         })
                     });
-                needs.add(K::Line, primitives.line && planar_series);
+                // A genomic series' stroke draws through its genomic entry
+                // (#645).
+                let genomic_series = series_on_genomic_axis(series.config);
+                needs.add(K::Line, primitives.line && planar_series && !genomic_series);
                 // Streamline arrowheads draw through the path vector pipeline.
                 needs.add(
                     K::VectorPath,
@@ -171,8 +183,11 @@ impl PreciseNeeds {
                 );
                 needs.add(K::BoxPlot, primitives.box_plot);
                 needs.add(K::BoxPlotSelection, primitives.box_plot && typed_bin);
-                needs.add(K::RangeBar, primitives.range_bars);
-                needs.add(K::RangeBarSelection, primitives.range_bars && typed_bin);
+                // Range bars on a genomic value axis draw through their
+                // genomic entries (#645).
+                let plain_range = primitives.range_bars && !series_on_genomic_axis(series.config);
+                needs.add(K::RangeBar, plain_range);
+                needs.add(K::RangeBarSelection, plain_range && typed_bin);
                 needs.add(K::RangeLink, primitives.range_links);
                 needs.add(K::RangeLinkSelection, primitives.range_links && typed_bin);
                 needs.add(K::Violin, primitives.violin);
@@ -267,6 +282,15 @@ impl PreciseNeeds {
                     let anchors = primitives.scatter || primitives.line;
                     genomic[GenomicPipeline::Ring as usize] |= anchors && !mapped && ring;
                     genomic[GenomicPipeline::RingMapped as usize] |= anchors && mapped && ring;
+                    let line = if series.config.x_segment_column.is_some() {
+                        GenomicPipeline::LineX
+                    } else {
+                        GenomicPipeline::LineY
+                    };
+                    genomic[line as usize] |= primitives.line;
+                    genomic[GenomicPipeline::RangeBar as usize] |= primitives.range_bars;
+                    genomic[GenomicPipeline::RangeBarSelection as usize] |=
+                        primitives.range_bars && typed_bin;
                 }
                 needs.add(
                     K::ErrorbarMapped,
