@@ -219,7 +219,7 @@ rule_kinds! {
         TileMatrixGlyphs => "a tile matrix series needs at least one glyph",
         TileGlyphBounds => "a tile glyph's bounds are fractions of its cell in 0..=1, with x0 < x1 and y0 < y1",
         TileGlyphName => "a tile glyph's name is one line of at most 160 characters",
-        TileGlyphStyle => "a tile glyph's colours have every channel in 0..=1 and its outline a width in 0..=24",
+        TileGlyphStyle => "a tile glyph's colours have every channel in 0..=1, its outline a width in 0..=24 and its letter is a drawable character; the letter threshold is in 0..=256 px",
         TileMatrixDenseColumns => "a dense tile matrix has at least one column",
         TileMatrixCellGap => "a tile matrix cell gap is in 0..=64 logical pixels",
         TileMatrixSizeMap => "a tile size map has a finite, non-empty domain and fractions in 0..=1",
@@ -244,7 +244,7 @@ rule_kinds! {
         PolarImage => "images are not drawn on polar axes",
         PolarVector => "vector series are not drawn on polar axes",
         PolarBoxPlot => "box plots are not drawn on polar axes",
-        PolarRangeBars => "range bars are not drawn on polar axes",
+        PolarRangeBars => "range bars on polar axes draw their bodies only: no whiskers, connectors, progress or labels",
         PolarStreamlines => "streamlines are not drawn on polar axes",
         PolarParallel => "parallel series are drawn on parallel charts, not polar axes",
         PolarEnergyLevels => "energy-level series are not drawn on polar axes",
@@ -304,6 +304,16 @@ rule_kinds! {
         PolygonVertices => "a polygon series' x_column is a ragged column and its y_column has one value per vertex",
         PolygonColumnLength => "a polygon series' value or category column has one row per polygon",
         StreamedPolygons => "polygon series require GPU-resident columns; streamed sources are not supported",
+        EdgeNodes => "an edge series names an x-y series with markers of its own layer as its nodes",
+        EdgeColumns => "an edge series names its source and target columns in x_column and y_column, and no z_column",
+        EdgeSize => "an edge series' width, head and gap are finite and in range",
+        EdgeBend => "an edge series' bend is in 0..=1",
+        EdgeColorColumn => "an edge series' colour map names its column",
+        EdgeColorbar => "an edge series coloured by value needs Config.colorbar",
+        EdgeWidthMap => "an edge series' width map names its column, a finite non-empty domain and widths in range",
+        EdgeCoordinates => "an edge series is drawn on a flat rectangular chart",
+        EdgeAxis => "an edge series' axes have no breaks and are not genomic",
+        StreamedEdges => "edge series require GPU-resident columns; streamed sources are not supported",
         MoleculeElements => "a molecule names its element column",
         MoleculeColumnEmpty => "a molecule's optional columns are named when given (radius, chain, residue, value)",
         MoleculeBondColumns => "molecule bonds name both atom index columns (from, to) and a named order column when given",
@@ -331,7 +341,7 @@ rule_kinds! {
         SubplotDockLink => "a docked track links the axis it shares to the panel it docks to (link_y on the left or right, link_x on the top or bottom)",
         SubplotDockAnchor => "a docked track has no inset anchor: the dock places it",
         SubplotDockSize => "a docked track's gap is finite and at least 0, and its thickness finite and at least TrackDock::MIN_THICKNESS",
-        SubplotDockChart => "tracks dock only to rectangular charts (not polar, ternary, parallel or 3D)",
+        SubplotDockChart => "tracks dock to a side of a rectangular chart, rings (outer, inner) to a polar chart, and the track or ring is the same kind of chart",
         SubplotDockMonotonic => "a monotonic chart has no docked tracks: a track's frame follows its parent, which the monotonic mapping must not",
         SeriesInManyLayers => "a series id may belong to at most one subplot or overlay layer",
         SeriesInManyOverlays => "a series id may belong to at most one overlay layer",
@@ -429,6 +439,7 @@ rule_kinds! {
         CategoryBarsAxis => "category bars need a categorical axis: bottom_x for vertical bars, left_y for horizontal ones",
         CategoryBarsValueAxis => "category bars need a linear numeric value axis",
         CategoryBarsValueColumns => "the category bar series of a group need distinct value columns",
+        CategoryBarLetter => "a category bar letter is a drawable character the bundled face has, on a rectangular chart",
         BoxMaterial => "material not supported by boxes",
         BoxStyle => "invalid boxplot style",
         BoxColor => "a box colour must be opaque with channels in 0..=1",
@@ -489,10 +500,17 @@ rule_kinds! {
         HexagonalShading => "a hexagonal grid is shaded flat",
         HexagonalAxes => "a hexagonal grid needs linear x and y axes: its lattice is uniform",
         HexagonalBrokenAxis => "a hexagonal grid's lattice is uniform: not on a Continuous broken axis",
+        DiagonalContours => "contours read a rectangular lattice: a diagonal field draws as a Heatmap only",
+        DiagonalHexagonalGrid => "a diagonal field turns a rectangular lattice: not a hexagonal grid",
+        DiagonalAxes => "a diagonal field needs linear, unbroken x and y axes: its cells are turned 45°",
+        DiagonalChart => "a diagonal field is drawn flat on a rectangular chart: not on a 3D or polar chart",
         ImageChannelColumns => "an image's channels share one lattice: the same number of columns",
         ImageChannelLattice => "an image's channels share one lattice: the same orientation and grid layout",
         ImageRange => "an image's range is finite with a smaller low end",
         ImageOpacity => "an image's opacity is 0..=1",
+        ImageNoChannels => "a channel image has at least one channel",
+        ImageChannelWindow => "an image channel's window is finite with a smaller low end",
+        ImageChannelGamma => "an image channel's gamma is finite and positive",
         RadarNotPolar => "radar series are drawn on a polar chart (Config.polar)",
         RadarAngleAxis => "radar series need a categorical angle axis: bottom_x.categories on the polar chart",
         RadarInterpolation => "radar polygons have straight edges: the polar interpolation must be Chord",
@@ -535,6 +553,9 @@ rule_kinds! {
         StreamedTree => "tree series require GPU-resident columns; streamed sources are not supported",
         TreeMissing => "a tree series names a tree column that is registered (Renderer::upsert_tree)",
         TreeCollapsedOrder => "a tree series' collapsed rows are strictly ascending",
+        TreeColorColumn => "a tree series' node colour column is named",
+        TreeColorTable => "a tree series' node colour table has at least one colour",
+        TreeLeaderLine => "a tree series' tip leaders are linear, without a fill, with a finite, non-negative width",
         TernaryAxisScale => "ternary axes (bottom_x, left_y, right_y) must be linear",
         TernaryAxisInverted => "ternary axes cannot be inverted: each increases clockwise",
         TernaryAxisCategorical => "ternary axes cannot be categorical",
@@ -554,6 +575,7 @@ rule_kinds! {
         AnnotationBox => "annotation box border width and padding must be 0..64",
         AnnotationArrowHead => "annotation arrow head must be 0..256 logical pixels",
         AnnotationPolygon => "annotation polygon needs at least three vertices",
+        AnnotationTable => "an annotation table needs a side on its axis (Bottom or Top for X, Left or Right for Y), an offset of 0..4096, a font size of 6..160 and a line gap of 0..1024 logical pixels, finite 0..1 colours, one cell per position in every line, and single-line labels and cells of at most 160 characters",
         AnnotationColor => "annotation colors must be finite 0..1 RGBA",
         AnnotationLineWidth => "annotation line width must be 0..64 logical pixels",
         AnnotationText => "invalid annotation text: size 6..160, at most 512 characters / 8 lines, finite styles",
@@ -697,6 +719,7 @@ rule_kinds! {
         StreamedHistogram => "histogram series require GPU-resident columns; streamed sources are not supported",
         StreamedStreamlines => "streamline series require GPU-resident columns; streamed sources are not supported",
         StreamedHexagonal => "hexagonal grids require GPU-resident columns; streamed sources are not supported",
+        StreamedDiagonal => "diagonal fields require GPU-resident columns; streamed sources are not supported",
         StreamedTernary => "ternary series require GPU-resident columns; streamed sources are not supported",
         StreamedBreak => "broken axes require GPU-resident columns; streamed sources are not supported",
         StreamedProbability => "probability axes require GPU-resident columns; streamed sources are not supported",
@@ -1789,7 +1812,7 @@ mod tests {
             ),
             (
                 RuleKind::TileGlyphStyle,
-                "a tile glyph's colours have every channel in 0..=1 and its outline a width in 0..=24",
+                "a tile glyph's colours have every channel in 0..=1, its outline a width in 0..=24 and its letter is a drawable character; the letter threshold is in 0..=256 px",
             ),
             (
                 RuleKind::TileMatrixDenseColumns,
@@ -1880,7 +1903,7 @@ mod tests {
             ),
             (
                 RuleKind::PolarRangeBars,
-                "range bars are not drawn on polar axes",
+                "range bars on polar axes draw their bodies only: no whiskers, connectors, progress or labels",
             ),
             (
                 RuleKind::PolarStreamlines,
@@ -2071,6 +2094,43 @@ mod tests {
                 "polygon series require GPU-resident columns; streamed sources are not supported",
             ),
             (
+                RuleKind::EdgeNodes,
+                "an edge series names an x-y series with markers of its own layer as its nodes",
+            ),
+            (
+                RuleKind::EdgeColumns,
+                "an edge series names its source and target columns in x_column and y_column, and no z_column",
+            ),
+            (
+                RuleKind::EdgeSize,
+                "an edge series' width, head and gap are finite and in range",
+            ),
+            (RuleKind::EdgeBend, "an edge series' bend is in 0..=1"),
+            (
+                RuleKind::EdgeColorColumn,
+                "an edge series' colour map names its column",
+            ),
+            (
+                RuleKind::EdgeColorbar,
+                "an edge series coloured by value needs Config.colorbar",
+            ),
+            (
+                RuleKind::EdgeWidthMap,
+                "an edge series' width map names its column, a finite non-empty domain and widths in range",
+            ),
+            (
+                RuleKind::EdgeCoordinates,
+                "an edge series is drawn on a flat rectangular chart",
+            ),
+            (
+                RuleKind::EdgeAxis,
+                "an edge series' axes have no breaks and are not genomic",
+            ),
+            (
+                RuleKind::StreamedEdges,
+                "edge series require GPU-resident columns; streamed sources are not supported",
+            ),
+            (
                 RuleKind::SubplotNested,
                 "a subplot cannot have subplots of its own",
             ),
@@ -2100,7 +2160,7 @@ mod tests {
             ),
             (
                 RuleKind::SubplotDockChart,
-                "tracks dock only to rectangular charts (not polar, ternary, parallel or 3D)",
+                "tracks dock to a side of a rectangular chart, rings (outer, inner) to a polar chart, and the track or ring is the same kind of chart",
             ),
             (
                 RuleKind::SubplotDockMonotonic,
@@ -2475,6 +2535,10 @@ mod tests {
                 RuleKind::CategoryBarsValueColumns,
                 "the category bar series of a group need distinct value columns",
             ),
+            (
+                RuleKind::CategoryBarLetter,
+                "a category bar letter is a drawable character the bundled face has, on a rectangular chart",
+            ),
             (RuleKind::BoxMaterial, "material not supported by boxes"),
             (RuleKind::BoxStyle, "invalid boxplot style"),
             (
@@ -2707,6 +2771,22 @@ mod tests {
                 "a hexagonal grid's lattice is uniform: not on a Continuous broken axis",
             ),
             (
+                RuleKind::DiagonalContours,
+                "contours read a rectangular lattice: a diagonal field draws as a Heatmap only",
+            ),
+            (
+                RuleKind::DiagonalHexagonalGrid,
+                "a diagonal field turns a rectangular lattice: not a hexagonal grid",
+            ),
+            (
+                RuleKind::DiagonalAxes,
+                "a diagonal field needs linear, unbroken x and y axes: its cells are turned 45°",
+            ),
+            (
+                RuleKind::DiagonalChart,
+                "a diagonal field is drawn flat on a rectangular chart: not on a 3D or polar chart",
+            ),
+            (
                 RuleKind::ImageChannelColumns,
                 "an image's channels share one lattice: the same number of columns",
             ),
@@ -2719,6 +2799,18 @@ mod tests {
                 "an image's range is finite with a smaller low end",
             ),
             (RuleKind::ImageOpacity, "an image's opacity is 0..=1"),
+            (
+                RuleKind::ImageNoChannels,
+                "a channel image has at least one channel",
+            ),
+            (
+                RuleKind::ImageChannelWindow,
+                "an image channel's window is finite with a smaller low end",
+            ),
+            (
+                RuleKind::ImageChannelGamma,
+                "an image channel's gamma is finite and positive",
+            ),
             (
                 RuleKind::RadarNotPolar,
                 "radar series are drawn on a polar chart (Config.polar)",
@@ -2882,6 +2974,18 @@ mod tests {
                 "a tree series' collapsed rows are strictly ascending",
             ),
             (
+                RuleKind::TreeColorColumn,
+                "a tree series' node colour column is named",
+            ),
+            (
+                RuleKind::TreeColorTable,
+                "a tree series' node colour table has at least one colour",
+            ),
+            (
+                RuleKind::TreeLeaderLine,
+                "a tree series' tip leaders are linear, without a fill, with a finite, non-negative width",
+            ),
+            (
                 RuleKind::TernaryAxisScale,
                 "ternary axes (bottom_x, left_y, right_y) must be linear",
             ),
@@ -2953,6 +3057,10 @@ mod tests {
             (
                 RuleKind::AnnotationPolygon,
                 "annotation polygon needs at least three vertices",
+            ),
+            (
+                RuleKind::AnnotationTable,
+                "an annotation table needs a side on its axis (Bottom or Top for X, Left or Right for Y), an offset of 0..4096, a font size of 6..160 and a line gap of 0..1024 logical pixels, finite 0..1 colours, one cell per position in every line, and single-line labels and cells of at most 160 characters",
             ),
             (
                 RuleKind::AnnotationColor,
@@ -3476,6 +3584,10 @@ mod tests {
             (
                 RuleKind::StreamedHexagonal,
                 "hexagonal grids require GPU-resident columns; streamed sources are not supported",
+            ),
+            (
+                RuleKind::StreamedDiagonal,
+                "diagonal fields require GPU-resident columns; streamed sources are not supported",
             ),
             (
                 RuleKind::StreamedTernary,

@@ -836,6 +836,12 @@ fn draw_vector_layer(pass: &mut wgpu::RenderPass<'_>, v: &vector::ColumnVectorLa
                 pass.set_bind_group(3, &camera.bind_group, &[]);
             }
             pass.draw(0..vector::ARROW_VERTICES, 0..v.count);
+            // The picked edge over the edges (#669).
+            if let Some((pipeline, style_bg, instances)) = &v.selected {
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(1, style_bg, &[]);
+                pass.draw(0..vector::ARROW_VERTICES, instances.clone());
+            }
         }
         None => {}
     }

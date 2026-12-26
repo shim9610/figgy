@@ -680,10 +680,109 @@ pub(crate) fn canvas_image(canvas: Canvas) -> RasterImage {
             }
         }
     }
-    RasterImage {
+    let mut image = RasterImage {
         width,
         height,
         rgba,
+    };
+    bleed_transparent(&mut image);
+    image
+}
+
+/// Give every fully transparent pixel of a straight-alpha `image` the
+/// colour of a near opaque one, keeping its alpha at zero (#828). A viewer
+/// that smooths an image with a separate alpha (a PDF `/SMask`, an SVG
+/// `<image>`) mixes a pixel's colour into its neighbours whatever its
+/// alpha: a transparent rim of black showed as a pale hairline beside a
+/// heat map. Nothing visible at the image's own pixels changes.
+///
+/// Each row's transparent runs take the colour of the nearer end of the
+/// run that is not transparent (left or right), then each row with no
+/// such pixel takes the whole of the nearer row that has one (above or
+/// below). Two passes over the pixels, in place, nothing allocated.
+pub(crate) fn bleed_transparent(image: &mut RasterImage) {
+    let (w, h) = (image.width as usize, image.height as usize);
+    if w == 0 || h == 0 {
+        return;
+    }
+    let rgba = &mut image.rgba[..w * h * 4];
+    let clear = |rgba: &[u8], i: usize| rgba[i * 4 + 3] == 0;
+    // Fill pixels `from..to` (indices in pixels), the first half from
+    // pixel `lo` and the rest from `hi`, either of which may be absent.
+    let fill = |rgba: &mut [u8],
+                from: usize,
+                to: usize,
+                lo: Option<usize>,
+                hi: Option<usize>,
+                step: usize| {
+        let n = (to - from) / step;
+        for k in 0..n {
+            let src = match (lo, hi) {
+                (Some(lo), Some(hi)) => {
+                    if k < n.div_ceil(2) {
+                        lo
+                    } else {
+                        hi
+                    }
+                }
+                (Some(lo), None) => lo,
+                (None, Some(hi)) => hi,
+                (None, None) => return,
+            };
+            let dst = from + k * step;
+            rgba.copy_within(src * 4..src * 4 + 3, dst * 4);
+        }
+    };
+    // Rows: transparent runs between kept pixels.
+    let mut empty_rows = 0usize;
+    for y in 0..h {
+        let row = y * w;
+        let mut last: Option<usize> = None;
+        let mut x = 0;
+        while x < w {
+            if !clear(rgba, row + x) {
+                last = Some(row + x);
+                x += 1;
+                continue;
+            }
+            let start = x;
+            while x < w && clear(rgba, row + x) {
+                x += 1;
+            }
+            let next = (x < w).then_some(row + x);
+            fill(rgba, row + start, row + x, last, next, 1);
+        }
+        empty_rows += usize::from(last.is_none());
+    }
+    if empty_rows == 0 || empty_rows == h {
+        return;
+    }
+    // Columns of whole rows: a row with no kept pixel takes the nearer
+    // row that has one, pixel by pixel.
+    let empty = |rgba: &[u8], y: usize| (0..w).all(|x| clear(rgba, y * w + x));
+    let mut last: Option<usize> = None;
+    let mut y = 0;
+    while y < h {
+        if !empty(rgba, y) {
+            last = Some(y);
+            y += 1;
+            continue;
+        }
+        let start = y;
+        while y < h && empty(rgba, y) {
+            y += 1;
+        }
+        let next = (y < h).then_some(y);
+        for x in 0..w {
+            fill(
+                rgba,
+                start * w + x,
+                y * w + x,
+                last.map(|r| r * w + x),
+                next.map(|r| r * w + x),
+                w,
+            );
+        }
     }
 }
 
@@ -819,13 +918,16 @@ impl<'a> VectorSink<'a> {
     ) {
         // `Paint::stroke` raises a width under one pixel to one.
         let width = (width * self.scale).max(1.0);
+        // The dash is in logical pixels at 1x: it takes the carried scale
+        // too, which the width already holds (#829).
+        let dash_scale = self.scale * self.carried;
         let mut scaled = [0.0f32; 8];
-        let dash = if dash.is_empty() || self.scale == 1.0 {
+        let dash = if dash.is_empty() || dash_scale == 1.0 {
             dash
         } else {
             let n = dash.len().min(scaled.len());
             for (slot, value) in scaled.iter_mut().zip(dash) {
-                *slot = value * self.scale;
+                *slot = value * dash_scale;
             }
             &scaled[..n]
         };
@@ -994,10 +1096,11 @@ impl Sink for VectorSink<'_> {
         // As the canvas: one path, a width under a pixel raised to one, the
         // dash scaled, the shape as placed in every style.
         let width = (style.width * self.scale).max(1.0);
+        let dash_scale = self.scale * self.carried;
         let mut scaled = [0.0f32; 8];
         let n = style.dash.len().min(scaled.len());
         for (slot, value) in scaled.iter_mut().zip(style.dash) {
-            *slot = value * self.scale;
+            *slot = value * dash_scale;
         }
         let dash = valid_dash(&scaled[..n]);
         self.out.begin_path(PathPaint::Stroke {
@@ -1821,6 +1924,7 @@ impl DocumentWriter {
         mut image: RasterImage,
     ) -> Result<()> {
         crop_in_place(&mut image, area);
+        bleed_transparent(&mut image);
         out.image([area.x as i32, area.y as i32], &image)
     }
 }
@@ -2456,6 +2560,78 @@ pub fn written_document_parts(
 mod tests {
     use super::*;
     use crate::default::default_config;
+
+    /// A transparent rim takes the colour of the image beside it, and its
+    /// alpha stays zero (#828): a heat map's black rim smoothed into a pale
+    /// hairline in a PDF viewer. Rows with no kept pixel take the nearer
+    /// kept row; the kept pixels are untouched.
+    #[test]
+    fn transparent_pixels_take_a_near_kept_colour() {
+        // 6 x 4: row 0 empty, rows 1-2 hold a red run at x 1..3 and a blue
+        // pixel at x 5, row 3 empty.
+        let (w, h) = (6usize, 4usize);
+        let mut rgba = vec![0u8; w * h * 4];
+        let red = [200, 10, 10, 255];
+        let blue = [10, 10, 200, 128];
+        for y in 1..3 {
+            for x in 1..3 {
+                rgba[(y * w + x) * 4..][..4].copy_from_slice(&red);
+            }
+            rgba[(y * w + 5) * 4..][..4].copy_from_slice(&blue);
+        }
+        let kept = rgba.clone();
+        let mut image = RasterImage {
+            width: w as u32,
+            height: h as u32,
+            rgba,
+        };
+        bleed_transparent(&mut image);
+        let px = |x: usize, y: usize| &image.rgba[(y * w + x) * 4..][..4];
+        for i in 0..w * h {
+            assert_eq!(image.rgba[i * 4 + 3], kept[i * 4 + 3], "alpha {i}");
+            if kept[i * 4 + 3] != 0 {
+                assert_eq!(&image.rgba[i * 4..][..4], &kept[i * 4..][..4], "kept {i}");
+            }
+        }
+        // Left of the red run, and the run between red and blue split by
+        // nearness: x 3 is red's, x 4 is blue's.
+        assert_eq!(px(0, 1)[..3], red[..3]);
+        assert_eq!(px(3, 1)[..3], red[..3]);
+        assert_eq!(px(4, 1)[..3], blue[..3]);
+        // The empty rows take the row beside them.
+        for x in 0..w {
+            assert_eq!(px(x, 0)[..3], px(x, 1)[..3], "top x {x}");
+            assert_eq!(px(x, 3)[..3], px(x, 2)[..3], "bottom x {x}");
+        }
+        // A data pass's image reaches the PDF bled (the old writer kept the
+        // black rim): the same file as writing the bled image directly.
+        let size = (w as u32, h as u32);
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: size.0,
+            height: size.1,
+        };
+        let raw = RasterImage {
+            width: size.0,
+            height: size.1,
+            rgba: kept,
+        };
+        let mut written = PdfOut::new(size, page_points(size));
+        DocumentWriter::write_image(&mut written, area, raw).unwrap();
+        let mut direct = PdfOut::new(size, page_points(size));
+        direct.image([0, 0], &image).unwrap();
+        assert_eq!(written.finish().unwrap(), direct.finish().unwrap());
+
+        // An image with no kept pixel is left as it is.
+        let mut clear = RasterImage {
+            width: 3,
+            height: 2,
+            rgba: vec![0; 24],
+        };
+        bleed_transparent(&mut clear);
+        assert!(clear.rgba.iter().all(|&b| b == 0));
+    }
 
     /// A dashed cubic from (10, 40) to (70, 40), bulging up to y 10.
     const ARC: [PathSegment; 2] = [

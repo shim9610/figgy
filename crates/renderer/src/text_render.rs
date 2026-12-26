@@ -656,15 +656,19 @@ fn fallback_font(ch: char, bold: bool, italic: bool) -> Option<FontRef<'static>>
 }
 
 /// The chain after the primary face: (a) runtime-registered faces, (b) the
-/// bundled Liberation Sans of the same style (with `font-sans`), (c) on
-/// native only, installed system faces. Anything resolvable on every target
-/// (registered, bundled) therefore resolves identically on native and wasm;
-/// installed system fonts are a native-only last resort, consistent with
-/// family resolution, which already consults system fonts on native. The
-/// registry and system face caches are locked one at a time, never nested.
+/// bundled Liberation Sans of the same style (with `font-sans`), (c) the
+/// bundled math face (with `font-math`), which holds the geometric shapes
+/// Liberation Sans lacks, such as the open triangles of legend marks
+/// (#824), (d) on native only, installed system faces. Anything resolvable
+/// on every target (registered, bundled) therefore resolves identically on
+/// native and wasm; installed system fonts are a native-only last resort,
+/// consistent with family resolution, which already consults system fonts
+/// on native. The registry and system face caches are locked one at a
+/// time, never nested.
 fn find_fallback(ch: char, bold: bool, italic: bool) -> Option<FontRef<'static>> {
     lookup_registered_fallback(ch, bold, italic)
         .or_else(|| embedded_font(bold, italic).filter(|face| draws(*face, ch)))
+        .or_else(|| math_font::bundled_math_font().filter(|face| draws(*face, ch)))
         .or_else(|| lookup_system_fallback(ch, bold, italic))
 }
 
@@ -3719,6 +3723,59 @@ mod tests {
         );
     }
 
+    /// Every legend sign of a marker shape draws from a bundled face, not
+    /// as `.notdef`: the open triangles, which Liberation Sans lacks, fall
+    /// back to the bundled math face (#824), and an open triangle inks less
+    /// than the filled one.
+    #[cfg(all(feature = "font-sans", feature = "font-math"))]
+    #[test]
+    fn legend_marker_signs_draw_from_a_bundled_face() {
+        use model::data_config::ScatterShape;
+        let math = math_font::bundled_math_font().unwrap();
+        let ink = |ch: char| {
+            let mut canvas = Canvas::new(32, 32).unwrap();
+            draw_plain_text(
+                &mut canvas,
+                &ch.to_string(),
+                (4.0, 24.0),
+                Color::BLACK,
+                "",
+                20.0,
+                false,
+                false,
+                FontPolicy::Standard,
+            )
+            .unwrap();
+            canvas
+                .into_rgba()
+                .chunks_exact(4)
+                .map(|px| u32::from(px[3]))
+                .sum::<u32>()
+        };
+        for (open, filled) in [
+            (ScatterShape::Triangle, ScatterShape::TriangleFilled),
+            (ScatterShape::TriangleDown, ScatterShape::TriangleDownFilled),
+            (ScatterShape::TriangleLeft, ScatterShape::TriangleLeftFilled),
+            (
+                ScatterShape::TriangleRight,
+                ScatterShape::TriangleRightFilled,
+            ),
+        ] {
+            let (o, f) = (
+                model::legend::scatter_shape_char(&open),
+                model::legend::scatter_shape_char(&filled),
+            );
+            let face = glyph_font(FontPolicy::Standard, "", false, false, o).unwrap();
+            assert!(draws(face, o), "{o} draws");
+            // Liberation Sans lacks the open sign and the math face has it,
+            // so with no registered face covering it (other tests in this
+            // process may register one) the chain ends at the math face.
+            assert!(!draws(embedded_font(false, false).unwrap(), o), "{o}");
+            assert!(draws(math, o), "{o} is in the math face");
+            assert!(ink(o) > 0 && ink(o) < ink(f), "{o} is open, {f} is filled");
+        }
+    }
+
     // '\t' segments are table column separators: cells after the tab start
     // at the same x on every line — the widest pre-tab cell sets the column
     // width. This is what equalizes legend symbol fields.
@@ -4256,4 +4313,114 @@ RichText::new(rich_segments_from_text("10³"), Color::BLACK, 18.0, String::new()
             }
         }
     }
+}
+
+/// Quadratic and cubic outline pieces are flattened into this many
+/// straight segments each: at a 64 px letter the chord of a piece's arc
+/// stays well under a tenth of a pixel from it.
+#[cfg(feature = "sequence")]
+const LETTER_CURVE_STEPS: usize = 8;
+
+/// The outline of `ch` in the bundled bold sans face (#671, #672),
+/// flattened to straight segments: each passed to `sink` as
+/// `[x0, y0, x1, y1]` in the letter's ink box mapped to `0..=1` on both
+/// axes, y up. Returns the segment count and the ink box's aspect
+/// (width / height), or `None` when the face has no outline for `ch`.
+/// Nothing is kept: a caller that sizes a buffer first calls it with a sink
+/// that only counts, then again to write.
+#[cfg(feature = "sequence")]
+pub(crate) fn letter_outline(ch: char, sink: &mut dyn FnMut([f32; 4])) -> Option<(usize, f32)> {
+    use swash::zeno::Verb;
+    let font = embedded_font(true, false)?;
+    let glyph = font.charmap().map(ch);
+    if glyph == 0 {
+        return None;
+    }
+    SCALE_CTX.with(|cx| {
+        let mut cx = cx.borrow_mut();
+        let mut scaler = cx.builder(font).size(1000.0).hint(false).build();
+        let outline = scaler.scale_outline(glyph)?;
+        let b = outline.bounds();
+        let (w, h) = (b.max.x - b.min.x, b.max.y - b.min.y);
+        if !(w > 0.0 && h > 0.0) {
+            return None;
+        }
+        let unit = |p: swash::zeno::Point| [(p.x - b.min.x) / w, (p.y - b.min.y) / h];
+        let points = outline.points();
+        let mut count = 0usize;
+        let mut emit = |a: [f32; 2], c: [f32; 2]| {
+            if a != c {
+                sink([a[0], a[1], c[0], c[1]]);
+                count += 1;
+            }
+        };
+        let (mut at, mut start) = ([0.0f32; 2], [0.0f32; 2]);
+        let mut next = 0usize;
+        for verb in outline.verbs() {
+            match verb {
+                Verb::MoveTo => {
+                    if at != start {
+                        emit(at, start);
+                    }
+                    at = unit(*points.get(next)?);
+                    start = at;
+                    next += 1;
+                }
+                Verb::LineTo => {
+                    let p = unit(*points.get(next)?);
+                    emit(at, p);
+                    at = p;
+                    next += 1;
+                }
+                Verb::QuadTo => {
+                    let (c, p) = (unit(*points.get(next)?), unit(*points.get(next + 1)?));
+                    let mut prev = at;
+                    for step in 1..=LETTER_CURVE_STEPS {
+                        let t = step as f32 / LETTER_CURVE_STEPS as f32;
+                        let u = 1.0 - t;
+                        let q = [
+                            u * u * at[0] + 2.0 * u * t * c[0] + t * t * p[0],
+                            u * u * at[1] + 2.0 * u * t * c[1] + t * t * p[1],
+                        ];
+                        emit(prev, q);
+                        prev = q;
+                    }
+                    at = p;
+                    next += 2;
+                }
+                Verb::CurveTo => {
+                    let (c0, c1, p) = (
+                        unit(*points.get(next)?),
+                        unit(*points.get(next + 1)?),
+                        unit(*points.get(next + 2)?),
+                    );
+                    let mut prev = at;
+                    for step in 1..=LETTER_CURVE_STEPS {
+                        let t = step as f32 / LETTER_CURVE_STEPS as f32;
+                        let u = 1.0 - t;
+                        let q = [
+                            u * u * u * at[0]
+                                + 3.0 * u * u * t * c0[0]
+                                + 3.0 * u * t * t * c1[0]
+                                + t * t * t * p[0],
+                            u * u * u * at[1]
+                                + 3.0 * u * u * t * c0[1]
+                                + 3.0 * u * t * t * c1[1]
+                                + t * t * t * p[1],
+                        ];
+                        emit(prev, q);
+                        prev = q;
+                    }
+                    at = p;
+                    next += 3;
+                }
+                Verb::Close => {
+                    emit(at, start);
+                    at = start;
+                }
+            }
+        }
+        emit(at, start);
+        Some((count, w / h))
+    })
 }

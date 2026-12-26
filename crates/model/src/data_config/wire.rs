@@ -96,17 +96,20 @@ impl From<WireRenderType> for DataRenderType {
                 matrix,
                 fill,
                 surface,
+                projection,
             } => DataRenderType::Field(FieldSeries {
                 matrix,
                 fill: Some(fill),
                 contour: None,
                 surface,
+                projection,
             }),
             WireRenderType::Contour { matrix, contour } => DataRenderType::Field(FieldSeries {
                 matrix,
                 fill: None,
                 contour: Some(contour),
                 surface: None,
+                projection: FieldProjection::Grid,
             }),
             WireRenderType::HeatmapContour {
                 matrix,
@@ -118,9 +121,11 @@ impl From<WireRenderType> for DataRenderType {
                 fill: Some(fill),
                 contour: Some(contour),
                 surface,
+                projection: FieldProjection::Grid,
             }),
             WireRenderType::Histogram(series) => DataRenderType::Histogram(series),
             WireRenderType::RgbImage(series) => DataRenderType::RgbImage(series),
+            WireRenderType::ChannelImage(series) => DataRenderType::ChannelImage(series),
             WireRenderType::Vector(series) => DataRenderType::Vector(series),
             WireRenderType::CategoryBars(series) => DataRenderType::CategoryBars(series),
             WireRenderType::BoxPlot(series) => DataRenderType::BoxPlot(series),
@@ -138,6 +143,7 @@ impl From<WireRenderType> for DataRenderType {
             WireRenderType::Cartoon(cartoon) => DataRenderType::Cartoon(cartoon),
             WireRenderType::Ribbon(ribbon) => DataRenderType::Ribbon(ribbon),
             WireRenderType::Polygons(polygons) => DataRenderType::Polygons(polygons),
+            WireRenderType::Edges(edges) => DataRenderType::Edges(edges),
             WireRenderType::Tree(tree) => DataRenderType::Tree(tree),
             WireRenderType::TileMatrix(tiles) => DataRenderType::TileMatrix(tiles),
         }
@@ -226,12 +232,14 @@ impl TryFrom<DataRenderType> for WireRenderType {
                     fill,
                     contour,
                     surface,
+                    projection,
                 } = field;
                 match (fill, contour) {
                     (Some(fill), None) => WireRenderType::Heatmap {
                         matrix,
                         fill,
                         surface,
+                        projection,
                     },
                     (None, Some(contour)) => WireRenderType::Contour { matrix, contour },
                     (Some(fill), Some(contour)) => WireRenderType::HeatmapContour {
@@ -245,6 +253,7 @@ impl TryFrom<DataRenderType> for WireRenderType {
             }
             DataRenderType::Histogram(series) => WireRenderType::Histogram(series),
             DataRenderType::RgbImage(series) => WireRenderType::RgbImage(series),
+            DataRenderType::ChannelImage(series) => WireRenderType::ChannelImage(series),
             DataRenderType::Vector(series) => WireRenderType::Vector(series),
             DataRenderType::CategoryBars(series) => WireRenderType::CategoryBars(series),
             DataRenderType::BoxPlot(series) => WireRenderType::BoxPlot(series),
@@ -262,6 +271,7 @@ impl TryFrom<DataRenderType> for WireRenderType {
             DataRenderType::Cartoon(cartoon) => WireRenderType::Cartoon(cartoon),
             DataRenderType::Ribbon(ribbon) => WireRenderType::Ribbon(ribbon),
             DataRenderType::Polygons(polygons) => WireRenderType::Polygons(polygons),
+            DataRenderType::Edges(edges) => WireRenderType::Edges(edges),
             DataRenderType::Tree(tree) => WireRenderType::Tree(tree),
             DataRenderType::TileMatrix(tiles) => WireRenderType::TileMatrix(tiles),
         })
@@ -385,8 +395,17 @@ pub(crate) enum WireRenderType {
             serde(default, skip_serializing_if = "Option::is_none")
         )]
         surface: Option<SurfaceStyle>,
+        /// Where the cells are drawn (#663). `Grid` (the default) is omitted
+        /// from JSON; a diagonal field has no contours, so only a heatmap
+        /// carries it.
+        #[cfg_attr(
+            feature = "serde",
+            serde(default, skip_serializing_if = "FieldProjection::is_grid")
+        )]
+        projection: FieldProjection,
     },
     RgbImage(RgbImageSeries),
+    ChannelImage(ChannelImageSeries),
     /// Contour lines only — the field is not filled.
     Contour {
         matrix: MatrixRef,
@@ -424,4 +443,5 @@ pub(crate) enum WireRenderType {
     Polygons(crate::polygon::PolygonSeries),
     Tree(crate::hierarchy::TreeSeries),
     TileMatrix(TileMatrixSeries),
+    Edges(crate::network::EdgeSeries),
 }

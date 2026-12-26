@@ -54,10 +54,19 @@ struct TreeParams {
     // The deepest tip `align_tips` extends to: the largest distance as a
     // `(hi, lo)` pair, or the deepest edge count on a topology tree.
     tip_depth: vec2<f32>,
-    _pad: vec2<f32>,
-    // Premultiplied marker and wedge colours.
+    // The f32 lane base of the node colour column with `TREE_NODE_COLORS`,
+    // and the colours after the collapsed rows in `tree_collapsed`.
+    color_base: u32,
+    colors: u32,
+    // Premultiplied marker and wedge colours; with `TREE_WEDGE_BY_NODE` the
+    // wedge colour is the factor on the collapsed node's colour.
     node_color: vec4<f32>,
     wedge_color: vec4<f32>,
+    // Rows of the node colour column.
+    color_rows: u32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
 };
 
 // `TreeParams::flags`.
@@ -67,6 +76,12 @@ const TREE_DEPTH_ON_Y: u32 = 4u;
 const TREE_ALIGN_TIPS: u32 = 8u;
 const TREE_NODES_LEAVES: u32 = 16u;
 const TREE_NODES_INTERNAL: u32 = 32u;
+const TREE_NODE_COLORS: u32 = 64u;
+const TREE_DOTS_BY_NODE: u32 = 128u;
+const TREE_WEDGE_BY_NODE: u32 = 256u;
+// Tip leaders (#664): the leaves' extensions are drawn by `vs_tree_leader`
+// in the leader's style, and the edge entries skip them.
+const TREE_LEADERS: u32 = 512u;
 
 @group(3) @binding(2) var<storage, read> tree_pool: array<f32>;
 @group(3) @binding(3) var<uniform> tree_params: TreeParams;
@@ -112,6 +127,32 @@ fn tree_distance(v: u32) -> vec2<f32> {
     let lanes = bitcast<u32>(tree_pool[column_header_word(base)]);
     let lane = column_value_word(base, lanes, v);
     return column_value(lanes, tree_pool[lane], tree_pool[lane + 1u]);
+}
+
+// Node `v`'s colour (#664): the table colour its row of the node colour
+// column picks, or `fallback` for a node past the column, a row that is not
+// a whole number in the table, or a series without node colours. The table
+// follows the collapsed rows in `tree_collapsed`, four premultiplied words
+// per colour.
+fn tree_node_color(v: u32, fallback: vec4<f32>) -> vec4<f32> {
+    if ((tree_params.flags & TREE_NODE_COLORS) == 0u || v >= tree_params.color_rows) {
+        return fallback;
+    }
+    let base = tree_params.color_base;
+    let lanes = bitcast<u32>(tree_pool[column_header_word(base)]);
+    let lane = column_value_word(base, lanes, v);
+    let code = column_value(lanes, tree_pool[lane], tree_pool[lane + 1u]);
+    let index = code.x + code.y;
+    if (!(index >= 0.0 && index < f32(tree_params.colors)) || index != floor(index)) {
+        return fallback;
+    }
+    let at = tree_params.collapsed + u32(index) * 4u;
+    return vec4<f32>(
+        bitcast<f32>(tree_collapsed[at]),
+        bitcast<f32>(tree_collapsed[at + 1u]),
+        bitcast<f32>(tree_collapsed[at + 2u]),
+        bitcast<f32>(tree_collapsed[at + 3u]),
+    );
 }
 
 // The depth of node `v` whose record is `node`.
@@ -198,8 +239,10 @@ fn tree_no_piece() -> TreePiece {
     return piece;
 }
 
-// Piece `k` of node `v`'s edge.
-fn tree_edge_piece(v: u32, k: u32) -> TreePiece {
+// Piece `k` of node `v`'s edge. A leaf's extension (piece 2) is drawn with
+// `align_tips` or as its tip leader, unless `skip` names a flag the series
+// has: the edge entries skip it when the leaders draw it (#664).
+fn tree_edge_piece(v: u32, k: u32, skip: u32) -> TreePiece {
     if (v >= tree_params.nodes || tree_hidden(v)) {
         return tree_no_piece();
     }
@@ -212,7 +255,8 @@ fn tree_edge_piece(v: u32, k: u32) -> TreePiece {
         // A leaf's extension to the deepest tip; a collapsed leaf has none
         // to hide, so it extends too.
         let leaf = node.end == v;
-        if ((tree_params.flags & TREE_ALIGN_TIPS) == 0u || !leaf) {
+        let flags = tree_params.flags;
+        if ((flags & (TREE_ALIGN_TIPS | TREE_LEADERS)) == 0u || (flags & skip) != 0u || !leaf) {
             return tree_no_piece();
         }
         return TreePiece(tree_point(depth, node.y), tree_point(tree_params.tip_depth, node.y), true);
@@ -250,9 +294,10 @@ fn tree_mode() -> u32 {
     return u32(max(transform.polar_extent.z, 0.0)) << LINE_ARC_SHIFT;
 }
 
-// The stroke quad of instance `inst`, `vid` its strip vertex.
-fn tree_stroke(inst: u32, vid: u32) -> VsOut {
-    let piece = tree_edge_piece(inst / 3u, inst % 3u);
+// The stroke quad of piece `k` of node `v`, `vid` its strip vertex,
+// `skip` [`tree_edge_piece`]'s.
+fn tree_stroke(v: u32, k: u32, skip: u32, vid: u32) -> VsOut {
+    let piece = tree_edge_piece(v, k, skip);
     if (!piece.valid) {
         var masked: VsOut;
         masked.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
@@ -264,8 +309,9 @@ fn tree_stroke(inst: u32, vid: u32) -> VsOut {
     in.y_a = piece.a.y;
     in.x_b = piece.b.x;
     in.y_b = piece.b.y;
-    // A solid stroke: no arc prefix, the dash phase is zero (validation
-    // refuses a dashed tree).
+    // No arc prefix: the dash phase is zero at the piece's start. Only
+    // the leaders may be dashed (validation refuses a dashed tree line),
+    // and each leader is one piece from its tip.
     var arc: VsArc;
     arc.arc_a = vec2<u32>(0u, 0u);
     arc.arc_b = vec2<u32>(0u, 0u);
@@ -301,10 +347,13 @@ struct TreeVsOut {
     @location(4) polar_px: vec2<f32>,
     @location(5) @interpolate(flat) polar_limits: vec4<f32>,
     @location(6) @interpolate(flat) polar_sector: vec4<f32>,
+    // The stroke's premultiplied colour.
+    @location(7) @interpolate(flat) color: vec4<f32>,
 };
 
-fn tree_out(stroke: VsOut) -> TreeVsOut {
+fn tree_out(stroke: VsOut, color: vec4<f32>) -> TreeVsOut {
     var out: TreeVsOut;
+    out.color = color;
     out.pos = stroke.pos;
     out.dist_px = stroke.dist_px;
     out.along_px = stroke.along_px;
@@ -318,7 +367,23 @@ fn tree_out(stroke: VsOut) -> TreeVsOut {
 
 @vertex
 fn vs_tree(@builtin(vertex_index) vid: u32, @builtin(instance_index) inst: u32) -> TreeVsOut {
-    return tree_out(tree_stroke(inst, vid));
+    return tree_out(tree_stroke(inst / 3u, inst % 3u, TREE_LEADERS, vid), style.color_premul);
+}
+
+// The edges coloured by node (#664): its own entry, so a tree without node
+// colours runs none of the lookup (measured: the lookup inlined into
+// `vs_tree` slowed every uncoloured frame on lavapipe).
+@vertex
+fn vs_tree_colored(@builtin(vertex_index) vid: u32, @builtin(instance_index) inst: u32) -> TreeVsOut {
+    return tree_out(tree_stroke(inst / 3u, inst % 3u, TREE_LEADERS, vid), tree_node_color(inst / 3u, style.color_premul));
+}
+
+// The tip leaders (#664): one instance per node, its leaf's extension in
+// the leader's style (group 1); drawn only for a series with leaders. Its
+// own entry, so the edge entries run nothing for it.
+@vertex
+fn vs_tree_leader(@builtin(vertex_index) vid: u32, @builtin(instance_index) v: u32) -> TreeVsOut {
+    return tree_out(tree_stroke(v, 2u, 0u, vid), style.color_premul);
 }
 
 // The picked node's subtree in the selection's colour and width (group 1 is
@@ -330,7 +395,7 @@ fn vs_tree_selected(@builtin(vertex_index) vid: u32, @builtin(instance_index) in
         masked.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
         return masked;
     }
-    return tree_out(tree_stroke(inst, vid));
+    return tree_out(tree_stroke(inst / 3u, inst % 3u, TREE_LEADERS, vid), style.color_premul);
 }
 
 @fragment
@@ -347,7 +412,7 @@ fn fs_tree(in: TreeVsOut) -> @location(0) vec4<f32> {
     stroke.polar_px = in.polar_px;
     stroke.polar_limits = in.polar_limits;
     stroke.polar_sector = in.polar_sector;
-    return line_fragment_color(stroke, style.color_premul);
+    return line_fragment_color(stroke, in.color);
 }
 
 // ───── node markers ─────
@@ -359,6 +424,7 @@ struct TreeDotOut {
     @location(1) polar_px: vec2<f32>,
     @location(2) @interpolate(flat) polar_limits: vec4<f32>,
     @location(3) @interpolate(flat) polar_sector: vec4<f32>,
+    @location(4) @interpolate(flat) color: vec4<f32>,
 };
 
 // Whether node `v` draws a marker.
@@ -388,6 +454,10 @@ fn vs_tree_dot(@builtin(vertex_index) vid: u32, @builtin(instance_index) v: u32)
     let r = tree_params.node_radius_px + 1.0;
     let corner = vec2<f32>(select(-1.0, 1.0, (vid & 1u) == 1u), select(-1.0, 1.0, (vid & 2u) == 2u));
     out.offset_px = corner * r;
+    out.color = tree_params.node_color;
+    if ((tree_params.flags & TREE_DOTS_BY_NODE) != 0u) {
+        out.color = tree_node_color(v, tree_params.node_color);
+    }
     out.pos = vec4<f32>(centre + out.offset_px * tf.pixel_to_ndc, 0.0, 1.0);
     out.polar_px = polar_clip_offset(tf, out.pos.xy);
     out.polar_limits = polar_clip_limits(tf);
@@ -406,7 +476,7 @@ fn fs_tree_dot(in: TreeDotOut) -> @location(0) vec4<f32> {
     if (alpha <= 0.0) {
         discard;
     }
-    return tree_params.node_color * alpha;
+    return in.color * alpha;
 }
 
 // ───── collapsed wedges ─────
@@ -420,6 +490,7 @@ struct TreeWedgeOut {
     @location(0) polar_px: vec2<f32>,
     @location(1) @interpolate(flat) polar_limits: vec4<f32>,
     @location(2) @interpolate(flat) polar_sector: vec4<f32>,
+    @location(3) @interpolate(flat) color: vec4<f32>,
 };
 
 // The deepest depth in node `c`'s clade: its stored edge count on a
@@ -481,6 +552,10 @@ fn vs_tree_wedge(@builtin(vertex_index) vid: u32, @builtin(instance_index) i: u3
     out.polar_px = polar_clip_offset(tf, out.pos.xy);
     out.polar_limits = polar_clip_limits(tf);
     out.polar_sector = polar_clip_sector(tf);
+    out.color = tree_params.wedge_color;
+    if ((tree_params.flags & TREE_WEDGE_BY_NODE) != 0u) {
+        out.color = tree_node_color(c, style.color_premul) * tree_params.wedge_color;
+    }
     return out;
 }
 
@@ -489,7 +564,7 @@ fn fs_tree_wedge(in: TreeWedgeOut) -> @location(0) vec4<f32> {
     if (!polar_fragment_visible(in.polar_px, in.polar_limits, in.polar_sector)) {
         discard;
     }
-    return tree_params.wedge_color;
+    return in.color;
 }
 
 // ───── Typed data pick (compute entry) ─────
@@ -547,7 +622,7 @@ fn tree_segment_distance(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
 // The cursor's distance to piece `k` of node `v`, its polar arc pieces
 // measured as their chords, or a negative value when it draws nothing.
 fn tree_piece_distance(cursor: vec2<f32>, v: u32, k: u32) -> f32 {
-    let piece = tree_edge_piece(v, k);
+    let piece = tree_edge_piece(v, k, 0u);
     if (!piece.valid) {
         return -1.0;
     }
@@ -568,6 +643,7 @@ fn tree_piece_distance(cursor: vec2<f32>, v: u32, k: u32) -> f32 {
 fn tree_pick_candidate(v: u32) -> DataPickCandidate {
     let cursor = data_pick_query.cursor_ndc_t.xy / transform.pixel_to_ndc;
     var best = -1.0;
+    // Its riser, its leg, and its aligned extension or tip leader.
     for (var k = 0u; k < 3u; k = k + 1u) {
         let d = tree_piece_distance(cursor, v, k);
         if (d >= 0.0 && (best < 0.0 || d < best)) {

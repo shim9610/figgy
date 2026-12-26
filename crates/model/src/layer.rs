@@ -487,7 +487,8 @@ impl Subplot {
     /// `thickness` logical pixels thick, with no gap (#647). The shared
     /// axis is linked to `parent` (`link_y` on the left and right, `link_x`
     /// on the top and bottom), so the track shares its categories, order,
-    /// range and direction.
+    /// range and direction. A ring (`Outer`, `Inner`, #666) links `link_x`:
+    /// it shares the parent's angle axis.
     pub fn docked(
         config: crate::config::Config,
         parent: CellRef,
@@ -515,6 +516,12 @@ pub enum DockSide {
     Right,
     Top,
     Bottom,
+    /// A ring round a polar parent's outer ring (#666): the track's plot
+    /// is an annulus `gap` past the parent's ring, `thickness` thick.
+    Outer,
+    /// A ring inside a polar parent's inner ring (its hole, #666): the
+    /// track's plot is an annulus `gap` inside it, `thickness` thick.
+    Inner,
 }
 
 impl DockSide {
@@ -522,21 +529,36 @@ impl DockSide {
     /// payloads: the list the renderer's tests drive through each `match`
     /// that takes a wildcard arm outside this crate. Not a host API (#551).
     #[doc(hidden)]
-    pub const ALL: &'static [Self] = &[Self::Left, Self::Right, Self::Top, Self::Bottom];
+    pub const ALL: &'static [Self] = &[
+        Self::Left,
+        Self::Right,
+        Self::Top,
+        Self::Bottom,
+        Self::Outer,
+        Self::Inner,
+    ];
 
     /// Whether a track on this side shares the parent's X axis (top and
-    /// bottom); a track on the left or right shares its Y axis.
+    /// bottom, and the rings of a polar parent, whose angle is X); a track
+    /// on the left or right shares its Y axis.
     pub fn shares_x(self) -> bool {
-        matches!(self, Self::Top | Self::Bottom)
+        matches!(self, Self::Top | Self::Bottom | Self::Outer | Self::Inner)
     }
 
-    /// The layout side of the same name.
-    pub fn side(self) -> crate::layout::Side {
+    /// Whether this side docks a ring to a polar parent (#666) rather than
+    /// a track to a side of a rectangular plot.
+    pub fn is_ring(self) -> bool {
+        matches!(self, Self::Outer | Self::Inner)
+    }
+
+    /// The layout side of the same name; `None` for a ring.
+    pub fn side(self) -> Option<crate::layout::Side> {
         match self {
-            Self::Left => crate::layout::Side::Left,
-            Self::Right => crate::layout::Side::Right,
-            Self::Top => crate::layout::Side::Top,
-            Self::Bottom => crate::layout::Side::Bottom,
+            Self::Left => Some(crate::layout::Side::Left),
+            Self::Right => Some(crate::layout::Side::Right),
+            Self::Top => Some(crate::layout::Side::Top),
+            Self::Bottom => Some(crate::layout::Side::Bottom),
+            Self::Outer | Self::Inner => None,
         }
     }
 }
@@ -570,12 +592,14 @@ fn a_dock_is_refused_without_the_tracks_feature() {
 #[cfg(test)]
 #[test]
 fn dock_side_all_lists_every_variant() {
-    const ARMS: usize = 4;
+    const ARMS: usize = 6;
     let position = |value: &DockSide| match value {
         DockSide::Left => 0,
         DockSide::Right => 1,
         DockSide::Top => 2,
         DockSide::Bottom => 3,
+        DockSide::Outer => 4,
+        DockSide::Inner => 5,
     };
     let positions: Vec<usize> = DockSide::ALL.iter().map(position).collect();
     assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());

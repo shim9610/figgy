@@ -179,8 +179,14 @@ impl PrepareContext<'_> {
         tree: &model::hierarchy::TreeSeries,
         lookup: impl FnMut(&str) -> Result<ColumnHandle>,
     ) -> Result<Option<data_render::ColumnTreeLayer<'a>>> {
+        // Edges coloured by node draw from their own entry (#664).
+        let edge_kind = if tree.node_colors.is_some() {
+            PrecisePipeline::TreeColored
+        } else {
+            PrecisePipeline::Tree
+        };
         let (Some(edges), Some(dots), Some(wedges)) = (
-            pipelines.precise(PrecisePipeline::Tree),
+            pipelines.precise(edge_kind),
             pipelines.precise(PrecisePipeline::TreeDot),
             pipelines.precise(PrecisePipeline::TreeWedge),
         ) else {
@@ -228,6 +234,28 @@ impl PrepareContext<'_> {
                     ),
                 }
             });
+        // The tip leaders (#664): their own entry in the leader's colour,
+        // width and dash.
+        let leaders = match &tree.tip_leaders {
+            Some(line) => {
+                let Some(pipeline) = pipelines.precise(PrecisePipeline::TreeLeader) else {
+                    return Ok(None);
+                };
+                let mut style =
+                    PrimitiveStyle::from_color_with_width(line.line_color, line.line_width * scale);
+                style.pack_dash_pattern(line.line_style.pattern(), scale);
+                let buffer = data_render::create_style_uniform_buffer(&self.device, &style);
+                Some(data_render::TreeLeaders {
+                    pipeline,
+                    style_bg: data_render::create_style_bind_group(
+                        &self.device,
+                        self.style_bgl,
+                        &buffer,
+                    ),
+                })
+            }
+            None => None,
+        };
         let arcs = crate::line_step::arc_pieces(chart_config.polar());
         let mode = crate::line_step::mode_word(model::LineInterpolation::Linear, arcs);
         Ok(Some(data_render::ColumnTreeLayer {
@@ -242,6 +270,7 @@ impl PrepareContext<'_> {
             vertices: crate::line_step::strip_vertex_count(4, mode),
             wedge_vertices: 3 * arcs.max(1),
             selected,
+            leaders,
         }))
     }
 

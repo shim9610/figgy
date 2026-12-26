@@ -39,7 +39,8 @@ const TILE_LANE_NAN: u32 = 26u;
 const TILE_LANE_BACKGROUND_COLOR: u32 = 30u;
 const TILE_LANE_X_CELLS: u32 = 34u;
 const TILE_LANE_Y_CELLS: u32 = 35u;
-const TILE_HEADER: u32 = 36u;
+const TILE_LANE_LETTER_MIN: u32 = 36u;
+const TILE_HEADER: u32 = 37u;
 
 /// A lane, an order table or a count that is not there.
 const TILE_ABSENT: u32 = 0xffffffffu;
@@ -54,6 +55,12 @@ const TILE_FLAG_DENSE: u32 = 16u;
 const TILE_KIND_RECT: f32 = 0.0;
 /// `TileGlyphSlot.params.w`: a marker shape inscribed in the box.
 const TILE_KIND_MARKER: f32 = 1.0;
+/// `TileGlyphSlot.params.w`: a letter (#672). `params.y` is the lane
+/// table word its outline starts at (after the header), `params.z` its
+/// segment count and `unused.x` its ink aspect (width / height). Each
+/// segment is four f32 words `(x0, y0, x1, y1)` in the ink box mapped to
+/// `0..1`, y up.
+const TILE_KIND_LETTER: f32 = 2.0;
 
 /// One glyph of the table, or one ramp stop after them: the bar style map's
 /// 112 B slot (`BarStyleSlotGpu`) read as a glyph. CPU twin:
@@ -63,13 +70,15 @@ struct TileGlyphSlot {
     fill: vec4<f32>,
     /// The premultiplied outline colour.
     outline: vec4<f32>,
-    /// x = outline width in render pixels, y = marker shape id,
-    /// z = 0, w = `TILE_KIND_*`.
+    /// x = outline width in render pixels, y = marker shape id (a letter's
+    /// first outline word), z = 0 (a letter's segment count),
+    /// w = `TILE_KIND_*`.
     params: vec4<f32>,
     /// The box inside the cell as fractions `(x0, y0, x1, y1)`, y towards
     /// the cell's higher y value.
     bounds: vec4<f32>,
-    /// The slot's finish and fill pattern lanes (#790), unread here.
+    /// x = a letter's ink aspect; the slot's other finish lanes and its
+    /// fill pattern lanes (#790) are unread here.
     unused: vec4<f32>,
     unused_pattern: vec4<f32>,
     unused_pattern_color: vec4<f32>,
@@ -102,7 +111,7 @@ struct CategoryBarParams {
     slots: u32,
     _reserved0: u32,
     category_order: u32,
-    _reserved2: u32,
+    stack_order: u32,
 };
 
 fn tile_lane(word: u32) -> u32 {
@@ -302,7 +311,8 @@ struct TileDraw {
     rect: vec4<f32>,
     fill: vec4<f32>,
     outline: vec4<f32>,
-    /// x = outline width px, y = marker shape id, z = `TILE_KIND_*`.
+    /// x = outline width px, y = marker shape id (a letter's first outline
+    /// word), z = `TILE_KIND_*`, w = a letter's segment count.
     metrics: vec4<f32>,
 };
 
@@ -342,8 +352,37 @@ fn tile_entry_draw(row: u32) -> TileDraw {
         let half = (rect.zw - rect.xy) * 0.5 * scale;
         rect = vec4<f32>(centre - half, centre + half);
     }
+    if (glyph.params.w == TILE_KIND_LETTER) {
+        // Every letter is as tall as the box, so a row's letters show and
+        // hide together; it keeps its proportions unless that makes it
+        // wider than the box, which narrows it. Centred. Too short a box
+        // draws nothing.
+        let size = rect.zw - rect.xy;
+        let letter = vec2<f32>(min(size.y * max(glyph.unused.x, 0.0), size.x), size.y);
+        if (!(letter.y >= tile_f32(TILE_LANE_LETTER_MIN)) || glyph.params.z <= 0.0) {
+            return tile_draw_invalid();
+        }
+        let centre = (rect.xy + rect.zw) * 0.5;
+        rect = vec4<f32>(centre - letter * 0.5, centre + letter * 0.5);
+    }
     let fill = tile_fill(row, glyph);
-    return TileDraw(true, rect, fill, glyph.outline, vec4<f32>(glyph.params.x, glyph.params.y, glyph.params.w, 0.0));
+    return TileDraw(true, rect, fill, glyph.outline, vec4<f32>(glyph.params.x, glyph.params.y, glyph.params.w, glyph.params.z));
+}
+
+/// The share of the pixel square at `px` (its low corner, render pixels, y
+/// down) that a letter whose outline starts at lane word `first` with
+/// `count` segments covers when its ink box is `rect`: the exact area
+/// coverage of its flattened outline (§5.34), nonzero rule.
+fn tile_letter_cover(px: vec2<f32>, rect: vec4<f32>, first: u32, count: u32) -> f32 {
+    let origin = vec2<f32>(rect.x, rect.w);
+    let span = vec2<f32>(rect.z - rect.x, rect.y - rect.w);
+    var winding = 0.0;
+    for (var k = 0u; k < count; k = k + 1u) {
+        let w = first + k * 4u;
+        let e = vec4<f32>(tile_f32(w), tile_f32(w + 1u), tile_f32(w + 2u), tile_f32(w + 3u));
+        winding = winding + edge_cover(vec4<f32>(origin + e.xy * span, origin + e.zw * span), px);
+    }
+    return clamp(abs(winding), 0.0, 1.0);
 }
 
 /// Background cell `cell`, slots in row-major order over the grid.

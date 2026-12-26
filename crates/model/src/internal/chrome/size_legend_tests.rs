@@ -530,3 +530,20 @@ fn the_legend_round_trips() {
     let none = serde_json::to_string(&crate::defaults::config()).unwrap();
     assert!(!none.contains("size_legend"));
 }
+
+/// The legend's sample markers keep the marker shaders' star inner ratio,
+/// filled-arm width and outline half width (`marker.wgsl`: `STAR_INNER_RATIO
+/// = 0.5`, `STROKE_HALF_PX = 0.75`), which figgy-renderer's
+/// `size_legend_markers_use_the_marker_shader_sizing` pins on the shader
+/// side. Read from this crate's own source so the check also runs from the
+/// packaged crate.
+#[test]
+fn the_legend_markers_keep_the_marker_shader_sizing() {
+    let legend = include_str!("size_legend.rs");
+    assert!(legend.contains("const MARKER_STROKE_HALF_PX: f32 = 0.75;"));
+    assert!(legend.contains("rv * 0.5"), "the star's inner ratio");
+    assert!(
+        legend.contains("(rv * 0.32).max(MARKER_STROKE_HALF_PX)"),
+        "the filled arms"
+    );
+}

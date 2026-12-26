@@ -248,6 +248,8 @@ impl SeriesConfig {
     pub fn shading(mut self, shading: Shading) -> Self {
         if let DataRenderType::RgbImage(RgbImageSeries { shading: s, .. }) = &mut self.render_type {
             *s = shading;
+        } else if let DataRenderType::ChannelImage(image) = &mut self.render_type {
+            image.shading = shading;
         } else if let Some(fill) = self.cell_fill() {
             fill.shading = shading;
         }
@@ -258,6 +260,8 @@ impl SeriesConfig {
     pub fn opacity(mut self, opacity: f32) -> Self {
         if let DataRenderType::RgbImage(RgbImageSeries { opacity: o, .. }) = &mut self.render_type {
             *o = opacity;
+        } else if let DataRenderType::ChannelImage(image) = &mut self.render_type {
+            image.opacity = opacity;
         } else if let Some(fill) = self.cell_fill() {
             fill.opacity = opacity;
         }

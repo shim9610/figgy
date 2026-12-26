@@ -2939,6 +2939,9 @@ impl Theme {
             // A theme has no polygon look of its own yet: the palette's
             // colour (above) is the series colour (#650).
             DataRenderType::Polygons(_) => {}
+            // A theme has no edge look of its own yet: the palette's colour
+            // is the series colour (#669).
+            DataRenderType::Edges(_) => {}
             DataRenderType::Feynman(diagram) => {
                 let feynman = &theme.feynman;
                 let style = &mut diagram.style;
@@ -2990,6 +2993,8 @@ impl Theme {
             DataRenderType::Streamlines(_)
             | DataRenderType::MonotonicLine(_)
             | DataRenderType::RgbImage(_)
+            // A channel image's colours are its channels' (#662).
+            | DataRenderType::ChannelImage(_)
             // A molecule's colours come from its elements, ids or values.
             | DataRenderType::Molecule(_)
             // A cartoon's colours come from its structure, ids or values.

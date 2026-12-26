@@ -1064,6 +1064,28 @@ impl DataRenderType {
         }
     }
 
+    /// How many grids an image series draws from: three for an
+    /// [`RgbImage`](DataRenderType::RgbImage), one per channel for a
+    /// [`ChannelImage`](DataRenderType::ChannelImage) (#662), zero for every
+    /// other kind.
+    pub fn image_grid_count(&self) -> usize {
+        match self {
+            DataRenderType::RgbImage(_) => 3,
+            DataRenderType::ChannelImage(image) => image.channels.len(),
+            _ => 0,
+        }
+    }
+
+    /// Grid `k` of an image series (red, green, blue, or the `k`-th
+    /// channel), or `None` past [`Self::image_grid_count`].
+    pub fn image_grid(&self, k: usize) -> Option<&MatrixRef> {
+        match self {
+            DataRenderType::RgbImage(_) => self.rgb_image().and_then(|grids| grids.get(k).copied()),
+            DataRenderType::ChannelImage(image) => image.channels.get(k).map(|c| &c.matrix),
+            _ => None,
+        }
+    }
+
     /// A ternary series' region fill, when it has one.
     pub fn ternary_region(&self) -> Option<&crate::ternary::TernaryRegionStyle> {
         match self {

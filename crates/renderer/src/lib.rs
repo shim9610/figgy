@@ -225,13 +225,13 @@ pub use data::{
     split_f64_to_f32_pair,
 };
 pub use data_config::{
-    BoxSeries, CategoryBarSeries, DataBarBinStyleConfig, DataBarStyleOverride,
+    BoxSeries, CategoryBarSeries, ChannelImageSeries, DataBarBinStyleConfig, DataBarStyleOverride,
     DataErrorBarPointStyleConfig, DataErrorBarPointStyleOverride, DataErrorBarStyleConfig,
-    DataLineStyleConfig, DataRenderType, DataScatterStyleConfig, ErrorBars, ErrorRef, FieldSeries,
-    HistogramSeries, LineFill, LineInterpolation, MAX_CONTOUR_LEVELS, MonotonicFollow,
-    MonotonicLineSeries, ParallelSeries, RadarPolygonSeries, RadarSeriesLabels, RangeBarSeries,
-    RgbImageSeries, ScatterShape, SeriesConfig, SeriesRef, StreamlineArrows, StreamlineSeries,
-    TernarySeries, VectorSeries, XySeries,
+    DataLineStyleConfig, DataRenderType, DataScatterStyleConfig, ErrorBars, ErrorRef,
+    FieldProjection, FieldSeries, HistogramSeries, ImageChannel, LineFill, LineInterpolation,
+    MAX_CONTOUR_LEVELS, MonotonicFollow, MonotonicLineSeries, ParallelSeries, RadarPolygonSeries,
+    RadarSeriesLabels, RangeBarSeries, RgbImageSeries, ScatterShape, SeriesConfig, SeriesRef,
+    StreamlineArrows, StreamlineSeries, TernarySeries, VectorSeries, XySeries,
 };
 // The column pool: the sources a host registers, the growth and
 // defragmentation policies, the pool a renderer reads from and its handles
@@ -419,6 +419,9 @@ pub use model::ribbon::{
 };
 // Polygon series (#650): many filled polygons from a ragged vertex column.
 pub use model::polygon::{PolygonCategory, PolygonColor, PolygonOutline, PolygonSeries};
+// Pathway and interaction networks (#669): the `DataRenderType::Edges`
+// series between the rows of a node scatter series, and its heads.
+pub use model::network::{EdgeHead, EdgeSeries, MAX_EDGE_GAP, MAX_EDGE_WIDTH};
 // Molecules on a 3D chart (#560): the `DataRenderType::Molecule` series,
 // its bonds and look.
 // Cartoons on a 3D chart (#562): the `DataRenderType::Cartoon` series,
@@ -457,7 +460,8 @@ pub use model::{
     Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationElement, AnnotationHandle,
     AnnotationKind, AnnotationLayer, AnnotationLineStyle, AnnotationSpace, ArrowStyle, AxisMap,
     AxisSpace, BoxStyle, CellRef, DockSide, InsetAnchor, InsetMarker, LayerRef, NoteAlign,
-    OverlayLayer, PixelSpace, ShapeArea, ShapeStyle, Subplot, SubplotTextScale, TrackDock,
+    OverlayLayer, PixelSpace, ShapeArea, ShapeStyle, Subplot, SubplotTextScale, TableAnnotation,
+    TableLine, TableMetrics, TableStyle, TrackDock,
 };
 pub mod decoration;
 
