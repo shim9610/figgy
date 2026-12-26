@@ -49,6 +49,43 @@ impl ChartCtx<'_> {
         .map_err(js_err)
     }
 
+    /// The selected part of the shown chart's size legend (#798).
+    pub(crate) fn chart_size_legend_selection(
+        &self,
+    ) -> Result<Option<renderer::size_legend::SizeLegendRef>, JsValue> {
+        match self.c.monotonic {
+            #[cfg(feature = "monotonic")]
+            Some(id) => self
+                .renderer
+                .monotonic_chart_ref(id)
+                .map(|chart| chart.size_legend_selection()),
+            _ => self
+                .renderer
+                .chart(self.c.chart_id)
+                .map(|chart| chart.size_legend_selection()),
+        }
+        .map_err(js_err)
+    }
+
+    /// Selects a part of the shown chart's size legend (#798).
+    pub(crate) fn set_chart_size_legend_selection(
+        &mut self,
+        part: Option<renderer::size_legend::SizeLegendRef>,
+    ) -> Result<(), JsValue> {
+        match self.c.monotonic {
+            #[cfg(feature = "monotonic")]
+            Some(id) => self
+                .renderer
+                .monotonic_chart(id)
+                .and_then(|mut chart| chart.set_size_legend_selection(part)),
+            _ => self
+                .renderer
+                .chart_mut(self.c.chart_id)
+                .and_then(|mut chart| chart.set_size_legend_selection(part)),
+        }
+        .map_err(js_err)
+    }
+
     /// Selects a chart element of the chart the kernel shows.
     pub(crate) fn set_chart_selection(&mut self, selected: Option<HitId>) -> Result<(), JsValue> {
         match self.c.monotonic {

@@ -266,6 +266,35 @@ pub struct ShapeStyle {
     /// Draw the shape below the data (the underlay, as a span is) instead
     /// of above every decoration.
     pub below: bool,
+    /// The area the shape is clipped to (#799): the plot area (the
+    /// default), or the whole panel, so a frame can go round an axis label
+    /// or a shape can run from the plot into the margin. `Plot` is omitted
+    /// from JSON.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "ShapeArea::is_plot")
+    )]
+    pub area: ShapeArea,
+}
+
+/// The area a shape annotation is clipped to (#799).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum ShapeArea {
+    /// The plot area, where the data is drawn.
+    #[default]
+    Plot,
+    /// The chart panel: the plot area and its margins, where texts and
+    /// arrows may also be placed.
+    Panel,
+}
+
+impl ShapeArea {
+    /// Whether this is the default, [`ShapeArea::Plot`].
+    pub fn is_plot(&self) -> bool {
+        *self == Self::Plot
+    }
 }
 
 impl ShapeStyle {
@@ -291,6 +320,12 @@ impl ShapeStyle {
     /// Sets [`Self::below`], for chained construction.
     pub fn with_below(mut self, below: bool) -> Self {
         self.below = below;
+        self
+    }
+
+    /// Sets [`Self::area`], for chained construction.
+    pub fn with_area(mut self, area: ShapeArea) -> Self {
+        self.area = area;
         self
     }
 }
@@ -722,6 +757,10 @@ impl AnnotationLayer {
     /// Reject malformed styles and texts. Non-finite values and anchors are
     /// accepted: the renderer reports them as warnings and skips the item,
     /// so a document keeps serializing while a host edits it.
+    ///
+    /// Sizes are checked on paper, in the document's own pixels: a display
+    /// or export scale applies after this check, so a 9 px text drawn at
+    /// 0.3x is not refused (#799).
     pub fn validate(&self) -> Result<(), crate::ConfigError> {
         self.validate_rule()
             .map_err(|kind| crate::ConfigError::chart("annotations", kind))
@@ -1552,7 +1591,8 @@ fn clamp01(t: f64) -> f64 {
 /// Screen geometry of `kind` in `space`. Reference lines and spans are
 /// clipped to the plot and vanish entirely outside it; text and arrows are
 /// placed wherever their anchors fall and vanish when an anchor cannot be
-/// placed or lies outside the panel.
+/// placed or lies outside the panel; shapes are clipped to the plot or, with
+/// [`ShapeArea::Panel`], to the panel (#799).
 pub fn geometry(
     kind: &AnnotationKind,
     space: &PixelSpace,
@@ -1627,13 +1667,16 @@ pub fn geometry(
             (panel.contains(from[0], from[1]) && panel.contains(to[0], to[1]))
                 .then_some(AnnotationGeometry::Arrow { from, to })
         }
-        AnnotationKind::Rect { from, to, .. } => {
+        AnnotationKind::Rect { from, to, style } => {
             let (a, b) = (space.anchor_to_px(from)?, space.anchor_to_px(to)?);
             let (x0, x1) = (a[0].min(b[0]), a[0].max(b[0]));
             let (y0, y1) = (a[1].min(b[1]), a[1].max(b[1]));
-            shape_geometry(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]], plot)
+            shape_geometry(
+                vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+                shape_clip(space, style),
+            )
         }
-        AnnotationKind::Ellipse { from, to, .. } => {
+        AnnotationKind::Ellipse { from, to, style } => {
             let (a, b) = (space.anchor_to_px(from)?, space.anchor_to_px(to)?);
             let centre = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
             let radii = [(a[0] - b[0]).abs() * 0.5, (a[1] - b[1]).abs() * 0.5];
@@ -1646,20 +1689,28 @@ pub fn geometry(
                     ]
                 })
                 .collect();
-            shape_geometry(points, plot)
+            shape_geometry(points, shape_clip(space, style))
         }
-        AnnotationKind::Polygon { vertices, .. } => {
+        AnnotationKind::Polygon { vertices, style } => {
             let points = vertices
                 .iter()
                 .map(|v| space.anchor_to_px(v))
                 .collect::<Option<Vec<_>>>()?;
-            shape_geometry(points, plot)
+            shape_geometry(points, shape_clip(space, style))
         }
     }
 }
 
-/// A shape's screen polygon clipped to the plot area, or `None` when
-/// nothing with an area is left inside it.
+/// The rectangle a shape of `style` is clipped to in `space` (#799).
+fn shape_clip(space: &PixelSpace, style: &ShapeStyle) -> RectF {
+    match style.area {
+        ShapeArea::Plot => space.plot,
+        ShapeArea::Panel => space.panel,
+    }
+}
+
+/// A shape's screen polygon clipped to `plot` (the plot area or the
+/// panel), or `None` when nothing with an area is left inside it.
 fn shape_geometry(points: Vec<[f32; 2]>, plot: RectF) -> Option<AnnotationGeometry> {
     let clipped = clip_polygon(points, plot);
     (clipped.len() >= 3 && polygon_area(&clipped).abs() > 1e-3)
@@ -3152,6 +3203,92 @@ mod tests {
         };
         assert_eq!(on_no_axes.geometry(&data), None);
         assert!(e.geometry(&data).is_some());
+    }
+
+    /// #799: a shape with `ShapeArea::Panel` is clipped to the panel, not
+    /// the plot: it reaches into the margin, is grabbed there and dragged
+    /// there; outside the panel it still places nothing. The area is kept
+    /// through JSON and omitted while `Plot`.
+    #[test]
+    fn panel_shapes_reach_into_the_margin() {
+        let e = element(0, None);
+        // The plot is x 50..350, y 20..220 in a 400 x 300 panel. A frame
+        // round the bottom axis' labels: x 100..200, y 230..260.
+        let frame = |area: ShapeArea| {
+            shape(AnnotationKind::Rect {
+                from: Anchor::Ratio {
+                    x: 1. / 6.,
+                    y: 1.05,
+                },
+                to: Anchor::Ratio { x: 0.5, y: 1.2 },
+                style: ShapeStyle::new().with_area(area),
+            })
+        };
+        assert_eq!(e.geometry(&frame(ShapeArea::Plot)), None);
+        let panel = frame(ShapeArea::Panel);
+        let Some(AnnotationGeometry::Polygon(points)) = e.geometry(&panel) else {
+            panic!("a panel rectangle in the margin places a polygon");
+        };
+        let near = |a: &[[f32; 2]], b: &[[f32; 2]]| {
+            a.len() == b.len()
+                && a.iter()
+                    .zip(b)
+                    .all(|(p, q)| (p[0] - q[0]).abs() < 1e-3 && (p[1] - q[1]).abs() < 1e-3)
+        };
+        assert!(
+            near(
+                &points,
+                &[[100., 230.], [200., 230.], [200., 260.], [100., 260.]]
+            ),
+            "{points:?}"
+        );
+        assert!(e.contains(&panel, &NoMeasure, 150., 245.));
+        // A shape from the plot into the right margin keeps its margin
+        // part, and is cut at the panel's edge.
+        let straddling = shape(AnnotationKind::Ellipse {
+            from: Anchor::Ratio { x: 0.8, y: 0.2 },
+            to: Anchor::Ratio { x: 1.5, y: 0.4 },
+            style: ShapeStyle::new().with_area(ShapeArea::Panel),
+        });
+        let Some(AnnotationGeometry::Polygon(points)) = e.geometry(&straddling) else {
+            panic!("the straddling ellipse places a polygon");
+        };
+        assert!(points.iter().any(|p| p[0] > 350. + 10.));
+        assert!(points.iter().all(|p| p[0] <= 400. + 1e-3));
+        assert!(e.contains(&straddling, &NoMeasure, 380., 80.));
+        // Wholly outside the panel: nothing.
+        let outside = shape(AnnotationKind::Polygon {
+            vertices: vec![
+                Anchor::Ratio { x: 1.4, y: 0.1 },
+                Anchor::Ratio { x: 1.6, y: 0.1 },
+                Anchor::Ratio { x: 1.5, y: 0.3 },
+            ],
+            style: ShapeStyle::new().with_area(ShapeArea::Panel),
+        });
+        assert_eq!(e.geometry(&outside), None);
+        // A drag that keeps the frame in the margin is taken; with `Plot`
+        // the same frame would have nothing to drag.
+        let mut moved = panel.clone();
+        assert_eq!(
+            e.drag_by(&mut moved, &NoMeasure, 10., 5.),
+            NudgeResult::Moved
+        );
+        let Some(AnnotationGeometry::Polygon(points)) = e.geometry(&moved) else {
+            panic!("the dragged frame still places");
+        };
+        assert!(near(&points[..1], &[[110., 235.]]), "{points:?}");
+        #[cfg(feature = "serde")]
+        {
+            let json = serde_json::to_value(&panel.items[0]).unwrap();
+            assert_eq!(json["kind"]["Rect"]["style"]["area"], "Panel");
+            let back: Annotation = serde_json::from_value(json).unwrap();
+            assert_eq!(back, panel.items[0]);
+            let plot = serde_json::to_value(&frame(ShapeArea::Plot).items[0]).unwrap();
+            assert!(
+                plot["kind"]["Rect"]["style"].get("area").is_none(),
+                "{plot}"
+            );
+        }
     }
 
     /// Whole-shape drags move every anchor by the delta through the space,

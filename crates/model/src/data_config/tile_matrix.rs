@@ -472,16 +472,19 @@ impl crate::config::Config {
 }
 
 impl crate::config::Config {
-    /// The category order rule (#648): only tile matrix series are drawn on
-    /// an axis with a [`crate::config::AxisOptions::category_order`], as no
-    /// other family reads the order yet. A rule over every series, on the
-    /// axes each is scaled by.
+    /// The category order rule (#648, #647): only the families that read a
+    /// [`crate::config::AxisOptions::category_order`] are drawn on an axis
+    /// with one: tile matrices and category bars. A line or a scatter
+    /// joins or places its points in data order, which a reorder would
+    /// scramble. A rule over every series, on the axes each is scaled by.
     pub(crate) fn validate_category_order_series(
         &self,
         series: &[SeriesConfig],
     ) -> Result<(), crate::RuleKind> {
         for item in series {
-            if item.render_type.tile_matrix().is_some() {
+            if item.render_type.tile_matrix().is_some()
+                || item.render_type.category_bars().is_some()
+            {
                 continue;
             }
             let chart = self.series_chart(&item.series_id);
@@ -491,7 +494,19 @@ impl crate::config::Config {
                 _ => None,
             };
             let (x_axis, y_axis) = chart.scaling_axes(overlay);
-            if x_axis.category_order.is_some() || y_axis.category_order.is_some() {
+            let (x_axis, y_axis) = (Some(x_axis), Some(y_axis));
+            // A tree's leaf `r` stands in slot `r` (#647): its leaf axis may
+            // carry the order its leaves were clustered into, read by the
+            // tile matrix and bars beside it; the renderer holds the leaf
+            // count to the category count. Its depth axis may not.
+            let (x_axis, y_axis) = match item.render_type.tree().map(|tree| tree.depth_axis) {
+                Some(crate::hierarchy::TreeAxis::X) => (x_axis, None),
+                Some(crate::hierarchy::TreeAxis::Y) => (None, y_axis),
+                _ => (x_axis, y_axis),
+            };
+            if x_axis.is_some_and(|axis| axis.category_order.is_some())
+                || y_axis.is_some_and(|axis| axis.category_order.is_some())
+            {
                 return Err(crate::RuleKind::CategoryOrderSeries);
             }
         }
@@ -671,7 +686,7 @@ mod tests {
     }
 
     #[test]
-    fn a_category_order_is_a_permutation_read_only_by_tile_matrices() {
+    fn a_category_order_is_a_permutation_read_by_tile_matrices_and_bars() {
         let mut config = chart(3, 4);
         config.left_y.category_order = Some(vec![2, 0, 1].into());
         assert_eq!(config.left_y.validate_categories(), Ok(()));
@@ -689,6 +704,44 @@ mod tests {
             reason(&config, &[sparse("t"), markers]),
             Some(crate::RuleKind::CategoryOrderSeries)
         );
+        // Category bars read the order (#647): horizontal bars over the
+        // ordered rows, the value along a numeric x.
+        let mut bar_chart = config.clone().with_bar_groups(Some(
+            crate::data_config::BarGroups::new()
+                .with_direction(crate::data_config::CategoryBarDirection::Horizontal),
+        ));
+        bar_chart.bottom_x.categories = None;
+        let bars = SeriesConfig::new(
+            "b",
+            "row",
+            "value",
+            DataRenderType::CategoryBars(crate::data_config::CategoryBarSeries::new(Color::rgb(
+                0.2, 0.4, 0.8,
+            ))),
+        );
+        assert_eq!(reason(&bar_chart, &[bars]), None);
+        // A tree reads the order on its leaf axis only (#647): depth along
+        // x puts its leaves on the ordered y.
+        #[cfg(feature = "hierarchy")]
+        {
+            use crate::hierarchy::{TreeAxis, TreeSeries};
+            let tree = |depth_axis| {
+                let tree = TreeSeries::new(crate::data_config::DataLineStyleConfig::new())
+                    .with_depth_axis(depth_axis);
+                let (x, y) = match depth_axis {
+                    TreeAxis::Y => ("tree", "distance"),
+                    _ => ("distance", "tree"),
+                };
+                SeriesConfig::new("tree", x, y, DataRenderType::Tree(tree))
+            };
+            let mut tree_chart = config.clone();
+            tree_chart.bottom_x.categories = None;
+            assert_eq!(reason(&tree_chart, &[tree(TreeAxis::X)]), None);
+            assert_eq!(
+                reason(&tree_chart, &[tree(TreeAxis::Y)]),
+                Some(crate::RuleKind::CategoryOrderSeries)
+            );
+        }
         for bad in [vec![0, 1], vec![0, 1, 1], vec![0, 1, 3]] {
             config.left_y.category_order = Some(bad.into());
             assert_eq!(

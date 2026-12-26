@@ -1795,6 +1795,7 @@ mod label_clearance_tests {
         let mut drawn = Vec::new();
         emit_chart_chrome(
             &config,
+            &[],
             &Wide,
             &mut Parts(&mut |part| {
                 if let DrawnPart::Text(r) = part {

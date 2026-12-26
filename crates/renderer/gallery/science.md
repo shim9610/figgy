@@ -106,6 +106,30 @@ A 400 kb window of chromosome 7 on a genomic x axis (#665): gene models from exi
 
 **Run:** `cargo run --locked --release -p figgy-renderer --example genome_tracks -- target/genome-tracks`
 
+## Phylogeny with annotation tracks
+
+<a href="../examples/phylo_tree.rs"><img src="../assets/gallery-phylo-tracks.png" alt="Dated phylogeny of 48 genomes with region and mutation tracks" width="760"></a>
+
+A dated phylogeny of 48 synthetic genomes (#664) from existing parts: a tree series (#646) with each node at its date on a calendar axis, the tip names as the leaf axis' categories, and one clade collapsed into a wedge. Two tracks docked beside the tips (#647) share the leaf axis: the sampling region as a one-column tile matrix and the mutation count from the root as bars. The host gives the nodes in pre-order and the tracks' rows in the same leaf order, so they line up.
+
+**Code:** [phylo_tree.rs](../examples/phylo_tree.rs), `rectangular`
+
+**Theme:** the documented look (`Theme::default()`), with the regions' own colours
+
+**Run:** `cargo run --locked -p figgy-renderer --example phylo_tree -- target/phylo-tree`
+
+## Circular phylogeny
+
+<a href="../examples/phylo_tree.rs"><img src="../assets/gallery-phylo-circular.png" alt="The same tree drawn as a circular tree" width="760"></a>
+
+The same tree on a polar chart: the dates along the radius, the tip names round the rim, the elbows as arcs.
+
+**Code:** [phylo_tree.rs](../examples/phylo_tree.rs), `circular`
+
+**Theme:** the documented look (`Theme::default()`)
+
+**Run:** `cargo run --locked -p figgy-renderer --example phylo_tree -- target/phylo-tree`
+
 ## Volcano plot
 
 <a href="../examples/volcano_ma.rs"><img src="../assets/gallery-volcano.png" alt="Volcano plot of a differential expression study" width="760"></a>
@@ -158,7 +182,7 @@ The same coordinate columns coloured by one gene's expression (log of one plus t
 
 <a href="../examples/bio_matrices.rs"><img src="../assets/gallery-oncoprint.png" alt="Oncoprint of alterations in 12 genes across 48 tumours" width="760"></a>
 
-Alterations in 12 genes across 48 synthetic tumours as one tile matrix series (#648, #660): amplifications and deep deletions fill the cell, missense and truncating mutations are a bar across its middle third, fusions a triangle, over grey background cells. A cell with two alterations draws both, in entry order. The host sorts the genes by frequency and the samples by their altered genes; the entries keep their indices and both axes' `category_order` places them. The gene labels carry the host's frequencies, and the legend lists each glyph.
+Alterations in 12 genes across 48 synthetic tumours as one tile matrix series (#648, #660): amplifications and deep deletions fill the cell, missense and truncating mutations are a bar across its middle third, fusions a triangle, over grey background cells. A cell with two alterations draws both, in entry order. The host sorts the genes by frequency and the samples by their altered genes; the entries keep their indices and both axes' `category_order` places them. The gene labels carry the host's frequencies. Two tracks docked to the plot (#647) draw the host's counts as category bars: the altered genes of each sample above the matrix and each gene's share of altered samples to its right. The bars keep their sample and gene indices, and the order shared with the matrix places them over their cells. The legend lists each glyph.
 
 **Code:** [bio_matrices.rs](../examples/bio_matrices.rs), `oncoprint`
 
@@ -170,7 +194,7 @@ Alterations in 12 genes across 48 synthetic tumours as one tile matrix series (#
 
 <a href="../examples/bio_matrices.rs"><img src="../assets/gallery-upset.png" alt="UpSet plot of four gene lists" width="760"></a>
 
-The overlap of four synthetic gene lists (#660): the host's intersections, largest first, as category bars, over the membership matrix in a subplot that follows their x. The matrix is a tile matrix with a dot in every cell, dark where the set is a member, and a line series joins each intersection's members. The set labels carry the host's set sizes.
+The overlap of four synthetic gene lists (#660): the host's intersections, largest first, as category bars, over the membership matrix in a subplot that follows their x. The matrix is a tile matrix with a dot in every cell, dark where the set is a member, and a line series joins each intersection's members. A track docked to the matrix's left (#647) draws the host's set sizes as bars that grow to the left on an inverted axis.
 
 **Code:** [bio_matrices.rs](../examples/bio_matrices.rs), `upset`
 
@@ -187,5 +211,89 @@ Eight marker genes in six cell types (#654): each dot's area follows the fractio
 **Code:** [bio_matrices.rs](../examples/bio_matrices.rs), `dot_plot`
 
 **Theme:** the documented look (`Theme::default()`)
+
+**Run:** `cargo run --locked -p figgy-renderer --example bio_matrices -- target/bio-matrices`
+
+## Ridgeline plot
+
+<a href="../examples/ridgeline_biplot.rs"><img src="../assets/gallery-ridgeline.png" alt="Ridgeline plot of one gene's expression across eight cell types" width="760"></a>
+
+One gene's expression in eight cell types (#681). Each ridge is the host's density curve over a shared grid, a line series filled to its baseline; the chart's line offsets stack the ridges a fixed step apart, so the y axis carries no values. The names sit at each ridge's baseline as text annotations.
+
+**Code:** [ridgeline_biplot.rs](../examples/ridgeline_biplot.rs), `ridgeline`
+
+**Theme:** the documented look (`Theme::default()`), with the cell types' own colours
+
+**Run:** `cargo run --locked -p figgy-renderer --example ridgeline_biplot -- target/ridgeline-biplot`
+
+## PCA biplot
+
+<a href="../examples/ridgeline_biplot.rs"><img src="../assets/gallery-biplot.png" alt="PCA biplot of 150 samples with gene loadings" width="760"></a>
+
+The first two principal components of 150 samples in three conditions (#682), with the explained variance in the axis titles. The genes' loadings are one vector series: the host scales each loading into score units once, and that column is both the arrow's anchor (its tip sits there) and its components, so every arrow runs back to the origin and a click picks the gene whose tip is nearest. Gene names sit beyond the tips.
+
+**Code:** [ridgeline_biplot.rs](../examples/ridgeline_biplot.rs), `biplot`
+
+**Theme:** the documented look (`Theme::default()`)
+
+**Run:** `cargo run --locked -p figgy-renderer --example ridgeline_biplot -- target/ridgeline-biplot`
+
+## Swimmer plot
+
+<a href="../examples/clinical_trials.rs"><img src="../assets/gallery-swimmer.png" alt="Swimmer plot of 28 patients' time on treatment" width="760"></a>
+
+28 synthetic patients' time on treatment, longest first (#675). The bars are one range bar series on a categorical patient axis, coloured by best response through a state column; first response, progression, death and ongoing treatment are marker series on the patients' rows.
+
+**Code:** [clinical_trials.rs](../examples/clinical_trials.rs), `swimmer`
+
+**Theme:** the documented look (`Theme::default()`)
+
+**Run:** `cargo run --locked -p figgy-renderer --example clinical_trials -- target/clinical-trials`
+
+## Spider plot
+
+<a href="../examples/clinical_trials.rs"><img src="../assets/gallery-spider.png" alt="Spider plot of the same patients' change in target lesions" width="760"></a>
+
+The same patients' change in the sum of target lesions at each scan (#683). Each response class is one line series with markers, its patients separated by NaN rows; reference lines mark the baseline and the +20 % progression and −30 % response thresholds.
+
+**Code:** [clinical_trials.rs](../examples/clinical_trials.rs), `spider`
+
+**Theme:** the documented look (`Theme::default()`)
+
+**Run:** `cargo run --locked -p figgy-renderer --example clinical_trials -- target/clinical-trials`
+
+## Clustered heatmap
+
+<a href="../examples/bio_matrices.rs"><img src="../assets/gallery-clustered-heatmap.png" alt="Clustered heatmap of 30 genes in 16 samples with dendrograms and sample strips" width="760"></a>
+
+The z-scores of 30 synthetic genes in 16 samples (#659) as a dense tile matrix through a blue-to-red colourbar, with the host's average-linkage clusterings of the genes and the samples as dendrograms (#646) in tracks docked to the left and the top (#647), and the samples' tissue and batch as two strips between the sample tree and the matrix. Each tree's leaf order is its axis' `category_order`, so the matrix keeps the host's gene-major value column and the trees, strips and labels line up with its reordered rows and columns.
+
+**Code:** [bio_matrices.rs](../examples/bio_matrices.rs), `clustered_heatmap`
+
+**Theme:** the documented look (`Theme::default()`), with a custom diverging ramp
+
+**Run:** `cargo run --locked -p figgy-renderer --example bio_matrices -- target/bio-matrices`
+
+## SBS96 mutational spectrum
+
+<a href="../examples/sbs96.rs"><img src="../assets/gallery-sbs96.png" alt="SBS96 mutational spectrum of one tumour" width="760"></a>
+
+One synthetic tumour's single base substitutions in the 96 trinucleotide contexts (#673), as the host's shares: one category bar series, each substitution class in its conventional colour through per-bar overrides. A track docked above the plot (#647) draws the class bands as a one-row tile matrix (#648). Each context label stacks its three bases top to bottom, and the x axis' `category_groups` name the six classes.
+
+**Code:** [sbs96.rs](../examples/sbs96.rs)
+
+**Theme:** the documented look (`Theme::default()`), with the classes' colours
+
+**Run:** `cargo run --locked -p figgy-renderer --example sbs96 -- target/sbs96`
+
+## Multiple sequence alignment
+
+<a href="../examples/bio_matrices.rs"><img src="../assets/gallery-msa.png" alt="Multiple sequence alignment of 24 protein sequences coloured by residue with a conservation track" width="760"></a>
+
+24 synthetic sequences of a protein family over 120 alignment columns (#672): a dense tile matrix whose glyph column is the host's residue code, one glyph per amino acid coloured by property class in the manner of the ClustalX scheme, and a gap's code past the glyph table, so it leaves the background cell. The host's conservation score (the share of the column's most common residue) is a step line with a fill in a track docked above the alignment (#647). The x axis prints columns from 1 through its unit. Residue letters inside the cells wait for the letter glyphs of #671.
+
+**Code:** [bio_matrices.rs](../examples/bio_matrices.rs), `alignment`
+
+**Theme:** the documented look (`Theme::default()`), with the residue colours
 
 **Run:** `cargo run --locked -p figgy-renderer --example bio_matrices -- target/bio-matrices`

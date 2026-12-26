@@ -568,7 +568,8 @@ impl RadialCtx<'_> {
                 return Ok((Some(DecorationId::Annotation(index).element_id()), false));
             }
             Some(LayerHit::Element(id)) => id,
-            None => return Ok((None, false)),
+            // A radial chart has no size legend (#798).
+            Some(LayerHit::SizeLegend(_)) | None => return Ok((None, false)),
         };
         let Some(key) = f.decoration_id(c, id) else {
             return Ok((None, false));

@@ -51,6 +51,7 @@ pub(crate) fn annotation_request_for_config(
         legend: _,
         picked_data: _,
         colorbar: _,
+        size_legend: _,
         draw_style,
         coordinates: _,
         overlays: _,
@@ -277,14 +278,20 @@ pub(in crate::renderer) fn layer_views(view: &ChartView, panels: usize) -> Resul
 /// panel's own tick warnings come with them, from the same pass.
 pub(in crate::renderer) fn raster_panel_layers(
     config: &Config,
+    series: &[crate::data_config::SeriesConfig],
     overlay: bool,
     selection: &[crate::select::SelectionBox],
     grid: bool,
     scale: f32,
 ) -> Result<(Vec<u8>, Vec<u8>, Vec<crate::RenderWarning>)> {
     let milkyway = matches!(config.draw_style, DrawStyle::Milkyway(_));
-    let (grid_rgba, dec_rgba, warnings) =
-        axis_render::raster_panel_layers(config, selection, grid && !(overlay && milkyway), scale)?;
+    let (grid_rgba, dec_rgba, warnings) = axis_render::raster_panel_layers(
+        config,
+        series,
+        selection,
+        grid && !(overlay && milkyway),
+        scale,
+    )?;
     if grid && overlay && milkyway {
         let (w, h) = (config.chart_area.0.width, config.chart_area.0.height);
         let len = (w as usize)

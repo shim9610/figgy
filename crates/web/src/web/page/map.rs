@@ -809,7 +809,8 @@ impl MapCtx<'_> {
                 return Ok(Some(DecorationId::Annotation(index).element_id()));
             }
             Some(LayerHit::Element(id)) => id,
-            None => return Ok(None),
+            // A map chart has no size legend (#798).
+            Some(LayerHit::SizeLegend(_)) | None => return Ok(None),
         };
         let Some(key) = f.decoration_id(id) else {
             return Ok(None);

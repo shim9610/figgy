@@ -74,6 +74,10 @@ pub enum AxisLayerKind {
 /// a placed or exported document, where a broken axis' piece frames snap to
 /// whole logical pixels and then scale, so a 2x raster is the 1x raster
 /// doubled.
+///
+/// A config alone names no series, so a size legend (#798), which reads its
+/// series' size map, is not drawn here; the renderer's views and exports
+/// draw it.
 pub fn try_raster_chart_layer_to_rgba_with_selection_at(
     config: &Config,
     layer: AxisLayerKind,
@@ -91,14 +95,14 @@ pub fn try_raster_chart_layer_to_rgba_with_selection_at(
     };
     match layer {
         AxisLayerKind::Grid => {
-            draw_layers(Some(&mut canvas), None, &raster_cfg, scale)?;
+            draw_layers(Some(&mut canvas), None, &raster_cfg, &[], scale)?;
         }
         AxisLayerKind::Decoration => {
-            draw_layers(None, Some(&mut canvas), &raster_cfg, scale)?;
+            draw_layers(None, Some(&mut canvas), &raster_cfg, &[], scale)?;
         }
         AxisLayerKind::All => {
-            draw_layers(Some(&mut canvas), None, &raster_cfg, scale)?;
-            draw_layers(None, Some(&mut canvas), &raster_cfg, scale)?;
+            draw_layers(Some(&mut canvas), None, &raster_cfg, &[], scale)?;
+            draw_layers(None, Some(&mut canvas), &raster_cfg, &[], scale)?;
         }
     }
     if matches!(layer, AxisLayerKind::Decoration | AxisLayerKind::All) {
@@ -115,8 +119,10 @@ pub fn try_raster_chart_layer_to_rgba_with_selection_at(
 /// grid texture the caller fills otherwise, such as the cached Milkyway
 /// backdrop, skips that work. The panel's tick warnings ([`tick_warnings`])
 /// come with them, read from the timestamp plans of the same pass (#444).
+/// `series` are the chart's series, borrowed for the size legend (#798).
 pub(crate) fn raster_panel_layers(
     config: &Config,
+    series: &[crate::data_config::SeriesConfig],
     selection: &[SelectionBox],
     grid: bool,
     scale: f32,
@@ -133,7 +139,7 @@ pub(crate) fn raster_panel_layers(
         None
     };
     let mut above = Canvas::new(w, h).ok_or_else(allocation_failed)?;
-    let planned = draw_layers(below.as_mut(), Some(&mut above), &raster_cfg, scale)?;
+    let planned = draw_layers(below.as_mut(), Some(&mut above), &raster_cfg, series, scale)?;
     finish_decoration_layer(&mut above, config, &raster_cfg, selection);
     Ok((
         below.map(Canvas::into_rgba).unwrap_or_default(),
@@ -194,11 +200,12 @@ fn raster_frame_config(config: &Config) -> crate::Result<Config> {
 /// painted first into the slot below the data, in place of the grid.
 /// `scale` is the scale `config`'s pixels carry ([`emit_chart_chrome`]).
 /// Returns whether each axis has a timestamp plan, as the pass planned it
-/// ([`emit_chart_chrome`]).
+/// ([`emit_chart_chrome`]). `series` are borrowed for the size legend.
 fn draw_layers(
     below: Option<&mut Canvas>,
     above: Option<&mut Canvas>,
     config: &Config,
+    series: &[crate::data_config::SeriesConfig],
     scale: f32,
 ) -> crate::Result<[bool; 4]> {
     let mut below = below;
@@ -212,7 +219,13 @@ fn draw_layers(
     let fp = FontPolicy::for_style(&config.draw_style);
     let mut sink =
         CanvasSink::new(if backdrop { None } else { below }, above, stroker, fp).carrying(scale);
-    let planned = emit_chart_chrome(config, &CpuTextMeasure::with_policy(fp), &mut sink, scale);
+    let planned = emit_chart_chrome(
+        config,
+        series,
+        &CpuTextMeasure::with_policy(fp),
+        &mut sink,
+        scale,
+    );
     sink.finish()?;
     Ok(planned)
 }
@@ -225,7 +238,7 @@ fn draw_layers(
 /// (the compositing order already puts it under the data): grid lines are
 /// not drawn in that mode — the style declares its own background instead.
 pub fn draw_grid_layer(canvas: &mut Canvas, config: &Config) -> crate::Result<()> {
-    draw_layers(Some(canvas), None, config, 1.0).map(|_| ())
+    draw_layers(Some(canvas), None, config, &[], 1.0).map(|_| ())
 }
 
 #[cfg(any(test, feature = "test-internals"))]
@@ -233,7 +246,7 @@ pub fn draw_grid_layer(canvas: &mut Canvas, config: &Config) -> crate::Result<()
 /// Decoration layer — axis lines, tick labels, axis titles, chart title,
 /// legend. Drawn above the data so data never overlaps axis chrome.
 pub fn draw_decoration_layer(canvas: &mut Canvas, config: &Config) -> crate::Result<()> {
-    draw_layers(None, Some(canvas), config, 1.0).map(|_| ())
+    draw_layers(None, Some(canvas), config, &[], 1.0).map(|_| ())
 }
 
 #[cfg(test)]
