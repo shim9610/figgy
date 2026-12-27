@@ -1660,6 +1660,14 @@ export interface FiggyCategoryBarSeries {
     overrides?: FiggyCategoryBarOverride[] | null;
     /** A letter each bar draws, stretched to the bar (#671, a sequence logo). Omitted while unset. */
     letter?: string | null;
+    /** Error bars at the middle of each bar's value end (#902). Omitted while unset. */
+    errors?: FiggyBarErrors | null;
+}
+
+/** Error columns and their look on category or range bars (#902). */
+export interface FiggyBarErrors {
+    values: FiggyErrorRef;
+    style: FiggyDataErrorBarStyleConfig;
 }
 
 export interface FiggyContourConfig {
@@ -1799,6 +1807,8 @@ export interface FiggyRangeBarSeries {
     labels?: FiggyCategoryBarSeriesLabels;
     /** Per-bar overrides by row (#796); later ones layer over earlier ones. */
     overrides?: FiggyRangeBarOverride[] | null;
+    /** Error bars at the middle of each bar's end (#902). Omitted while unset. */
+    errors?: FiggyBarErrors | null;
 }
 
 /** One range bar's own look (#796). `color` needs `color_by` `Single`. */

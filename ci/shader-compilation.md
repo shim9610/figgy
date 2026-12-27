@@ -5364,3 +5364,52 @@ peak is the larger bar module. Chromium with SwiftShader was not measured
 for this change: a first run used a stale prewarm contract (so the bar
 module compiled at the first pick, not in the prewarm) and is not valid.
 The final 0.20 run compares the whole shader set with 0.19.8 there.
+
+## Bar error bars (#902)
+
+Two fragments join the bar module (`common/bar_errors.wgsl`,
+`common/bar_errors_entry.wgsl`; `bar_errors.wgsl` also joins `bar_emit`):
+the error bar's anchor from the bars' own slot rule, its three quads, the
+vertex and fragment entries, the pick and the vector emit.
+`errorbar_segment` gains `errorbar_cap_open` (a cap whose error is 0
+collapses). `category_bars.wgsl` lifts the position and member lookups of
+`category_bar` into `category_position` and `category_bar_member`, which
+grows every module that splices it. Two render pipelines
+(`vs_category_bar_errors`, `vs_range_bar_errors` with `fs_bar_errors`),
+two pick kernels and one vector emit entry, each created only for a series
+with errors; no binding or bind group layout is added (the error columns
+and style ride at the end of the category lane table). The prewarm
+contract is regenerated. Module sizes (WGSL bytes) that change, basic and
+full sets alike:
+
+| Module | Basic set | Full set |
+|---|---:|---:|
+| `bar` | 320,588 → 333,580 | 337,979 → 350,971 |
+| `bar_emit` | 248,940 → 258,044 | 266,331 → 275,435 |
+| `bar_letter`, `bar_range_genomic`, `bar_range_polar`, `bar_range_polar_genomic`, `ribbon`, `ribbon_flow`, `ribbon_genomic` | +1,797 | +1,797 |
+| `errorbar_emit` | 60,957 → 61,968 | 78,348 → 79,359 |
+| `errorbar`, `pick_marker`, `pick_marker_line` | +829 | +829 |
+
+Scenes `bars-flat` and `bars-errors` (the same bars with symmetric error
+bars) of `crates/renderer/tests/value_label_measure.rs`, with
+`FIGGY_MEASURE_MARKS` set. Before is integration/0.20 at c40e6903; after is
+this change. Measured on 2026-12-27 on lavapipe (Mesa 25.2.8,
+`MESA_SHADER_CACHE_DISABLE=true`, release, each run in a fresh process,
+sides interleaved), 3 runs a side. Medians (min–max).
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame | Peak RSS at the end |
+|---|---:|---:|---:|---:|---:|
+| Bars, before | 0.480 s (0.475–0.501) | 0.015 s | 0.296 s (0.294–0.301) | 141 MiB (139–141) | 179 MiB (178–179) |
+| Bars, after | 0.480 s (0.478–0.481) | 0.015 s (0.014–0.015) | 0.291 s (0.290–0.297) | 140 MiB (139–140) | 178 MiB (178–179) |
+| Bars with errors, after | 0.580 s (0.566–0.580) | 0.015 s | 0.380 s (0.379–0.380) | 142 MiB | 183 MiB (183–184) |
+
+The first SVG export with marks: 0.178 s (0.178–0.180) before and 0.179 s
+(0.178–0.181) after for the plain bars, whose SVG (42,701 B) and PDF
+(13,129 B) are byte for byte the same; 0.286 s (0.285–0.286) with errors,
+which compiles the error emit (SVG 43,723 B, PDF 13,485 B). Plain bars pay
+nothing beyond the larger module; a chart with bar errors pays one render
+pipeline (+0.10 s first frame), one pick kernel (+0.09 s first pick) and
+one emit pipeline on lavapipe. Chromium with SwiftShader was not measured
+for this change; the final 0.20 run compares the whole shader set with
+0.19.8 there (`crates/web/tests/value_label_timing.rs` gains the
+`bars-errors` scene for it).

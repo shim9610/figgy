@@ -37,16 +37,22 @@ fn vector_emit_errorbars(@builtin(global_invocation_id) id: vec3<u32>) {
         style_index = emit_read_pair(emit_base(6u), i).x;
     }
     let resolved = resolve_errorbar_mapped_style(style_index, i);
+    let sample = ErrorBarSample(
+        emit_read_pair(emit_base(0u), i),
+        emit_read_pair(emit_base(1u), i),
+        emit_read_pair(emit_base(2u), i),
+        emit_read_pair(emit_base(3u), i),
+        emit_read_pair(emit_base(4u), i),
+        emit_read_pair(emit_base(5u), i),
+    );
+    // A cap at a bound that equals the value is not drawn (#902).
+    if (!errorbar_cap_open(seg, sample)) {
+        emit_quad(id.x, z, z, z, z, vec4<f32>(0.0));
+        return;
+    }
     let g = errorbar_segment(
         seg,
-        ErrorBarSample(
-            emit_read_pair(emit_base(0u), i),
-            emit_read_pair(emit_base(1u), i),
-            emit_read_pair(emit_base(2u), i),
-            emit_read_pair(emit_base(3u), i),
-            emit_read_pair(emit_base(4u), i),
-            emit_read_pair(emit_base(5u), i),
-        ),
+        sample,
         errorbar_stroke(resolved.line_width_px, resolved.cap_half_px, resolved.cap_width_px),
     );
     emit_quad(

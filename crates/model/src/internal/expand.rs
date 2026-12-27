@@ -3241,6 +3241,7 @@ mod tests {
                 labels: crate::defaults::category_bar_series_labels(),
                 label_format: CategoryBarLabelFormat::Value,
                 overrides: None,
+                errors: None,
             })),
             series(DataRenderType::BoxPlot(BoxSeries {
                 color,
@@ -3265,6 +3266,7 @@ mod tests {
                 slot_decades: None,
                 labels: crate::defaults::category_bar_series_labels(),
                 overrides: None,
+                errors: None,
             })),
         ]
     }

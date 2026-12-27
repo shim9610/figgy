@@ -934,6 +934,19 @@ impl SeriesConfig {
                 }
             }
         }
+        // A bar series' error columns (#902).
+        let bar_errors = match &self.render_type {
+            DataRenderType::CategoryBars(bars) => bars.errors.as_ref(),
+            DataRenderType::RangeBars(bars) => bars.errors.as_ref(),
+            _ => None,
+        };
+        if let Some(errors) = bar_errors {
+            let (lower, upper) = errors.columns();
+            visit(lower);
+            if upper != lower {
+                visit(upper);
+            }
+        }
     }
 
     /// The record, ragged and tree columns this series reads: a box plot's

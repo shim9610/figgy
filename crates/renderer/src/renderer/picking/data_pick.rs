@@ -1132,7 +1132,24 @@ fn series_data_pick_kernels(
             });
         } else if polar {
             needed = Set::EMPTY.with(K::RangeBarPolar);
+        } else if cfg
+            .render_type
+            .range_bars()
+            .is_some_and(|bars| bars.errors.is_some())
+        {
+            // Bars with error bars pick through their own entries (#902).
+            needed = Set::EMPTY.with(K::RangeBarErrors);
         }
+    }
+    #[cfg(feature = "bar")]
+    if primitives.category_bars
+        && cfg
+            .render_type
+            .category_bars()
+            .is_some_and(|bars| bars.errors.is_some())
+    {
+        use crate::gpu_data_pick::{DataPickKernel as K, DataPickKernelSet as Set};
+        needed = Set::EMPTY.with(K::CategoryBarErrors);
     }
     // A ribbon along a genomic axis picks through its genomic entry
     // (#649).

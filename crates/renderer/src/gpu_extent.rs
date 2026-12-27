@@ -2219,7 +2219,24 @@ impl GpuErrorbarExtentTicket {
         self.finish().map(TryResolve::Ready)
     }
 
-    fn finish(&mut self) -> Result<Option<GpuErrorbarExtent>, GpuExtentError> {
+    /// Await the reduction; see [`Self::resolve`].
+    pub(crate) async fn wait(&mut self) -> Result<(), GpuExtentError> {
+        self.core.wait().await
+    }
+
+    /// Poll the device on this thread until the reduction completes.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn wait_blocking(&mut self) -> Result<(), GpuExtentError> {
+        self.core.wait_blocking()
+    }
+
+    /// Whether the reduction has completed, without blocking.
+    pub(crate) fn poll_ready(&mut self) -> Result<bool, GpuExtentError> {
+        self.core.poll_ready()
+    }
+
+    /// After a wait: the decoded extent.
+    pub(crate) fn finish(&mut self) -> Result<Option<GpuErrorbarExtent>, GpuExtentError> {
         decode_axis_state(self.core.finish()?.x)
     }
 }
