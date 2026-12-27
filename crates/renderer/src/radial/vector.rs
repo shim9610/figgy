@@ -538,7 +538,11 @@ fn pattern_tile(s: &Sector, flat: crate::color::Color) -> Option<crate::vector_e
         spacing: spacing * k,
         width: width * k,
         origin: [0.0, 0.0],
-        color: ink,
+        // The ink over the slice at the slice's alpha (#936).
+        color: crate::color::Color {
+            a: ink.a * flat.a.clamp(0.0, 1.0),
+            ..ink
+        },
     };
     tile.is_drawn().then_some(tile)
 }

@@ -136,6 +136,36 @@ fn assert_written_as_drawn(r: &mut Renderer, chart: &Chart, series: &[SeriesConf
     }
 }
 
+/// Check that the marks export of `series` paints the PNG's translucent
+/// insides in the same colour and alpha at 1x and 2x, SVG and PDF (#936).
+fn assert_translucent_written_as_drawn(
+    r: &mut Renderer,
+    chart: &Chart,
+    series: &[SeriesConfig],
+    name: &str,
+) {
+    for scale in SCALES {
+        let text = svg(r, chart, series, marks(scale)).expect("SVG export");
+        let drawn = png(r, chart, series, scale);
+        if let Ok(dir) = std::env::var("FIGGY_PICTURE_DUMP") {
+            std::fs::write(format!("{dir}/{name}_{scale}.svg"), &text).unwrap();
+        }
+        svg_raster::assert_same_translucent(
+            &drawn,
+            &svg_raster::rasterize(&text),
+            4,
+            &format!("{name} at {scale}x"),
+        );
+        let size = (drawn.width, drawn.height);
+        svg_raster::assert_same_translucent(
+            &drawn,
+            &pdf_raster::marks_picture(r, chart, series, scale, &text, size),
+            4,
+            &format!("{name} at {scale}x, PDF"),
+        );
+    }
+}
+
 /// The rows `sets` picks in `chart`, highlighted through row sets instead
 /// (#651): the highlight draws as the picked rows do, and is written as
 /// drawn.
@@ -567,6 +597,58 @@ fn fill_patterns_are_written_as_the_png_draws_them() {
     )];
     let chart = category_chart(CategoryBarMode::Grouped, direction, (0.0, 100.0));
     assert_written_as_drawn(&mut r, &chart, &series, "pattern_range");
+}
+
+/// A fill pattern over a translucent fill (#936) has one colour in every
+/// output: the PNG lays the ink, at the fill's alpha, over the fill, as
+/// the SVG and PDF tiles do. Category and range bars, a coloured pattern
+/// and the automatic contrast, at 1x and 2x.
+#[test]
+fn patterns_over_translucent_fills_are_written_as_the_png_draws_them() {
+    use renderer::{FillPattern, FillPatternKind};
+    let mut r = renderer_with(POOL_BYTES);
+    upload(&mut r, "pos", vec![0.0, 1.0, 2.0]);
+    upload(&mut r, "one", vec![10.0, 20.0, 5.0]);
+    let direction = CategoryBarDirection::Vertical;
+    // Wide lines far apart, so their cores and the fill between them are
+    // flat.
+    let lines = FillPattern::new(FillPatternKind::Vertical)
+        .with_spacing(16.0)
+        .with_line_width(5.0);
+    let fill = Color::new(0.839, 0.329, 0.078, 0.35);
+    for (pattern, label) in [
+        (
+            lines.with_color(Some(Color::from_rgb8(118, 46, 11))),
+            "coloured",
+        ),
+        (lines, "auto"),
+    ] {
+        let series = vec![category_bars(
+            "one",
+            direction,
+            fill,
+            flat_style().with_pattern(Some(pattern)),
+        )];
+        let chart = category_chart(CategoryBarMode::Grouped, direction, (0.0, 25.0));
+        assert_translucent_written_as_drawn(&mut r, &chart, &series, &format!("bars_{label}"));
+    }
+    upload(&mut r, "start", vec![2.0, 5.0, 1.0]);
+    let ranges = SeriesConfig::new(
+        "ranges",
+        "pos",
+        "one",
+        DataRenderType::RangeBars(
+            RangeBarSeries::new(fill, "start")
+                .with_style(
+                    flat_style()
+                        .with_pattern(Some(lines.with_color(Some(Color::from_rgb8(118, 46, 11))))),
+                )
+                .with_color_by(RangeColor::Single)
+                .with_labels(CategoryBarSeriesLabels::default()),
+        ),
+    );
+    let chart = category_chart(CategoryBarMode::Grouped, direction, (0.0, 25.0));
+    assert_translucent_written_as_drawn(&mut r, &chart, &[ranges], "ranges_coloured");
 }
 
 #[test]

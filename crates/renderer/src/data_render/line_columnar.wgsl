@@ -203,8 +203,8 @@ fn area_fill_color(color: vec4<f32>, local: vec2<f32>) -> vec4<f32> {
         return color;
     }
     let ink = unpack4x8unorm(style.shape_id);
-    let rgb = fill_pattern_apply(color.rgb / a, local, 1.0, pattern, vec4<f32>(ink.rgb * ink.a, ink.a));
-    return vec4<f32>(rgb * a, a);
+    let s = fill_pattern_apply(color.rgb / a, a, local, 1.0, pattern, vec4<f32>(ink.rgb * ink.a, ink.a));
+    return vec4<f32>(s.rgb * s.a, s.a);
 }
 
 // The precise stroke's colour: `fs_main`, and the genomic stroke's (#645).

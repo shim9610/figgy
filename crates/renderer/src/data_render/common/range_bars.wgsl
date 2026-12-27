@@ -400,8 +400,8 @@ fn range_surface(in: RangeVsOut, radii: vec4<f32>, progress: vec4<f32>, cover: v
         in.outline_color,
         vec4<f32>(0.0, category_params.scale, 0.0, 0.0),
     );
-    let surface = fill_pattern_apply(bar_surface(p, shaded), p, category_params.scale, in.pattern, in.pattern_color);
-    var color = category_body_color(surface, in.fill.a, in.outline_color, cover);
+    let surface = fill_pattern_apply(bar_surface(p, shaded), in.fill.a, p, category_params.scale, in.pattern, in.pattern_color);
+    var color = category_body_color(surface.rgb, surface.a, in.outline_color, cover);
     if (progress.y != 0.0) {
         // Past the split, over one pixel, the bar fades to the remaining
         // opacity.

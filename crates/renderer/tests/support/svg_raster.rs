@@ -798,3 +798,71 @@ pub fn assert_same_picture(
         "{context}: no solid ink to compare colours on"
     );
 }
+
+/// `file` paints the translucent insides of `png` in the same colour and
+/// alpha (#936): every pixel whose PNG alpha is translucent (20..=250) and
+/// whose eight neighbours carry the same PNG colour and alpha within
+/// `tolerance`, so a fill pattern's line cores over a see-through fill
+/// count as well as the fill between them. `assert_same_picture` compares
+/// colours only where both pictures are opaque.
+#[allow(dead_code)]
+pub fn assert_same_translucent(
+    png: &renderer::RasterImage,
+    file: &renderer::RasterImage,
+    tolerance: u8,
+    context: &str,
+) {
+    assert_eq!(
+        (png.width, png.height),
+        (file.width, file.height),
+        "{context}: sizes"
+    );
+    let (w, h) = (png.width, png.height);
+    let at = |x: u32, y: u32| ((y * w + x) * 4) as usize;
+    let (mut compared, mut off) = (0usize, 0usize);
+    let mut alphas = std::collections::BTreeSet::new();
+    let mut first: Option<String> = None;
+    for y in 1..h.saturating_sub(1) {
+        for x in 1..w.saturating_sub(1) {
+            let c = at(x, y);
+            let a = png.rgba[c + 3];
+            if !(20..=250).contains(&a) {
+                continue;
+            }
+            let flat = (y - 1..=y + 1).all(|py| {
+                (x - 1..=x + 1).all(|px| {
+                    let i = at(px, py);
+                    (0..4).all(|k| png.rgba[i + k].abs_diff(png.rgba[c + k]) <= 1)
+                })
+            });
+            if !flat {
+                continue;
+            }
+            compared += 1;
+            alphas.insert(a);
+            let d = (0..4)
+                .map(|k| png.rgba[c + k].abs_diff(file.rgba[c + k]))
+                .max()
+                .unwrap_or(0);
+            if d > tolerance {
+                off += 1;
+                first.get_or_insert_with(|| {
+                    format!(
+                        "({x}, {y}): PNG {:?}, file {:?}",
+                        &png.rgba[c..c + 4],
+                        &file.rgba[c..c + 4]
+                    )
+                });
+            }
+        }
+    }
+    eprintln!(
+        "translucent {context}: {compared} px compared, {off} over {tolerance}/255, PNG alphas {alphas:?}"
+    );
+    assert!(compared > 0, "{context}: no translucent inside to compare");
+    assert!(
+        off == 0,
+        "{context}: {off} px over {tolerance}/255; first: {}",
+        first.unwrap_or_default()
+    );
+}

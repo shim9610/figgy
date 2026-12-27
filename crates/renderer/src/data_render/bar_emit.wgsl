@@ -166,7 +166,7 @@ fn vector_emit_category_bars(@builtin(global_invocation_id) id: vec3<u32>) {
         id.x, bar.valid, bar.rect, bar.radii, resolved.fill_color_premul,
         resolved.border_color_premul, resolved.border_width_px, vec4<f32>(0.0),
     );
-    bar_emit_shape(id.x + 2u, vec4<f32>(0.0), false, resolved.pattern, resolved.pattern_color);
+    bar_emit_shape(id.x + 2u, vec4<f32>(0.0), true, resolved.pattern, resolved.pattern_color);
 }
 
 /// A picked highlight's three records from record `r`: the bar's rounded
@@ -219,7 +219,7 @@ fn vector_emit_range_bars(@builtin(global_invocation_id) id: vec3<u32>) {
     let row = emit_params.first + id.x / 5u;
     let resolved = resolve_bar_style(category_base_style(), row);
     if (k == 4u) {
-        bar_emit_shape(id.x, vec4<f32>(0.0), false, resolved.pattern, resolved.pattern_color);
+        bar_emit_shape(id.x, vec4<f32>(0.0), true, resolved.pattern, resolved.pattern_color);
         return;
     }
     let bar = range_bar(row, resolved);
