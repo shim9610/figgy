@@ -5413,3 +5413,63 @@ one emit pipeline on lavapipe. Chromium with SwiftShader was not measured
 for this change; the final 0.20 run compares the whole shader set with
 0.19.8 there (`crates/web/tests/value_label_timing.rs` gains the
 `bars-errors` scene for it).
+
+## Violin and area fill patterns, dashed median (#901)
+
+The violin fragment passes its half's pattern lanes (two flat locations)
+and calls `fill_pattern_apply` in `fs_violin`; the box strokes entry keeps
+a dashed median's on-spans through `dash_pattern_on`, now its own fragment
+`common/dash_pattern.wgsl` (moved verbatim out of `line_stroke.wgsl`); the
+line module's area fill reads its pattern from the `Style` lanes it did not
+use and calls `fill_pattern_apply`, so the line and tree modules splice
+`fill_pattern.wgsl`. The bar and line emits write the pattern and dash
+lanes. No binding, bind group layout, entry point or pipeline is added
+(121 modules, 1,015 pipelines before and after); the prewarm contract is
+regenerated (source keys only). Module sizes (WGSL bytes, basic and full
+sets) that change:
+
+| Module | Basic set | Full set |
+|---|---:|---:|
+| `bar` | 320,588 → 325,556 | 337,979 → 342,947 |
+| `bar_letter` | 217,496 → 217,828 | 234,887 → 235,219 |
+| `bar_emit` | 248,940 → 251,171 | 266,331 → 268,562 |
+| `line` | 115,721 → 121,093 | 133,112 → 138,484 |
+| `line_genomic` | 89,911 → 95,283 | 107,302 → 112,674 |
+| `line_emit` | 89,695 → 95,733 | 107,086 → 113,124 |
+| `tree`, `tree` pick | 107,311 → 112,683 | 124,702 → 130,074 |
+| `errorbar`, `errorbar_emit`, `ribbon*`, `pick_line`, `pick_marker*` | +425 | +425 |
+
+The +425 bytes are the new fragment's header comment.
+
+Scenes `box-plots` (two flat notched box series over eight categories with
+means and outliers), `violins` (split violins over eight categories with a
+box and 4,000 raw points) and `track-linear` (a dashed line of 4,096
+samples filled to a baseline) of `crates/renderer/tests/value_label_measure.rs`,
+with `FIGGY_MEASURE_MARKS=1`; none of them sets a pattern or a dashed
+median, so they measure what plain charts pay. Before is integration/0.20
+at c40e6903; after is this change. Measured on 2026-12-27: lavapipe (Mesa
+25.2.8, `MESA_SHADER_CACHE_DISABLE=true`, release, each run in a fresh
+process, sides interleaved), 3 runs a side. Medians (min–max).
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame | Peak RSS at the end |
+|---|---:|---:|---:|---:|---:|
+| Box plots, before | 0.865 s (0.816–0.901) | 0.027 s (0.025–0.029) | 0.552 s (0.541–0.607) | 147 MiB (147–148) | 200 MiB (200–201) |
+| Box plots, after | 0.886 s (0.859–0.888) | 0.025 s (0.025–0.026) | 0.539 s (0.525–0.546) | 149 MiB (149–150) | 202 MiB |
+| Violins, before | 1.320 s (1.294–1.324) | 0.034 s (0.034–0.035) | 1.136 s (1.101–1.144) | 158 MiB | 221 MiB |
+| Violins, after | 1.374 s (1.364–1.386) | 0.032 s (0.032–0.039) | 1.120 s (1.107–1.438) | 160 MiB (160–161) | 223 MiB (223–224) |
+| Filled line, before | 0.662 s (0.653–0.663) | 0.035 s (0.033–0.037) | 0.348 s (0.334–0.612) | 139 MiB | 180 MiB (178–180) |
+| Filled line, after | 0.652 s (0.637–0.655) | 0.034 s (0.033–0.036) | 0.329 s (0.320–0.594) | 140 MiB (138–140) | 182 MiB |
+
+First SVG export with marks (compiles the bar emit): box plots 0.531 s
+(0.526–0.543) before, 0.527 s (0.524–0.537) after; violins 0.904 s
+(0.885–0.915) before, 0.943 s (0.934–1.115) after. PDF exports and file
+sizes are unchanged (box plots SVG 159,033 B, PDF 40,262 B; violins SVG
+617,737 B, PDF 295,469 B): plain charts write the same marks.
+
+The violins' first frame is 54 ms (4 %) slower in every run: the bar
+module, which the violin pipelines compile from, grows by 5 KB (the
+pattern apply in `fs_violin` and the median dash), and lavapipe compiles
+the larger module once. Later frames and picks do not change; the box plot
+and filled line differences are within their spread. Chromium with
+SwiftShader was not run for this change: the final 0.20 run compares the
+whole shader set with 0.19.8 there.

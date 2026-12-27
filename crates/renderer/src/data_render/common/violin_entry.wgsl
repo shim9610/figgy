@@ -27,8 +27,14 @@ fn fs_violin(in: ViolinVsOut) -> @location(0) vec4<f32> {
     if (cover.x <= 0.0) {
         discard;
     }
-    let fill = in.fill * max(cover.x - cover.y, 0.0);
-    let ring = in.outline_color + in.fill * (1.0 - in.outline_color.a);
+    // The fill with its pattern over it (#901), as a box body's.
+    var body = in.fill;
+    if (in.pattern.x > 0.5 && body.a > 0.0) {
+        let a = body.a;
+        body = vec4<f32>(fill_pattern_apply(body.rgb / a, in.local, category_params.scale, in.pattern, in.pattern_color) * a, a);
+    }
+    let fill = body * max(cover.x - cover.y, 0.0);
+    let ring = in.outline_color + body * (1.0 - in.outline_color.a);
     return fill + ring * cover.y;
 }
 

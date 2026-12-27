@@ -710,6 +710,7 @@ pub struct DataLineStyleConfigFields<'a> {
     pub line_width: &'a f32,
     pub fill: &'a Option<LineFill>,
     pub fill_color: &'a Option<Color>,
+    pub fill_pattern: &'a Option<crate::FillPattern>,
     pub interpolation: &'a LineInterpolation,
 }
 
@@ -723,6 +724,7 @@ pub fn data_line_style_config(
         line_width,
         fill,
         fill_color,
+        fill_pattern,
         interpolation,
     } = value;
     DataLineStyleConfigFields {
@@ -731,6 +733,7 @@ pub fn data_line_style_config(
         line_width,
         fill,
         fill_color,
+        fill_pattern,
         interpolation,
     }
 }
@@ -743,6 +746,7 @@ pub struct DataLineStyleConfigFieldsMut<'a> {
     pub line_width: &'a mut f32,
     pub fill: &'a mut Option<LineFill>,
     pub fill_color: &'a mut Option<Color>,
+    pub fill_pattern: &'a mut Option<crate::FillPattern>,
     pub interpolation: &'a mut LineInterpolation,
 }
 
@@ -756,6 +760,7 @@ pub fn data_line_style_config_mut(
         line_width,
         fill,
         fill_color,
+        fill_pattern,
         interpolation,
     } = value;
     DataLineStyleConfigFieldsMut {
@@ -764,6 +769,7 @@ pub fn data_line_style_config_mut(
         line_width,
         fill,
         fill_color,
+        fill_pattern,
         interpolation,
     }
 }
@@ -994,6 +1000,7 @@ pub struct BoxPlotStyleFields<'a> {
     pub outline_color: &'a Color,
     pub median_width: &'a f32,
     pub median_color: &'a Color,
+    pub median_line_style: &'a LineStylePreset,
     pub whisker_width: &'a f32,
     pub whisker_color: &'a Color,
     pub caps: &'a bool,
@@ -1025,6 +1032,7 @@ pub fn box_plot_style(value: &crate::data_config::BoxPlotStyle) -> BoxPlotStyleF
         outline_color,
         median_width,
         median_color,
+        median_line_style,
         whisker_width,
         whisker_color,
         caps,
@@ -1053,6 +1061,7 @@ pub fn box_plot_style(value: &crate::data_config::BoxPlotStyle) -> BoxPlotStyleF
         outline_color,
         median_width,
         median_color,
+        median_line_style,
         whisker_width,
         whisker_color,
         caps,
@@ -1085,6 +1094,7 @@ pub struct BoxPlotStyleFieldsMut<'a> {
     pub outline_color: &'a mut Color,
     pub median_width: &'a mut f32,
     pub median_color: &'a mut Color,
+    pub median_line_style: &'a mut LineStylePreset,
     pub whisker_width: &'a mut f32,
     pub whisker_color: &'a mut Color,
     pub caps: &'a mut bool,
@@ -1118,6 +1128,7 @@ pub fn box_plot_style_mut(
         outline_color,
         median_width,
         median_color,
+        median_line_style,
         whisker_width,
         whisker_color,
         caps,
@@ -1146,6 +1157,7 @@ pub fn box_plot_style_mut(
         outline_color,
         median_width,
         median_color,
+        median_line_style,
         whisker_width,
         whisker_color,
         caps,

@@ -209,6 +209,9 @@ struct ViolinVsOut {
     @location(5) @interpolate(flat) outline_color: vec4<f32>,
     /// x = outline width, y = emphasis.
     @location(6) @interpolate(flat) metrics: vec4<f32>,
+    /// The fill pattern and its colour (#901, §5.37).
+    @location(7) @interpolate(flat) pattern: vec4<f32>,
+    @location(8) @interpolate(flat) pattern_color: vec4<f32>,
 };
 
 fn violin_vs_empty() -> ViolinVsOut {
@@ -221,6 +224,8 @@ fn violin_vs_empty() -> ViolinVsOut {
     out.fill = vec4<f32>(0.0);
     out.outline_color = vec4<f32>(0.0);
     out.metrics = vec4<f32>(0.0);
+    out.pattern = vec4<f32>(0.0);
+    out.pattern_color = vec4<f32>(0.0);
     return out;
 }
 
@@ -232,6 +237,8 @@ fn violin_vertex(vi: u32, h: u32, seg: ViolinSegment, resolved: ResolvedBarStyle
     out.fill = resolved.fill_color_premul;
     out.outline_color = resolved.border_color_premul;
     out.metrics = vec4<f32>(outline, resolved.finish.y, 0.0, 0.0);
+    out.pattern = resolved.pattern;
+    out.pattern_color = resolved.pattern_color;
     let sign = violin_side_sign(h);
     out.segment = vec4<f32>(seg.a.along, seg.a.width, seg.b.along, seg.b.width);
     out.neighbours = vec4<f32>(seg.prev.along, seg.prev.width, seg.next.along, seg.next.width);

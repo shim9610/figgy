@@ -274,9 +274,10 @@ pub struct RichSegment {
     /// before the field existed.
     pub series_id: Option<String>,
     /// The fill pattern a legend swatch draws over its glyph's square
-    /// (#790): a patterned bar's, box's or range bar's mark
-    /// ([`crate::legend::series_symbol_segments`] sets it). `None` on every
-    /// other segment. Ignored on rules.
+    /// (#790): a patterned bar's, box's, violin's or range bar's mark
+    /// ([`crate::legend::series_symbol_segments`] sets it). On a rule it is
+    /// drawn over the rule's band: a line's patterned fill (#901); a rule
+    /// without a band ignores it. `None` on every other segment.
     pub swatch_pattern: Option<crate::FillPattern>,
     /// The outline a legend swatch draws around its glyph's square (#825):
     /// an outlined bar's, box's or range bar's mark

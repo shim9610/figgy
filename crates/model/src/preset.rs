@@ -1010,6 +1010,7 @@ mod tests {
                     line_width: 1.0,
                     fill: None,
                     fill_color: None,
+                    fill_pattern: None,
                     interpolation: crate::data_config::LineInterpolation::Linear,
                 }),
                 errors: Some(crate::data_config::ErrorBars {
@@ -1111,6 +1112,7 @@ mod tests {
                 line_width: 1.0,
                 fill: None,
                 fill_color: None,
+                fill_pattern: None,
                 interpolation: crate::data_config::LineInterpolation::Linear,
             },
             per_level_color: None,

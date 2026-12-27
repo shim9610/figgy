@@ -943,10 +943,11 @@ pub(super) fn range_bar_style_map(
 /// The halves of a box plot's violin as the bar style map its draw, pick
 /// and highlight read (SHADER_COMMON.md §5.19): one slot per half in
 /// [`Violin::halves`](crate::data_config::Violin::halves) order with its
-/// fill (the series colour without one), outline colour and width, and one
-/// override row per box override, keyed by its category's row: the fill of
-/// its violin style, else its colour, and the outline of its violin style
-/// (#796), else of its box style (D7). The rows
+/// fill (the series colour without one), outline colour and width and fill
+/// pattern (#901), and one override row per box override, keyed by its
+/// category's row: the fill of its violin style, else its colour, and the
+/// outline and pattern of its violin style (#796, #901), else the outline
+/// of its box style (D7). The rows
 /// are written straight into the mapped buffers, so nothing is staged on
 /// the CPU.
 #[cfg(feature = "bar")]
@@ -963,17 +964,24 @@ pub(super) fn violin_style_map(
         BarStyleOverrideGpu, BarStyleSlotGpu,
     };
     let outline_width = |on: bool, width: f32| if on { width.max(0.0) * scale } else { 0.0 };
-    let half_slot = |half: &crate::data_config::ViolinHalf| BarStyleSlotGpu {
-        fill_color_premul: premul_rgba(half.style.fill.unwrap_or(boxes.color)),
-        border_color_premul: premul_rgba(half.style.outline_color),
-        params: [
-            outline_width(half.style.outline, half.style.outline_width),
-            0.0,
-            0.0,
-            (BAR_STYLE_MASK_FILL | BAR_STYLE_MASK_BORDER_COLOR | BAR_STYLE_MASK_BORDER_WIDTH)
-                as f32,
-        ],
-        ..bytemuck::Zeroable::zeroed()
+    let half_slot = |half: &crate::data_config::ViolinHalf| {
+        let [pattern, pattern_color] = data_render::fill_pattern_lanes(half.style.pattern.as_ref());
+        BarStyleSlotGpu {
+            fill_color_premul: premul_rgba(half.style.fill.unwrap_or(boxes.color)),
+            border_color_premul: premul_rgba(half.style.outline_color),
+            params: [
+                outline_width(half.style.outline, half.style.outline_width),
+                0.0,
+                0.0,
+                (BAR_STYLE_MASK_FILL
+                    | BAR_STYLE_MASK_BORDER_COLOR
+                    | BAR_STYLE_MASK_BORDER_WIDTH
+                    | data_render::BAR_STYLE_MASK_PATTERN) as f32,
+            ],
+            pattern,
+            pattern_color,
+            ..bytemuck::Zeroable::zeroed()
+        }
     };
     let write_slots = |push: &mut dyn FnMut(&BarStyleSlotGpu)| {
         for (_, half) in violin.halves() {
@@ -998,7 +1006,12 @@ pub(super) fn violin_style_map(
             if let Some(violin) = &o.violin {
                 row_style.border_color_premul = premul_rgba(violin.outline_color);
                 row_style.params[0] = outline_width(violin.outline, violin.outline_width);
-                mask |= BAR_STYLE_MASK_BORDER_COLOR | BAR_STYLE_MASK_BORDER_WIDTH;
+                // Its pattern too (#901), none included.
+                [row_style.pattern, row_style.pattern_color] =
+                    data_render::fill_pattern_lanes(violin.pattern.as_ref());
+                mask |= BAR_STYLE_MASK_BORDER_COLOR
+                    | BAR_STYLE_MASK_BORDER_WIDTH
+                    | data_render::BAR_STYLE_MASK_PATTERN;
             } else if let Some(style) = &o.style {
                 row_style.border_color_premul = premul_rgba(style.outline_color);
                 row_style.params[0] = outline_width(style.outline, style.outline_width);
@@ -1085,6 +1098,7 @@ pub(super) fn box_plot_part_slots(
         outline_color: _,
         median_width,
         median_color,
+        median_line_style,
         whisker_width,
         whisker_color,
         caps,
@@ -1131,6 +1145,13 @@ pub(super) fn box_plot_part_slots(
             0.0,
         ],
     };
+    // The median's dash spans at `scale` (#901) in the strokes slot's
+    // pattern lanes, which no stroke reads as a fill pattern: eight lengths
+    // as `Style.dash` holds them, zero past the preset's.
+    let mut dash = [[0.0f32; 4]; 2];
+    for (slot, length) in dash.iter_mut().flatten().zip(median_line_style.pattern()) {
+        *slot = length * scale;
+    }
     let strokes = BarStyleSlotGpu {
         fill_color_premul: premul_rgba(*median_color),
         border_color_premul: premul_rgba(*whisker_color),
@@ -1146,12 +1167,13 @@ pub(super) fn box_plot_part_slots(
                 | BAR_STYLE_MASK_BORDER_COLOR
                 | BAR_STYLE_MASK_BORDER_WIDTH
                 | BAR_STYLE_MASK_GAP
-                | BAR_STYLE_MASK_WIDTH_RATIO) as f32,
+                | BAR_STYLE_MASK_WIDTH_RATIO
+                | data_render::BAR_STYLE_MASK_PATTERN) as f32,
         ],
         material: [0.0; 4],
         finish: [0.0; 4],
-        pattern: [0.0; 4],
-        pattern_color: [0.0; 4],
+        pattern: dash[0],
+        pattern_color: dash[1],
     };
     // The border width is an open outlier's stroke at `scale` (#822).
     let markers = BarStyleSlotGpu {
@@ -1574,6 +1596,7 @@ impl Renderer {
                 // The fill has its own `Style` (`area` below).
                 fill: _,
                 fill_color: _,
+                fill_pattern: _,
                 interpolation,
             }) => {
                 let mut s = PrimitiveStyle::from_color_with_width(*line_color, line_width * scale);
@@ -1601,10 +1624,15 @@ impl Renderer {
                     fill_color: _,
                     // Matched above.
                     fill: _,
+                    fill_pattern,
                     interpolation,
                 } = model::internal::fields::data_line_style_config(l);
                 let mut s = PrimitiveStyle::from_color(l.effective_fill_color());
                 s.primitive_flags = crate::line_step::step_flag_bits(*interpolation);
+                // The fill pattern (#901): `dash[0]` at the render scale and
+                // its straight colour packed in `shape_id`.
+                (s.dash[0], s.shape_id) =
+                    data_render::area_fill_pattern_lanes(fill_pattern.as_ref(), scale);
                 match fill {
                     LineFill::ToBaseline(baseline) => {
                         let (hi, lo) = crate::data::split_f64_to_f32_pair(*baseline);

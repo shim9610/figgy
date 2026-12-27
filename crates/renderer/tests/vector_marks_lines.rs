@@ -248,6 +248,73 @@ fn area_fills_are_written_as_the_png_draws_them() {
     assert_written_as_drawn(&mut r, &chart(420, 300), &series, "fills");
 }
 
+/// A line fill's pattern (#901) is written as a tiling pattern over the
+/// fill, to a baseline it crosses with an opaque fill and between two
+/// series with a translucent fill and a coloured pattern: painted as the PNG draws it at 1x and 2x.
+#[test]
+fn patterned_area_fills_are_written_as_the_png_draws_them() {
+    use renderer::{FillPattern, FillPatternKind};
+    let mut r = renderer_with(POOL_BYTES);
+    let n = 16;
+    upload(&mut r, "x", (0..n).map(|i| i as f64 * 0.4).collect());
+    upload(
+        &mut r,
+        "wave",
+        (0..n).map(|i| 1.0 + 0.9 * (i as f64 * 0.8).sin()).collect(),
+    );
+    upload(
+        &mut r,
+        "hi",
+        (0..n).map(|i| 3.6 + 0.5 * (i as f64 * 0.5).cos()).collect(),
+    );
+    upload(
+        &mut r,
+        "lo",
+        (0..n).map(|i| 2.6 + 0.4 * (i as f64 * 0.9).sin()).collect(),
+    );
+    let series = vec![
+        line(
+            "wave",
+            "x",
+            "wave",
+            DataLineStyleConfig::new()
+                .with_line_color(Color::from_rgb8(40, 90, 200))
+                .with_line_width(5.0)
+                .with_fill(Some(LineFill::ToBaseline(1.0)))
+                .with_fill_color(Some(Color::from_rgb8(170, 195, 240)))
+                .with_fill_pattern(Some(
+                    FillPattern::new(FillPatternKind::DiagonalCross)
+                        .with_spacing(16.0)
+                        .with_line_width(1.5),
+                )),
+        ),
+        line(
+            "lo",
+            "x",
+            "lo",
+            DataLineStyleConfig::new()
+                .with_line_color(Color::from_rgb8(200, 120, 20))
+                .with_line_width(1.5),
+        ),
+        line(
+            "hi",
+            "x",
+            "hi",
+            DataLineStyleConfig::new()
+                .with_line_color(Color::from_rgb8(20, 150, 90))
+                .with_line_width(1.5)
+                .with_fill(Some(LineFill::ToSeries("lo".into())))
+                .with_fill_color(Some(Color::new(0.1, 0.7, 0.4, 0.5)))
+                .with_fill_pattern(Some(
+                    FillPattern::new(FillPatternKind::Horizontal)
+                        .with_spacing(14.0)
+                        .with_color(Some(Color::from_rgb8(20, 20, 120))),
+                )),
+        ),
+    ];
+    assert_written_as_drawn(&mut r, &chart(420, 300), &series, "pattern_fills");
+}
+
 #[test]
 fn error_bars_and_stems_are_written_as_the_png_draws_them() {
     let mut r = renderer_with(POOL_BYTES);

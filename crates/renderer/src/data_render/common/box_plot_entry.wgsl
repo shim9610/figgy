@@ -42,9 +42,23 @@ fn vs_box_plot(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32
     // its width (#765).
     let fl = stroke_floor(2.0 * g.half_stroke);
     out.fill = out.fill * fl.weight;
-    let ndc = errorbar_corner_ndc(transform, g, corner.at_a, corner.side * 0.5 * fl.extent);
+    // The transform read once (#299).
+    let tf = transform;
+    let ndc = errorbar_corner_ndc(tf, g, corner.at_a, corner.side * 0.5 * fl.extent);
     out.pos = vec4<f32>(ndc, 0.0, 1.0);
     out.local = category_px(ndc);
+    if (quad == BOX_QUAD_MEDIAN) {
+        // The median's dash (#901): its spans, and its start and direction
+        // in chart-area render pixels, so the pattern starts at its first
+        // end as a dashed line starts at its first point.
+        let start = category_px(errorbar_corner_ndc(tf, g, true, 0.0));
+        let end = category_px(errorbar_corner_ndc(tf, g, false, 0.0));
+        let span = end - start;
+        let len = length(span);
+        out.rect = vec4<f32>(start, select(vec2<f32>(1.0, 0.0), span / len, len > 0.0));
+        out.pattern = strokes.pattern;
+        out.pattern_color = strokes.pattern_color;
+    }
     return out;
 }
 
@@ -70,6 +84,15 @@ fn fs_box_plot(in: BoxVsOut) -> @location(0) vec4<f32> {
         return in.fill * alpha;
     }
     // A stroke is a flat quad at the one-pixel floor, as an error bar is.
+    // A dashed median keeps its "on" spans (#901): its dash spans are in
+    // `pattern` and `pattern_color`, zero for a solid median and every
+    // other stroke.
+    if (in.pattern.x > 0.0) {
+        let along = dot(in.local - in.rect.xy, in.rect.zw);
+        if (!dash_pattern_on(along, array<vec4<f32>, 2>(in.pattern, in.pattern_color), 8u)) {
+            discard;
+        }
+    }
     return in.fill;
 }
 

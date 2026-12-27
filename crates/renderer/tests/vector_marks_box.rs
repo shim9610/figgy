@@ -747,3 +747,50 @@ fn a_picked_box_narrower_than_its_ring_is_written_as_drawn() {
         );
     }
 }
+
+/// A violin's fill pattern (#901) is written as a tiling pattern over its
+/// fill, on a mirrored body and on each half of a split body, with and
+/// without an outline and under a pick: painted as the PNG draws it at 1x
+/// and 2x.
+#[test]
+fn patterned_violins_are_written_as_the_png_draws_them() {
+    use renderer::{FillPattern, FillPatternKind};
+    let mut r = violin_renderer();
+    let patterned = |curve: &str, fill: Color, outline: bool, pattern: FillPattern| {
+        let mut h = half(curve, fill, outline);
+        h.style.pattern = Some(pattern);
+        h
+    };
+    for direction in [
+        CategoryBarDirection::Vertical,
+        CategoryBarDirection::Horizontal,
+    ] {
+        let symmetric = ViolinBody::Symmetric(patterned(
+            "sym",
+            Color::from_rgb8(120, 170, 230),
+            true,
+            FillPattern::new(FillPatternKind::DiagonalCross)
+                .with_spacing(7.0)
+                .with_line_width(2.0),
+        ));
+        let split = ViolinBody::Split {
+            low: Some(patterned(
+                "lo",
+                Color::from_rgb8(230, 150, 150),
+                true,
+                FillPattern::new(FillPatternKind::Horizontal)
+                    .with_spacing(5.0)
+                    .with_color(Some(Color::from_rgb8(250, 250, 250))),
+            )),
+            high: Some(half("hi", Color::from_rgb8(150, 210, 150), false)),
+        };
+        for (body, label) in [(symmetric, "mirrored"), (split, "split")] {
+            let series = vec![violin_series(body, false)];
+            let mut chart = chart(direction);
+            let name = format!("pattern_violin_{direction:?}_{label}");
+            assert_written_as_drawn(&mut r, &chart, &series, &name);
+            chart.config_mut().picked_data = Some(picked(vec![bin("v", 1, None)]));
+            assert_written_as_drawn(&mut r, &chart, &series, &format!("{name}_picked"));
+        }
+    }
+}
