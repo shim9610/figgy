@@ -444,6 +444,66 @@ fn range_bars_are_written_as_the_png_draws_them() {
     }
 }
 
+/// A picked category or range bar narrower than its highlight ring has no
+/// inside to brighten: the export writes a clip that holds nothing (a
+/// closed point, never an empty path, which a PDF cannot hold and which
+/// SVG readers treat unevenly), and paints the PNG's picture at 1x and 2x.
+#[test]
+fn a_picked_bar_narrower_than_its_ring_is_written_as_drawn() {
+    let mut r = renderer_with(POOL_BYTES);
+    upload(&mut r, "pos", vec![0.0, 1.0, 2.0]);
+    upload(&mut r, "one", vec![10.0, 20.0, 5.0]);
+    upload(&mut r, "start", vec![2.0, 5.0, 1.0]);
+    for direction in [
+        CategoryBarDirection::Vertical,
+        CategoryBarDirection::Horizontal,
+    ] {
+        let bars = category_bars(
+            "one",
+            direction,
+            Color::from_rgb8(220, 60, 50),
+            flat_style(),
+        );
+        let ranges = SeriesConfig::new(
+            "ranges",
+            "pos",
+            "one",
+            DataRenderType::RangeBars(
+                RangeBarSeries::new(Color::from_rgb8(40, 80, 210), "start")
+                    .with_style(flat_style())
+                    .with_color_by(RangeColor::Single)
+                    .with_labels(CategoryBarSeriesLabels::default()),
+            ),
+        );
+        for series in [bars, ranges] {
+            let mut chart = category_chart(CategoryBarMode::Grouped, direction, (0.0, 25.0));
+            // These slot shares leave a bar about 5 px across (the
+            // horizontal chart's slots are shorter), inside the ring's two
+            // 2.5 px bands.
+            chart.config_mut().bar_groups_mut().group_width = match direction {
+                CategoryBarDirection::Vertical => 0.05,
+                _ => 0.07,
+            };
+            let id = series.series_id.clone();
+            chart.config_mut().picked_data = Some(picked(&id, &[1]));
+            let series = vec![series];
+            for scale in [1.0f32, 2.0] {
+                let text = svg(&mut r, &chart, &series, marks(scale)).expect("SVG export");
+                assert!(
+                    !text.contains("d=\"\""),
+                    "{id} {direction:?} {scale}x: an empty path"
+                );
+            }
+            assert_written_as_drawn(
+                &mut r,
+                &chart,
+                &series,
+                &format!("narrow_{id}_{direction:?}"),
+            );
+        }
+    }
+}
+
 /// Fill patterns (#790) are written as tiling patterns over flat fills:
 /// every kind on category bars (one coloured, one in the automatic
 /// contrast on a dark fill), with outlines, rounded corners, picks and

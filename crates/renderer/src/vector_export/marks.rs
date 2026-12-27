@@ -1069,7 +1069,27 @@ fn open_emphasis(
     see_through: bool,
     path: &mut dyn FnMut(&mut dyn FnMut(PathSegment)),
 ) {
-    out.push_clip_path(true, path);
+    // A region with no subpath (every picked body narrower than its ring's
+    // two bands) brightens nothing: its clip is one closed point, which
+    // holds no area, never an empty path (a PDF clip needs a path, and SVG
+    // readers treat an empty one unevenly). The emphasis is still pushed,
+    // so the ring's `close_emphasis` pops what was opened.
+    let mut any = false;
+    path(&mut |_| any = true);
+    if any {
+        out.push_clip_path(true, path);
+    } else {
+        let at = (bounds[0].min(bounds[2]), bounds[1].min(bounds[3]));
+        let at = if at.0.is_finite() && at.1.is_finite() {
+            at
+        } else {
+            (0.0, 0.0)
+        };
+        out.push_clip_path(true, &mut |sink| {
+            sink(PathSegment::Move(at));
+            sink(PathSegment::Close);
+        });
+    }
     let emphasis = Emphasis {
         add: add.clamp(0.0, 1.0),
         bounds,
