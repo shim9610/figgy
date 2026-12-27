@@ -549,7 +549,7 @@ pub(crate) fn write_chunk(
     match kind {
         ChunkKind::Markers => write_markers(out, chunk, records, viewport),
         ChunkKind::Strokes => write_strokes(out, chunk, records, viewport),
-        ChunkKind::Fills => write_quads(out, chunk, records, viewport, true),
+        ChunkKind::Fills => write_fills(out, chunk, records, viewport),
         ChunkKind::Quads => write_quads(out, chunk, records, viewport, false),
         ChunkKind::Cells => write_cells(out, chunk, records, viewport),
         ChunkKind::BarBodies => {
@@ -587,7 +587,7 @@ pub(crate) fn write_chunk(
                 if let Some(body) = Body::read(chunk, r + 4, viewport) {
                     body.with_notch(chunk, r + 6).write(out);
                 }
-                write_quads(out, chunk_records(chunk, r + 7, 1), 1, viewport, false);
+                write_median(out, chunk, r + 7, viewport);
                 write_marker_records(out, chunk, &shapes, r + BOX_FIRST_MARKER..r + per, viewport);
             }
         }
@@ -1172,6 +1172,10 @@ struct ViolinSegment {
     under: [f32; 4],
     /// A highlight's emphasis in its first lane.
     extra: [f32; 4],
+    /// The fill pattern (#901), as a body's (`Body::pattern`): its kind (0
+    /// for none), whether it has a colour, its spacing and line width in
+    /// render pixels and its premultiplied colour.
+    pattern: (u32, bool, f32, f32, [f32; 4]),
 }
 
 impl ViolinSegment {
@@ -1201,6 +1205,16 @@ impl ViolinSegment {
             paint: vec4(chunk, at + 1),
             under: vec4(chunk, at + 2),
             extra: vec4(chunk, next + 2),
+            pattern: {
+                let words = vec4(chunk, at + 3).map(f32::to_bits);
+                (
+                    words[1],
+                    words[0] & 2 != 0,
+                    f32::from_bits(words[2]),
+                    f32::from_bits(words[3]),
+                    vec4(chunk, at + 4),
+                )
+            },
         };
         place
             .iter()
@@ -1211,14 +1225,49 @@ impl ViolinSegment {
 
     /// What the segment's paths are drawn with: segments that share it
     /// join one path.
-    fn key(&self) -> [u32; 10] {
-        let mut key = [0u32; 10];
-        for (k, v) in self.paint.iter().chain(&self.under).enumerate() {
+    fn key(&self) -> [u32; 18] {
+        let mut key = [0u32; 18];
+        let (kind, has_color, spacing, width, color) = self.pattern;
+        for (k, v) in self
+            .paint
+            .iter()
+            .chain(&self.under)
+            .chain(&color)
+            .enumerate()
+        {
             key[k] = v.to_bits();
         }
-        key[8] = self.width.to_bits();
-        key[9] = self.extra[0].to_bits();
+        key[12] = self.width.to_bits();
+        key[13] = self.extra[0].to_bits();
+        key[14] = kind;
+        key[15] = u32::from(has_color);
+        key[16] = spacing.to_bits();
+        key[17] = width.to_bits();
         key
+    }
+
+    /// The fill pattern's tile over a fill of `fill` (straight), as
+    /// `fs_violin` colours it (#901): `Body::tile`'s, from the chart
+    /// area's render pixel 0. `None` without a pattern.
+    fn tile(&self, fill: Color, viewport: MarksViewport) -> Option<FillTile> {
+        let (kind, has_color, spacing, width, color) = self.pattern;
+        if kind == 0 {
+            return None;
+        }
+        let ink = if has_color {
+            straight(color)
+        } else {
+            crate::data_render::fill_pattern_auto_ink(fill)
+        };
+        let k = self.width_scale(viewport);
+        let tile = FillTile {
+            kind,
+            spacing: spacing * k,
+            width: width * k,
+            origin: viewport.pixel([-1.0, 1.0]),
+            color: Color::new(ink.r, ink.g, ink.b, ink.a * fill.a.min(1.0)),
+        };
+        tile.is_drawn().then_some(tile)
     }
 
     /// The export pixel `u` render pixels across from the middle (on the
@@ -1394,6 +1443,14 @@ fn write_violins(out: &mut dyn VectorOut, chunk: &[u8], records: u32, viewport: 
                 seg.fill(&mut |s| out.segment(s), viewport);
             }
             out.end_path();
+            // The pattern over the fill and under the outline (#901).
+            if let Some(tile) = first.tile(fill, viewport) {
+                out.begin_path(PathPaint::Pattern(tile));
+                for seg in segments.clone() {
+                    seg.fill(&mut |s| out.segment(s), viewport);
+                }
+                out.end_path();
+            }
         }
         violin_outline(out, segments, viewport, straight(first.under), first.width);
     }
@@ -1861,6 +1918,130 @@ fn write_quads(
     if open.is_some() {
         out.end_path();
     }
+}
+
+/// A box's median quad at record `r` (`vector_emit_box_plots`): a solid
+/// one as a quad ([`write_quads`]), a dashed one (#901) as its centre line
+/// stroked as wide as the quad with butt ends and its dash pattern, from
+/// its first end, as `fs_box_plot` keeps the "on" spans. The record's
+/// last two vec4s hold the dash's first six spans and the quad's length,
+/// both in render pixels (`bar_emit_median_dash`).
+fn write_median(out: &mut dyn VectorOut, chunk: &[u8], r: usize, viewport: MarksViewport) {
+    let at = (HEADER_BYTES / 16) as usize + r * RECORD_VEC4S;
+    let (spans, tail) = (vec4(chunk, at + 3), vec4(chunk, at + 4));
+    let color = straight(vec4(chunk, at + 2));
+    let (p, q) = (vec4(chunk, at), vec4(chunk, at + 1));
+    let [c0, c1, c2, c3] = [
+        viewport.pixel([p[0], p[1]]),
+        viewport.pixel([p[2], p[3]]),
+        viewport.pixel([q[0], q[1]]),
+        viewport.pixel([q[2], q[3]]),
+    ];
+    let mid = |u: [f32; 2], v: [f32; 2]| [(u[0] + v[0]) * 0.5, (u[1] + v[1]) * 0.5];
+    let (a, b) = (mid(c0, c1), mid(c2, c3));
+    let length = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+    let width = ((c1[0] - c0[0]).powi(2) + (c1[1] - c0[1]).powi(2)).sqrt();
+    let k = length / tail[2];
+    let dashed = spans[0] > 0.0
+        && color.a > 0.0
+        && k.is_finite()
+        && k > 0.0
+        && width > 0.0
+        && a.iter().chain(&b).all(|v| v.is_finite());
+    if !dashed {
+        write_quads(out, chunk_records(chunk, r, 1), 1, viewport, false);
+        return;
+    }
+    // `dash_pattern_on`'s spans, negative ones as zero, an odd count
+    // closed by a zero "off" span (none of the presets has one).
+    let mut dash = [0.0f32; 6];
+    let mut len = 0;
+    for (d, v) in dash.iter_mut().zip(spans.iter().chain(&tail[..2])) {
+        if *v > 0.0 {
+            *d = v * k;
+            len += 1;
+        } else {
+            break;
+        }
+    }
+    let len = len + len % 2;
+    out.begin_path(PathPaint::Stroke {
+        color,
+        width,
+        dash: &dash[..len.min(6)],
+        dash_offset: 0.0,
+        round: false,
+    });
+    out.segment(PathSegment::Move((a[0], a[1])));
+    out.segment(PathSegment::Line((b[0], b[1])));
+    out.end_path();
+}
+
+/// A line's fill pieces (`vector_emit_area_pieces`): their union in the
+/// fill's colour ([`write_quads`]), then, for a patterned fill (#901), the
+/// same pieces painted with the pattern's tile, as `area_fill_color` draws
+/// the pattern over the fill. The pattern is the chunk header's: `(kind,
+/// spacing, line width, has colour)` in render pixels, its premultiplied
+/// colour and the render pixel's size in NDC.
+fn write_fills(out: &mut dyn VectorOut, chunk: &[u8], records: u32, viewport: MarksViewport) {
+    write_quads(out, chunk, records, viewport, true);
+    let head = vec4(chunk, 0);
+    let kind = head[0].round();
+    if !(kind >= 1.0) {
+        return;
+    }
+    let header = (HEADER_BYTES / 16) as usize;
+    // The fill's colour: every piece of a chunk has it.
+    let Some(fill) = (0..records as usize)
+        .map(|i| straight(vec4(chunk, header + i * RECORD_VEC4S + 2)))
+        .find(|c| c.a > 0.0)
+    else {
+        return;
+    };
+    let ink = if head[3] > 0.5 {
+        straight(vec4(chunk, 1))
+    } else {
+        crate::data_render::fill_pattern_auto_ink(fill)
+    };
+    let p2n = vec4(chunk, 2);
+    let r = viewport.0;
+    // Export pixels per render pixel, for a width.
+    let k = (p2n[0] * r.width as f32 + p2n[1] * r.height as f32) * 0.25;
+    let tile = FillTile {
+        kind: kind as u32,
+        spacing: head[1] * k,
+        width: head[2] * k,
+        origin: viewport.pixel([-1.0, 1.0]),
+        color: Color::new(ink.r, ink.g, ink.b, ink.a * fill.a.min(1.0)),
+    };
+    if !tile.is_drawn() {
+        return;
+    }
+    out.begin_path(PathPaint::Pattern(tile));
+    for i in 0..records as usize {
+        let at = header + i * RECORD_VEC4S;
+        if !(vec4(chunk, at + 2)[3] > 0.0) {
+            continue;
+        }
+        let (p, q) = (vec4(chunk, at), vec4(chunk, at + 1));
+        let corners = [
+            viewport.pixel([p[0], p[1]]),
+            viewport.pixel([p[2], p[3]]),
+            viewport.pixel([q[0], q[1]]),
+            viewport.pixel([q[2], q[3]]),
+        ];
+        if !corners.iter().flatten().all(|v| v.is_finite()) {
+            continue;
+        }
+        let [c0, c1, c2, c3] = corners;
+        if cross(c0, c1, c2) * cross(c1, c2, c3) < 0.0 {
+            polygon(out, &[c0, c1, c3, c2]);
+        } else {
+            polygon(out, &[c0, c1, c2]);
+            polygon(out, &[c1, c2, c3]);
+        }
+    }
+    out.end_path();
 }
 
 /// A run of heat map cells along a row, of one colour, in export pixels:

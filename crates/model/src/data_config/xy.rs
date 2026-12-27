@@ -237,6 +237,9 @@ impl XySeries {
             }
             stem.validate_rule()?;
         }
+        if let Some(line) = &self.line {
+            line.validate_fill_pattern_rule()?;
+        }
         Ok(())
     }
 }
@@ -375,6 +378,14 @@ pub struct DataLineStyleConfig {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub fill_color: Option<Color>,
+    /// A line or dot pattern over the fill (#901), as a bar's
+    /// [`crate::data_config::CategoryBarStyle::pattern`]. Drawn only with a
+    /// [`Self::fill`].
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub fill_pattern: Option<crate::FillPattern>,
     /// How consecutive samples are connected. `Linear` by default and omitted
     /// from JSON at that default.
     #[cfg_attr(
@@ -425,6 +436,12 @@ impl DataLineStyleConfig {
         self
     }
 
+    /// Sets [`Self::fill_pattern`], for chained construction (#901).
+    pub fn with_fill_pattern(mut self, fill_pattern: Option<crate::FillPattern>) -> Self {
+        self.fill_pattern = fill_pattern;
+        self
+    }
+
     /// Sets [`Self::interpolation`], for chained construction.
     pub fn with_interpolation(mut self, interpolation: LineInterpolation) -> Self {
         self.interpolation = interpolation;
@@ -433,6 +450,19 @@ impl DataLineStyleConfig {
 }
 
 impl DataLineStyleConfig {
+    /// The fill pattern is a valid [`crate::FillPattern`] (#901).
+    pub(crate) fn validate_fill_pattern_rule(&self) -> Result<(), crate::RuleKind> {
+        if self
+            .fill_pattern
+            .as_ref()
+            .is_none_or(crate::FillPattern::is_valid)
+        {
+            Ok(())
+        } else {
+            Err(crate::RuleKind::LineFillPattern)
+        }
+    }
+
     /// Alpha multiplier applied to `line_color` when `fill_color` is `None`.
     pub const DEFAULT_FILL_ALPHA: f32 = 0.25;
 

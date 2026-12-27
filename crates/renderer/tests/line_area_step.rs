@@ -1585,3 +1585,184 @@ fn forty_offset_members_draw_and_pick() {
         );
     }
 }
+
+// ───────────────────────────── fill pattern ─────────────────────────────
+
+/// Runs of `pred` along export row `y` from `x0` to `x1` (export pixels).
+fn row_runs(img: &RasterImage, y: u32, x0: u32, x1: u32, pred: fn(&[u8]) -> bool) -> usize {
+    let mut runs = 0;
+    let mut inside = false;
+    for x in x0..x1 {
+        let hit = pred(harness::pixel(img, x, y));
+        if hit && !inside {
+            runs += 1;
+        }
+        inside = hit;
+    }
+    runs
+}
+
+/// A line fill's pattern (#901): vertical lines over a green fill to a
+/// baseline and between two series show as darker green stripes at the
+/// spacing in logical pixels, the same count at 1x and 2x; a coloured
+/// pattern draws its colour; the line stays over the fill; a fill without
+/// a pattern is flat.
+#[test]
+fn a_fill_pattern_draws_over_baseline_and_between_fills() {
+    use renderer::{FillPattern, FillPatternKind};
+    let mut r = renderer();
+    r.add_column("fp_x", &col_f64(vec![0.0, 2.0])).unwrap();
+    r.add_column("fp_hi", &col_f64(vec![1.0, 1.0])).unwrap();
+    r.add_column("fp_lo", &col_f64(vec![0.2, 0.2])).unwrap();
+    let mut chart = bare_chart(400, 300);
+    chart.set_x_range(-0.5, 2.5);
+    chart.set_y_range(-0.5, 1.5);
+    let lines = FillPattern::new(FillPatternKind::Vertical).with_spacing(8.0);
+    let flat_green = |p: &[u8]| p[3] > 200 && p[1] > 200 && p[0] < 60 && p[2] < 60;
+    let dark_green = |p: &[u8]| p[3] > 200 && p[1] > 60 && p[1] < 180 && p[0] < 60;
+    let with = |fill: LineFill, pattern: Option<FillPattern>| {
+        let mut style = line(Some(fill), Some(GREEN), LineInterpolation::Linear);
+        style.fill_pattern = pattern;
+        let mut out = vec![series("upper", "fp_x", "fp_hi", style)];
+        out.push(series(
+            "lower",
+            "fp_x",
+            "fp_lo",
+            line(None, None, LineInterpolation::Linear).with_line_color(BLUE),
+        ));
+        out
+    };
+    let export = |r: &mut Renderer, series: &[SeriesConfig], scale: f32| {
+        r.export_rgba(
+            renderer::ExportSource::chart(&chart, series),
+            renderer::ExportOptions::panel(scale),
+        )
+        .block_on()
+        .unwrap()
+    };
+    // Across the fill at y = 0.6, from x = 0.25 to 1.75.
+    let row = |img: &RasterImage, scale: f32, pred: fn(&[u8]) -> bool| {
+        let y = (data_y_to_px(&chart, 0.6) * scale) as u32;
+        let x0 = (data_x_to_px(&chart, 0.25) * scale) as u32;
+        let x1 = (data_x_to_px(&chart, 1.75) * scale) as u32;
+        (row_runs(img, y, x0, x1, pred), x1 - x0)
+    };
+    for fill in [
+        LineFill::ToBaseline(0.0),
+        LineFill::ToSeries("lower".into()),
+    ] {
+        let plain = export(&mut r, &with(fill.clone(), None), 1.0);
+        assert_eq!(row(&plain, 1.0, dark_green).0, 0, "{fill:?}: flat");
+        assert_eq!(row(&plain, 1.0, flat_green).0, 1, "{fill:?}: flat");
+        let series = with(fill.clone(), Some(lines));
+        let mut counts = Vec::new();
+        for scale in [1.0f32, 2.0] {
+            let img = export(&mut r, &series, scale);
+            harness::save_png(
+                &format!("line_fill_pattern_{}_{scale}x", counts.len()),
+                &img,
+            );
+            let (runs, width) = row(&img, scale, dark_green);
+            // One stripe every 8 logical pixels.
+            let expected = width as f32 / scale / 8.0;
+            assert!(
+                (runs as f32 - expected).abs() <= 1.5,
+                "{fill:?} {scale}x: {runs} stripes for {expected}"
+            );
+            counts.push(runs);
+            // The line stays over its fill.
+            expect_scaled(&img, &chart, 1.0, 1.0, scale, is_red);
+        }
+        assert!(counts[0].abs_diff(counts[1]) <= 1, "{fill:?}: {counts:?}");
+    }
+    // A coloured pattern draws its own colour.
+    let series = with(
+        LineFill::ToBaseline(0.0),
+        Some(lines.with_color(Some(BLUE)).with_line_width(2.0)),
+    );
+    let img = export(&mut r, &series, 2.0);
+    assert!(row(&img, 2.0, is_blue).0 >= 10, "blue lines over the fill");
+}
+
+/// `pred` within a pixel of data `(x, y)` at `scale`.
+fn expect_scaled(
+    img: &RasterImage,
+    chart: &Chart,
+    x: f64,
+    y: f64,
+    scale: f32,
+    pred: fn(&[u8]) -> bool,
+) {
+    let (px, py) = (
+        data_x_to_px(chart, x) * scale,
+        data_y_to_px(chart, y) * scale,
+    );
+    let hit =
+        (-1..=1).any(|dy| (-1..=1).any(|dx| pred(&pixel(img, px + dx as f32, py + dy as f32))));
+    assert!(hit, "no ink around data ({x}, {y}) at {scale}x");
+}
+
+/// A patterned line fill's legend entry draws the pattern over the fill band
+/// (#901): a blue pattern over a green fill shows blue in the legend at 1x
+/// and 2x, and the same entry without a pattern shows none.
+#[test]
+fn a_fill_pattern_shows_on_the_legend_band() {
+    use renderer::config::{append_legend_entry, series_symbol_segments};
+    use renderer::{FillPattern, FillPatternKind};
+    let mut r = renderer();
+    r.add_column("fl_x", &col_f64(vec![0.0, 2.0])).unwrap();
+    r.add_column("fl_y", &col_f64(vec![1.0, 1.0])).unwrap();
+    // Blue pixels of the whole export, with the legend shown and hidden:
+    // the difference is the legend entry's.
+    let legend_blues = |r: &mut Renderer, pattern: Option<FillPattern>, scale: f32| {
+        let mut style = line(
+            Some(LineFill::ToBaseline(0.0)),
+            Some(GREEN),
+            LineInterpolation::Linear,
+        );
+        style.fill_pattern = pattern;
+        let series = [series("filled", "fl_x", "fl_y", style)];
+        let mut shown = None;
+        let mut counts = [0usize; 2];
+        for (k, visible) in [true, false].into_iter().enumerate() {
+            let mut chart = bare_chart(400, 300);
+            chart.set_x_range(-0.5, 2.5);
+            chart.set_y_range(-0.5, 1.5);
+            let mut config = chart.config().clone();
+            config.legend.visible = visible;
+            config.legend.content.segments.clear();
+            append_legend_entry(
+                &mut config.legend.content,
+                series_symbol_segments(&series[0], None),
+                "filled",
+            );
+            let chart = Chart::new(config);
+            let img = r
+                .export_rgba(
+                    renderer::ExportSource::chart(&chart, &series),
+                    renderer::ExportOptions::panel(scale),
+                )
+                .block_on()
+                .unwrap();
+            counts[k] = count(&img, is_blue);
+            if visible {
+                shown = Some(img);
+            }
+        }
+        (shown.unwrap(), counts[0].saturating_sub(counts[1]))
+    };
+    let (_, plain) = legend_blues(&mut r, None, 1.0);
+    assert_eq!(plain, 0, "a plain band has no pattern");
+    let pattern = FillPattern::new(FillPatternKind::Vertical)
+        .with_spacing(4.0)
+        .with_line_width(1.5)
+        .with_color(Some(BLUE));
+    for scale in [1.0f32, 2.0] {
+        let (img, blues) = legend_blues(&mut r, Some(pattern), scale);
+        harness::save_png(&format!("line_fill_pattern_legend_{scale}x"), &img);
+        assert!(
+            blues >= (4.0 * scale * scale) as usize,
+            "the band draws its pattern at {scale}x: {blues} px"
+        );
+    }
+}

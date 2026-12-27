@@ -592,7 +592,6 @@ pub(crate) const BAR_STYLE_MASK_PATTERN: u32 = 64;
 /// The GPU lanes of a fill pattern (#790): `(kind, spacing, line width,
 /// has colour)` and the premultiplied colour; kind 0 (no pattern) for
 /// `None`. Kinds are `FillPatternKind` in declaration order from 1.
-#[cfg(any(feature = "bar", feature = "radial"))]
 pub(crate) fn fill_pattern_lanes(pattern: Option<&model::FillPattern>) -> [[f32; 4]; 2] {
     let Some(pattern) = pattern else {
         return [[0.0; 4]; 2];
@@ -623,6 +622,26 @@ pub(crate) fn fill_pattern_lanes(pattern: Option<&model::FillPattern>) -> [[f32;
         color.unwrap_or([0.0; 4]),
     ]
 }
+/// A line fill's pattern lanes (#901, SHADER_COMMON.md §2.2): the
+/// `(kind, spacing, line width, has colour)` of [`fill_pattern_lanes`]
+/// with the spacing and width at `scale` (the fill's `Style` has no scale
+/// of its own), and the pattern's straight colour packed four 8-bit
+/// channels to a word, red lowest (`unpack4x8unorm`). Zeros without a
+/// pattern.
+pub(crate) fn area_fill_pattern_lanes(
+    pattern: Option<&model::FillPattern>,
+    scale: f32,
+) -> ([f32; 4], u32) {
+    let [mut lanes, _] = fill_pattern_lanes(pattern);
+    lanes[1] *= scale;
+    lanes[2] *= scale;
+    let packed = pattern.and_then(|p| p.color).map_or(0, |c| {
+        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+        byte(c.r) | byte(c.g) << 8 | byte(c.b) << 16 | byte(c.a) << 24
+    });
+    (lanes, packed)
+}
+
 /// The colour a fill pattern's lines take over `base` where they cover it
 /// fully (#790): the pattern's own colour, or the automatic contrast of
 /// `fill_pattern_apply` (`fill_pattern.wgsl`): `base` darkened by

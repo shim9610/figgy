@@ -1373,6 +1373,16 @@ the same object as `"swatch_pattern"`. Picks, extents and labels do not
 change. SVG and PDF exports with `vectorData: "marks"` write it as a
 tiling pattern.
 
+A violin style (`ViolinStyle`, also in a box override's `"violin"`) takes
+the same optional `"pattern"`, and a line style takes `"fill_pattern"`,
+drawn over the area fill under the line, to a baseline or between two
+series (#901, both omitted when unset; a streamed series refuses
+`fill_pattern`). Its legend entry draws the pattern over the fill band. A
+box style takes `"median_line_style"`, a line style preset such as
+`"Dash"` or `"DashDot"` for the median line (#901, omitted while
+`"Solid"`); the dashes scale with the export and are written as a dashed
+stroke in SVG and PDF.
+
 A legend symbol segment of an outlined bar, range bar or box carries
 `"swatch_outline": { "color": …, "width_em": 0.07 }` (#825, omitted when
 unset): the outline drawn inside the swatch, its width in em of the

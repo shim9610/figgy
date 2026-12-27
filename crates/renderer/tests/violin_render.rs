@@ -1603,3 +1603,115 @@ fn highlighted_rows_outline_violins_as_picked_boxes() {
         );
     }
 }
+
+/// Runs of `pred` along the line across category `k`'s violin at value
+/// `v`: how many separate stretches of pixels it accepts.
+fn runs_at(
+    img: &RasterImage,
+    chart: &Chart,
+    direction: CategoryBarDirection,
+    k: usize,
+    v: f64,
+    scale: f32,
+    pred: fn(&[u8]) -> bool,
+) -> usize {
+    let (centre, half) = member(chart, direction, k, scale);
+    let a = along(chart, direction, v, scale) as u32;
+    let lo = (centre - half).max(0.0) as u32;
+    let hi = (centre + half) as u32;
+    let mut runs = 0;
+    let mut inside = false;
+    for c in lo..=hi {
+        let p = match direction {
+            CategoryBarDirection::Vertical => pixel(img, c, a),
+            CategoryBarDirection::Horizontal => pixel(img, a, c),
+        };
+        let hit = pred(p);
+        if hit && !inside {
+            runs += 1;
+        }
+        inside = hit;
+    }
+    runs
+}
+
+/// A violin's fill pattern (#901): vertical lines across a red violin show
+/// as dark stripes at the spacing in logical pixels, the same count at 1x
+/// and 2x; a coloured pattern draws its colour; a box override's violin
+/// style sets one category's pattern, or clears it; a plain violin stays
+/// one flat red.
+#[test]
+fn a_violin_pattern_draws_over_its_fill_at_every_scale() {
+    use renderer::{FillPattern, FillPatternKind};
+    let mut r = renderer();
+    let direction = CategoryBarDirection::Horizontal;
+    let chart = chart(direction);
+    // Lines along x cross a horizontal violin's category axis (y).
+    let lines = FillPattern::new(FillPatternKind::Horizontal).with_spacing(6.0);
+    let patterned = |pattern: Option<FillPattern>| {
+        let mut style = ViolinStyle::new().with_fill(Some(RED)).with_outline(false);
+        style.pattern = pattern;
+        let half = ViolinHalf::new("sym", "sym.density", 1.0).with_style(style);
+        violin_series("v", ViolinBody::Symmetric(half), 0.0)
+    };
+    let dark_red = |p: &[u8]| p[3] > 200 && p[0] > 80 && p[0] < 200 && p[1] < 40;
+    let export = |r: &mut Renderer, series: &SeriesConfig, scale: f32| {
+        r.export_rgba(
+            renderer::ExportSource::chart(&chart, std::slice::from_ref(series)),
+            renderer::ExportOptions::panel(scale),
+        )
+        .block_on()
+        .unwrap()
+    };
+    let plain = export(&mut r, &patterned(None), 1.0);
+    assert_eq!(
+        runs_at(&plain, &chart, direction, 0, 50.0, 1.0, dark_red),
+        0,
+        "a plain violin is flat red"
+    );
+    let series = patterned(Some(lines));
+    let mut counts = Vec::new();
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &series, scale);
+        harness::save_png(&format!("violin_pattern_{scale}x"), &img);
+        counts.push(runs_at(&img, &chart, direction, 0, 50.0, scale, dark_red));
+    }
+    assert!(counts[0] >= 6, "stripes across the violin: {counts:?}");
+    assert!(
+        counts[0].abs_diff(counts[1]) <= 1,
+        "the spacing is in logical pixels: {counts:?}"
+    );
+
+    // A coloured pattern, and a box override's violin style.
+    let green = |p: &[u8]| p[1] > 150 && p[0] < 80;
+    let blue = |p: &[u8]| p[2] > 150 && p[0] < 80;
+    let mut series = patterned(Some(lines.with_color(Some(GREEN))));
+    let DataRenderType::BoxPlot(BoxSeries { overrides, .. }) = &mut series.render_type else {
+        unreachable!()
+    };
+    *overrides = Some(vec![
+        BoxPlotOverride::new(BoxPlotTarget::new("b", "v")).with_violin(Some(
+            ViolinStyle::new().with_fill(Some(RED)).with_outline(false),
+        )),
+        BoxPlotOverride::new(BoxPlotTarget::new("c", "v")).with_violin(Some(
+            ViolinStyle::new()
+                .with_fill(Some(RED))
+                .with_outline(false)
+                .with_pattern(Some(
+                    FillPattern::new(FillPatternKind::Horizontal)
+                        .with_spacing(6.0)
+                        .with_color(Some(BLUE)),
+                )),
+        )),
+    ]);
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &series, scale);
+        harness::save_png(&format!("violin_pattern_override_{scale}x"), &img);
+        let runs = |k, pred| runs_at(&img, &chart, direction, k, 50.0, scale, pred);
+        assert!(runs(0, green) >= 6, "{scale}x: the series' green pattern");
+        assert_eq!(runs(1, green), 0, "{scale}x: the override clears it");
+        assert_eq!(runs(1, blue), 0);
+        assert!(runs(2, blue) >= 6, "{scale}x: the override's blue pattern");
+        assert_eq!(runs(2, green), 0);
+    }
+}

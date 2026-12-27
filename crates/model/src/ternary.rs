@@ -476,6 +476,7 @@ mod tests {
             line_width: 1.0,
             fill: None,
             fill_color: None,
+            fill_pattern: None,
             interpolation: LineInterpolation::Linear,
         }
     }

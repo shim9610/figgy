@@ -174,6 +174,9 @@ fn area_vertex(in: VsIn, base: VsAreaBase, vid: u32) -> AreaOut {
     let on_base = (slot.local & 1u) == 1u;
     var out: AreaOut;
     out.pos = vec4<f32>(area_corner_ndc(tf, piece, at_b, on_base, to_series), 0.0, 1.0);
+    // Chart-area render pixels, y down: where the fill pattern lies, as a
+    // box body's `local` (#901).
+    out.local = vec2<f32>((out.pos.x + 1.0) / tf.pixel_to_ndc.x, (1.0 - out.pos.y) / tf.pixel_to_ndc.y);
     out.polar_px = polar_clip_offset(tf, out.pos.xy);
     out.polar_limits = polar_clip_limits(tf);
     out.polar_sector = polar_clip_sector(tf);
@@ -185,7 +188,23 @@ fn area_fragment(in: AreaOut) -> vec4<f32> {
     if (!polar_fragment_visible(in.polar_px, in.polar_limits, in.polar_sector)) {
         discard;
     }
-    return style.color_premul;
+    return area_fill_color(style.color_premul, in.local);
+}
+
+/// The fill's premultiplied colour at `local` (chart-area render pixels)
+/// with its fill pattern over it (#901, SHADER_COMMON.md §2.2): the pattern
+/// in `style.dash[0]` as `fill_pattern_apply` reads it, spacing and width
+/// already at the render scale, and its straight colour packed in
+/// `style.shape_id`. A fill without a pattern (kind 0) is the colour as is.
+fn area_fill_color(color: vec4<f32>, local: vec2<f32>) -> vec4<f32> {
+    let pattern = style.dash[0];
+    let a = color.a;
+    if (pattern.x < 0.5 || a <= 0.0) {
+        return color;
+    }
+    let ink = unpack4x8unorm(style.shape_id);
+    let rgb = fill_pattern_apply(color.rgb / a, local, 1.0, pattern, vec4<f32>(ink.rgb * ink.a, ink.a));
+    return vec4<f32>(rgb * a, a);
 }
 
 // The precise stroke's colour: `fs_main`, and the genomic stroke's (#645).
@@ -455,6 +474,8 @@ struct AreaOut {
     @location(0) polar_px: vec2<f32>,
     @location(1) @interpolate(flat) polar_limits: vec4<f32>,
     @location(2) @interpolate(flat) polar_sector: vec4<f32>,
+    /// Chart-area render pixels, y down: the fill pattern's place (#901).
+    @location(3) local: vec2<f32>,
 };
 
 fn area_baseline() -> vec2<f32> {

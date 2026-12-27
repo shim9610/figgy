@@ -7829,6 +7829,21 @@ fn streamed_series_are_rejected_per_family() {
             vector_points_series("stream"),
             RuleKind::StreamedVector,
         ),
+        // A fill pattern under a line (#901). Streaming already refuses a
+        // fill (StreamedLineFillOrStep), so the pattern alone is refused too.
+        (
+            "line fill pattern",
+            base.clone(),
+            {
+                let mut series = SeriesConfig::line("stream", "x", "y");
+                if let DataRenderType::Xy(xy) = &mut series.render_type {
+                    xy.line.as_mut().unwrap().fill_pattern =
+                        Some(crate::FillPattern::new(crate::FillPatternKind::Diagonal));
+                }
+                series
+            },
+            RuleKind::StreamedFillPattern,
+        ),
         // On a chart without a categorical axis, whose own rejection would
         // otherwise come first.
         (

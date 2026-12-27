@@ -128,6 +128,7 @@ impl MonotonicLineSeries {
         if matches!(self.line.fill, Some(LineFill::ToSeries(_))) {
             return Err(crate::RuleKind::MonotonicFill);
         }
+        self.line.validate_fill_pattern_rule()?;
         if series.x_column.is_empty()
             || series.y_column.is_empty()
             || series.x_column == series.y_column

@@ -154,6 +154,7 @@ mod legend_update_tests {
                     line_width: 1.0,
                     fill: None,
                     fill_color: None,
+                    fill_pattern: None,
                     interpolation: crate::data_config::LineInterpolation::Linear,
                 }),
                 errors: None,
@@ -505,8 +506,28 @@ pub fn series_symbol_segments(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -
     symbol
 }
 
-/// The mark that stands for `cfg`, before it is tagged with its series.
+/// The mark that stands for `cfg`, before it is tagged with its series:
+/// [`series_mark_unpatterned`], with a line's fill pattern over the band
+/// of every rule that has one (#901).
 fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegment> {
+    let mut mark = series_mark_unpatterned(cfg, colormap);
+    let pattern = match &cfg.render_type {
+        DataRenderType::Xy(crate::data_config::XySeries {
+            line: Some(line), ..
+        }) => line.fill_pattern,
+        DataRenderType::MonotonicLine(series) => series.line.fill_pattern,
+        _ => None,
+    };
+    if pattern.is_some() {
+        for segment in mark.iter_mut().filter(|s| s.rule_band.is_some()) {
+            segment.swatch_pattern = pattern;
+        }
+    }
+    mark
+}
+
+/// The mark that stands for `cfg`, without a line fill's pattern.
+fn series_mark_unpatterned(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegment> {
     match &cfg.render_type {
         DataRenderType::Xy(crate::data_config::XySeries {
             scatter: None,
@@ -666,10 +687,21 @@ fn series_mark(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> Vec<RichSegme
             style.pattern,
             swatch_outline(style.outline, style.outline_width, style.outline_color),
         ),
-        // A box is a filled swatch in the box colour, like a bar.
-        DataRenderType::BoxPlot(BoxSeries { color, style, .. }) => swatch_symbol(
+        // A box is a filled swatch in the box colour, like a bar, with the
+        // box's pattern, else its first violin half's (#901).
+        DataRenderType::BoxPlot(BoxSeries {
+            color,
+            style,
+            violin,
+            ..
+        }) => swatch_symbol(
             *color,
-            style.pattern,
+            style.pattern.or_else(|| {
+                violin
+                    .as_ref()
+                    .and_then(|v| v.halves().next())
+                    .and_then(|(_, half)| half.style.pattern)
+            }),
             swatch_outline(style.outline, style.outline_width, style.outline_color),
         ),
         // A range bar is a filled swatch in the series colour, like a bar;
@@ -1482,6 +1514,7 @@ mod tests {
                     line_width: 1.0,
                     fill: None,
                     fill_color: None,
+                    fill_pattern: None,
                     interpolation: crate::data_config::LineInterpolation::Linear,
                 }),
                 errors: None,
@@ -1787,6 +1820,7 @@ mod tests {
                 line_width: 1.0,
                 fill: None,
                 fill_color: None,
+                fill_pattern: None,
                 interpolation: crate::data_config::LineInterpolation::Linear,
             },
             per_level_color: None,
@@ -2126,6 +2160,7 @@ mod mismatch_tests {
                     line_width: 2.0,
                     fill: None,
                     fill_color: None,
+                    fill_pattern: None,
                     interpolation: crate::data_config::LineInterpolation::Linear,
                 }),
                 errors: None,
@@ -2233,6 +2268,88 @@ mod mismatch_tests {
         assert_eq!(
             legend_symbol_mismatches(&text, &series, None)[0].reason,
             LegendMismatch::MarkDiffers
+        );
+    }
+
+    /// A line's fill pattern is drawn over its band (#901): every rule with
+    /// a band carries it, the glyph between two rules does not, and a line
+    /// without a fill carries none. A monotonic line's fill does the same.
+    #[test]
+    fn a_patterned_line_fill_carries_its_pattern_on_the_band() {
+        let pattern = crate::FillPattern::new(crate::FillPatternKind::Diagonal);
+        let red = Color::new(1.0, 0.0, 0.0, 1.0);
+        let filled = SeriesConfig::line("l", "x", "y")
+            .marker(ScatterShape::CircleFilled, 6.0)
+            .fill_to(0.0);
+        let mut patterned = filled.clone();
+        let DataRenderType::Xy(xy) = &mut patterned.render_type else {
+            unreachable!()
+        };
+        xy.line.as_mut().unwrap().fill_pattern = Some(pattern);
+        let segs = series_symbol_segments(&patterned, None);
+        assert!(segs.iter().any(|s| s.rule));
+        for s in &segs {
+            let expected = s.rule_band.is_some().then_some(pattern);
+            assert_eq!(s.swatch_pattern, expected);
+        }
+        assert!(
+            series_symbol_segments(&filled, None)
+                .iter()
+                .all(|s| s.swatch_pattern.is_none())
+        );
+        // Without a fill, the pattern draws nothing and the mark has none.
+        let DataRenderType::Xy(xy) = &mut patterned.render_type else {
+            unreachable!()
+        };
+        xy.line.as_mut().unwrap().fill = None;
+        assert!(
+            series_symbol_segments(&patterned, None)
+                .iter()
+                .all(|s| s.swatch_pattern.is_none())
+        );
+
+        let mut monotonic = SeriesConfig::monotonic_line("m", "g", 0)
+            .color(red)
+            .fill_to(0.0);
+        let DataRenderType::MonotonicLine(m) = &mut monotonic.render_type else {
+            unreachable!()
+        };
+        m.line.fill_pattern = Some(pattern);
+        assert_eq!(
+            series_symbol_segments(&monotonic, None)[0].swatch_pattern,
+            Some(pattern)
+        );
+    }
+
+    /// A box plot without a box pattern takes its first violin half's
+    /// (#901); the box's own pattern wins.
+    #[cfg(feature = "bar")]
+    #[test]
+    fn a_violin_pattern_marks_the_box_swatch() {
+        use crate::data_config::{Violin, ViolinBody, ViolinHalf, ViolinStyle};
+        let dots = crate::FillPattern::new(crate::FillPatternKind::Dots);
+        let cross = crate::FillPattern::new(crate::FillPatternKind::Cross);
+        let mut boxes = SeriesConfig::box_plot("b", "x", "r");
+        let DataRenderType::BoxPlot(b) = &mut boxes.render_type else {
+            unreachable!()
+        };
+        b.violin = Some(Violin::new(ViolinBody::Symmetric(
+            ViolinHalf::new("curve", "density", 1.0)
+                .with_style(ViolinStyle::new().with_pattern(Some(dots))),
+        )));
+        assert!(
+            series_symbol_segments(&boxes, None)
+                .iter()
+                .all(|s| s.swatch_pattern == Some(dots))
+        );
+        let DataRenderType::BoxPlot(b) = &mut boxes.render_type else {
+            unreachable!()
+        };
+        b.style.pattern = Some(cross);
+        assert!(
+            series_symbol_segments(&boxes, None)
+                .iter()
+                .all(|s| s.swatch_pattern == Some(cross))
         );
     }
 

@@ -1580,3 +1580,100 @@ fn the_box_highlight_keeps_its_width_at_2x() {
         None,
     );
 }
+
+/// Green runs along the median of category `k`'s box of `series`, across
+/// the category axis at the median's value: `(runs, green pixels)`.
+fn median_runs(
+    img: &renderer::RasterImage,
+    chart: &Chart,
+    direction: CategoryBarDirection,
+    k: usize,
+    scale: f32,
+) -> (usize, usize) {
+    let region = slot(chart, direction, k, scale);
+    let red = bbox(img, region, is_red).expect("the box");
+    let (lo, hi) = across_span(red, direction);
+    let at = value_px(chart, direction, ONE[k][2], scale).round() as u32;
+    let (mut runs, mut count, mut inside) = (0, 0, false);
+    // Either row of a 2 px median.
+    let green_at = |c: u32| {
+        (at.saturating_sub(1)..=at).any(|a| match direction {
+            CategoryBarDirection::Vertical => is_green(pixel(img, c, a)),
+            CategoryBarDirection::Horizontal => is_green(pixel(img, a, c)),
+        })
+    };
+    for c in lo..=hi {
+        let hit = green_at(c);
+        if hit {
+            count += 1;
+            if !inside {
+                runs += 1;
+            }
+        }
+        inside = hit;
+    }
+    (runs, count)
+}
+
+/// A dashed median (#901): `median_line_style` breaks the median into
+/// dashes at the preset's lengths in logical pixels, the same count at 1x
+/// and 2x and in both directions; a solid median is one run across the
+/// box; a box override's style dashes only its box.
+#[test]
+fn a_dashed_median_keeps_its_dashes_at_every_scale() {
+    use renderer::line::LineStylePreset;
+    let mut r = renderer();
+    for direction in DIRECTIONS {
+        let chart = chart(direction);
+        let mut solid = boxes("one", RED);
+        style(&mut solid).median_width = 2.0;
+        let mut dashed = solid.clone();
+        style(&mut dashed).median_line_style = LineStylePreset::Dash;
+        for scale in [1.0f32, 2.0] {
+            let export = |r: &mut Renderer, series: &SeriesConfig| {
+                r.export_rgba(
+                    renderer::ExportSource::chart(&chart, std::slice::from_ref(series)),
+                    renderer::ExportOptions::panel(scale),
+                )
+                .block_on()
+                .unwrap()
+            };
+            let case = format!("{direction:?} {scale}x");
+            let img = export(&mut r, &solid);
+            let (runs, full) = median_runs(&img, &chart, direction, 0, scale);
+            assert_eq!(runs, 1, "{case}: a solid median");
+            let img = export(&mut r, &dashed);
+            harness::save_png(&format!("box_median_dash_{direction:?}_{scale}x"), &img);
+            let (runs, on) = median_runs(&img, &chart, direction, 0, scale);
+            // `Dash` is 8 on, 4 off: about a third of the box is off.
+            let length = full as f32 / scale;
+            let expected = (length / 12.0).ceil() as usize;
+            assert!(
+                runs.abs_diff(expected) <= 1 && runs >= 2,
+                "{case}: {runs} dashes for {expected} over {length} px"
+            );
+            let share = on as f32 / full as f32;
+            assert!(
+                (0.55..=0.8).contains(&share),
+                "{case}: {share} of the median is on"
+            );
+        }
+        // An override's style dashes its own box only.
+        let mut series = solid.clone();
+        let mut dotted = flat_style();
+        dotted.median_width = 2.0;
+        dotted.median_line_style = LineStylePreset::Dash;
+        overrides(&mut series)
+            .push(BoxPlotOverride::new(BoxPlotTarget::new("b", "one")).with_style(Some(dotted)));
+        let img = r
+            .export_rgba(
+                renderer::ExportSource::chart(&chart, std::slice::from_ref(&series)),
+                renderer::ExportOptions::panel(1.0),
+            )
+            .block_on()
+            .unwrap();
+        assert_eq!(median_runs(&img, &chart, direction, 0, 1.0).0, 1);
+        assert!(median_runs(&img, &chart, direction, 1, 1.0).0 >= 2);
+        assert_eq!(median_runs(&img, &chart, direction, 2, 1.0).0, 1);
+    }
+}

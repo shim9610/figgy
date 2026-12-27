@@ -427,6 +427,46 @@ fn patterned_boxes_are_written_as_the_png_draws_them() {
     }
 }
 
+/// A dashed median (#901) is written as a dashed stroke at the dash
+/// lengths the PNG draws, plain and notched, in both directions and under a
+/// pick: painted as the PNG draws it at 1x and 2x.
+#[test]
+fn dashed_medians_are_written_as_the_png_draws_them() {
+    use renderer::line::LineStylePreset;
+    let mut r = renderer();
+    for direction in [
+        CategoryBarDirection::Vertical,
+        CategoryBarDirection::Horizontal,
+    ] {
+        for notched in [false, true] {
+            let style = box_style()
+                .with_notched(notched)
+                .with_notch_depth(0.25)
+                .with_median_color(Color::from_rgb8(20, 20, 20));
+            let series = vec![
+                boxes(
+                    "one",
+                    Color::from_rgb8(220, 60, 50),
+                    style.clone().with_median_line_style(LineStylePreset::Dash),
+                ),
+                boxes(
+                    "two",
+                    Color::from_rgb8(60, 110, 220),
+                    style.with_median_line_style(LineStylePreset::DashDot),
+                ),
+            ];
+            let mut chart = chart(direction);
+            let name = format!(
+                "dashed_median_{direction:?}_{}",
+                if notched { "notched" } else { "plain" }
+            );
+            assert_written_as_drawn(&mut r, &chart, &series, &name);
+            chart.config_mut().picked_data = Some(picked(vec![bin("one", 1, None)]));
+            assert_written_as_drawn(&mut r, &chart, &series, &format!("{name}_picked"));
+        }
+    }
+}
+
 fn violin_renderer() -> Renderer {
     let mut r = renderer();
     let peaks = [(50.0, 40.0), (45.0, 30.0), (60.0, 35.0)];
@@ -633,4 +673,51 @@ fn a_box_material_other_than_flat_and_value_labels_are_refused() {
         matches!(&refused, Err(FiggyError::VectorDataUnsupported { series_id, reason }) if series_id == "one" && reason.contains("label")),
         "labelled boxes are not written as marks: {refused:?}"
     );
+}
+
+/// A violin's fill pattern (#901) is written as a tiling pattern over its
+/// fill, on a mirrored body and on each half of a split body, with and
+/// without an outline and under a pick: painted as the PNG draws it at 1x
+/// and 2x.
+#[test]
+fn patterned_violins_are_written_as_the_png_draws_them() {
+    use renderer::{FillPattern, FillPatternKind};
+    let mut r = violin_renderer();
+    let patterned = |curve: &str, fill: Color, outline: bool, pattern: FillPattern| {
+        let mut h = half(curve, fill, outline);
+        h.style.pattern = Some(pattern);
+        h
+    };
+    for direction in [
+        CategoryBarDirection::Vertical,
+        CategoryBarDirection::Horizontal,
+    ] {
+        let symmetric = ViolinBody::Symmetric(patterned(
+            "sym",
+            Color::from_rgb8(120, 170, 230),
+            true,
+            FillPattern::new(FillPatternKind::DiagonalCross)
+                .with_spacing(7.0)
+                .with_line_width(2.0),
+        ));
+        let split = ViolinBody::Split {
+            low: Some(patterned(
+                "lo",
+                Color::from_rgb8(230, 150, 150),
+                true,
+                FillPattern::new(FillPatternKind::Horizontal)
+                    .with_spacing(5.0)
+                    .with_color(Some(Color::from_rgb8(250, 250, 250))),
+            )),
+            high: Some(half("hi", Color::from_rgb8(150, 210, 150), false)),
+        };
+        for (body, label) in [(symmetric, "mirrored"), (split, "split")] {
+            let series = vec![violin_series(body, false)];
+            let mut chart = chart(direction);
+            let name = format!("pattern_violin_{direction:?}_{label}");
+            assert_written_as_drawn(&mut r, &chart, &series, &name);
+            chart.config_mut().picked_data = Some(picked(vec![bin("v", 1, None)]));
+            assert_written_as_drawn(&mut r, &chart, &series, &format!("{name}_picked"));
+        }
+    }
 }

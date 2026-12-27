@@ -1922,7 +1922,7 @@ fn place_cell(
                             width: g.ink_right - g.ink_left,
                             height: g.ink_bottom - g.ink_top,
                         };
-                        place_swatch_pattern(sink, ink, pattern, &color);
+                        place_swatch_pattern(sink, ink, pattern, &color, SWATCH_PATTERN_PERIODS);
                     }
                     if let Some(outline) = &seg.swatch_outline
                         && sink.paints()
@@ -2062,15 +2062,20 @@ const SWATCH_PATTERN_PERIODS: f32 = 3.0;
 /// pattern's ink over `base` ([`crate::data_render::fill_pattern_ink`]).
 /// Lines follow `fill_pattern.wgsl`: `Diagonal` runs along `x - y` constant
 /// and `AntiDiagonal` along `x + y` constant.
+///
+/// `periods` is how many periods the box's shorter side holds:
+/// [`SWATCH_PATTERN_PERIODS`] on a swatch, 1 on a line fill's band, which
+/// is a few pixels tall (#901).
 fn place_swatch_pattern(
     sink: &mut dyn GlyphSink,
     ink: RectF,
     pattern: &model::FillPattern,
     base: &Color,
+    periods: f32,
 ) {
     use model::FillPatternKind as K;
     let color = crate::data_render::fill_pattern_ink(pattern, *base);
-    let s = ink.width.min(ink.height) / SWATCH_PATTERN_PERIODS;
+    let s = ink.width.min(ink.height) / periods;
     if !(s > 0.0) || !pattern.is_valid() {
         return;
     }
@@ -2131,9 +2136,14 @@ fn place_swatch_pattern(
             // A dot as wide as 0.7 of a period at least: a key's dots of the
             // pattern's share would be a pixel speck.
             let r = w.max(s * 0.7) * 0.5;
-            let half = (SWATCH_PATTERN_PERIODS * 0.5).floor() as i32;
-            for j in -half..=half {
-                for i in -half..=half {
+            // `periods` dots across the shorter side, and as many more
+            // along the longer one as fit in its extra length.
+            let half = (periods * 0.5).floor() as i32;
+            let extra = |side: f32| ((side - ink.width.min(ink.height)) / (2.0 * s)).floor() as i32;
+            let half_x = half + extra(ink.width);
+            let half_y = half + extra(ink.height);
+            for j in -half_y..=half_y {
+                for i in -half_x..=half_x {
                     let (px, py) = (cx + i as f32 * s, cy + j as f32 * s);
                     if px - r < x0 || px + r > x1 || py - r < y0 || py + r > y1 {
                         continue;
@@ -2212,15 +2222,20 @@ fn place_rule(
     if let Some(band) = &seg.rule_band {
         let top = y - base * RULE_Y_RATIO;
         let bottom = y - base * RULE_BAND_BOTTOM_RATIO;
-        sink.rect(
-            RectF {
-                x: pen_x,
-                y: top,
-                width: field,
-                height: (bottom - top).max(1.0),
-            },
-            band,
-        );
+        let rect = RectF {
+            x: pen_x,
+            y: top,
+            width: field,
+            height: (bottom - top).max(1.0),
+        };
+        sink.rect(rect, band);
+        // A patterned line fill's pattern over its band (#901), as a
+        // patterned swatch's over its square.
+        if let Some(pattern) = &seg.swatch_pattern
+            && sink.paints()
+        {
+            place_swatch_pattern(sink, rect, pattern, band, 1.0);
+        }
     }
     let bar = RectF {
         x: pen_x,

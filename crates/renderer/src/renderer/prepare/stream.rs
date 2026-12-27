@@ -376,6 +376,15 @@ impl PrepareContext<'_> {
                 kind: crate::RuleKind::StreamedTileMatrix,
             });
         }
+        // Nor to a fill pattern under a line (#901, rule 8).
+        if crate::renderer::series::extract_line(&series.render_type)
+            .is_some_and(|line| line.fill_pattern.is_some())
+        {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedFillPattern,
+            });
+        }
         // Nor to a heat map's cell style (#827, rule 8).
         if crate::renderer::series::extract_field_fill(&series.render_type)
             .is_some_and(|fill| fill.has_cell_style())

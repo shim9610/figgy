@@ -27,6 +27,12 @@ pub enum LineStylePreset {
 }
 
 impl LineStylePreset {
+    /// `true` for [`Self::Solid`]: the serde predicate of a field omitted
+    /// from JSON at a solid default (#901).
+    pub fn is_solid(&self) -> bool {
+        matches!(self, Self::Solid)
+    }
+
     /// Dash pattern as sequential `[on, off, ...]` pixel lengths at 1× scale.
     /// Empty slice = solid. Consumers (CPU raster dash, GPU `Style.dash`)
     /// apply their own scale factor to each entry.

@@ -399,7 +399,32 @@ fn vector_emit_box_plots(@builtin(global_invocation_id) id: vec3<u32>) {
     let quad = select(j, BOX_QUAD_MEDIAN, j == 7u);
     let strokes = box_strokes_style(row);
     let color = select(strokes.border_color_premul, strokes.fill_color_premul, quad == BOX_QUAD_MEDIAN);
-    bar_emit_box_stroke(id.x, box_stroke(quad, s, place, body, strokes), color);
+    let stroke = box_stroke(quad, s, place, body, strokes);
+    bar_emit_box_stroke(id.x, stroke, color);
+    if (quad == BOX_QUAD_MEDIAN) {
+        bar_emit_median_dash(id.x, stroke, strokes);
+    }
+}
+
+/// The median quad's dash (#901) in its record's last two vec4s: its
+/// first six spans in render pixels (`LineStylePreset` has at most six),
+/// then its length in render pixels, from its first end as `fs_box_plot`
+/// measures it, so the export scales the spans to its own pixels. Zeros
+/// for a solid median.
+fn bar_emit_median_dash(r: u32, stroke: BoxStroke, strokes: ResolvedBarStyle) {
+    let at = emit_record_vec4(r);
+    let g = stroke.segment;
+    // The transform read once, as the draw reads it.
+    let t = transform;
+    let start = category_px(errorbar_corner_ndc(t, g, true, 0.0));
+    let end = category_px(errorbar_corner_ndc(t, g, false, 0.0));
+    let dashed = stroke.enabled && strokes.pattern.x > 0.0;
+    emit_out[at + 3u] = select(vec4<u32>(0u), bitcast<vec4<u32>>(strokes.pattern), dashed);
+    emit_out[at + 4u] = select(
+        vec4<u32>(0u),
+        bitcast<vec4<u32>>(vec4<f32>(strokes.pattern_color.xy, length(end - start), 0.0)),
+        dashed,
+    );
 }
 
 // The picked highlight of box `first + id.x / 4` (`emit_params.per` is 4):
@@ -434,10 +459,25 @@ fn vector_emit_box_plot_selection(@builtin(global_invocation_id) id: vec3<u32>) 
 /// premultiplied `paint` and `under`, then `(middle, side sign, width,
 /// 0)` with whether it draws in the last lane, `(pixel-to-NDC x, y,
 /// horizontal, neighbours)` (1 with a previous point, 2 with a next one)
-/// and `extra`.
-fn bar_emit_violin(r: u32, valid: bool, h: u32, seg: ViolinSegment, paint: vec4<f32>, under: vec4<f32>, width: f32, extra: vec4<f32>) {
+/// and `extra`. The first record's last two vec4s are the fill pattern
+/// (#901) as `bar_emit_shape` writes it: `(flags, kind, spacing, line
+/// width)` in render pixels (flags bit 1: the pattern has a colour of its
+/// own) and its premultiplied colour; zeros for none.
+fn bar_emit_violin(r: u32, valid: bool, h: u32, seg: ViolinSegment, paint: vec4<f32>, under: vec4<f32>, width: f32, extra: vec4<f32>, pattern: vec4<f32>, pattern_color: vec4<f32>) {
     let at = emit_record_vec4(r);
     let next = emit_record_vec4(r + 1u);
+    let k = max(category_params.scale, 0.0001);
+    emit_out[at + 3u] = select(
+        vec4<u32>(0u),
+        vec4<u32>(
+            select(0u, 2u, pattern.w > 0.5),
+            u32(pattern.x + 0.5),
+            bitcast<u32>(pattern.y * k),
+            bitcast<u32>(pattern.z * k),
+        ),
+        valid,
+    );
+    emit_out[at + 4u] = select(vec4<u32>(0u), bitcast<vec4<u32>>(pattern_color), valid);
     if (!valid) {
         emit_out[at] = vec4<u32>(0u);
         emit_out[at + 1u] = vec4<u32>(0u);
@@ -485,7 +525,7 @@ fn vector_emit_violins(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     bar_emit_violin(
         id.x, seg.valid, at.x, seg, resolved.fill_color_premul, resolved.border_color_premul,
-        max(resolved.border_width_px, 0.0), vec4<f32>(0.0),
+        max(resolved.border_width_px, 0.0), vec4<f32>(0.0), resolved.pattern, resolved.pattern_color,
     );
 }
 
@@ -516,6 +556,7 @@ fn vector_emit_violin_selection(@builtin(global_invocation_id) id: vec3<u32>) {
     bar_emit_violin(
         id.x, seg.valid, at.x, seg, emit_ring.color_premul, resolved.fill_color_premul,
         max(emit_ring.line_width_px, 0.0), vec4<f32>(resolved.finish.y, 0.0, 0.0, 0.0),
+        vec4<f32>(0.0), vec4<f32>(0.0),
     );
 }
 
