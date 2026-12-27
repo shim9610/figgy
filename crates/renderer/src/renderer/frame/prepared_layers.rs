@@ -734,6 +734,8 @@ pub(in crate::renderer) struct PreparedBarLayer {
 pub(in crate::renderer) struct PreparedCategoryBarLayer {
     pub(in crate::renderer) kind: data_render::BarLayerKind,
     pub(in crate::renderer) pipeline: wgpu::RenderPipeline,
+    /// The series' error bars (#902), drawn after its bars.
+    pub(in crate::renderer) errors: Option<wgpu::RenderPipeline>,
     /// Whether the layer binds the panel's genomic group 0 (#645).
     pub(in crate::renderer) genomic: bool,
     pub(in crate::renderer) transform_bg: wgpu::BindGroup,
@@ -748,6 +750,7 @@ impl PreparedCategoryBarLayer {
         Self {
             kind: layer.kind,
             pipeline: layer.pipeline.clone(),
+            errors: layer.errors.cloned(),
             genomic: layer.genomic,
             transform_bg: layer.transform_bg.clone(),
             style_bg: layer.style_bg.clone(),
@@ -767,6 +770,7 @@ impl PreparedCategoryBarLayer {
         data_render::ColumnCategoryBarLayer {
             kind: self.kind,
             pipeline: &self.pipeline,
+            errors: self.errors.as_ref(),
             genomic: self.genomic,
             transform_bg: super::prepared::piece_transform(piece, self.genomic)
                 .unwrap_or(&self.transform_bg),

@@ -1459,6 +1459,71 @@ pub(super) fn category_bar_params<'c>(
     Ok(params)
 }
 
+/// The error record (`bar_errors.wgsl`, #902) a category or range bar
+/// series with error bars appends to its lane table, last: the lower and
+/// the upper error column's lanes (`lane` checks each against the series'
+/// rows), the stem width, the cap half length and the cap stroke width at
+/// `display_scale`, and the premultiplied colour, as `f32` bits. `None`
+/// for a series without error bars, which appends nothing. The style is
+/// configuration (one record per series); the error values stay in the
+/// pool.
+#[cfg(feature = "bar")]
+pub(super) fn bar_error_record(
+    errors: Option<&crate::data_config::BarErrors>,
+    display_scale: f32,
+    mut lane: impl FnMut(&str) -> Result<u32>,
+) -> Result<Option<[u32; data_render::BAR_ERROR_RECORD]>> {
+    let Some(errors) = errors else {
+        return Ok(None);
+    };
+    let (lower, upper) = errors.columns();
+    let model::internal::fields::DataErrorBarStyleConfigFields {
+        error_bar_color,
+        error_bar_width,
+        error_bar_cap_size,
+        cap_width,
+        // The model refuses per-point styles on bar error bars.
+        error_bar_style_table: _,
+        error_bar_style_index_column: _,
+        error_bar_style_overrides: _,
+    } = model::internal::fields::data_error_bar_style_config(&errors.style);
+    let a = error_bar_color.a.clamp(0.0, 1.0);
+    let px = |v: f32| (v.max(0.0) * display_scale).to_bits();
+    Ok(Some([
+        lane(lower)?,
+        lane(upper)?,
+        px(*error_bar_width),
+        px(*error_bar_cap_size),
+        px(*cap_width),
+        (error_bar_color.r * a).to_bits(),
+        (error_bar_color.g * a).to_bits(),
+        (error_bar_color.b * a).to_bits(),
+        a.to_bits(),
+    ]))
+}
+
+/// [`bar_error_record`] of category bar series `series`, its columns
+/// checked against its categories.
+#[cfg(feature = "bar")]
+pub(super) fn category_bar_error_record(
+    config: &Config,
+    series: &SeriesConfig,
+    display_scale: f32,
+    mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+) -> Result<Option<[u32; data_render::BAR_ERROR_RECORD]>> {
+    let errors = series
+        .render_type
+        .category_bars()
+        .and_then(|bars| bars.errors.as_ref());
+    if errors.is_none() {
+        return Ok(None);
+    }
+    let n = category_bar_count(config, series)?;
+    bar_error_record(errors, display_scale, |id| {
+        category_bar_lane(series, &lookup(id)?, id, n)
+    })
+}
+
 /// The lane table words a category bar series with a letter (#671) adds
 /// after its group's value lanes: its segment count, then four `f32` words
 /// per segment of the letter's outline (`bar_letter_entry.wgsl`). 0 for a
@@ -1978,6 +2043,7 @@ pub(super) fn range_bar_params<'c>(
 ) -> Result<(
     data_render::CategoryBarParamsGpu,
     [u32; data_render::RANGE_BAR_LANES],
+    Option<[u32; data_render::BAR_ERROR_RECORD]>,
 )> {
     use crate::data_config::{CategoryBarDirection, RangeColor};
     use data_render::{
@@ -2113,7 +2179,8 @@ pub(super) fn range_bar_params<'c>(
         None => data_render::CATEGORY_SLOT_HALF,
     };
     params.place(slots.of(&series.series_id))?;
-    Ok((params, lanes))
+    let errors = bar_error_record(bars.errors.as_ref(), display_scale, &mut lane)?;
+    Ok((params, lanes, errors))
 }
 
 /// The group 3 and style map a range bar series of the panel `config` is
@@ -2144,18 +2211,21 @@ pub(super) fn range_bar_data<'c>(
                 series_id: series.series_id.clone(),
                 kind: crate::RuleKind::NotRangeBars,
             })?;
-    let (params, lanes) = range_bar_params(config, group, series, slots, display_scale, lookup)?;
+    let (params, lanes, errors) =
+        range_bar_params(config, group, series, slots, display_scale, lookup)?;
     let style_map =
         crate::renderer::style::range_bar_style_map(device, style_map_bgl, ranges, display_scale)?;
+    // An error record goes last (`bar_errors.wgsl`, #902).
+    let record = errors.as_ref().map_or(&[][..], |r| &r[..]);
     let data = data_render::create_category_bar_data_bind_group(
         device,
         ledger,
         data_bgl,
         pool_buffer,
         &params,
-        lanes.len(),
+        lanes.len() + record.len(),
         |push| {
-            lanes.iter().for_each(|&lane| push(lane));
+            lanes.iter().chain(record).for_each(|&lane| push(lane));
             Ok(())
         },
         style_map,
@@ -2208,7 +2278,8 @@ pub(super) fn range_link_data<'c>(
         .render_type
         .range_bars()
         .ok_or_else(|| invalid(crate::RuleKind::RangeLinkBars))?;
-    let (params, bar_lanes) =
+    // A link reads its bars' lanes only, not their error record.
+    let (params, bar_lanes, _) =
         range_bar_params(config, group, bars, slots, display_scale, &mut lookup)?;
     let count = style.links.len();
     let too_many = || FiggyError::GpuResourceLimit {

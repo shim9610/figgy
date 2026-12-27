@@ -239,6 +239,21 @@ pub(in crate::renderer) fn validate_renderer_series(
                 validate_registered_column(pool, id)?;
             }
         }
+        // A bar series' error columns (#902).
+        let bar_errors = item
+            .render_type
+            .category_bars()
+            .and_then(|bars| bars.errors.as_ref())
+            .or_else(|| {
+                item.render_type
+                    .range_bars()
+                    .and_then(|bars| bars.errors.as_ref())
+            });
+        if let Some(errors) = bar_errors {
+            let (lower, upper) = errors.columns();
+            validate_registered_column(pool, lower)?;
+            validate_registered_column(pool, upper)?;
+        }
         if let Some(c) = item.render_type.ternary_c_column() {
             validate_registered_column(pool, c)?;
         }

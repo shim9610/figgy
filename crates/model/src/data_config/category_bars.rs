@@ -817,6 +817,86 @@ pub struct CategoryBarSeries {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub letter: Option<char>,
+    /// Error bars on the bars (#902), at the middle of each bar along its
+    /// value axis, from its value. `None` (the default, omitted from JSON)
+    /// draws none. Only on grouped or superimposed bars of a rectangular
+    /// chart.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub errors: Option<BarErrors>,
+}
+
+/// Error bars on a bar series (#902): one error column reference along the
+/// bars' value axis and the error bar style, drawn at the middle of each
+/// bar from its value (a category bar's value, a range bar's end), placed
+/// across its slot by the bars' own layout. A bar whose value equals its
+/// baseline keeps its error bar. As on every error bar, a bound that
+/// equals the value (an error of 0) has no cap.
+///
+/// The style's colour, stem width, cap size and cap width are read; the
+/// per-point style table, style index column and style overrides are
+/// refused (a bar has its own per-bar overrides).
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct BarErrors {
+    /// The error columns: one read as ± the value, or a lower and an
+    /// upper one.
+    pub values: ErrorRef,
+    /// The look of the error bars.
+    pub style: DataErrorBarStyleConfig,
+}
+
+impl BarErrors {
+    /// Error bars from `values`, drawn with `style`.
+    pub fn new(values: ErrorRef, style: DataErrorBarStyleConfig) -> Self {
+        Self { values, style }
+    }
+
+    /// Sets [`Self::values`], for chained construction.
+    pub fn with_values(mut self, values: ErrorRef) -> Self {
+        self.values = values;
+        self
+    }
+
+    /// Sets [`Self::style`], for chained construction.
+    pub fn with_style(mut self, style: DataErrorBarStyleConfig) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// The `(lower, upper)` error columns: one column twice when the error
+    /// is symmetric.
+    pub fn columns(&self) -> (&str, &str) {
+        match &self.values {
+            ErrorRef::Symmetric { column } => (column, column),
+            ErrorRef::Asymmetric { lower, upper } => (lower, upper),
+        }
+    }
+
+    /// The rules the error bars of a bar series are held to: named
+    /// columns, and one style with finite widths and cap sizes of at least
+    /// 0 (no per-point style table, index column or overrides).
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
+        let (lower, upper) = self.columns();
+        if lower.is_empty() || upper.is_empty() {
+            return Err(crate::RuleKind::BarErrorsColumns);
+        }
+        let style = &self.style;
+        let size = |v: f32| v.is_finite() && v >= 0.0;
+        if !size(style.error_bar_width)
+            || !size(style.error_bar_cap_size)
+            || !size(style.cap_width)
+            || style.error_bar_style_table.is_some()
+            || style.error_bar_style_index_column.is_some()
+            || style.error_bar_style_overrides.is_some()
+        {
+            return Err(crate::RuleKind::BarErrorsStyle);
+        }
+        Ok(())
+    }
 }
 
 impl CategoryBarSeries {
@@ -829,6 +909,7 @@ impl CategoryBarSeries {
             label_format: crate::defaults::category_bar_label_format(),
             overrides: None,
             letter: None,
+            errors: None,
         }
     }
 
@@ -865,6 +946,12 @@ impl CategoryBarSeries {
     /// Sets [`Self::letter`], for chained construction.
     pub fn with_letter(mut self, letter: Option<char>) -> Self {
         self.letter = letter;
+        self
+    }
+
+    /// Sets [`Self::errors`], for chained construction.
+    pub fn with_errors(mut self, errors: Option<BarErrors>) -> Self {
+        self.errors = errors;
         self
     }
 }
@@ -940,6 +1027,9 @@ pub(crate) fn validate_category_bar_series(
         if let Some(style) = &o.style {
             style.validate_rule()?;
         }
+    }
+    if let Some(errors) = &bars.errors {
+        errors.validate_rule()?;
     }
     Ok(())
 }
@@ -1157,6 +1247,23 @@ impl crate::config::Config {
             }
             for (k, item) in members().enumerate() {
                 validate_category_bar_series(item, categories)?;
+                // Error bars stand on a bar's value (#902): a stack's
+                // parts and a percent share have none of their own.
+                if item
+                    .render_type
+                    .category_bars()
+                    .is_some_and(|b| b.errors.is_some())
+                {
+                    if matches!(
+                        groups.mode,
+                        CategoryBarMode::Stacked | CategoryBarMode::PercentStacked
+                    ) {
+                        return Err(crate::RuleKind::BarErrorsStacked);
+                    }
+                    if chart.polar().is_some() {
+                        return Err(crate::RuleKind::BarErrorsPolar);
+                    }
+                }
                 if let Some(letter) = item.render_type.category_bars().and_then(|b| b.letter) {
                     if cfg!(not(feature = "sequence")) {
                         return Err(crate::RuleKind::FeatureDisabled {

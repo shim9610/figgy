@@ -372,6 +372,7 @@ impl SeriesConfig {
                 labels: crate::defaults::category_bar_series_labels(),
                 label_format: crate::defaults::category_bar_label_format(),
                 overrides: None,
+                errors: None,
             }),
         )
     }
@@ -427,6 +428,7 @@ impl SeriesConfig {
                 slot_width: None,
                 labels: crate::defaults::category_bar_series_labels(),
                 overrides: None,
+                errors: None,
             }),
         )
     }

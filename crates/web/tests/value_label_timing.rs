@@ -24,7 +24,8 @@
 //! ends with the column pool's used bytes. `points-linear`,
 //! `points-probability` and `points-mercator` (#699) are 1,000 markers on a
 //! linear, a normal probability and a Web Mercator y axis; their later frame
-//! moves the x range. `rose-labels` (#714) is the `bars-labels` bars as a
+//! moves the x range. `bars-errors` (#902) is the `bars-labels` bars with
+//! symmetric error bars. `rose-labels` (#714) is the `bars-labels` bars as a
 //! grouped rose with automatic labels, one wedge at the ring; `vector-fit`
 //! (#712) 1,000 data-scaled arrows centred on their anchors, whose line
 //! adds the first and a later `autoFitAll` (the first compiles the GPU
@@ -221,7 +222,7 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
             ];
             (config, series)
         }
-        "bars-labels" => {
+        "bars-labels" | "bars-errors" => {
             config.bottom_x.categories = Some(categories(3));
             config.set_bar_groups(Some(
                 BarGroups::new()
@@ -246,7 +247,15 @@ fn scene(name: &str, mut config: Config) -> (Config, Vec<SeriesConfig>) {
                                     .with_placement(CategoryBarLabels::Outside)
                                     .with_text(text.iter().map(|t| t.to_string()).collect()),
                             )
-                            .with_label_format(Default::default()),
+                            .with_label_format(Default::default())
+                            .with_errors((name == "bars-errors").then(|| {
+                                renderer::data_config::BarErrors::new(
+                                    renderer::ErrorRef::Symmetric {
+                                        column: "err".into(),
+                                    },
+                                    renderer::DataErrorBarStyleConfig::new(),
+                                )
+                            })),
                     ),
                 )
             };
@@ -1453,6 +1462,7 @@ async fn first_frame_and_first_pick() {
         ("pos", vec![0.0, 1.0, 2.0]),
         ("one", vec![10.0, 20.0, 5.0]),
         ("two", vec![20.0, 10.0, 15.0]),
+        ("err", vec![2.0, 3.0, 1.5]),
     ]
     .into_iter()
     .chain(candle_columns())

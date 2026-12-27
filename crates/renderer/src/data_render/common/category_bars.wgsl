@@ -450,6 +450,42 @@ fn category_slot_edge(position: vec2<f32>, side: f32) -> vec2<f32> {
     return vec2<f32>(position.x + side * category_params.slot_half.x, position.y + side * category_params.slot_half.y);
 }
 
+/// Row `row`'s category position: the position column's value, or on an
+/// axis with a category order its category's slot (#647). `ok` is false
+/// for a non-finite position and for one that is not a category of the
+/// ordered axis, which draw nothing.
+struct CategoryPosition {
+    ok: bool,
+    pair: vec2<f32>,
+};
+
+fn category_position(row: u32) -> CategoryPosition {
+    let position = category_pair(category_params.positions, row);
+    if (!category_finite(position)) {
+        return CategoryPosition(false, position);
+    }
+    if (category_params.category_order != CATEGORY_NO_ORDER) {
+        let slot = category_order_slot(position);
+        if (slot == CATEGORY_NO_SLOT) {
+            return CategoryPosition(false, position);
+        }
+        return CategoryPosition(true, category_u32_pair(slot));
+    }
+    return CategoryPosition(true, position);
+}
+
+/// Where this series' bar sits across a category slot whose edges are at
+/// `slot_a` and `slot_b` (render pixels along the category axis): the
+/// group covers the slot's centred `width_ratio`, its bars side by side in
+/// slot order, `category_gap` apart. `category_member`'s
+/// `(valid, first edge, thickness, slot centre)`. The bar's rect and its
+/// error bar's middle (`bar_errors.wgsl`, #902) both stand here.
+fn category_bar_member(slot_a: f32, slot_b: f32, resolved: ResolvedBarStyle) -> vec4<f32> {
+    let span = abs(slot_b - slot_a) * clamp(resolved.width_ratio, 0.0, 1.0);
+    let gap = category_gap(resolved.gap_px, span, f32(category_params.slots));
+    return category_member(slot_a, slot_b, category_params.slots, category_params.slot, resolved.width_ratio, gap);
+}
+
 /// The base style of the series' bars: the `Style` lanes (fill, outline
 /// width and colour, material) and the layout lanes of the params (corner
 /// radius and emphasis in `finish`), before the bar's overrides.
@@ -494,19 +530,11 @@ fn category_bar(row: u32, resolved: ResolvedBarStyle) -> CategoryBar {
     }
     let member = category_params.member;
     let v = category_value(member, row);
-    var position = category_pair(category_params.positions, row);
-    if (!category_finite(v) || !category_finite(position)) {
+    let placed = category_position(row);
+    if (!category_finite(v) || !placed.ok) {
         return category_invalid();
     }
-    // On an axis with a category order the bar stands in its category's
-    // slot; a position that is not a category draws nothing (#647).
-    if (category_params.category_order != CATEGORY_NO_ORDER) {
-        let slot = category_order_slot(position);
-        if (slot == CATEGORY_NO_SLOT) {
-            return category_invalid();
-        }
-        position = category_u32_pair(slot);
-    }
+    let position = placed.pair;
     let value = v.x + v.y;
     let mode = category_params.mode;
     // The bars start from the group's baseline (#826), 0 without one.
@@ -594,16 +622,12 @@ fn category_bar(row: u32, resolved: ResolvedBarStyle) -> CategoryBar {
     // The category slot along the other axis: the group covers its centred
     // `group_width`, grouped bars side by side `gap_px` apart in series
     // order from the slot's left (or top) edge.
-    let per_slot = f32(category_params.slots);
-    let slot = abs(slot_b - slot_a);
-    let span = slot * clamp(resolved.width_ratio, 0.0, 1.0);
-    let gap = category_gap(resolved.gap_px, span, per_slot);
-    let thickness = (span - gap * (per_slot - 1.0)) / per_slot;
-    if (!(thickness > 0.0) || !bar_finite(a) || !bar_finite(b)) {
+    let m = category_bar_member(slot_a, slot_b, resolved);
+    let thickness = m.z;
+    if (m.x < 0.5 || !bar_finite(a) || !bar_finite(b)) {
         return category_invalid();
     }
-    let across = (slot_a + slot_b) * 0.5 - span * 0.5
-        + f32(category_params.slot) * (thickness + gap);
+    let across = m.y;
     var rect: vec4<f32>;
     if (horizontal) {
         rect = vec4<f32>(min(a, b), across, max(a, b), across + thickness);

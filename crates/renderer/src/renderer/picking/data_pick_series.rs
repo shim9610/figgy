@@ -216,6 +216,10 @@ impl Renderer {
                     rows: count,
                     genomic,
                     polar: display_config.polar().is_some(),
+                    errors: cfg
+                        .render_type
+                        .range_bars()
+                        .is_some_and(|bars| bars.errors.is_some()),
                 },
             });
         }
@@ -412,20 +416,29 @@ impl Renderer {
                 bars,
                 request.display_scale,
             )?;
+            // The error record (#902) last, as the draw's table has it.
+            let errors =
+                category_bar_error_record(&display_config, cfg, request.display_scale, lookup)?;
+            let record = errors.as_ref().map_or(&[][..], |r| &r[..]);
             data_series.push(crate::gpu_data_pick::GpuDataPickSeries {
                 source_id: cfg.source_id.clone(),
                 series_id: cfg.series_id.clone(),
                 paint_order,
                 geometry: crate::gpu_data_pick::GpuDataPickGeometry::CategoryBars {
                     rows: params.count,
+                    errors: errors.is_some(),
                     data: data_render::create_category_bar_data_bind_group(
                         &self.device,
                         &self.gpu_ledger,
                         &self.category_bar_data_bgl,
                         self.pool.buffer(),
                         &params,
-                        params.members as usize,
-                        |push| category_bar_lanes(&display_config, group, cfg, lookup, push),
+                        (params.members as usize).saturating_add(record.len()),
+                        |push| {
+                            category_bar_lanes(&display_config, group, cfg, lookup, &mut *push)?;
+                            record.iter().for_each(|&word| push(word));
+                            Ok(())
+                        },
                         style_map,
                     )?,
                 },

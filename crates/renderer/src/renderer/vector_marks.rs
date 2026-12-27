@@ -81,9 +81,12 @@ const BOX_HIGHLIGHT_RECORDS: u32 = HIGHLIGHT_RECORDS + 1;
 const VIOLIN_RECORDS: u32 = 2;
 /// A series' body layers in draw order (`issue_series_data`): histogram
 /// bins, their envelope, a box plot's violins, category or range bars or
-/// boxes, a box plot's raw points, stems, error bars, the line and the
-/// markers, after a heat map's cells, which every other layer covers (#792).
-const BODY_LAYERS: usize = 10;
+/// boxes, the bars' error bars (#902), a box plot's raw points, stems,
+/// error bars, the line and the markers, after a heat map's cells, which
+/// every other layer covers (#792).
+const BODY_LAYERS: usize = 11;
+/// The quads of one bar error bar (`BAR_ERROR_VERTICES`, #902).
+const BAR_ERROR_QUADS: u32 = 3;
 
 /// Which emit entry a dispatch runs.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -130,6 +133,9 @@ enum EmitEntry {
     /// `vector_emit_field_selection`: a picked heat map cell's outline,
     /// four quads.
     FieldSelection,
+    /// `vector_emit_bar_errors`: the error bars of a category or range bar
+    /// series (#902).
+    BarErrors,
 }
 
 impl EmitEntry {
@@ -157,7 +163,8 @@ impl EmitEntry {
             | Self::Bars
             | Self::BarEnvelope
             | Self::BarSelection
-            | Self::FieldSelection => ChunkKind::Quads,
+            | Self::FieldSelection
+            | Self::BarErrors => ChunkKind::Quads,
             Self::CategoryBars => ChunkKind::BarBodies,
             Self::CategoryBarSelection | Self::RangeBarSelection => ChunkKind::BarHighlights(part),
             Self::RangeBars => ChunkKind::RangeBars,
@@ -226,13 +233,14 @@ impl EmitEntry {
             Self::ViolinSelection => 10,
             Self::BoxPoints => 11,
             Self::BoxPointSelection => 12,
+            Self::BarErrors => 13,
             _ => return None,
         })
     }
 }
 
 /// The bar emit's entry points, by [`EmitEntry::bar_index`].
-const BAR_EMIT_ENTRIES: [&str; 13] = [
+const BAR_EMIT_ENTRIES: [&str; 14] = [
     "vector_emit_bars",
     "vector_emit_bar_envelope",
     "vector_emit_bar_selection",
@@ -246,6 +254,7 @@ const BAR_EMIT_ENTRIES: [&str; 13] = [
     "vector_emit_violin_selection",
     "vector_emit_box_points",
     "vector_emit_box_point_selection",
+    "vector_emit_bar_errors",
 ];
 
 /// The emit modules a vector export needs: one per draw module whose layers
@@ -292,6 +301,9 @@ impl EmitFamilies {
                 .flatten()
             {
                 bar(EmitEntry::of_category(layer.kind));
+                if layer.errors.is_some() {
+                    bar(Some(EmitEntry::BarErrors));
+                }
             }
             for layer in &s.selected_bars {
                 bar(EmitEntry::of_selection(layer.kind));
@@ -1083,6 +1095,27 @@ impl<'a> EmitSource<'a> {
         ))
     }
 
+    /// A category or range bar layer's error bars (#902): three quads a
+    /// bar, as the draw's `BAR_ERROR_VERTICES`; `None` without them.
+    fn bar_errors(
+        layer: &'a PreparedCategoryBarLayer,
+        transform: Option<&'a wgpu::BindGroup>,
+    ) -> Option<Self> {
+        layer.errors.as_ref()?;
+        let mut source = Self::category_data(
+            EmitEntry::BarErrors,
+            &layer.data,
+            transform.unwrap_or(&layer.transform_bg),
+            &layer.style_bg,
+            0,
+            layer.count,
+            BAR_ERROR_QUADS,
+        );
+        // `BAR_ERROR_EMIT_RANGE`: a range bar's error bar stands at its end.
+        source.flags = u32::from(layer.kind == data_render::BarLayerKind::RangeBars);
+        Some(source)
+    }
+
     /// An emit of a category group's `data`, instances `first..first +
     /// count`.
     fn category_data(
@@ -1279,18 +1312,22 @@ fn body_source<'a>(
                     .as_ref()
                     .and_then(|l| EmitSource::category(l, transform)),
                 5 => s
+                    .category_bars
+                    .as_ref()
+                    .and_then(|l| EmitSource::bar_errors(l, transform)),
+                6 => s
                     .box_points
                     .as_ref()
                     .and_then(|l| EmitSource::category(l, transform)),
-                6 => s
+                7 => s
                     .stem
                     .as_ref()
                     .map(|l| EmitSource::errorbar(l, transform, true)),
-                7 => s
+                8 => s
                     .errorbar
                     .as_ref()
                     .map(|l| EmitSource::errorbar(l, transform, false)),
-                8 => s.line.as_ref().map(|l| EmitSource::line(l, transform)),
+                9 => s.line.as_ref().map(|l| EmitSource::line(l, transform)),
                 _ => s
                     .scatter
                     .as_ref()

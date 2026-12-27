@@ -618,6 +618,14 @@ pub struct RangeBarSeries {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub overrides: Option<Vec<RangeBarOverride>>,
+    /// Error bars on the bars (#902), at the middle of each bar along its
+    /// value axis, from its end value. `None` (the default, omitted from
+    /// JSON) draws none. Not on a polar chart or a genomic value axis.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub errors: Option<BarErrors>,
 }
 
 /// One range bar's own look (#796). `None` fields keep the series' value;
@@ -689,6 +697,7 @@ impl RangeBarSeries {
             slot_width: None,
             labels: crate::defaults::category_bar_series_labels(),
             overrides: None,
+            errors: None,
         }
     }
 
@@ -749,6 +758,12 @@ impl RangeBarSeries {
     /// Sets [`Self::overrides`], for chained construction.
     pub fn with_overrides(mut self, overrides: Option<Vec<RangeBarOverride>>) -> Self {
         self.overrides = overrides;
+        self
+    }
+
+    /// Sets [`Self::errors`], for chained construction.
+    pub fn with_errors(mut self, errors: Option<BarErrors>) -> Self {
+        self.errors = errors;
         self
     }
 }
@@ -913,6 +928,14 @@ pub(crate) fn validate_range_bar_series(series: &SeriesConfig) -> Result<(), cra
     }
     if bars.slot_width.is_some_and(|w| !(w.is_finite() && w > 0.0)) {
         return Err(crate::RuleKind::RangeBarSlotWidth);
+    }
+    if let Some(errors) = &bars.errors {
+        errors.validate_rule()?;
+        // A genomic value axis places each end by its segment (#645),
+        // which the error bars' module does not read.
+        if series.x_segment_column.is_some() || series.y_segment_column.is_some() {
+            return Err(crate::RuleKind::BarErrorsGenomic);
+        }
     }
     let labels = &bars.labels;
     if labels.decimals > 6 || !single_line_within(&labels.value_suffix, 24) {

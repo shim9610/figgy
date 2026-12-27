@@ -529,6 +529,12 @@ pub(crate) fn issue_series_data(pass: &mut wgpu::RenderPass<'_>, series: &Series
         pass.set_bind_group(2, &c.data.style_map, &[]);
         pass.set_bind_group(3, &c.data.bind_group, &[]);
         pass.draw(0..c.vertices, 0..c.count);
+        // A bar series' error bars over its bars (#902), from the same
+        // groups.
+        if let Some(errors) = c.errors {
+            pass.set_pipeline(errors);
+            pass.draw(0..BAR_ERROR_VERTICES, 0..c.count);
+        }
     }
 
     // Contour lines: over the field they describe, under everything stroked for
