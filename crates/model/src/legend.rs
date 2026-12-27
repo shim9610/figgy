@@ -459,9 +459,13 @@ fn swatch_outline(on: bool, width_px: f32, color: Color) -> Option<crate::text::
     })
 }
 
-/// Line + point sample: rule — glyph — rule, the three fields summing to
-/// exactly [`SYMBOL_FIELD_EM`] so the combined mark is as long as a lone
-/// line mark.
+/// Line + point sample (#951): the line's two halves meeting at the middle
+/// of the field and the marker's glyph centred there in a field of no
+/// width, so the line runs up to the marker's edge (and, through an open
+/// marker without a ground, across it) as the plot draws it. The rules
+/// sum to exactly [`SYMBOL_FIELD_EM`], so the mark is as long as a lone
+/// line mark; the renderer draws a cell's rules under its glyphs and
+/// continues a dash pattern across the marker, so the line is one stroke.
 ///
 /// The rules take the line's colour and the glyph the points' colour, so a
 /// series whose line and points differ shows both (#824).
@@ -472,10 +476,9 @@ fn line_scatter_symbol_with_style(
     band: Option<Color>,
     width_px: Option<f32>,
 ) -> Vec<RichSegment> {
-    let glyph_em = 0.7;
-    let rule_em = (SYMBOL_FIELD_EM - glyph_em) * 0.5;
+    let rule_em = SYMBOL_FIELD_EM * 0.5;
     let rule = |width_em| styled_rule(width_em, line_color, style, band, width_px);
-    vec![rule(rule_em), marker(glyph_em), rule(rule_em)]
+    vec![rule(rule_em), marker(0.0), rule(rule_em)]
 }
 
 /// Arrow sample: a rule for the shaft, as thick as the series' shaft
@@ -2687,6 +2690,31 @@ mod mismatch_tests {
                 }
             }
         }
+    }
+
+    /// #951: a line's marker sits in a field of no width between the
+    /// line's two halves, each half the symbol field, so the line reaches
+    /// the marker; before, a 0.7 em field around the glyph left blank on
+    /// both sides of its ink.
+    #[test]
+    fn a_lines_marker_sits_between_its_halves() {
+        let series = marker_series(
+            ScatterShape::CircleFilled,
+            Color::new(1.0, 0.0, 0.0, 1.0),
+            None,
+            None,
+            Some(Color::new(0.0, 0.0, 1.0, 1.0)),
+        );
+        let symbol = series_symbol_segments(&series, None);
+        let fields: Vec<_> = symbol.iter().map(|s| (s.rule, s.field_em)).collect();
+        assert_eq!(
+            fields,
+            [
+                (true, Some(SYMBOL_FIELD_EM * 0.5)),
+                (false, Some(0.0)),
+                (true, Some(SYMBOL_FIELD_EM * 0.5)),
+            ]
+        );
     }
 
     /// #921: the marks of a legend refreshed from outlined markers match

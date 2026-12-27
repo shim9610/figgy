@@ -1523,6 +1523,10 @@ pub(crate) trait GlyphSink {
     /// delimiters, radicals, assembled parts) are drawn without it and stay
     /// outlines. Only the vector sink keeps it.
     fn source_char(&mut self, _ch: char) {}
+    /// Whether what follows is drawn for a rule segment (#951): the
+    /// painting passes of a cell with rules ([`place_cell`]) draw its rules
+    /// first. Other sinks ignore it.
+    fn rule_scope(&mut self, _on: bool) {}
     /// The ring of a legend mark (#921): glyph `glyph` grown by `reach`
     /// past its edge, filled in `color`, handed before the glyph itself so
     /// the glyph is drawn over it. A sink that neither paints nor records
@@ -1861,7 +1865,119 @@ fn place_cell(
     origin: (f32, f32),
     policy: FontPolicy,
 ) -> TextMetrics {
+    // A cell with rules (a legend mark) paints its rules first, so a glyph
+    // placed over a rule (a line's marker, #951) is drawn on top of it.
+    if sink.paints() && segments.iter().any(|s| s.rule) {
+        place_cell_pass(
+            &mut PassSink {
+                inner: sink,
+                rules: true,
+                in_rule: false,
+            },
+            segments,
+            rt,
+            origin,
+            policy,
+        );
+        return place_cell_pass(
+            &mut PassSink {
+                inner: sink,
+                rules: false,
+                in_rule: false,
+            },
+            segments,
+            rt,
+            origin,
+            policy,
+        );
+    }
+    place_cell_pass(sink, segments, rt, origin, policy)
+}
+
+/// One painting pass of a cell with rules ([`place_cell`]): it hands the
+/// inner sink only what is drawn for rules (`rules`), or only the rest.
+struct PassSink<'a> {
+    inner: &'a mut dyn GlyphSink,
+    rules: bool,
+    in_rule: bool,
+}
+
+impl PassSink<'_> {
+    fn on(&self) -> bool {
+        self.rules == self.in_rule
+    }
+}
+
+impl GlyphSink for PassSink<'_> {
+    fn paints(&self) -> bool {
+        self.inner.paints()
+    }
+    fn rule_scope(&mut self, on: bool) {
+        self.in_rule = on;
+    }
+    fn glyph(
+        &mut self,
+        font: FontRef<'static>,
+        glyph: u16,
+        size: f32,
+        script: bool,
+        pen: (f32, f32),
+        color: &Color,
+    ) {
+        if self.on() {
+            self.inner.glyph(font, glyph, size, script, pen, color);
+        }
+    }
+    fn source_char(&mut self, ch: char) {
+        if self.on() {
+            self.inner.source_char(ch);
+        }
+    }
+    fn glyph_ring(
+        &mut self,
+        font: FontRef<'static>,
+        glyph: u16,
+        size: f32,
+        script: bool,
+        pen: (f32, f32),
+        color: &Color,
+        reach: f32,
+    ) {
+        if self.on() {
+            self.inner
+                .glyph_ring(font, glyph, size, script, pen, color, reach);
+        }
+    }
+    fn rect(&mut self, rect: RectF, color: &Color) {
+        if self.on() {
+            self.inner.rect(rect, color);
+        }
+    }
+    fn polygon(&mut self, points: &[(f32, f32)], color: &Color) {
+        if self.on() {
+            self.inner.polygon(points, color);
+        }
+    }
+    fn no_font(&mut self, role: crate::FontRole) {
+        if !self.rules {
+            self.inner.no_font(role);
+        }
+    }
+}
+
+/// [`place_cell`] through `sink`, painting what `sink` lets through.
+fn place_cell_pass(
+    sink: &mut dyn GlyphSink,
+    segments: &[RichSegment],
+    rt: &RichText,
+    origin: (f32, f32),
+    policy: FontPolicy,
+) -> TextMetrics {
     let (mut pen_x, baseline) = origin;
+    // The end and dash phase of the last rule drawn (#951): a rule that
+    // starts where it ended, with the same dashes, continues its pattern,
+    // so a line's two halves around its marker are one stroke.
+    let mut rule_run: Option<(f32, f32, Option<&[f32]>)> = None;
     let mut total_w = 0.0f32;
     let mut max_ascent = 0.0f32;
     let mut max_descent = 0.0f32;
@@ -1944,8 +2060,18 @@ fn place_cell(
                 .unwrap_or(crate::text::RULE_THICKNESS_EM);
             let t = (base * thickness).max(1.0);
             let center = y_offset - base * RULE_Y_RATIO;
+            let dash = seg.rule_dash.as_deref();
+            let phase = match rule_run {
+                Some((end, phase, run_dash)) if (end - pen_x).abs() < 0.01 && run_dash == dash => {
+                    phase
+                }
+                _ => 0.0,
+            };
+            rule_run = Some((pen_x + field, phase + field, dash));
             if sink.paints() {
-                place_rule(sink, seg, (pen_x, y), field, t, base, &color);
+                sink.rule_scope(true);
+                place_rule(sink, seg, (pen_x, y), field, t, base, &color, phase);
+                sink.rule_scope(false);
             }
             (field, field, center - t * 0.5, center + t * 0.5)
         } else {
@@ -2357,6 +2483,10 @@ impl ClippedPolygon {
 /// (left, baseline): the band under it, then the solid or dashed bar of
 /// thickness `t`, centered on the symbol axis — the exact-length line stroke
 /// of legend marks.
+///
+/// A dashed rule starts its pattern `phase` pixels in: where the rule
+/// before it ended, when it continues that rule (#951).
+#[allow(clippy::too_many_arguments)]
 fn place_rule(
     sink: &mut dyn GlyphSink,
     seg: &RichSegment,
@@ -2365,6 +2495,7 @@ fn place_rule(
     t: f32,
     base: f32,
     color: &Color,
+    phase: f32,
 ) {
     let (pen_x, y) = pen;
     let ry = y - base * RULE_Y_RATIO - t * 0.5;
@@ -2395,7 +2526,7 @@ fn place_rule(
         height: t,
     };
     match &seg.rule_dash {
-        Some(pattern) => place_dashed_rule(sink, bar, color, pattern, base),
+        Some(pattern) => place_dashed_rule(sink, bar, color, pattern, base, phase),
         None => sink.rect(bar, color),
     }
 }
@@ -2406,6 +2537,7 @@ fn place_dashed_rule(
     color: &Color,
     dash_em: &[f32],
     base: f32,
+    phase: f32,
 ) {
     let pattern: Vec<f32> = dash_em
         .iter()
@@ -2419,11 +2551,32 @@ fn place_dashed_rule(
         return;
     }
 
-    let mut offset = 0.0;
+    // Skip `phase` pixels of the pattern: whole dashes and gaps, then the
+    // part of the one it falls in. An odd pattern repeats with ink and gap
+    // swapped, so its period is twice its sum.
+    let sum: f32 = pattern.iter().sum();
+    let period = if pattern.len() % 2 == 1 {
+        2.0 * sum
+    } else {
+        sum
+    };
+    let mut skip = if phase.is_finite() && period > 0.0 {
+        phase.rem_euclid(period)
+    } else {
+        0.0
+    };
     let mut pattern_i = 0usize;
     let mut ink = true;
+    while skip >= pattern[pattern_i % pattern.len()] {
+        skip -= pattern[pattern_i % pattern.len()];
+        pattern_i += 1;
+        ink = !ink;
+    }
+
+    let mut offset = 0.0;
     while offset < rect.width {
-        let len = pattern[pattern_i % pattern.len()].min(rect.width - offset);
+        let len = (pattern[pattern_i % pattern.len()] - skip).min(rect.width - offset);
+        skip = 0.0;
         if ink {
             sink.rect(
                 RectF {
@@ -2444,6 +2597,88 @@ fn place_dashed_rule(
 #[cfg(test)]
 mod dashed_rule_tests {
     use super::*;
+
+    /// Records the rectangles it is handed, and the glyphs as markers in
+    /// the order they arrive.
+    #[derive(Default)]
+    struct Drawn {
+        rects: Vec<RectF>,
+        order: Vec<char>,
+    }
+
+    impl GlyphSink for Drawn {
+        fn paints(&self) -> bool {
+            true
+        }
+        fn glyph(
+            &mut self,
+            _: FontRef<'static>,
+            _: u16,
+            _: f32,
+            _: bool,
+            _: (f32, f32),
+            _: &Color,
+        ) {
+            self.order.push('g');
+        }
+        fn rect(&mut self, r: RectF, _: &Color) {
+            self.rects.push(r);
+            self.order.push('r');
+        }
+        fn polygon(&mut self, _: &[(f32, f32)], _: &Color) {}
+        fn no_font(&mut self, _: crate::FontRole) {}
+    }
+
+    /// #951: a line's two halves around its marker (a rule, a glyph in a
+    /// field of no width, a rule) draw the same dashes as one rule of the
+    /// whole width, and the marker over both.
+    #[test]
+    fn a_lines_halves_continue_one_dash_pattern_under_the_marker() {
+        let blue = Color::rgb(0.0, 0.0, 1.0);
+        let dash = vec![0.5, 0.3];
+        let text = |segments: Vec<RichSegment>| RichText::new(segments, Color::BLACK, 20.0, "");
+        let draw = |rt: &RichText| {
+            let mut sink = Drawn::default();
+            place_rich_text(&mut sink, rt, (10.0, 40.0), FontPolicy::Standard);
+            sink
+        };
+        let whole = draw(&text(vec![RichSegment::dashed_rule(
+            2.0,
+            Some(blue),
+            dash.clone(),
+        )]));
+        let halves = draw(&text(vec![
+            RichSegment::dashed_rule(1.0, Some(blue), dash.clone()),
+            RichSegment::fielded('\u{25CF}', 0.0, Some(blue)),
+            RichSegment::dashed_rule(1.0, Some(blue), dash),
+        ]));
+        // Merge touching dashes: the halves split a dash at the middle.
+        let spans = |rects: &[RectF]| {
+            let mut out: Vec<(f32, f32)> = Vec::new();
+            for r in rects {
+                match out.last_mut() {
+                    Some(last) if (last.1 - r.x).abs() < 1e-3 => last.1 = r.x + r.width,
+                    _ => out.push((r.x, r.x + r.width)),
+                }
+            }
+            out
+        };
+        let (a, b) = (spans(&whole.rects), spans(&halves.rects));
+        assert_eq!(a.len(), b.len(), "{a:?} vs {b:?}");
+        for (x, y) in a.iter().zip(&b) {
+            assert!(
+                (x.0 - y.0).abs() < 1e-3 && (x.1 - y.1).abs() < 1e-3,
+                "{a:?} vs {b:?}"
+            );
+        }
+        // Every rule rectangle is drawn before the marker.
+        let glyph_at = halves.order.iter().position(|c| *c == 'g').unwrap();
+        assert!(
+            halves.order[glyph_at..].iter().all(|c| *c == 'g'),
+            "{:?}",
+            halves.order
+        );
+    }
 
     /// The mask cache stays inside its byte budget however many sizes a
     /// thread rasterizes, and the metrics cache inside its entry cap (#152).

@@ -151,28 +151,28 @@ fn count_solid(img: &RasterImage, c: Color) -> usize {
 /// channel lies between `c`'s and white's and it is at least a third of
 /// the way from white to `c`.
 fn count(img: &RasterImage, c: Color) -> usize {
+    img.rgba.chunks_exact(4).filter(|p| tinted(p, c)).count()
+}
+
+/// Whether `p` is `c` or `c` blended with the white ground ([`count`]).
+fn tinted(p: &[u8], c: Color) -> bool {
     let target = [c.r, c.g, c.b].map(|v| v * 255.0);
-    img.rgba
-        .chunks_exact(4)
-        .filter(|p| {
-            if p[3] < 200 {
-                return false;
-            }
-            // The share of the way from white to `c` per channel, where
-            // `c` differs from white.
-            let shares: Vec<f32> = (0..3)
-                .filter(|&k| 255.0 - target[k] > 60.0)
-                .map(|k| (255.0 - p[k] as f32) / (255.0 - target[k]))
-                .collect();
-            let lo = shares.iter().cloned().fold(f32::INFINITY, f32::min);
-            let hi = shares.iter().cloned().fold(0.0, f32::max);
-            // Channels where `c` is white stay near white, scaled by share.
-            let white_ok = (0..3)
-                .filter(|&k| 255.0 - target[k] <= 60.0)
-                .all(|k| p[k] as f32 >= 255.0 - 60.0 - (255.0 - target[k]));
-            !shares.is_empty() && lo > 0.33 && hi - lo < 0.35 && white_ok
-        })
-        .count()
+    if p[3] < 200 {
+        return false;
+    }
+    // The share of the way from white to `c` per channel, where `c`
+    // differs from white.
+    let shares: Vec<f32> = (0..3)
+        .filter(|&k| 255.0 - target[k] > 60.0)
+        .map(|k| (255.0 - p[k] as f32) / (255.0 - target[k]))
+        .collect();
+    let lo = shares.iter().cloned().fold(f32::INFINITY, f32::min);
+    let hi = shares.iter().cloned().fold(0.0, f32::max);
+    // Channels where `c` is white stay near white, scaled by share.
+    let white_ok = (0..3)
+        .filter(|&k| 255.0 - target[k] <= 60.0)
+        .all(|k| p[k] as f32 >= 255.0 - 60.0 - (255.0 - target[k]));
+    !shares.is_empty() && lo > 0.33 && hi - lo < 0.35 && white_ok
 }
 
 /// The widest run of `c` on any row of `img`.
@@ -307,6 +307,111 @@ fn a_wide_swatch_draws_fill_pattern_and_outline_across_its_width() {
             assert!(
                 count(&img, TEAL) > count(square, TEAL),
                 "{at}: the wide fill is larger"
+            );
+        }
+    }
+}
+
+/// Whether `p` is the white ground: no ink.
+fn blank(p: &[u8]) -> bool {
+    p[3] < 40 || (p[0] > 235 && p[1] > 235 && p[2] > 235)
+}
+
+/// The mark's unbroken length on `img`: on the row where `line` runs
+/// longest, the longest run of inked pixels through `line`'s ink. A line
+/// with a gap beside its marker breaks into runs shorter than its field.
+fn unbroken_mark(img: &RasterImage, line: Color) -> u32 {
+    let (mut row, mut best) = (0, 0);
+    for y in 0..img.height {
+        let n = (0..img.width)
+            .filter(|&x| {
+                let i = ((y * img.width + x) * 4) as usize;
+                tinted(&img.rgba[i..i + 4], line)
+            })
+            .count();
+        if n > best {
+            (row, best) = (y, n);
+        }
+    }
+    let (mut longest, mut run, mut has_line) = (0, 0, false);
+    for x in 0..img.width {
+        let i = ((row * img.width + x) * 4) as usize;
+        let p = &img.rgba[i..i + 4];
+        if blank(p) {
+            (run, has_line) = (0, false);
+        } else {
+            run += 1;
+            has_line |= tinted(p, line);
+            if has_line {
+                longest = longest.max(run);
+            }
+        }
+    }
+    longest
+}
+
+/// #951: the line of a series with markers runs up to its marker, as the
+/// plot draws it, for filled and open markers, with and without an
+/// outline, at 1x and 2x, in the PNG, the SVG and the PDF: the line's row
+/// runs unbroken across the field. Before, a fixed
+/// 0.7 em field around the glyph left blank on both sides of it.
+#[test]
+fn a_lines_marker_meets_the_line() {
+    let mut r = renderer_with(POOL_BYTES);
+    upload(&mut r);
+    let line = BLUE;
+    for (shape, outline, ground) in [
+        (ScatterShape::CircleFilled, None, None),
+        (ScatterShape::SquareFilled, None, None),
+        (ScatterShape::TriangleFilled, None, None),
+        (ScatterShape::DiamondFilled, None, None),
+        (ScatterShape::Square, None, None),
+        (ScatterShape::Circle, None, Some(YELLOW)),
+        (ScatterShape::CircleFilled, Some((RED, 2.0)), None),
+    ] {
+        let series = vec![markers(
+            "m",
+            shape.clone(),
+            RED,
+            outline,
+            ground,
+            Some(line),
+        )];
+        let chart = chart_of(&series);
+        for scale in [1.0, 2.0] {
+            for (kind, img) in pictures(&mut r, &chart, &series, scale) {
+                let run = unbroken_mark(&img, line) as f32;
+                assert!(
+                    run >= 1.9 * LEGEND_FONT_PX * scale,
+                    "{shape:?} {kind} {scale}x: the line and its marker run unbroken {run} px"
+                );
+            }
+        }
+    }
+}
+
+/// #951, checked in the other mark of a rule and a glyph: a vector
+/// series' shaft already runs up to its head (its head's field is as wide
+/// as its ink), and keeps doing so.
+#[test]
+fn an_arrows_shaft_meets_its_head() {
+    let mut r = renderer_with(POOL_BYTES);
+    let arrows = SeriesConfig::vectors("v", "x", "y", "u", "w").with_label(Some(
+        renderer::text::RichText::plain("v", Color::BLACK, 12.0, ""),
+    ));
+    let mut chart = Chart::sized(SIZE.0, SIZE.1).with_legend_from(std::slice::from_ref(&arrows));
+    chart.config_mut().legend.content.font_size = LEGEND_FONT_PX;
+    for segment in chart.config_mut().legend.content.segments.iter_mut() {
+        if segment.color.is_some() {
+            segment.color = Some(BLUE);
+        }
+    }
+    for scale in [1.0, 2.0] {
+        for (kind, img) in pictures(&mut r, &chart, &[], scale) {
+            let run = unbroken_mark(&img, BLUE) as f32;
+            assert!(
+                run >= 1.8 * LEGEND_FONT_PX * scale,
+                "{kind} {scale}x: the shaft and head run unbroken {run} px"
             );
         }
     }
