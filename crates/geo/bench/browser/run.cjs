@@ -17,7 +17,7 @@ const rssTree = () => {
   return total / 1024;
 };
 (async () => {
-  const srv = await serve();
+  const srv = await serve(query);
   const browser = await chromium.launch({ headless: false, args: ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--disable-gpu-watchdog', '--use-angle=swiftshader', '--ignore-gpu-blocklist'] });
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
   page.on('console', m => { if (m.type() === 'error') console.error('PAGE', m.text()); });
