@@ -9,6 +9,10 @@ Each entry names the theme its example applies ([Themes](../USAGE.md#themes)):
 a theme family, or a custom theme the example builds in its support code
 (`examples/support/looks.rs`); some examples edit a copy first, such as the
 palette order.
+Most biology charts here also have a one-call builder in
+`figgy_renderer::bio` (#946): volcano, MA, Manhattan, QQ, PAE, pLDDT,
+Kaplan-Meier, forest, swimmer, spider, embedding, ridgeline, biplot,
+mutation lollipop, MS/MS, SBS96 and sequence logo.
 
 ## Energy levels
 

@@ -278,6 +278,12 @@ export class FiggyPage {
             ? target.guard(name, own.bind(receiver))
             : own;
         }
+        if (BIO_CALLS.has(name)) {
+          return target.guard(name, (id, options) => {
+            requireBio(target.raw, name);
+            return target.raw[name](id, objectArg(options, "options"));
+          });
+        }
         const value = target.raw[name];
         return typeof value === "function"
           ? target.guard(name, value.bind(target.raw))
@@ -970,6 +976,12 @@ export class FiggyPage {
             ? page.guard(name, value)
             : value;
         }
+        if (BIO_CALLS.has(name)) {
+          return page.guard(name, (options) => {
+            requireBio(page.raw, name);
+            return page.raw[name](id, objectArg(options, "options"));
+          });
+        }
         const value = page.raw[name];
         if (typeof value !== "function") {
           return value;
@@ -1008,6 +1020,48 @@ async function mapSettledAtOnce(promises) {
     await null;
   }
   return settled;
+}
+
+// The bio chart calls (#946): the `bio` Cargo feature of the wasm build,
+// off by default, and for some calls another feature too. A call the
+// build lacks is refused with `feature_disabled`, naming what to build
+// with.
+const BIO_CALLS = new Map([
+  ["setVolcano", []],
+  ["setMaPlot", []],
+  ["setManhattan", ["genomic"]],
+  ["setQqPlot", []],
+  ["setPaeMatrix", ["field"]],
+  ["setPlddtStructure", ["molecule"]],
+  ["setKaplanMeier", []],
+  ["setForestPlot", ["bar"]],
+  ["setSwimmerPlot", ["bar"]],
+  ["setSpiderPlot", []],
+  ["setEmbedding", []],
+  ["setRidgelinePlot", []],
+  ["setBiplot", []],
+  ["setMutationLollipop", []],
+  ["setMirrorSpectrum", []],
+  ["setSbs96", ["bar"]],
+  ["setSequenceLogo", ["bar", "sequence"]],
+]);
+
+function requireBio(raw, name) {
+  if (typeof raw[name] === "function") {
+    return;
+  }
+  // `setVolcano` needs `bio` alone, so its absence means no bio at all.
+  if (typeof raw.setVolcano !== "function") {
+    throw figgyError(
+      "feature_disabled",
+      "this figgy build has no bio charts: build the wasm package with the `bio` feature",
+    );
+  }
+  const features = BIO_CALLS.get(name).map((feature) => `\`${feature}\``).join(" and ");
+  throw figgyError(
+    "feature_disabled",
+    `this figgy build has no ${name}: it also needs the ${features} feature`,
+  );
 }
 
 function figgyError(code, message) {
@@ -3890,6 +3944,26 @@ export class FiggyChartElement extends HTMLElement {
     return this.#mutateChart("setRadarDocument",
       objectArg(document, "document"), optionalObjectArg(options, "options"));
   }
+
+  // The bio chart calls (#946): each builds the chart from the page's
+  // columns; refused with `feature_disabled` in a build without `bio`.
+  setVolcano(options) { return this.#mutateChart("setVolcano", objectArg(options, "options")); }
+  setMaPlot(options) { return this.#mutateChart("setMaPlot", objectArg(options, "options")); }
+  setManhattan(options) { return this.#mutateChart("setManhattan", objectArg(options, "options")); }
+  setQqPlot(options) { return this.#mutateChart("setQqPlot", objectArg(options, "options")); }
+  setPaeMatrix(options) { return this.#mutateChart("setPaeMatrix", objectArg(options, "options")); }
+  setPlddtStructure(options) { return this.#mutateChart("setPlddtStructure", objectArg(options, "options")); }
+  setKaplanMeier(options) { return this.#mutateChart("setKaplanMeier", objectArg(options, "options")); }
+  setForestPlot(options) { return this.#mutateChart("setForestPlot", objectArg(options, "options")); }
+  setSwimmerPlot(options) { return this.#mutateChart("setSwimmerPlot", objectArg(options, "options")); }
+  setSpiderPlot(options) { return this.#mutateChart("setSpiderPlot", objectArg(options, "options")); }
+  setEmbedding(options) { return this.#mutateChart("setEmbedding", objectArg(options, "options")); }
+  setRidgelinePlot(options) { return this.#mutateChart("setRidgelinePlot", objectArg(options, "options")); }
+  setBiplot(options) { return this.#mutateChart("setBiplot", objectArg(options, "options")); }
+  setMutationLollipop(options) { return this.#mutateChart("setMutationLollipop", objectArg(options, "options")); }
+  setMirrorSpectrum(options) { return this.#mutateChart("setMirrorSpectrum", objectArg(options, "options")); }
+  setSbs96(options) { return this.#mutateChart("setSbs96", objectArg(options, "options")); }
+  setSequenceLogo(options) { return this.#mutateChart("setSequenceLogo", objectArg(options, "options")); }
 
   // Columns of other shapes: a box plot record (`fields`: an object of
   // typed arrays keyed by field name), a ragged column (`values` and

@@ -54,6 +54,13 @@ hierarchy = ["renderer/hierarchy"]
 # Tile matrix series (#648).
 tile_matrix = ["renderer/tile_matrix"]
 sequence = ["renderer/sequence"]
+# One call per bio chart builder (#946): `setVolcano`, `setManhattan`,
+# ... turn registered columns into a chart's document. Off by default, so
+# a build that draws no bio charts carries none of their code (about
+# 351 KB of wasm); `wasm-pack build -- --features bio` or
+# `cargo build --features bio` turns it on. Without it the calls are
+# refused with `feature_disabled`.
+bio = ["renderer/bio"]
 # Lasso and box selection (#684): `selectRegion`.
 region_select = ["renderer/region_select"]
 # Annotation tracks docked beside a plot (#647).
@@ -124,8 +131,9 @@ renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.20.
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"
 # The browser tests call the `debug-api` diagnostics.
-# The map browser tests (#699) need the `map` feature, off by default.
-figgy = { path = ".", features = ["debug-api", "map"] }
+# The map browser tests (#699) need the `map` feature and the bio browser
+# test (#946) the `bio` feature, both off by default.
+figgy = { path = ".", features = ["debug-api", "map", "bio"] }
 # The map browser tests import their archive in the browser.
 figgy-geo = { path = "../geo", default-features = false, features = ["geojson", "source"] }
 # The linked map test (#699) reads its exported PNGs back.

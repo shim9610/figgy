@@ -351,6 +351,25 @@ Vulkan the bundle can also save and reload its
 For your own data, replace the `x`/`y` vectors or implement
 [`ColumnSource`](crates/renderer/USAGE.md#columnsource--the-data-adapter-trait).
 
+### Bio charts in one call
+
+With the default `bio` feature, `figgy_renderer::bio` builds the common
+biology charts from columns you have registered: volcano and MA plots,
+Manhattan and QQ plots, PAE and pLDDT, Kaplan-Meier, forest, swimmer and
+spider plots, embeddings, ridgelines, PCA biplots, mutation lollipops, MS/MS
+mirror spectra, SBS96 and sequence logos. You compute the values (p values,
+densities, survival steps); the builder only lays them out.
+
+```rust,ignore
+let (chart, series) = figgy_renderer::bio::Volcano::new("fold", "logp")
+    .with_class("class")
+    .build(&renderer, 1000, 800)?;
+let id = renderer.register_chart(chart.config().clone(), series)?;
+```
+
+In the browser (build the wasm package with `--features bio`) the same builders are page calls:
+`page.setVolcano("a", { fold: "fold", log_p: "logp", class: "class" })`.
+
 ### Polar plots and radar charts in a few lines
 
 A polar plot is a Cartesian chart with `Config.polar` set. `x_column` holds the

@@ -7,6 +7,8 @@
 use super::*;
 
 mod api;
+#[cfg(feature = "bio")]
+mod bio;
 #[cfg(feature = "map")]
 mod map;
 #[cfg(feature = "radial")]
