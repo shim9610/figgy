@@ -484,8 +484,12 @@ const AUTO_LAYOUT_PASSES: usize = 8;
 ///   (`title_option.offset_y`) that puts its inner edge the gap past the
 ///   labels, rounded outward to a whole pixel. A title that already
 ///   clears them inside its band, centred or offset by the host, is left
-///   where it is. The offset is an ordinary SSOT field: drag, hit testing and
-///   selection follow it.
+///   where it is while the band keeps its width; when the fit resizes the
+///   band, the title is placed as from no offset, so an offset set beside
+///   other labels (in an earlier pass or call, or by a drag) does not carry
+///   over and the result does not depend on what the chart was before
+///   (#897). The offset is an ordinary SSOT field: drag, hit testing and
+///   selection follow it, and nothing else records where it came from.
 /// - **Overlays and the colourbar.** Each overlay axis' band is set the same
 ///   way from its own labels and title (the right margin is the widest band
 ///   of the group's Y axes, the top margin of its X axes), and so is the
@@ -999,8 +1003,15 @@ fn fit_band(
     }
     if let Some(axis) = owner.axis(cfg) {
         let sign = outward_sign(side);
-        if let Some(outward) = band.placed_offset(width, sign * axis.title_option.offset_y, pushed)
-        {
+        // A band this fit resized holds other labels than the offset was
+        // set beside: the title is placed from no offset, as in a first
+        // fit, so the result does not depend on what the chart was before
+        // (#897). A band that stays keeps a title that clears its labels
+        // inside it, offset by the host or a drag.
+        let current = sign * axis.title_option.offset_y;
+        let from = if changed { 0.0 } else { current };
+        let outward = band.placed_offset(width, from, pushed).unwrap_or(from);
+        if outward != current {
             axis.title_option.offset_y = sign * outward;
             changed = true;
         }
@@ -1984,6 +1995,55 @@ pub(super) mod tests {
         // 12 px outward leaves the band: placed again.
         outward.left_y.title_option.offset_y -= 7.0;
         assert_eq!(auto_layout(&outward, &measure), out);
+    }
+
+    // #897: a title placed beside larger labels, on any side, is placed
+    // again when they shrink: fitting the shrunk chart gives what a first
+    // fit of it gives, and the colourbar title too.
+    #[test]
+    fn a_title_offset_set_beside_larger_labels_does_not_carry_over() {
+        let measure = Labels;
+        let titled = |font: f32| {
+            let mut cfg = crate::defaults::config();
+            for side in SIDES {
+                let axis = axis_mut(&mut cfg, &side);
+                axis.title_option.text.segments = crate::text::rich_segments_from_text("Title");
+                axis.title_option.visible = true;
+                axis.label_style.label_visible = true;
+                axis.label_style.font_size = font;
+            }
+            let mut bar = crate::defaults::color_bar_options();
+            bar.axis.title_option.text.segments = crate::text::rich_segments_from_text("z");
+            bar.axis.title_option.visible = true;
+            bar.axis.label_style.font_size = font;
+            cfg.colorbar = Some(bar);
+            cfg
+        };
+        let fresh = auto_layout(&titled(12.0), &measure);
+        let mut shrunk = auto_layout(&titled(30.0), &measure);
+        for side in SIDES {
+            axis_mut(&mut shrunk, &side).label_style.font_size = 12.0;
+        }
+        shrunk.colorbar.as_mut().unwrap().axis.label_style.font_size = 12.0;
+        let refitted = auto_layout(&shrunk, &measure);
+        for side in SIDES {
+            let (got, want) = (axis_ref(&refitted, &side), axis_ref(&fresh, &side));
+            assert_eq!(
+                (got.title_option.offset_y, got.out_margin),
+                (want.title_option.offset_y, want.out_margin),
+                "{side:?}"
+            );
+        }
+        let (got, want) = (
+            &refitted.colorbar.as_ref().unwrap().axis,
+            &fresh.colorbar.as_ref().unwrap().axis,
+        );
+        assert_eq!(
+            (got.title_option.offset_y, got.out_margin),
+            (want.title_option.offset_y, want.out_margin),
+            "colourbar"
+        );
+        assert_eq!(refitted, fresh);
     }
 
     // Labels printing more than five digits switch an axis to `Power`; a

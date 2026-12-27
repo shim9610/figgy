@@ -2165,7 +2165,12 @@ pub fn geometry(
                 },
             }))
         }
-        AnnotationKind::Text { anchor, align, .. } => {
+        AnnotationKind::Text {
+            anchor,
+            align,
+            angle_degrees,
+            ..
+        } => {
             let p = space.anchor_to_px(anchor)?;
             let size = text_size?;
             let [fx, fy] = align.fractions();
@@ -2175,7 +2180,13 @@ pub fn geometry(
                 width: size[0],
                 height: size[1],
             };
-            inside_panel(space, &rect).then_some(AnnotationGeometry::Text(rect))
+            // A turned block (#819) stays when its turned box is on the
+            // panel (#896): it turns about the anchor.
+            let drawn = match angle_degrees.filter(|a| *a != 0.0 && a.is_finite()) {
+                Some(angle) => quad_bounds(&turned_quad(rect, p, angle)),
+                None => rect,
+            };
+            inside_panel(space, &drawn).then_some(AnnotationGeometry::Text(rect))
         }
         AnnotationKind::Arrow { from, to, .. } => {
             let (from, to) = (space.anchor_to_px(from)?, space.anchor_to_px(to)?);
@@ -2716,6 +2727,24 @@ fn placed_label<'a>(text: &'a RichText, rect: RectF, measured: &MeasuredText) ->
         },
         rotation: None,
         outline: None,
+    }
+}
+
+/// The screen box around the corners `quad`.
+fn quad_bounds(quad: &[[f32; 2]; 4]) -> RectF {
+    let (mut x0, mut y0) = (f32::INFINITY, f32::INFINITY);
+    let (mut x1, mut y1) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+    for [x, y] in quad {
+        x0 = x0.min(*x);
+        y0 = y0.min(*y);
+        x1 = x1.max(*x);
+        y1 = y1.max(*y);
+    }
+    RectF {
+        x: x0,
+        y: y0,
+        width: x1 - x0,
+        height: y1 - y0,
     }
 }
 

@@ -377,3 +377,24 @@ fn labels_with_and_without_descenders_share_one_baseline() {
         );
     }
 }
+
+/// Turned timestamp labels (#819) are planned by the room turned
+/// neighbours need, not by their level width: long labels turned steeply
+/// stand closer, so more dates fit along the same axis.
+#[test]
+fn turned_timestamp_labels_are_planned_by_their_turned_room() {
+    let mut chart = timeline();
+    chart.config_mut().bottom_x.label_style.format = LabelFormat::Timestamp(
+        TimestampLabelFormat::new()
+            .with_label(TimestampLabelMode::Pattern("%Y-%m-%d %H:%M".into())),
+    );
+    let level = labels(chart.config(), Side::Bottom);
+    chart.config_mut().bottom_x.label_style.angle_degrees = Some(-60.0);
+    let turned = labels(chart.config(), Side::Bottom);
+    assert!(
+        turned.len() > level.len() + 2,
+        "turned {} labels, level {}",
+        turned.len(),
+        level.len()
+    );
+}
