@@ -374,7 +374,7 @@ pub(in crate::renderer) struct PickWarmup {
     /// The config and series revisions and the shader set it was scheduled
     /// for: a generation stamp, so an edit that moves either revision
     /// schedules it again.
-    pub(in crate::renderer) stamp: (RenderRevision, RenderRevision, ShaderSet),
+    pub(in crate::renderer) stamp: (RenderRevision, RenderRevision, AssemblySet),
     /// The compile queue's settled count when the frame last created the
     /// pipelines whose compiles had resolved; `None` once every one has
     /// been created or has ended any other way.

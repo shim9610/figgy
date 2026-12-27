@@ -40,10 +40,10 @@ fn all_shader_compilation_times_and_entry_coverage() {
     // same constructors run for each, so every entry of every module is
     // measured in both.
     for (set, samples) in [
-        (ShaderSet::Basic, 1),
-        (ShaderSet::Basic, 4),
-        (ShaderSet::Full, 1),
-        (ShaderSet::Full, 4),
+        (AssemblySet::Basic, 1),
+        (AssemblySet::Basic, 4),
+        (AssemblySet::Mercator, 1),
+        (AssemblySet::Mercator, 4),
     ] {
         let mut renderer = Renderer::try_new_with_sample_count(
             gpu.clone(),
@@ -52,9 +52,9 @@ fn all_shader_compilation_times_and_entry_coverage() {
             samples,
         )
         .unwrap();
-        assert_eq!(renderer.shader_set(), ShaderSet::Basic);
-        renderer.admit_full_shaders(set == ShaderSet::Full);
-        assert_eq!(renderer.shader_set(), set);
+        assert_eq!(renderer.pipelines.shaders.set, AssemblySet::Basic);
+        renderer.admit_shaders(set);
+        assert_eq!(renderer.pipelines.shaders.set, set);
         crate::test_gpu::block_on(renderer.prewarm_all(crate::PrewarmOptions::new())).unwrap();
         // No shader or pipeline creation at all, even a compiler-cache hit.
         let before = capture::counts();
@@ -360,7 +360,7 @@ fn all_shader_compilation_times_and_entry_coverage() {
     assert!(missing.is_empty(), "Unmeasured entries: {missing:?}");
     // Both assemblies of every module by cuts were compiled.
     for (name, by_set) in crate::shader_assembly::MODULES_BY_SET {
-        for (which, assembled) in [("basic", by_set.basic), ("full", by_set.full)] {
+        for (which, assembled) in [("basic", by_set.basic), ("mercator", by_set.mercator)] {
             assert!(
                 capture
                     .sources
@@ -379,7 +379,7 @@ fn all_shader_compilation_times_and_entry_coverage() {
     // under the basic source (#299): no entry is keyed by a full source,
     // and every basic source that has pipelines is there.
     for (name, by_set) in crate::shader_assembly::MODULES_BY_SET {
-        let full_key = crate::gpu_compile::source_key(&by_set.full.source());
+        let full_key = crate::gpu_compile::source_key(&by_set.mercator.source());
         let basic_key = crate::gpu_compile::source_key(&by_set.basic.source());
         let keyed = |key: &str| {
             contract["pipelines"]

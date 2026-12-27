@@ -3,7 +3,7 @@
 //! the unit quad and the AxisLayer handle a composited layer is drawn from.
 
 use super::*;
-use crate::shader_assembly::ShaderSet;
+use crate::shader_assembly::AssemblySet;
 
 /// Upload an RGBA8 pixel array to a 2D texture, usable as `TEXTURE_BINDING`
 /// and `COPY_DST`. No mipmaps, no MSAA.
@@ -434,7 +434,7 @@ impl RenderPipelineSpec<'_> {
 pub(crate) struct ShaderModules {
     /// Which shader set every data module here was assembled as
     /// (#299): the set of the whole pipeline set built from them.
-    pub set: ShaderSet,
+    pub set: AssemblySet,
     device: wgpu::Device,
     pub fullscreen: wgpu::ShaderModule,
     line: Option<wgpu::ShaderModule>,
@@ -494,7 +494,7 @@ pub(crate) struct ShaderModules {
 }
 
 impl ShaderModules {
-    pub(crate) fn new(device: &wgpu::Device, set: ShaderSet) -> Self {
+    pub(crate) fn new(device: &wgpu::Device, set: AssemblySet) -> Self {
         Self {
             set,
             device: device.clone(),
@@ -929,7 +929,7 @@ impl ShaderModules {
             },
         )
     }
-    fn compile_line(device: &wgpu::Device, set: ShaderSet) -> wgpu::ShaderModule {
+    fn compile_line(device: &wgpu::Device, set: AssemblySet) -> wgpu::ShaderModule {
         crate::gpu_compile::shader_module(
             device,
             wgpu::ShaderModuleDescriptor {
@@ -938,7 +938,7 @@ impl ShaderModules {
             },
         )
     }
-    fn compile_scatter(device: &wgpu::Device, set: ShaderSet) -> wgpu::ShaderModule {
+    fn compile_scatter(device: &wgpu::Device, set: AssemblySet) -> wgpu::ShaderModule {
         crate::gpu_compile::shader_module(
             device,
             wgpu::ShaderModuleDescriptor {
@@ -949,7 +949,7 @@ impl ShaderModules {
             },
         )
     }
-    fn compile_errorbar(device: &wgpu::Device, set: ShaderSet) -> wgpu::ShaderModule {
+    fn compile_errorbar(device: &wgpu::Device, set: AssemblySet) -> wgpu::ShaderModule {
         crate::gpu_compile::shader_module(
             device,
             wgpu::ShaderModuleDescriptor {
@@ -960,7 +960,7 @@ impl ShaderModules {
             },
         )
     }
-    fn compile_bar(device: &wgpu::Device, set: ShaderSet) -> wgpu::ShaderModule {
+    fn compile_bar(device: &wgpu::Device, set: AssemblySet) -> wgpu::ShaderModule {
         crate::gpu_compile::shader_module(
             device,
             wgpu::ShaderModuleDescriptor {
@@ -969,7 +969,7 @@ impl ShaderModules {
             },
         )
     }
-    fn compile_field(device: &wgpu::Device, set: ShaderSet) -> wgpu::ShaderModule {
+    fn compile_field(device: &wgpu::Device, set: AssemblySet) -> wgpu::ShaderModule {
         crate::gpu_compile::shader_module(
             device,
             wgpu::ShaderModuleDescriptor {
@@ -988,7 +988,7 @@ impl ShaderModules {
 /// is not among them: a renderer creates it directly.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn browser_render_sources(
-    set: ShaderSet,
+    set: AssemblySet,
 ) -> [crate::browser_compile::RenderSource<'static>; 7] {
     [
         (
@@ -1111,7 +1111,7 @@ pub(crate) fn browser_render_sources(
 /// at creation, or of none.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn browser_on_demand_source(
-    set: ShaderSet,
+    set: AssemblySet,
     label: &str,
 ) -> Option<crate::browser_compile::RenderSource<'static>> {
     browser_on_demand_sources(set)
@@ -1125,7 +1125,7 @@ pub(crate) fn browser_on_demand_source(
 /// A frame's preparation creates them when a series first needs them.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn browser_on_demand_compute_source(
-    set: ShaderSet,
+    set: AssemblySet,
     label: &str,
 ) -> Option<crate::browser_compile::RenderSource<'static>> {
     const ANCHORS: [(&str, &str); 4] = [
@@ -1201,7 +1201,7 @@ pub(crate) fn browser_on_demand_compute_source(
 /// these the pipelines it draws with, for its own target.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn browser_every_render_source(
-    set: ShaderSet,
+    set: AssemblySet,
 ) -> [crate::browser_compile::RenderSource<'static>; 20] {
     let [a, b, c, d, e, f, g] = browser_render_sources(set);
     let [h, i, j, k, l, m, n, o, p, q, r, s, t] = browser_on_demand_sources(set);
@@ -1215,7 +1215,7 @@ pub(crate) fn browser_every_render_source(
 /// the polygon module (#650) and the fish module (#674).
 #[cfg(target_arch = "wasm32")]
 fn browser_on_demand_sources(
-    set: ShaderSet,
+    set: AssemblySet,
 ) -> [crate::browser_compile::RenderSource<'static>; 13] {
     use super::cartoon::CartoonPass;
     use super::molecule::MoleculePass;
@@ -1389,7 +1389,7 @@ pub(crate) async fn prewarm_browser_render_feature(
     target_format: wgpu::TextureFormat,
     sample_count: u32,
     feature: Option<crate::PreparationFeature>,
-    set: ShaderSet,
+    set: AssemblySet,
     queue: Option<&crate::browser_compile::CompileQueue>,
     observer: &mut dyn FnMut(crate::InitEvent),
 ) -> Result<(), String> {

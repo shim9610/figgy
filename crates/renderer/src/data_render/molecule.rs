@@ -42,7 +42,7 @@ pub const MOLECULE_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate
 
 /// The full assembly of [`MOLECULE_SHADER_BY_SET`].
 #[cfg(any(test, feature = "test-internals"))]
-pub const MOLECULE_SHADER: crate::shader_assembly::Assembled = MOLECULE_SHADER_BY_SET.full;
+pub const MOLECULE_SHADER: crate::shader_assembly::Assembled = MOLECULE_SHADER_BY_SET.mercator;
 
 /// Vertices per quad, an atom's or a bond slot's: two triangles.
 pub const MOLECULE_QUAD_VERTICES: u32 = 6;
@@ -240,7 +240,7 @@ impl MoleculePass {
     }
 
     /// The module source for `set`.
-    pub fn source(self, set: crate::shader_assembly::ShaderSet) -> String {
+    pub fn source(self, set: crate::shader_assembly::AssemblySet) -> String {
         MOLECULE_SHADER_BY_SET.of(set).source()
     }
 }
@@ -480,15 +480,16 @@ mod tests {
     /// and no field, contour, polar or probability code in the basic set.
     #[test]
     fn the_impostor_module_reaches_only_its_fragments() {
-        use crate::shader_assembly::ShaderSet;
+        use crate::shader_assembly::AssemblySet;
         for module in [MOLECULE_SHADER_BY_SET] {
-            let basic = module.of(ShaderSet::Basic);
+            let basic = module.of(AssemblySet::Basic);
             for fragment in basic.fragments {
                 assert!(
                     !fragment.contains("field")
                         && !fragment.contains("contour")
                         && !fragment.ends_with("/polar.wgsl")
                         && !fragment.ends_with("/probability.wgsl")
+                        && !fragment.ends_with("/mercator.wgsl")
                         && !fragment.ends_with("/axis_cuts.wgsl"),
                     "{fragment}"
                 );

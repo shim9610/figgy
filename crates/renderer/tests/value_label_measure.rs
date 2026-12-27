@@ -1936,8 +1936,9 @@ fn first_frame_and_first_pick() {
     };
     for (module, _) in renderer::shader_assembly::MODULES_BY_SET {
         for set in [
-            renderer::shader_assembly::ShaderSet::Basic,
-            renderer::shader_assembly::ShaderSet::Full,
+            renderer::shader_assembly::AssemblySet::Basic,
+            renderer::shader_assembly::AssemblySet::Full,
+            renderer::shader_assembly::AssemblySet::Mercator,
         ] {
             let bytes = renderer::shader_assembly::module_by_set(module, set)
                 .map_or(0, |source| source.len());

@@ -1494,6 +1494,7 @@ fn measure_genomic_region_selection() {
     use renderer::{RegionSelectRequest, SelectionRegion};
 
     for set in [renderer::ShaderSet::Basic, renderer::ShaderSet::Full] {
+        let set = renderer::shader_assembly::AssemblySet::from(set);
         let source =
             renderer::shader_assembly::module_by_set("pick_select_region_genomic", set).unwrap();
         eprintln!("measure: module {set:?} {} bytes", source.len());

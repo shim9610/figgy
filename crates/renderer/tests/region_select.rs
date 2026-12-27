@@ -659,6 +659,7 @@ fn a_million_rows_with_large_lassos() {
 #[ignore = "measurement"]
 fn measure_region_selection() {
     for set in [renderer::ShaderSet::Basic, renderer::ShaderSet::Full] {
+        let set = renderer::shader_assembly::AssemblySet::from(set);
         let source = renderer::shader_assembly::module_by_set("pick_select_region", set).unwrap();
         eprintln!("measure: module {set:?} {} bytes", source.len());
     }

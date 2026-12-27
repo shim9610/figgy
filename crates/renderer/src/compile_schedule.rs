@@ -25,7 +25,7 @@
 
 use std::collections::VecDeque;
 
-use crate::shader_assembly::ShaderSet;
+use crate::shader_assembly::AssemblySet;
 
 /// Compiles in flight when the platform does not report its core count.
 pub(crate) const FALLBACK_COMPILE_LIMIT: usize = 4;
@@ -121,7 +121,7 @@ pub(crate) enum LabelReadiness {
 /// One scheduled compile: one pipeline descriptor of one shader set.
 #[derive(Debug)]
 pub(crate) struct ScheduledCompile {
-    pub(crate) set: ShaderSet,
+    pub(crate) set: AssemblySet,
     /// The pipeline label (`figgy line columnar pipeline`).
     pub(crate) label: String,
     /// The progress stage it reports under (`precise line`).
@@ -209,7 +209,7 @@ impl CompileSchedule {
     }
 
     /// The current frame needs the pipelines of `set` labelled `label`.
-    pub(crate) fn mark_wanted(&mut self, set: ShaderSet, label: &str) {
+    pub(crate) fn mark_wanted(&mut self, set: AssemblySet, label: &str) {
         let frame = self.frame;
         for compile in &mut self.compiles {
             if compile.set == set && compile.label == label {
@@ -221,7 +221,7 @@ impl CompileSchedule {
     /// The label of each compile of `set` the last frame needed, once per
     /// compile. Only the browser's export reads it.
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    pub(crate) fn for_each_wanted(&self, set: ShaderSet, mut each: impl FnMut(&str)) {
+    pub(crate) fn for_each_wanted(&self, set: AssemblySet, mut each: impl FnMut(&str)) {
         for compile in &self.compiles {
             if self.in_scope(compile, set, Scope::Screen) {
                 each(&compile.label);
@@ -231,7 +231,7 @@ impl CompileSchedule {
 
     /// Whether compile `index` is in `scope` for `set`: of the set, and for
     /// [`Scope::Screen`] needed by the last frame.
-    fn in_scope(&self, compile: &ScheduledCompile, set: ShaderSet, scope: Scope) -> bool {
+    fn in_scope(&self, compile: &ScheduledCompile, set: AssemblySet, scope: Scope) -> bool {
         compile.set == set
             && !compile.pick
             && match scope {
@@ -246,7 +246,7 @@ impl CompileSchedule {
     /// compiles aside.
     pub(crate) fn scope_state(
         &self,
-        set: ShaderSet,
+        set: AssemblySet,
         scope: Scope,
     ) -> Result<bool, (usize, CompileOutcome)> {
         let mut pending = false;
@@ -271,7 +271,7 @@ impl CompileSchedule {
     /// retired, in schedule order.
     pub(crate) fn for_each_failure(
         &self,
-        set: ShaderSet,
+        set: AssemblySet,
         mut each: impl FnMut(&ScheduledCompile, &CompileOutcome),
     ) {
         for compile in self
@@ -329,7 +329,7 @@ impl CompileSchedule {
     /// names it. A readiness handle (#315) reads it instead of the
     /// renderer's own set, which it cannot borrow.
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    pub(crate) fn current_set(&self) -> Option<ShaderSet> {
+    pub(crate) fn current_set(&self) -> Option<AssemblySet> {
         self.compiles.last().map(|compile| compile.set)
     }
 
@@ -340,7 +340,7 @@ impl CompileSchedule {
 
     /// Schedule one compile after every waiting one; its index. After the
     /// device was lost it ends at once as [`CompileOutcome::DeviceLost`].
-    pub(crate) fn push(&mut self, set: ShaderSet, label: String, stage: &'static str) -> usize {
+    pub(crate) fn push(&mut self, set: AssemblySet, label: String, stage: &'static str) -> usize {
         self.push_compile(set, label, stage, false)
     }
 
@@ -348,7 +348,7 @@ impl CompileSchedule {
     /// compile, the way [`Self::prioritize`] moves one; its index. Labelled
     /// by its pipeline label, so [`Self::readiness`] and [`Self::wait_index`] find
     /// it; the screen's counts, waits and failures leave it out.
-    pub(crate) fn push_pick(&mut self, set: ShaderSet, label: String) -> usize {
+    pub(crate) fn push_pick(&mut self, set: AssemblySet, label: String) -> usize {
         let index = self.push_compile(set, label, "picking", true);
         if let Some(position) = self.waiting.iter().position(|&waiting| waiting == index) {
             self.waiting.remove(position);
@@ -358,7 +358,7 @@ impl CompileSchedule {
     }
 
     /// The last compile of `set` labelled `label`, for a waiter.
-    pub(crate) fn wait_index(&self, set: ShaderSet, label: &str) -> Option<usize> {
+    pub(crate) fn wait_index(&self, set: AssemblySet, label: &str) -> Option<usize> {
         self.compiles
             .iter()
             .rposition(|compile| compile.set == set && compile.label == label)
@@ -366,7 +366,7 @@ impl CompileSchedule {
 
     fn push_compile(
         &mut self,
-        set: ShaderSet,
+        set: AssemblySet,
         label: String,
         stage: &'static str,
         pick: bool,
@@ -448,7 +448,7 @@ impl CompileSchedule {
     /// Move every waiting compile of `set` labelled `label` ahead of all
     /// other waiting ones; an issued one is left as it is. Returns whether
     /// one moved.
-    pub(crate) fn prioritize(&mut self, set: ShaderSet, label: &str) -> bool {
+    pub(crate) fn prioritize(&mut self, set: AssemblySet, label: &str) -> bool {
         let mut moved = 0;
         let mut i = 0;
         while i < self.waiting.len() {
@@ -468,7 +468,7 @@ impl CompileSchedule {
     /// scheduled: every compile of `from` not issued yet ends as superseded
     /// by the compile of `to` with its label, or as retired when `to` has
     /// none. Issued ones run to the end.
-    pub(crate) fn supersede(&mut self, from: ShaderSet, to: ShaderSet) {
+    pub(crate) fn supersede(&mut self, from: AssemblySet, to: AssemblySet) {
         let compiles = &mut self.compiles;
         let mut ended = 0;
         self.waiting.retain(|&index| {
@@ -512,7 +512,7 @@ impl CompileSchedule {
     /// The compiles of `set` in `scope`, a waiting compile counted as
     /// compiling and every other ending but a supersession or retirement
     /// counted as failed.
-    pub(crate) fn counts(&self, set: ShaderSet, scope: Scope) -> Counts {
+    pub(crate) fn counts(&self, set: AssemblySet, scope: Scope) -> Counts {
         let mut counts = Counts::default();
         for compile in &self.compiles {
             if !self.in_scope(compile, set, scope) {
@@ -532,7 +532,7 @@ impl CompileSchedule {
     }
 
     /// What a frame may do with the pipelines of `set` labelled `label`.
-    pub(crate) fn readiness(&self, set: ShaderSet, label: &str) -> LabelReadiness {
+    pub(crate) fn readiness(&self, set: AssemblySet, label: &str) -> LabelReadiness {
         let mut tracked = false;
         let mut all_ready = true;
         for compile in &self.compiles {
@@ -566,7 +566,7 @@ mod tests {
     fn schedule(limit: usize, labels: &[&str]) -> CompileSchedule {
         let mut schedule = CompileSchedule::new(limit);
         for label in labels {
-            schedule.push(ShaderSet::Basic, (*label).to_owned(), "stage");
+            schedule.push(AssemblySet::Basic, (*label).to_owned(), "stage");
         }
         schedule
     }
@@ -589,18 +589,18 @@ mod tests {
         let first = schedule.issue_next().unwrap();
         assert_eq!(schedule.compile(first).label, LINE);
         assert_eq!(
-            schedule.readiness(ShaderSet::Basic, PICK),
+            schedule.readiness(AssemblySet::Basic, PICK),
             LabelReadiness::Untracked
         );
-        assert_eq!(schedule.wait_index(ShaderSet::Basic, PICK), None);
-        let pick = schedule.push_pick(ShaderSet::Basic, PICK.to_owned());
-        assert_eq!(schedule.wait_index(ShaderSet::Basic, PICK), Some(pick));
-        assert_eq!(schedule.wait_index(ShaderSet::Full, PICK), None);
+        assert_eq!(schedule.wait_index(AssemblySet::Basic, PICK), None);
+        let pick = schedule.push_pick(AssemblySet::Basic, PICK.to_owned());
+        assert_eq!(schedule.wait_index(AssemblySet::Basic, PICK), Some(pick));
+        assert_eq!(schedule.wait_index(AssemblySet::Full, PICK), None);
         assert_eq!(
-            schedule.readiness(ShaderSet::Basic, PICK),
+            schedule.readiness(AssemblySet::Basic, PICK),
             LabelReadiness::Pending
         );
-        let all = schedule.counts(ShaderSet::Basic, Scope::All);
+        let all = schedule.counts(AssemblySet::Basic, Scope::All);
         assert_eq!((all.total, all.compiling), (2, 2), "{all:?}");
         // The issued draw compile keeps its slot; the pick is next.
         assert_eq!(schedule.issue_next(), None);
@@ -613,27 +613,30 @@ mod tests {
             WaitStep::Ended(rejected(RejectReason::Internal))
         );
         assert_eq!(
-            schedule.readiness(ShaderSet::Basic, PICK),
+            schedule.readiness(AssemblySet::Basic, PICK),
             LabelReadiness::Ended
         );
         // Its failure is not the screen's: the frame's waits and failures
         // see the draw compiles only.
-        assert_eq!(schedule.scope_state(ShaderSet::Basic, Scope::All), Ok(true));
+        assert_eq!(
+            schedule.scope_state(AssemblySet::Basic, Scope::All),
+            Ok(true)
+        );
         let mut failures = 0;
-        schedule.for_each_failure(ShaderSet::Basic, |_, _| failures += 1);
+        schedule.for_each_failure(AssemblySet::Basic, |_, _| failures += 1);
         assert_eq!(failures, 0);
         let field = schedule.issue_next().unwrap();
         assert_eq!(schedule.compile(field).label, FIELD);
         schedule.settle(field, CompileOutcome::Ready);
         assert_eq!(
-            schedule.scope_state(ShaderSet::Basic, Scope::All),
+            schedule.scope_state(AssemblySet::Basic, Scope::All),
             Ok(false)
         );
-        let all = schedule.counts(ShaderSet::Basic, Scope::All);
+        let all = schedule.counts(AssemblySet::Basic, Scope::All);
         assert_eq!((all.total, all.ready, all.failed), (2, 2, 0), "{all:?}");
         // A second compile of the label is the one a waiter follows.
-        let again = schedule.push_pick(ShaderSet::Basic, PICK.to_owned());
-        assert_eq!(schedule.wait_index(ShaderSet::Basic, PICK), Some(again));
+        let again = schedule.push_pick(AssemblySet::Basic, PICK.to_owned());
+        assert_eq!(schedule.wait_index(AssemblySet::Basic, PICK), Some(again));
     }
 
     /// The core count when it is reported, the fallback when it is not.
@@ -715,7 +718,7 @@ mod tests {
                 ready,
                 compiling,
                 failed,
-            } = s.counts(ShaderSet::Basic, Scope::All);
+            } = s.counts(AssemblySet::Basic, Scope::All);
             assert_eq!((total, compiling), (labels.len(), 0));
             assert_eq!(ready + failed, total);
             assert!(failed > 0);
@@ -730,26 +733,29 @@ mod tests {
         assert_eq!(s.issue_next(), Some(0));
         assert_eq!(s.issue_next(), Some(1));
         assert_eq!(s.issue_next(), None);
-        assert!(s.prioritize(ShaderSet::Basic, FIELD));
-        assert!(!s.prioritize(ShaderSet::Full, FIELD));
+        assert!(s.prioritize(AssemblySet::Basic, FIELD));
+        assert!(!s.prioritize(AssemblySet::Full, FIELD));
         // A label already issued does not move.
-        assert!(!s.prioritize(ShaderSet::Basic, "a"));
+        assert!(!s.prioritize(AssemblySet::Basic, "a"));
         s.settle(0, CompileOutcome::Ready);
         assert_eq!(s.issue_next(), Some(5), "the field is next");
         s.settle(1, CompileOutcome::Ready);
         assert_eq!(s.issue_next(), Some(2));
         assert_eq!(
-            s.readiness(ShaderSet::Basic, FIELD),
+            s.readiness(AssemblySet::Basic, FIELD),
             LabelReadiness::Pending
         );
         s.settle(5, CompileOutcome::Ready);
-        assert_eq!(s.readiness(ShaderSet::Basic, FIELD), LabelReadiness::Ready);
         assert_eq!(
-            s.readiness(ShaderSet::Basic, "nothing"),
+            s.readiness(AssemblySet::Basic, FIELD),
+            LabelReadiness::Ready
+        );
+        assert_eq!(
+            s.readiness(AssemblySet::Basic, "nothing"),
             LabelReadiness::Untracked
         );
         assert_eq!(
-            s.readiness(ShaderSet::Full, FIELD),
+            s.readiness(AssemblySet::Full, FIELD),
             LabelReadiness::Untracked
         );
     }
@@ -762,9 +768,12 @@ mod tests {
         let mut s = schedule(4, &[LINE, LINE]);
         let (a, b) = (s.issue_next().unwrap(), s.issue_next().unwrap());
         s.settle(a, CompileOutcome::Ready);
-        assert_eq!(s.readiness(ShaderSet::Basic, LINE), LabelReadiness::Pending);
+        assert_eq!(
+            s.readiness(AssemblySet::Basic, LINE),
+            LabelReadiness::Pending
+        );
         s.settle(b, rejected(RejectReason::Internal));
-        assert_eq!(s.readiness(ShaderSet::Basic, LINE), LabelReadiness::Ended);
+        assert_eq!(s.readiness(AssemblySet::Basic, LINE), LabelReadiness::Ended);
         assert_eq!(
             s.wait_step(b),
             WaitStep::Ended(rejected(RejectReason::Internal))
@@ -781,13 +790,13 @@ mod tests {
     #[test]
     fn an_upgrade_supersedes_the_waiting_basic_compiles() {
         let mut s = schedule(1, &["a", "b", "c"]);
-        assert_eq!(s.current_set(), Some(ShaderSet::Basic));
+        assert_eq!(s.current_set(), Some(AssemblySet::Basic));
         let first = s.issue_next().unwrap();
-        let full_a = s.push(ShaderSet::Full, "a".to_owned(), "stage");
-        let full_b = s.push(ShaderSet::Full, "b".to_owned(), "stage");
-        s.supersede(ShaderSet::Basic, ShaderSet::Full);
+        let full_a = s.push(AssemblySet::Full, "a".to_owned(), "stage");
+        let full_b = s.push(AssemblySet::Full, "b".to_owned(), "stage");
+        s.supersede(AssemblySet::Basic, AssemblySet::Full);
         // The queue serves the set it moved to (#315).
-        assert_eq!(s.current_set(), Some(ShaderSet::Full));
+        assert_eq!(s.current_set(), Some(AssemblySet::Full));
         assert_eq!(
             s.compile(1).state,
             CompileState::Settled(CompileOutcome::Superseded { by: full_b })
@@ -805,9 +814,9 @@ mod tests {
         s.settle(full_b, CompileOutcome::Ready);
         assert_eq!(s.wait_step(1), WaitStep::Ended(CompileOutcome::Ready));
         assert_eq!(s.wait_step(2), WaitStep::Ended(CompileOutcome::Retired));
-        assert_eq!(s.readiness(ShaderSet::Basic, "a"), LabelReadiness::Ready);
+        assert_eq!(s.readiness(AssemblySet::Basic, "a"), LabelReadiness::Ready);
         assert_eq!(
-            s.counts(ShaderSet::Basic, Scope::All),
+            s.counts(AssemblySet::Basic, Scope::All),
             Counts {
                 total: 1,
                 ready: 1,
@@ -816,7 +825,7 @@ mod tests {
             }
         );
         assert_eq!(
-            s.counts(ShaderSet::Full, Scope::All),
+            s.counts(AssemblySet::Full, Scope::All),
             Counts {
                 total: 2,
                 ready: 2,
@@ -843,13 +852,13 @@ mod tests {
         }
         s.settle(a, CompileOutcome::Ready);
         assert_eq!(s.wait_step(a), WaitStep::Ended(CompileOutcome::DeviceLost));
-        let late = s.push(ShaderSet::Full, "a".to_owned(), "stage");
+        let late = s.push(AssemblySet::Full, "a".to_owned(), "stage");
         assert_eq!(
             s.wait_step(late),
             WaitStep::Ended(CompileOutcome::DeviceLost)
         );
         assert_eq!(s.issue_next(), None);
-        assert_eq!(s.readiness(ShaderSet::Basic, "a"), LabelReadiness::Ended);
+        assert_eq!(s.readiness(AssemblySet::Basic, "a"), LabelReadiness::Ended);
     }
 
     /// Cancelling ends every compile not ended yet and keeps the ones that
@@ -878,31 +887,31 @@ mod tests {
     #[test]
     fn the_screen_is_what_the_last_frame_needed() {
         let mut s = schedule(4, &[LINE, FIELD, "other"]);
-        assert_eq!(s.scope_state(ShaderSet::Basic, Scope::Screen), Ok(false));
+        assert_eq!(s.scope_state(AssemblySet::Basic, Scope::Screen), Ok(false));
         s.begin_frame();
-        s.mark_wanted(ShaderSet::Basic, FIELD);
-        let screen = s.counts(ShaderSet::Basic, Scope::Screen);
+        s.mark_wanted(AssemblySet::Basic, FIELD);
+        let screen = s.counts(AssemblySet::Basic, Scope::Screen);
         assert_eq!((screen.total, screen.compiling), (1, 1));
-        assert_eq!(s.counts(ShaderSet::Basic, Scope::All).total, 3);
-        assert_eq!(s.scope_state(ShaderSet::Basic, Scope::Screen), Ok(true));
+        assert_eq!(s.counts(AssemblySet::Basic, Scope::All).total, 3);
+        assert_eq!(s.scope_state(AssemblySet::Basic, Scope::Screen), Ok(true));
         let (line, field) = (s.issue_next().unwrap(), s.issue_next().unwrap());
         s.settle(field, CompileOutcome::Ready);
-        assert_eq!(s.scope_state(ShaderSet::Basic, Scope::Screen), Ok(false));
-        assert_eq!(s.scope_state(ShaderSet::Basic, Scope::All), Ok(true));
+        assert_eq!(s.scope_state(AssemblySet::Basic, Scope::Screen), Ok(false));
+        assert_eq!(s.scope_state(AssemblySet::Basic, Scope::All), Ok(true));
         s.settle(line, rejected(RejectReason::Validation));
         assert_eq!(
-            s.scope_state(ShaderSet::Basic, Scope::All),
+            s.scope_state(AssemblySet::Basic, Scope::All),
             Err((line, rejected(RejectReason::Validation)))
         );
         // The next frame needs the line, whose compile failed.
         s.begin_frame();
-        s.mark_wanted(ShaderSet::Basic, LINE);
+        s.mark_wanted(AssemblySet::Basic, LINE);
         assert_eq!(
-            s.scope_state(ShaderSet::Basic, Scope::Screen),
+            s.scope_state(AssemblySet::Basic, Scope::Screen),
             Err((line, rejected(RejectReason::Validation)))
         );
         let mut failures = Vec::new();
-        s.for_each_failure(ShaderSet::Basic, |compile, outcome| {
+        s.for_each_failure(AssemblySet::Basic, |compile, outcome| {
             failures.push((compile.label.clone(), outcome.clone()));
         });
         assert_eq!(

@@ -107,7 +107,7 @@ pub const VECTOR_POINTS_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = 
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
 pub const VECTOR_POINTS_SHADER: crate::shader_assembly::Assembled =
-    VECTOR_POINTS_SHADER_BY_SET.full;
+    VECTOR_POINTS_SHADER_BY_SET.mercator;
 
 /// The assembled vector module for [`VectorInput::Grid`].
 pub const VECTOR_GRID_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
@@ -129,7 +129,8 @@ pub const VECTOR_GRID_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cr
 /// The full assembly of [`VECTOR_GRID_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
-pub const VECTOR_GRID_SHADER: crate::shader_assembly::Assembled = VECTOR_GRID_SHADER_BY_SET.full;
+pub const VECTOR_GRID_SHADER: crate::shader_assembly::Assembled =
+    VECTOR_GRID_SHADER_BY_SET.mercator;
 
 /// The assembled vector module for [`VectorInput::Path`]: the streamline
 /// arrowheads. The glyph and projection fragments are the point form's.
@@ -154,7 +155,8 @@ pub const VECTOR_PATH_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cr
 /// The full assembly of [`VECTOR_PATH_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
-pub const VECTOR_PATH_SHADER: crate::shader_assembly::Assembled = VECTOR_PATH_SHADER_BY_SET.full;
+pub const VECTOR_PATH_SHADER: crate::shader_assembly::Assembled =
+    VECTOR_PATH_SHADER_BY_SET.mercator;
 
 /// The assembled vector module for [`VectorInput::Points3d`]: the point
 /// form with the flat projection replaced by the camera
@@ -184,7 +186,7 @@ pub const VECTOR_POINTS_3D_SHADER_BY_SET: crate::shader_assembly::AssembledBySet
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
 pub const VECTOR_POINTS_3D_SHADER: crate::shader_assembly::Assembled =
-    VECTOR_POINTS_3D_SHADER_BY_SET.full;
+    VECTOR_POINTS_3D_SHADER_BY_SET.mercator;
 
 /// The assembled vector module for [`VectorInput::Edges`] (#669): the
 /// glyph, projection and input bindings of the other forms, the marker
@@ -212,7 +214,8 @@ pub const VECTOR_EDGES_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = c
 );
 /// The full assembly of [`VECTOR_EDGES_SHADER_BY_SET`].
 #[cfg(all(feature = "network", any(test, feature = "test-internals")))]
-pub const VECTOR_EDGES_SHADER: crate::shader_assembly::Assembled = VECTOR_EDGES_SHADER_BY_SET.full;
+pub const VECTOR_EDGES_SHADER: crate::shader_assembly::Assembled =
+    VECTOR_EDGES_SHADER_BY_SET.mercator;
 
 /// The full assembled WGSL source of one input form, spliced at compile
 /// time. `shader_assembly`'s
@@ -220,11 +223,11 @@ pub const VECTOR_EDGES_SHADER: crate::shader_assembly::Assembled = VECTOR_EDGES_
 /// list.
 #[cfg(any(test, feature = "test-internals"))]
 pub fn assemble(input: VectorInput) -> String {
-    assemble_by_set(input, crate::shader_assembly::ShaderSet::Full)
+    assemble_by_set(input, crate::shader_assembly::AssemblySet::Full)
 }
 
 /// [`assemble`] for either shader set (#299).
-pub fn assemble_by_set(input: VectorInput, set: crate::shader_assembly::ShaderSet) -> String {
+pub fn assemble_by_set(input: VectorInput, set: crate::shader_assembly::AssemblySet) -> String {
     match input {
         VectorInput::Points => VECTOR_POINTS_SHADER_BY_SET.of(set).source(),
         VectorInput::Grid => VECTOR_GRID_SHADER_BY_SET.of(set).source(),
@@ -238,7 +241,7 @@ pub fn assemble_by_set(input: VectorInput, set: crate::shader_assembly::ShaderSe
 pub(crate) fn shader_module(
     device: &wgpu::Device,
     input: VectorInput,
-    set: crate::shader_assembly::ShaderSet,
+    set: crate::shader_assembly::AssemblySet,
 ) -> wgpu::ShaderModule {
     crate::gpu_compile::shader_module(
         device,

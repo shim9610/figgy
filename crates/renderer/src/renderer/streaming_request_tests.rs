@@ -2616,7 +2616,7 @@ fn a_stream_draw_that_gains_an_axis_break_is_refused() {
     ];
     r.submit_chart_stream_draw(ticket, &inputs, &view, &target)
         .unwrap();
-    assert_eq!(r.shader_set(), ShaderSet::Basic);
+    assert_eq!(r.pipelines.shaders.set, AssemblySet::Basic);
 
     let mut broken = config.clone();
     broken.left_y.breaks = Some(
@@ -2650,7 +2650,7 @@ fn a_stream_draw_that_gains_an_axis_break_is_refused() {
         view: &broken_view,
     }];
     let _ = r.prepare_registered_mixed(&panels);
-    assert_eq!(r.shader_set(), ShaderSet::Full);
+    assert_eq!(r.pipelines.shaders.set, AssemblySet::Full);
     // Without the break the chart streams again.
     r.set_chart_config(a, config).unwrap();
     r.begin_chart_stream_draw(a, &view, &target, 1).unwrap();

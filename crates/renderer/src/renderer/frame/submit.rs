@@ -311,13 +311,15 @@ impl Renderer {
     pub(super) fn prepare_unreported(&mut self, items: &[PanelDraw<'_>]) -> Result<PreparedFrame> {
         self.check_device_and_pool()?;
         // The one point where a frame's charts are known before any of its
-        // pipelines is compiled (#299): a break, a probability axis or
-        // polar coordinates on any layer of any chart move the renderer to
-        // the full shaders.
-        self.admit_full_shaders(
+        // pipelines is compiled (#299): a break, a probability or Web
+        // Mercator axis or polar coordinates on any layer of any chart move
+        // the renderer to a set that holds them.
+        self.admit_shaders(
             items
                 .iter()
-                .any(|item| config_needs_full_shaders(item.chart_config)),
+                .map(|item| config_shader_set(item.chart_config))
+                .max()
+                .unwrap_or_default(),
         );
         for item in items {
             for series in item.series {

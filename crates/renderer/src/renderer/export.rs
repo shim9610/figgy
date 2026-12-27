@@ -881,7 +881,7 @@ impl Renderer {
         self.export_begin(series)?;
         #[cfg(target_arch = "wasm32")]
         {
-            self.admit_full_shaders(config_needs_full_shaders(chart.config()));
+            self.admit_shaders(config_shader_set(chart.config()));
             let size = export_size(chart.config(), options.scale, options.scope);
             if let Some(readiness) = self.schedule_export_compiles(size) {
                 return Ok(Some(readiness));
@@ -958,9 +958,9 @@ impl Renderer {
             .get(&id)
             .ok_or(FiggyError::UnknownChart { id })?
             .config;
-        let full = config_needs_full_shaders(config);
+        let needed = config_shader_set(config);
         let size = export_size(config, scale, scope);
-        self.admit_full_shaders(full);
+        self.admit_shaders(needed);
         Ok(self.schedule_export_compiles(size))
     }
 
@@ -973,7 +973,7 @@ impl Renderer {
         self.export_begin(series)?;
         #[cfg(target_arch = "wasm32")]
         {
-            self.admit_full_shaders(config_needs_full_shaders(chart.config()));
+            self.admit_shaders(config_shader_set(chart.config()));
             let size = export_size(chart.config(), options.scale, options.scope);
             if let Some(readiness) = self.schedule_export_compiles(size) {
                 return Ok(ExportStep::NotReady(readiness));
@@ -1148,7 +1148,7 @@ impl Renderer {
         {
             let readiness = match &source {
                 ExportSource::Chart { chart, .. } => {
-                    self.admit_full_shaders(config_needs_full_shaders(chart.config()));
+                    self.admit_shaders(config_shader_set(chart.config()));
                     self.schedule_export_compiles(export_size(
                         chart.config(),
                         options.scale,
@@ -1676,7 +1676,7 @@ impl Renderer {
         // (#862) before the synchronous prepare.
         #[cfg(target_arch = "wasm32")]
         {
-            self.admit_full_shaders(config_needs_full_shaders(chart.config()));
+            self.admit_shaders(config_shader_set(chart.config()));
             self.compile_for_export(export_size(
                 chart.config(),
                 options.scale,
@@ -1746,7 +1746,7 @@ impl Renderer {
         // the set `prepare_export_frame` draws with.
         #[cfg(target_arch = "wasm32")]
         {
-            self.admit_full_shaders(config_needs_full_shaders(chart.config()));
+            self.admit_shaders(config_shader_set(chart.config()));
             self.compile_for_export(export_size(chart.config(), scale, scope))
                 .await;
         }
@@ -1777,7 +1777,7 @@ impl Renderer {
         // An export draws through its own pipeline set, of the renderer's
         // shader set, and the renderer's label and scan pipelines
         // (#299).
-        self.admit_full_shaders(config_needs_full_shaders(chart.config()));
+        self.admit_shaders(config_shader_set(chart.config()));
         // The category order tables the chart draws on (#647).
         self.ensure_category_orders(chart.config())?;
         // The rules an export of a held chart has always checked, read from
@@ -2668,7 +2668,7 @@ fn export_readback_error(error: ReadbackError) -> FiggyError {
 /// The compute pipelines an export waits for on the screen's queue: they do
 /// not depend on the target.
 #[cfg(target_arch = "wasm32")]
-fn export_compute_label(set: crate::shader_assembly::ShaderSet) -> impl Fn(&str) -> bool {
+fn export_compute_label(set: crate::shader_assembly::AssemblySet) -> impl Fn(&str) -> bool {
     move |label: &str| data_render::browser_on_demand_compute_source(set, label).is_some()
 }
 
@@ -2763,7 +2763,7 @@ pub struct ExportReadiness {
 struct ExportCompiles {
     export: crate::browser_compile::CompileQueue,
     screen: crate::browser_compile::CompileQueue,
-    set: crate::shader_assembly::ShaderSet,
+    set: crate::shader_assembly::AssemblySet,
 }
 
 impl ExportReadiness {

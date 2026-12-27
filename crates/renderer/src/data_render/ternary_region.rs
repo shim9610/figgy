@@ -29,7 +29,7 @@ pub const TERNARY_REGION_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
 pub const TERNARY_REGION_SHADER: crate::shader_assembly::Assembled =
-    TERNARY_REGION_SHADER_BY_SET.full;
+    TERNARY_REGION_SHADER_BY_SET.mercator;
 
 /// GPU twin: `ternary_region.wgsl::TernaryRegionParams`.
 #[repr(C)]

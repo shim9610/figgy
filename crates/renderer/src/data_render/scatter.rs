@@ -164,7 +164,7 @@ pub(crate) const SCATTER_EMIT_SHADER_BY_SET: crate::shader_assembly::AssembledBy
 /// The full assembly of [`SCATTER_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
-pub(crate) const SCATTER_SHADER: crate::shader_assembly::Assembled = SCATTER_SHADER_BY_SET.full;
+pub(crate) const SCATTER_SHADER: crate::shader_assembly::Assembled = SCATTER_SHADER_BY_SET.mercator;
 
 /// The mapped scatter pipeline over `[transform, style, style map, value
 /// map]` with `(vertex entry, fragment entry, label)`: the precise draw

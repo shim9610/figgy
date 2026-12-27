@@ -168,7 +168,7 @@ mod tests {
         // The fish pick (#674), in the fish module.
         #[cfg(feature = "hierarchy")]
         Case {
-            source: crate::data_render::polygon::FISH_SHADER_BY_SET.full,
+            source: crate::data_render::polygon::FISH_SHADER_BY_SET.mercator,
             array: "polygon_pick_shared",
             width: 64,
             poison: "DataPickCandidate(1u, 2u, 3u, 4u, 5u, 6u, 7.0, 8u)",
@@ -177,7 +177,7 @@ mod tests {
         // The tree pick (#646), in the tree module.
         #[cfg(feature = "hierarchy")]
         Case {
-            source: crate::data_render::TREE_SHADER_BY_SET.full,
+            source: crate::data_render::TREE_SHADER_BY_SET.mercator,
             array: "tree_pick_shared",
             width: 64,
             poison: "DataPickCandidate(1u, 2u, 3u, 4u, 5u, 6u, 7.0, 8u)",

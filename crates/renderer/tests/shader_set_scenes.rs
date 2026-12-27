@@ -41,8 +41,8 @@ use harness::headless_renderer as renderer;
 #[path = "support/playground_scenes.rs"]
 mod scenes;
 
+use renderer::ShaderSet;
 use renderer::config::{AxisScale, ProbabilityScale};
-use renderer::shader_assembly::ShaderSet;
 use renderer::{Chart, Config, ExportOptions, RasterImage, Renderer};
 
 use scenes::SceneKind;
@@ -109,8 +109,19 @@ fn full_renderer() -> Renderer {
 /// Scene `kind` built on `r` and exported as a document at `scale`, and
 /// whether its chart uses one of the three features.
 fn draw(r: &mut Renderer, kind: SceneKind, scale: f32) -> (RasterImage, bool) {
-    let scene = scenes::build(r, kind, BIG_DATA_POINTS)
+    draw_edited(r, kind, scale, |_| {})
+}
+
+/// [`draw`], with the scene's config changed by `edit` first.
+fn draw_edited(
+    r: &mut Renderer,
+    kind: SceneKind,
+    scale: f32,
+    edit: impl Fn(&mut Config),
+) -> (RasterImage, bool) {
+    let mut scene = scenes::build(r, kind, BIG_DATA_POINTS)
         .unwrap_or_else(|error| panic!("{}: {error}", kind.label()));
+    edit(&mut scene.config);
     let chart = Chart::new(scene.config.clone());
     let image = scenes::export_scene(r, &chart, &scene.series, &scene.monotonic, |r, source| {
         r.export_rgba_blocking(source, ExportOptions::document(scale))
@@ -165,6 +176,73 @@ fn the_variants_draw_the_same(kinds: &[SceneKind]) {
                 difference_summary(&first, &second)
             );
         }
+    }
+}
+
+/// Pixels of `a` and `b` that [`same_picture`] refuses.
+fn differing(a: &RasterImage, b: &RasterImage) -> usize {
+    assert_eq!((a.width, a.height), (b.width, b.height));
+    a.rgba
+        .chunks_exact(4)
+        .zip(b.rgba.chunks_exact(4))
+        .filter(|(a, b)| !same_picture(a, b))
+        .count()
+}
+
+/// The full set, which splices the Web Mercator placement's basic twin,
+/// and the Mercator set, which holds every feature (#699), draw the same
+/// chart: a renderer moved to the full set by a probability axis draws
+/// what one a host asked for the full set draws (`require_shader_set`,
+/// the Mercator set), for plain scenes and for each full feature. A chart
+/// with a Web Mercator axis moves the first renderer on, and it then draws
+/// that chart as the second does.
+#[test]
+fn the_full_and_the_mercator_set_draw_the_same() {
+    let mercator_renderer = || {
+        let mut r = renderer();
+        r.require_shader_set(ShaderSet::Full);
+        r
+    };
+    for kind in [
+        SceneKind::Lines,
+        SceneKind::Scatter,
+        SceneKind::Polar,
+        SceneKind::BrokenAxes,
+        SceneKind::ProbabilityPaper,
+    ] {
+        for scale in [1.0f32, 2.0] {
+            let (full, _) = draw(&mut full_renderer(), kind, scale);
+            let (mercator, _) = draw(&mut mercator_renderer(), kind, scale);
+            let count = differing(&full, &mercator);
+            if count > 0 {
+                save_pair(kind, scale, &full, &mercator);
+            }
+            assert_eq!(count, 0, "{} at {scale}x", kind.label());
+        }
+    }
+    let on_mercator = |config: &mut Config| {
+        config.left_y.scale = AxisScale::WebMercator;
+        config.left_y.min = -60.0;
+        config.left_y.max = 60.0;
+    };
+    for scale in [1.0f32, 2.0] {
+        let mut moved = full_renderer();
+        let (first, _) = draw_edited(&mut moved, SceneKind::Scatter, scale, on_mercator);
+        assert_eq!(moved.shader_set(), ShaderSet::Full);
+        let (second, _) = draw_edited(
+            &mut mercator_renderer(),
+            SceneKind::Scatter,
+            scale,
+            on_mercator,
+        );
+        let count = differing(&first, &second);
+        if count > 0 {
+            save_pair(SceneKind::Scatter, scale, &first, &second);
+        }
+        assert_eq!(count, 0, "Web Mercator scatter at {scale}x");
+        // The chart is drawn, not left out: the plain scatter differs.
+        let (plain, _) = draw(&mut mercator_renderer(), SceneKind::Scatter, scale);
+        assert!(differing(&plain, &second) > 0, "{scale}x");
     }
 }
 

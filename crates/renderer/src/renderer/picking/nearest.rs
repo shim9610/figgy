@@ -14,7 +14,7 @@ pub(super) struct NearestPlan {
     pub(super) subplot: Option<usize>,
     /// The layer an exact tie goes to.
     pub(super) active: crate::LayerRef,
-    pub(super) set: ShaderSet,
+    pub(super) set: AssemblySet,
 }
 
 impl Renderer {
@@ -162,7 +162,7 @@ impl Renderer {
                 resource: "nearest pick slots",
             }
         })?;
-        let mut needs_full = false;
+        let mut needed = crate::shader_assembly::AssemblySet::Basic;
         // The layers drawn as panels of their own: a document squeezed
         // below its margins draws its base panel alone, with every series
         // on it (`expand_for_render`), and a layer it does not draw is not
@@ -204,7 +204,7 @@ impl Renderer {
                     .map_or(&*inputs.panel, |member| &inputs.member_panels[member]);
                 let mut transform = data_render::scatter_transform_from_config(panel);
                 transform.marker_window = pick_marker_window(panel, &request, &transform);
-                needs_full |= transform.needs_full_shaders();
+                needed = needed.max(transform.shader_set_needed());
                 let moved = pick_request_for_markers(panel, request);
                 let chart_rect = panel.chart_area.0;
                 let query = crate::gpu_pick::GpuPickQuery {
@@ -390,9 +390,9 @@ impl Renderer {
             }
         }
         let set = self.picker.ready_bundle()?.set;
-        if needs_full && set == ShaderSet::Basic {
+        if set < needed {
             return Err(crate::gpu_pick::GpuPickError::Internal(
-                "a chart with an axis break, a probability axis or polar coordinates is picked with the full shaders",
+                "a chart with an axis break, a probability or Web Mercator axis or polar coordinates is picked with a shader set that holds them",
             ));
         }
         self.picker

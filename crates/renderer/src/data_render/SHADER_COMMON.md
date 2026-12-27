@@ -488,7 +488,8 @@ with their twins, which declare the same functions with none of that code
 | Full fragment | Basic twin | The twin's functions |
 |---|---|---|
 | `axis_cuts.wgsl` | `axis_cuts_basic.wgsl` | `AxisCuts` with no knots; `no_cuts`; `cuts_of` reads nothing; `cut_remap` and `cut_unmap` return their argument; `cut_scale_at` returns 1 |
-| `probability.wgsl` | `probability_basic.wgsl` | `prob_in_domain` is false, so a probability or Web Mercator axis draws no sample; `prob_forward`, `prob_slope`, `prob_inverse`, `merc_data_t` and `merc_inverse` are unreached with code 0 |
+| `probability.wgsl` | `probability_basic.wgsl` | `prob_in_domain` is false, so a probability or Web Mercator axis draws no sample; `prob_forward`, `prob_slope` and `prob_inverse` are unreached with code 0 |
+| `mercator.wgsl` | `mercator_basic.wgsl` | `merc_data_t` and `merc_inverse` are unreached without code 4; the full set splices this twin too (below) |
 | `axis_scale.wgsl` | `axis_scale_basic.wgsl` | `axis_data_t` and `axis_pair_to_t` with the same linear and logarithmic arithmetic, no probability branch and no cut remap |
 | `polar.wgsl` | `polar_basic.wgsl` | `polar_sample_valid` and `polar_fragment_visible` are true on a rectangular chart and false on a polar one; `polar_ndc` and `polar_unproject` are unreached with the polar flag 0 |
 | `field_polar.wgsl` | `field_polar_basic.wgsl` | `field_polar_lookup` misses; `field_lookup` reaches it only with the polar flag set. The contour distance's foot-point walk (`ContourFootWalk`, `contour_foot_walk`, `contour_foot_advance`, #453) ends at once; `contour_foot_begin` starts one only with the polar flag set |
@@ -506,11 +507,20 @@ point is the same and one pipeline descriptor fits both
   fragments have none of them
   (`a_basic_fragment_has_its_full_twins_signatures` holds both rules, and
   each pair's signatures to each other).
+- A third assembly sits between the two (`AssemblySet`, #699): the full
+  set proper splices every full fragment but `mercator.wgsl`, whose basic
+  twin it takes, and the Mercator set splices all of them. The Web Mercator
+  placement is inlined at every call site of an axis position, so it costs
+  every pipeline of a set that holds it whether or not a chart has such an
+  axis (ci/shader-compilation.md, "Where the existing charts' compile time
+  went").
 - A renderer compiles the basic modules until it is first handed a chart
-  with an axis break, a probability axis or polar coordinates on any layer,
-  and the full modules from then on (`Renderer::admit_full_shaders`,
-  ARCHITECTURE.md "Shader sets"). Such a chart is never drawn or picked
-  through a basic module: the draw and the picks refuse it.
+  with an axis break, a probability or Web Mercator axis or polar
+  coordinates on any layer, then the full or the Mercator modules, and
+  moves from the full to the Mercator ones for its first chart with a Web
+  Mercator axis (`Renderer::admit_shaders`, ARCHITECTURE.md "Shader
+  sets"). A chart is never drawn or picked through a set below the one it
+  needs: the draw and the picks refuse it.
 - With no cut, probability code 0 and polar flag 0 the full fragments
   compute what the basic ones do, so a chart with none of the three draws the
   same picture through either; a compiler may still round an edge's coverage
@@ -2755,8 +2765,9 @@ at zoom 18), so the fragment computes the difference relative to `φ₀`:
 pole is omitted; `axis_baseline_ndc` clamps a baseline there to the end on
 its side (south below the equator). `prob_slope(pair, 4)` is `1 / cos φ`,
 the Mercator degrees per degree of latitude. A Web Mercator axis selects the
-full set (`axis_needs_full_shaders`); the basic twin's `merc_data_t` and
-`merc_inverse` are unreached with code 0.
+Mercator set (`axis_shader_set`); the basic twin's `merc_data_t` and
+`merc_inverse` (`mercator_basic.wgsl`, which the basic and the full set
+splice) are unreached without code 4.
 
 **Accuracy.** `web_mercator_axis_places_points_at_every_zoom`
 (`tests/pick_draw_agreement.rs`) draws seven points on windows from zoom 0

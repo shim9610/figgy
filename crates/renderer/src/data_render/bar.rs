@@ -183,7 +183,7 @@ pub(crate) const BAR_LETTER_SHADER_BY_SET: crate::shader_assembly::AssembledBySe
 /// The full assembly of [`BAR_LETTER_SHADER_BY_SET`].
 #[cfg(all(feature = "sequence", any(test, feature = "test-internals")))]
 pub(crate) const BAR_LETTER_SHADER: crate::shader_assembly::Assembled =
-    BAR_LETTER_SHADER_BY_SET.full;
+    BAR_LETTER_SHADER_BY_SET.mercator;
 
 /// The vector export's bar module (#752): the bar module's histogram,
 /// category bar, box plot, range bar, violin and raw point functions
@@ -223,7 +223,7 @@ pub(crate) const BAR_EMIT_SHADER_BY_SET: crate::shader_assembly::AssembledBySet 
 /// The full assembly of [`BAR_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
-pub(crate) const BAR_SHADER: crate::shader_assembly::Assembled = BAR_SHADER_BY_SET.full;
+pub(crate) const BAR_SHADER: crate::shader_assembly::Assembled = BAR_SHADER_BY_SET.mercator;
 
 /// Vertices per bar instance: five axis-aligned quads (fill + four border
 /// edges) as a TriangleList. Must match `bar_columnar.wgsl`'s `BAR_SEGMENTS`.
