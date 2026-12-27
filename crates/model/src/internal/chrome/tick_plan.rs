@@ -149,9 +149,15 @@ fn plan_timestamp_ticks(
     let ls = &axis.label_style;
     crate::chrome::time::build_timestamp_tick_plan(axis, axis_len, LABEL_COLLISION_GAP, |text| {
         let m = measure.measure_plain(text, &ls.label_font, ls.font_size);
+        // A turned label (#819) takes the room turned neighbours need.
+        let rest = label_rect((0.0, 0.0), m);
+        let span = match turned_angle(ls) {
+            Some(angle) => turned_label_footprint(side, rest, angle),
+            None => rest,
+        };
         match side {
-            Side::Top | Side::Bottom => m.width,
-            Side::Left | Side::Right => m.height(),
+            Side::Top | Side::Bottom => span.width,
+            Side::Left | Side::Right => span.height,
         }
     })
 }
@@ -173,7 +179,7 @@ fn measured_by_height(side: &Side) -> bool {
 ///   the axis' unit);
 /// - the timestamp label format (unit, zone, label mode, fraction digits,
 ///   tick policy, step and period labels);
-/// - the label font and size, and whether a label is measured by its
+/// - the label font, size and turn, and whether a label is measured by its
 ///   width or its height (the side);
 /// - the axis length in px.
 ///
@@ -187,6 +193,7 @@ struct PlanInput {
     format: crate::format::TimestampLabelFormat,
     font: String,
     font_size: u32,
+    angle: Option<u32>,
     by_height: bool,
     axis_len: u32,
 }
@@ -209,6 +216,7 @@ impl PlanInput {
             format: format.clone(),
             font: axis.label_style.label_font.clone(),
             font_size: axis.label_style.font_size.to_bits(),
+            angle: turned_angle(&axis.label_style).map(f32::to_bits),
             by_height: measured_by_height(side),
             axis_len: axis_len.to_bits(),
         }
@@ -229,6 +237,7 @@ impl PlanInput {
             && self.max == axis.max.to_bits()
             && self.by_height == measured_by_height(side)
             && self.font_size == axis.label_style.font_size.to_bits()
+            && self.angle == turned_angle(&axis.label_style).map(f32::to_bits)
             && self.scale == axis.scale
             && self.walkable == walkable_range(axis)
             && self.font == axis.label_style.label_font
