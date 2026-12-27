@@ -85,22 +85,26 @@ fn field_cell_box(t: vec2<f32>) -> FieldCellBox {
 /// without one (#827, #922): grid table entries `first .. first + count`
 /// hold the gap indices in their `base` words, strictly increasing, and
 /// each gap's own width as f32 bits in `len`.
+///
+/// A branch-free lower bound with a fixed 32 steps (every `u32` count),
+/// not a `while` that ends on the data: WARP 1.0.20 lost its device
+/// drawing a width read after such a loop, whatever form the read took.
 fn field_cell_gap_half(first: u32, count: u32, key: u32) -> f32 {
-    var lo = first;
-    var hi = first + count;
-    while (lo < hi) {
-        let mid = lo + (hi - lo) / 2u;
-        let v = grid[mid].base;
-        if (v == key) {
-            return bitcast<f32>(grid[mid].len) * 0.5;
-        }
-        if (v < key) {
-            lo = mid + 1u;
-        } else {
-            hi = mid;
-        }
+    if (count == 0u) {
+        return 0.0;
     }
-    return 0.0;
+    let last = first + count - 1u;
+    var lo = first;
+    var n = count;
+    for (var step = 0u; step < 32u; step = step + 1u) {
+        let h = n / 2u;
+        let m = lo + h;
+        let less = n > 0u && grid[min(m, last)].base < key;
+        lo = select(lo, m + 1u, less);
+        n = select(h, n - h - 1u, less);
+    }
+    let v = grid[min(lo, last)];
+    return select(0.0, bitcast<f32>(v.len) * 0.5, v.base == key);
 }
 
 /// Whether the outlined cell list holds cell `(xi, yi)`: `(base, len)`
@@ -140,22 +144,20 @@ fn field_cell_edge_px(t: vec2<f32>, s: FieldCellBox) -> vec4<f32> {
     if (field.cell_px.y <= 0.0) {
         return d;
     }
-    // One search per side in a loop body, not four inlined searches: the
-    // inlined form grew the entry past what WARP compiles reliably (#222).
-    // Sides 0 and 1 search the x list for the gaps before and after cell
-    // `xi`, sides 2 and 3 the y list for `yi`.
-    var inset = vec4<f32>(0.0);
-    for (var side = 0u; side < 4u; side = side + 1u) {
-        let along_y = side >= 2u;
-        let cell = select(s.xi, s.yi, along_y);
-        let after = (side & 1u) == 1u;
-        if (after || cell > 0u) {
-            inset[side] = field_cell_gap_half(
-                field.cell.x + select(0u, field.cell.y, along_y),
-                select(field.cell.y, field.cell.z, along_y),
-                select(cell - 1u, cell, after),
-            );
-        }
+    let first = field.cell.x;
+    let gx = field.cell.y;
+    let gy = field.cell.z;
+    var inset = vec4<f32>(
+        0.0,
+        field_cell_gap_half(first, gx, s.xi),
+        0.0,
+        field_cell_gap_half(first + gx, gy, s.yi),
+    );
+    if (s.xi > 0u) {
+        inset.x = field_cell_gap_half(first, gx, s.xi - 1u);
+    }
+    if (s.yi > 0u) {
+        inset.z = field_cell_gap_half(first + gx, gy, s.yi - 1u);
     }
     return d - inset;
 }
