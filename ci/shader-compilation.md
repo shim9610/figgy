@@ -4864,6 +4864,26 @@ both ways (bars and genes up, the rose down), so the change is within the
 spread on lavapipe; peak memory moves by at most 1 MiB. SwiftShader was not
 measured for this fix; it runs with the final measurement of the release.
 
+### Rose wedge ends in data units (#666 fix, Metal)
+
+`category_wedge_coverage` compares a sample in data units of the angle
+axis instead of in angles, so Metal's fast math cannot make two
+neighbours' ends differ. Only `category_bars.wgsl` changes, by a few
+hundred bytes of code. No pipeline, binding or contract entry changes.
+lavapipe (Mesa 25.2.8, release, 480 × 360, `MESA_SHADER_CACHE_DISABLE=true`),
+before = 4157f2c3, six runs a side in alternating order, medians (min–max),
+measured on 2026-12-27; peak RSS from one further run a side:
+
+| Scene | First frame | Later frame | First pick | Peak RSS at the end |
+|---|---:|---:|---:|---:|
+| Bars flat, before | 0.565 s (0.51–0.60) | 0.019 s (0.016–0.039) | 0.339 s (0.31–0.41) | 172 MiB |
+| Bars flat, after | 0.566 s (0.52–0.62) | 0.019 s (0.018–0.020) | 0.339 s (0.33–0.40) | 172 MiB |
+| Rose with labels, before | 1.093 s (1.00–1.25) | 0.023 s (0.021–0.023) | 0.968 s (0.85–1.03) | 209 MiB |
+| Rose with labels, after | 1.217 s (1.02–1.23) | 0.022 s (0.021–0.023) | 1.039 s (0.98–1.07) | 211 MiB |
+
+Every median lies inside the other side's range. SwiftShader was not
+measured for this fix; it runs with the final measurement of the release.
+
 ## Flow layout, stacked rows and compressed introns (#678, #668, #670)
 
 Before = integration/0.20 at 4848167a (ribbons, #649), after = this
