@@ -1368,7 +1368,7 @@ fn picks_are_highlighted_in_the_panel_of_their_series() {
 fn subplot_members_draw_shifted_in_their_own_area() {
     let fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut r = renderer();
     r.add_column("b20", &column(vec![30.0, 50.0, 40.0, 70.0, 60.0]))
         .unwrap();

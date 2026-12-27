@@ -134,7 +134,7 @@ fn refresh(r: &mut Renderer, id: ChartId, view: &mut ChartView, selected: Option
 fn a_layer_edit_refreshes_only_that_layers_raster_and_matches_a_fresh_render() {
     let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut failures = Vec::new();
     let mut check = |ok: bool, msg: String| {
         if !ok {
@@ -288,7 +288,7 @@ fn a_linked_range_edit_moves_every_layer_in_one_registry_call() {
     // released, so a failed assertion cannot poison the lock for other tests.
     let fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let config = two_overlay_config();
     let mut r = renderer();
     let id = r.register_chart(config.clone(), three_series()).unwrap();
@@ -582,7 +582,7 @@ fn a_squeezed_layered_chart_plans_each_series_once() {
 fn document_export_composites_every_layer() {
     let fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut r = renderer();
     let series = three_series();
     let plain = Chart::new(base_config());
@@ -672,7 +672,7 @@ fn an_adaptive_log_axis_replans_on_every_zoom() {
     use crate::config::{AxisScale, LogTickPolicy};
     let fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut config = base_config();
     for axis in [&mut config.left_y, &mut config.right_y] {
         axis.scale = AxisScale::Logarithmic;
@@ -1005,7 +1005,7 @@ fn offset_pick(
 fn offset_lines_export_at_1x_and_2x() {
     let fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut r = offset_renderer();
     let offset = Chart::new(offset_config());
     let host = Chart::new(base_config());
@@ -1100,7 +1100,7 @@ fn offset_members_are_panels_of_their_own() {
 fn offset_members_shift_on_their_overlay_axis() {
     let fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut r = offset_renderer();
     let b = [10.0f32, 30.0, 20.0, 50.0, 40.0];
     r.add_column("b10", &column(b.iter().map(|v| v + 10.0).collect()))
@@ -1177,7 +1177,7 @@ fn offset_members_shift_on_their_overlay_axis() {
 fn offset_line_ring_sits_on_the_shifted_point() {
     let fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut r = offset_renderer();
     let select = |mut config: Config| {
         config.picked_data = Some(

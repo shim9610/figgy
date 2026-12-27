@@ -4,7 +4,7 @@ use super::*;
 fn heatmap_runtime_typed_pick_submission_failure_retries_without_advancing() {
     let _font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut f = setup(false, false, false, 1, 2);
     finish_display(&mut f);
     let area = f.chart.config().data_area().unwrap().0;

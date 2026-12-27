@@ -7,7 +7,7 @@ use super::*;
 fn bounded_source_cache_updates_styled_and_dashed_first_frame_without_source_reads() {
     let font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut failures = Vec::new();
     for kind in ["dash", "sketch", "constellation", "milkyway points"] {
         for edit in ["size", "grid", "range", "inverted", "title"] {
@@ -128,7 +128,7 @@ fn bounded_source_cache_updates_styled_and_dashed_first_frame_without_source_rea
 fn bounded_source_cache_rejects_new_data_aba_and_series_changes() {
     let font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut failures = Vec::new();
     for change in [
         "revision",
@@ -207,7 +207,7 @@ fn bounded_source_cache_rejects_new_data_aba_and_series_changes() {
 fn bounded_source_cache_obeys_budget_and_releases_on_cancel() {
     let font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut c = baseline();
     c.draw_style = DrawStyle::Sketch(Default::default());
     // Two cached columns: 128 bytes of pairs and a 16-byte header (#630)
@@ -250,7 +250,7 @@ fn bounded_source_cache_obeys_budget_and_releases_on_cancel() {
 fn bounded_source_cache_disabled_policy_releases_completed_cache() {
     let font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut c = baseline();
     c.draw_style = DrawStyle::Sketch(Default::default());
     let (mut r, id) = fixture(&c, false, true);
@@ -277,7 +277,7 @@ fn bounded_source_cache_disabled_policy_releases_completed_cache() {
 fn bounded_source_cache_never_publishes_discarded_gpu_copies() {
     let font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut c = baseline();
     c.draw_style = DrawStyle::Sketch(Default::default());
     let (mut r, id) = fixture(&c, false, true);
@@ -326,7 +326,7 @@ fn bounded_source_cache_never_publishes_discarded_gpu_copies() {
 fn bounded_source_cache_resizes_physical_target_and_dpr_preserving_arc_boundaries() {
     let font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let rows = 519;
     let x = (0..rows)
         .map(|i| i as f32 / (rows - 1) as f32)

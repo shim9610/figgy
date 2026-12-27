@@ -765,7 +765,7 @@ fn tick_decimals_follow_spacing_uniformly() {
 fn numeric_labels_do_not_collide_on_small_scaled_or_inverted_axes() {
     let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let da = DataArea(crate::layout::Rect {
         x: 60,
         y: 20,
@@ -854,7 +854,7 @@ fn numeric_labels_do_not_collide_on_small_scaled_or_inverted_axes() {
 fn numeric_label_density_recovers_on_resize_zoom_and_font_changes() {
     let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut axis = default_config().bottom_x;
     axis.min = 0.0;
     axis.max = 1e6;
@@ -1045,7 +1045,7 @@ fn plain_labels_ignore_scale_spacing_and_digits() {
 fn fitted_numeric_labels_fit_default_title_and_colorbar_bands() {
     let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut config = default_config();
     config.left_y.title_option.text.segments = "Positive samples (log)"
         .chars()
@@ -2102,7 +2102,7 @@ fn category_axis(labels: &[&str]) -> AxisOptions {
 fn category_labels_sit_on_their_ticks_in_category_order() {
     let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
     let da = DataArea(crate::layout::Rect {
         x: 80,
@@ -2169,7 +2169,7 @@ fn category_labels_sit_on_their_ticks_in_category_order() {
 fn crowded_category_labels_stagger_and_keep_every_name() {
     let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let names = [
         "North",
         "East",

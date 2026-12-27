@@ -262,7 +262,7 @@ fn finish_display(f: &mut Fixture) {
 fn heatmap_runtime_exports_match_resident_lattice_and_duplicate_columns() {
     let _font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for (centers, interpolated, cy, samples, io) in [
         (false, false, false, 1, 2),
         (true, false, true, 4, 3),
@@ -320,7 +320,7 @@ fn heatmap_runtime_exports_match_resident_lattice_and_duplicate_columns() {
 fn heatmap_runtime_cancel_stale_and_budget_are_transactional() {
     let _font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut f = setup(false, false, false, 1, 2);
     f.renderer.wait_idle().unwrap();
     crate::renderer::tests::settle_gpu_retirement(&mut f.renderer);
@@ -373,7 +373,7 @@ fn heatmap_runtime_cancel_stale_and_budget_are_transactional() {
 fn heatmap_runtime_fit_uses_exact_gpu_lattice_and_cached_refit() {
     let _font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for (centers, interpolated, cy) in [
         (false, false, false),
         (true, false, true),
@@ -530,7 +530,7 @@ fn pump_pick(f: &mut Fixture, operation: StreamingOperation) -> usize {
 fn heatmap_runtime_typed_pick_matches_global_cells_without_z_replay() {
     let _font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for (case, centers, interpolated, cy, hilo) in [
         (0, false, false, false, false),
         (1, true, false, true, true),
@@ -661,7 +661,7 @@ fn ssot_colorbar_edits_refresh_existing_heatmap_without_decoration_replay() {
     use crate::renderer::streaming_request_tests::read_draw_target;
     let font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     // Third column specifies whether the DATA colours/geometry must change.
     let cases: &[(&str, fn(&mut ColorBarOptions), bool)] = &[
         (
@@ -766,7 +766,7 @@ fn bounded_source_cache_heatmap_edits_recompute_pixels_without_source_reads() {
     use crate::renderer::streaming_request_tests::read_draw_target;
     let font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let edits: &[(&str, fn(&mut Config))] = &[
         ("size", |c| c.chart_area.0.width = 320),
         ("range", |c| c.left_y.max = 2.0),
@@ -854,7 +854,7 @@ fn progressive_replay_heatmap_fit_publishes_tiles_before_completion() {
     use crate::renderer::streaming_request_tests::read_draw_target;
     let font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for samples in [1, 4] {
         // Force several screen tiles, with identical geometry at MSAA 1/4.
         let budget = 512 * 1024 * u64::from(samples);

@@ -701,7 +701,7 @@ fn compare_stream_phase_pairs(
 fn sketch_errorbar_stream_export_matches_browser_fixture() {
     let _font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     const N: usize = 19;
     // JavaScript computes in f64 before Float32Array rounds each completed value.
     let fixture: Vec<_> = ["x", "y", "ex_lo", "ex_hi", "ey_lo", "ey_hi", "index"]
@@ -1115,7 +1115,7 @@ fn sketch_errorbar_stream_export_matches_browser_fixture() {
 fn styled_stream_runtime_matches_resident_pixels_and_ignores_point_maps() {
     let _font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     const N: usize = 19;
     let fixture: Vec<(&str, Vec<f32>)> = ["x", "y", "ex_lo", "ex_hi", "ey_lo", "ey_hi", "index"]
         .into_iter()
@@ -1331,7 +1331,7 @@ fn styled_stream_runtime_matches_resident_pixels_and_ignores_point_maps() {
 fn styled_stream_suppressed_fields_are_exact_noops() {
     let _font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut failures = Vec::new();
     for samples in [1, 4] {
         for (mode, style) in styles().into_iter().enumerate() {
