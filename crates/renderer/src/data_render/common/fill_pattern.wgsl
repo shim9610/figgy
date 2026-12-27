@@ -55,16 +55,37 @@ fn fill_pattern_coverage(p: vec2<f32>, kind: u32, spacing: f32, width: f32) -> f
     return select(lines, dots, kind == FILL_PATTERN_DOTS);
 }
 
+/// `base` (straight colour, opaque) with the pattern mixed into it at `p`
+/// (render pixels), `scale` render pixels per logical pixel: the opaque
+/// path, kept exactly as before #936 so an opaque fill (and every radial
+/// slice) draws the same pixels on every backend.
+fn fill_pattern_mix(base: vec3<f32>, p: vec2<f32>, scale: f32, pattern: vec4<f32>, color: vec4<f32>) -> vec3<f32> {
+    let kind = u32(pattern.x + 0.5);
+    if (kind == 0u) {
+        return base;
+    }
+    let k = max(scale, 0.0001);
+    let cover = fill_pattern_coverage(p, kind, pattern.y * k, pattern.z * k);
+    if (pattern.w > 0.5) {
+        let a = color.a;
+        let straight = color.rgb / max(a, 1e-6);
+        return mix(base, straight, cover * a);
+    }
+    let amount = cover * FILL_PATTERN_AUTO_AMOUNT;
+    let dark = dot(base, vec3(0.2126, 0.7152, 0.0722)) < FILL_PATTERN_DARK;
+    return select(base * (1.0 - amount), base + (vec3(1.0) - base) * amount, dark);
+}
+
 /// A fill of `base` (straight colour) at `alpha` with the pattern drawn
 /// over it at `p` (render pixels), `scale` render pixels per logical
 /// pixel: straight colour and alpha. The ink takes the fill's alpha and
 /// lies over the fill (#936), as the SVG and PDF tiles lay it, so a
-/// translucent fill shows its pattern alike in every output; an opaque
-/// fill mixes the ink in as before.
+/// translucent fill shows its pattern alike in every output. An opaque
+/// fill, or one without a pattern, takes `fill_pattern_mix` unchanged.
 fn fill_pattern_apply(base: vec3<f32>, alpha: f32, p: vec2<f32>, scale: f32, pattern: vec4<f32>, color: vec4<f32>) -> vec4<f32> {
     let kind = u32(pattern.x + 0.5);
-    if (kind == 0u) {
-        return vec4<f32>(base, alpha);
+    if (kind == 0u || alpha >= 1.0) {
+        return vec4<f32>(fill_pattern_mix(base, p, scale, pattern, color), alpha);
     }
     let k = max(scale, 0.0001);
     let cover = fill_pattern_coverage(p, kind, pattern.y * k, pattern.z * k);
