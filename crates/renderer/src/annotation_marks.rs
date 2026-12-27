@@ -1447,11 +1447,14 @@ impl Sink for MarkSink<'_> {
             }
         }
         if let Some(paint) = border {
-            // The canvas strokes the outline as an open polyline through
-            // the points and back to the first.
+            // One closed path, the first corner joined as the others are
+            // (#923); a non-finite point breaks it into open runs back to
+            // the first point, as the canvas draws it.
+            let finite = points.iter().all(|p| p[0].is_finite() && p[1].is_finite());
             let mut pb = tiny_skia::PathBuilder::new();
             let mut pen = false;
-            for p in points.iter().chain(points.first()) {
+            let back = if finite { None } else { points.first() };
+            for p in points.iter().chain(back) {
                 let p = map(p);
                 if !p.0.is_finite() || !p.1.is_finite() {
                     pen = false;
@@ -1463,6 +1466,9 @@ impl Sink for MarkSink<'_> {
                     pb.move_to(p.0, p.1);
                     pen = true;
                 }
+            }
+            if finite {
+                pb.close();
             }
             if let Some(path) = pb.finish() {
                 scene.paint_path(&path, &paint);
