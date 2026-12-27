@@ -28,9 +28,6 @@ mod annotation_layer;
 #[path = "resident_display_tests.rs"]
 mod resident_display;
 
-#[path = "warp_probe.rs"]
-mod warp_probe;
-
 #[path = "snap_guide_tests.rs"]
 mod snap_guides;
 
