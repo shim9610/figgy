@@ -275,10 +275,12 @@ impl PrepareContext<'_> {
             Some((z, binding)) => (Some(*z), Some(binding.clone())),
             None => (ternary_c, None),
         };
-        let transform_bg = match segments {
-            Some(_) => crate::renderer::prepare::genomic_group0(view, chart_config)?,
-            None => &view.transform_bg,
-        };
+        let transform_bg = crate::renderer::prepare::series_group0(
+            view,
+            chart_config,
+            columns.shift,
+            segments.is_some(),
+        )?;
         let style_map_bg =
             precise_pick_style_map.map(|map| columns.mapped_point_bg.unwrap_or(&map.bind_group));
         let value_map = self.scatter_value_map_buffers(cfg, precise_pick_style_map.is_some());

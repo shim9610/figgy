@@ -594,6 +594,8 @@ export interface FiggySeriesConfig {
     x_column: string;
     y_column: string;
     z_column?: string | null;
+    /** Draw the series this many logical pixels beside its data, [x right, y down] (#903). Xy series on a rectangular panel only; omitted at [0, 0]. */
+    pixel_offset?: [number, number];
     render_type: FiggyDataRenderType;
 }
 

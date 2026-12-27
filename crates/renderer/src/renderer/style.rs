@@ -1559,6 +1559,9 @@ impl Renderer {
             y_segment_column: _,
             // The highlight draws with the chart's selection look (#651).
             highlight_rows: _,
+            // Where the series is drawn, not how (#903): its own transform
+            // (`PrepareContext::series_transforms`).
+            pixel_offset: _,
             render_type,
         } = model::internal::fields::series_config(cfg);
         let series_salt = crate::sketch::fnv1a(series_id);

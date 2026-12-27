@@ -458,6 +458,8 @@ impl PickChartPlan {
                     area,
                     stem,
                     line_closed,
+                    // Tested where it is drawn (#903).
+                    pixel_offset: series.pixel_offset,
                     // A streamline's arrowheads pick with its line.
                     path_arrows: line.and_then(|_| {
                         series
@@ -553,6 +555,7 @@ fn molecule_pick_descriptor(
             area: None,
             stem: None,
             line_closed: false,
+            pixel_offset: [0.0, 0.0],
             path_arrows: None,
             category_jitter: None,
             ternary_c: None,

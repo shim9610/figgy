@@ -588,6 +588,7 @@ mod serde_tests {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type: DataRenderType::Vector(VectorSeries {
                 components: VectorComponents::Points {
                     u: "u".into(),
@@ -1335,6 +1336,7 @@ mod category_bar_tests {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type: DataRenderType::CategoryBars(CategoryBarSeries {
                 letter: None,
                 color: Color::from_rgb8(40, 120, 200),
@@ -2067,6 +2069,7 @@ mod box_plot_tests {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type: DataRenderType::BoxPlot(BoxSeries {
                 color: Color::from_rgb8(40, 120, 200),
                 style: crate::defaults::box_plot_style(),
@@ -2697,6 +2700,7 @@ mod radar_tests {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type: DataRenderType::Radar(RadarPolygonSeries {
                 color: Color::from_rgb8(40, 120, 200),
                 style: crate::defaults::radar_series_style(),
@@ -3024,6 +3028,7 @@ mod step_selection_tests {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type,
         }
     }
@@ -3547,6 +3552,7 @@ mod streamline_tests {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type: DataRenderType::Streamlines(StreamlineSeries {
                 line: DataLineStyleConfig {
                     line_width: 1.5,
@@ -3697,6 +3703,7 @@ mod range_bar_tests {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type: DataRenderType::RangeBars(RangeBarSeries {
                 color: Color::from_rgb8(40, 120, 200),
                 style: crate::defaults::category_bar_style(),
@@ -4134,6 +4141,7 @@ mod range_bar_tests {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type: DataRenderType::RangeLinks(RangeLinkSeries {
                 bars: "one".into(),
                 color: Color::from_rgb8(212, 162, 76),
@@ -4527,6 +4535,7 @@ mod hexagonal_tests {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             label: None,
             x_column: "x".into(),
             y_column: "y".into(),
@@ -4810,6 +4819,7 @@ mod image_tests {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             label: None,
             x_column: "x".into(),
             y_column: "y".into(),
@@ -5127,6 +5137,95 @@ mod group_style_override_tests {
         assert_eq!(
             validate_range_bar_series(&translucent),
             Err(crate::RuleKind::RangeBarColor)
+        );
+    }
+}
+
+#[cfg(test)]
+mod pixel_offset_tests {
+    use super::*;
+
+    fn markers(id: &str) -> SeriesConfig {
+        SeriesConfig::new(
+            id,
+            "x",
+            "y",
+            DataRenderType::Xy(XySeries::scatter(DataScatterStyleConfig::new())),
+        )
+    }
+
+    /// `pixel_offset` (#903) is additive: absent at zero, so an older
+    /// document reads as a series drawn at its data and saves unchanged;
+    /// a set offset round-trips.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn the_offset_round_trips_and_is_omitted_at_zero() {
+        let plain = markers("s");
+        let json = serde_json::to_value(&plain).unwrap();
+        assert!(json.get("pixel_offset").is_none(), "{json}");
+        let back: SeriesConfig = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(back, plain);
+        assert_eq!(serde_json::to_value(&back).unwrap(), json);
+
+        let moved = markers("s").with_pixel_offset([3.5, -2.0]);
+        assert!(moved.has_pixel_offset());
+        let json = serde_json::to_value(&moved).unwrap();
+        assert_eq!(json["pixel_offset"], serde_json::json!([3.5, -2.0]));
+        let back: SeriesConfig = serde_json::from_value(json).unwrap();
+        assert_eq!(back, moved);
+    }
+
+    /// The refusals, each by name; a series without an offset is never
+    /// held to them.
+    #[test]
+    fn the_rules() {
+        let config = crate::config::Config::new();
+        let ok = |series: &[SeriesConfig]| config.validate_pixel_offsets(series);
+        assert_eq!(ok(&[markers("s").with_pixel_offset([2.0, 1.0])]), Ok(()));
+        assert_eq!(
+            ok(&[markers("s").with_pixel_offset([f32::NAN, 0.0])]),
+            Err(crate::RuleKind::PixelOffsetValue)
+        );
+        let bars = SeriesConfig::new(
+            "b",
+            "x",
+            "y",
+            DataRenderType::Histogram(HistogramSeries::new()),
+        );
+        assert_eq!(ok(std::slice::from_ref(&bars)), Ok(()));
+        assert_eq!(
+            ok(&[bars.with_pixel_offset([1.0, 0.0])]),
+            Err(crate::RuleKind::PixelOffsetKind)
+        );
+        let mut polar = crate::config::Config::new();
+        polar.set_polar(Some(crate::polar::PolarOptions::new()));
+        assert_eq!(
+            polar.validate_pixel_offsets(&[markers("s").with_pixel_offset([1.0, 0.0])]),
+            Err(crate::RuleKind::PixelOffsetCoordinates)
+        );
+        assert_eq!(polar.validate_pixel_offsets(&[markers("s")]), Ok(()));
+        // A fill to another series needs the same offset on both.
+        let filled = |offset| {
+            SeriesConfig::new(
+                "f",
+                "x",
+                "y",
+                DataRenderType::Xy(XySeries::line(
+                    DataLineStyleConfig::new().with_fill(Some(LineFill::ToSeries("s".into()))),
+                )),
+            )
+            .with_pixel_offset(offset)
+        };
+        assert_eq!(
+            ok(&[markers("s"), filled([2.0, 0.0])]),
+            Err(crate::RuleKind::PixelOffsetFill)
+        );
+        assert_eq!(
+            ok(&[
+                markers("s").with_pixel_offset([2.0, 0.0]),
+                filled([2.0, 0.0])
+            ]),
+            Ok(())
         );
     }
 }

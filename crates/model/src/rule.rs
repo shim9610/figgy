@@ -472,6 +472,11 @@ rule_kinds! {
         LineOffsetMemberUnknown => "a line offset member names no series of the chart",
         LineOffsetMemberNotLine => "a line offset member must draw a line: Line, ScatterLine or a LineScatterErrorbar kind",
         LineOffsetFill => "a ToSeries fill cannot join series with different line offsets",
+        PixelOffsetValue => "a series pixel offset (pixel_offset) has finite components",
+        PixelOffsetKind => "only an xy series (markers, a line, error bars or stems) is drawn beside its data (pixel_offset)",
+        PixelOffsetCoordinates => "a series is drawn beside its data (pixel_offset) only on a rectangular panel: not on a polar, ternary, 3D or parallel one",
+        PixelOffsetFill => "a ToSeries fill cannot join series with different pixel offsets",
+        PixelOffsetStreamed => "a series drawn beside its data (pixel_offset) must be resident: streamed sources are not supported",
         BarColor => "a bar colour needs channels in 0..=1",
         BarLabelFormat => "bar labels need 0..=6 decimals and a one-line suffix of at most 24 characters",
         BarLabelTextCount => "bar label text needs one string per category",
@@ -2739,6 +2744,26 @@ mod tests {
             (
                 RuleKind::LineOffsetFill,
                 "a ToSeries fill cannot join series with different line offsets",
+            ),
+            (
+                RuleKind::PixelOffsetValue,
+                "a series pixel offset (pixel_offset) has finite components",
+            ),
+            (
+                RuleKind::PixelOffsetKind,
+                "only an xy series (markers, a line, error bars or stems) is drawn beside its data (pixel_offset)",
+            ),
+            (
+                RuleKind::PixelOffsetCoordinates,
+                "a series is drawn beside its data (pixel_offset) only on a rectangular panel: not on a polar, ternary, 3D or parallel one",
+            ),
+            (
+                RuleKind::PixelOffsetFill,
+                "a ToSeries fill cannot join series with different pixel offsets",
+            ),
+            (
+                RuleKind::PixelOffsetStreamed,
+                "a series drawn beside its data (pixel_offset) must be resident: streamed sources are not supported",
             ),
             (RuleKind::BarColor, "a bar colour needs channels in 0..=1"),
             (

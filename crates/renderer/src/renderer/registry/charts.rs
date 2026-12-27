@@ -697,6 +697,14 @@ impl Renderer {
         series: &[SeriesConfig],
     ) -> Result<()> {
         for item in series {
+            // A series drawn beside its data is new and not streamed (rule
+            // 8, #903).
+            if item.has_pixel_offset() && self.require_resident_series(item).is_err() {
+                return Err(FiggyError::InvalidSeriesConfig {
+                    series_id: item.series_id.clone(),
+                    kind: crate::RuleKind::PixelOffsetStreamed,
+                });
+            }
             if config.line_offset_of(&item.series_id).is_some()
                 && self.require_resident_series(item).is_err()
             {

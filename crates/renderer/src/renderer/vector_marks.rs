@@ -1211,14 +1211,36 @@ impl<'a> EmitSource<'a> {
     }
 }
 
+/// The group 0 series `series` is written with in piece `piece`, which the
+/// panel draws at `panel` (`None`: at its own transform, which the series'
+/// layers hold): the series' own moved piece transform when it is drawn
+/// beside its data (#903), as the raster's `own_piece_layers` draws it.
+fn piece_group0<'a>(
+    series: &'a PreparedSeries,
+    piece: usize,
+    panel: Option<&'a wgpu::BindGroup>,
+) -> Option<&'a wgpu::BindGroup> {
+    series
+        .piece_binding(
+            piece,
+            panel.map(|plain| super::frame::PieceBinding {
+                plain,
+                genomic: None,
+            }),
+        )
+        .map(|binding| binding.plain)
+}
+
 /// Picked highlight `ring` of series `series` of a panel piece: its
 /// selected bars, its selected heat map cells, then its pick rings, in the
 /// order the draw issues them; `None` past the series' last.
 fn picked_source<'a>(
     series: &'a PreparedSeries,
     ring: usize,
+    piece: usize,
     transform: Option<&'a wgpu::BindGroup>,
 ) -> Result<Option<EmitSource<'a>>> {
+    let transform = piece_group0(series, piece, transform);
     let bars = series.selected_bars.len();
     let fields = series.selected_fields.len();
     Ok(match ring.checked_sub(bars) {
@@ -1251,6 +1273,7 @@ fn picked_source<'a>(
 fn body_source<'a>(
     series: &'a [PreparedSeries],
     layer: usize,
+    piece: usize,
     transform: Option<&'a wgpu::BindGroup>,
 ) -> Option<EmitSource<'a>> {
     // Every series' fill, then every series' bodies in
@@ -1259,9 +1282,10 @@ fn body_source<'a>(
         None => series[layer]
             .area
             .as_ref()
-            .map(|l| EmitSource::area(l, transform)),
+            .map(|l| EmitSource::area(l, piece_group0(&series[layer], piece, transform))),
         Some(body) => {
             let s = &series[body / BODY_LAYERS];
+            let transform = piece_group0(s, piece, transform);
             match body % BODY_LAYERS {
                 0 => s.field.as_ref().map(|l| EmitSource::field(l, transform)),
                 1 => s.bar.as_ref().map(|l| EmitSource::histogram(l, transform)),
@@ -1641,7 +1665,7 @@ impl Renderer {
                         cursor.next_piece(out);
                         continue;
                     }
-                    let source = body_source(&item.series, cursor.layer, transform);
+                    let source = body_source(&item.series, cursor.layer, cursor.piece, transform);
                     match source {
                         Some(source) => source,
                         None => {
@@ -1655,7 +1679,7 @@ impl Renderer {
                         cursor.next_piece(out);
                         continue;
                     };
-                    match picked_source(series, cursor.ring, transform)? {
+                    match picked_source(series, cursor.ring, cursor.piece, transform)? {
                         Some(source) => source,
                         None => {
                             cursor.next_series();
@@ -1703,7 +1727,7 @@ impl Renderer {
                         let under = match layer.checked_sub(bodies) {
                             None => {
                                 out.emphasis_since(usize::MAX);
-                                body_source(&item.series, layer, transform)
+                                body_source(&item.series, layer, cursor.piece, transform)
                             }
                             Some(earlier) => {
                                 match cursor.earlier_highlight(&item.series, earlier) {
@@ -1718,8 +1742,12 @@ impl Renderer {
                                             else {
                                                 break;
                                             };
-                                            let source =
-                                                picked_source(&item.series[s], r, transform)?;
+                                            let source = picked_source(
+                                                &item.series[s],
+                                                r,
+                                                cursor.piece,
+                                                transform,
+                                            )?;
                                             // One region per chunk of it.
                                             later += source
                                                 .filter(|x| x.entry.emphasized())
@@ -1732,7 +1760,7 @@ impl Renderer {
                                         // already written.
                                         later += (cursor.next / (CHUNK_RECORDS / per)) as usize;
                                         out.emphasis_since(later);
-                                        picked_source(&item.series[s], r, transform)?
+                                        picked_source(&item.series[s], r, cursor.piece, transform)?
                                     }
                                     None => {
                                         // Every layer again in the next pass, if any.

@@ -1321,6 +1321,7 @@ mod tests {
             }),
             line_width_px: None,
             line_closed: false,
+            pixel_offset: [0.0, 0.0],
             path_arrows: None,
             line_interpolation: crate::data_config::LineInterpolation::Linear,
             line_style: crate::line::LineStylePreset::Solid,

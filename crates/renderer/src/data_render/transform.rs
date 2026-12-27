@@ -117,6 +117,21 @@ impl ScatterTransform {
     }
 }
 
+impl ScatterTransform {
+    /// This transform with everything it places moved by `offset_px` render
+    /// pixels, x right and y down (#903, `SeriesConfig::pixel_offset` times
+    /// the display or export scale). Only the panel offset moves: it is
+    /// applied after the axis map and the break remap (`axis_pair_to_t`),
+    /// so the move is the same number of pixels on every axis scale, broken
+    /// or not, and the marker window and every other field stay put. One
+    /// pixel of the target is `pixel_to_ndc / 2` of panel `t`; NDC y is up.
+    pub(crate) fn moved_by_px(mut self, offset_px: [f32; 2]) -> Self {
+        self.data_to_panel_offset[0] += offset_px[0] * self.pixel_to_ndc[0] * 0.5;
+        self.data_to_panel_offset[1] -= offset_px[1] * self.pixel_to_ndc[1] * 0.5;
+        self
+    }
+}
+
 /// The break table entries of an unbroken chart.
 pub const NO_BREAKS: [[f32; 4]; 6] = [[0.0; 4]; 6];
 /// The break info of an unbroken chart.

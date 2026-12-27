@@ -53,6 +53,7 @@ impl PrepareContext<'_> {
                     box_points: box_points.map(|layer| layer.data.clone()),
                     rows: selection_prepare::SelectionRows::RESIDENT,
                     mapped_point_bg: None,
+                    shift: s.shift,
                     view3d: z_3d
                         .filter(|_| primitives.scatter || primitives.vector)
                         .map(|z| {

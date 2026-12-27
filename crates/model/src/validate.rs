@@ -698,7 +698,7 @@ impl Config {
             })?;
         }
         type Rule = fn(&Config, &[SeriesConfig]) -> Result<(), crate::RuleKind>;
-        let rules: [(&'static str, Rule); 25] = [
+        let rules: [(&'static str, Rule); 26] = [
             ("category_bars", Config::validate_category_bars),
             ("box_plots", Config::validate_box_plots),
             ("range_bars", Config::validate_range_bars),
@@ -720,6 +720,7 @@ impl Config {
             ("diagonal", Config::validate_diagonal_series),
             ("rgb_image", Config::validate_rgb_image_series),
             ("line_offsets", Config::validate_line_offsets),
+            ("pixel_offset", Config::validate_pixel_offsets),
             ("monotonic", Config::validate_monotonic_series),
             ("ribbon", Config::validate_ribbon_series),
             ("tile_matrix", Config::validate_tile_matrix_series),
@@ -990,6 +991,7 @@ mod tests {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
                 scatter: Some(DataScatterStyleConfig {
                     outline_color: None,

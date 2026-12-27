@@ -30,6 +30,13 @@ impl PrepareContext<'_> {
                 kind: crate::RuleKind::StreamedHighlightRows,
             });
         }
+        // Nor to series drawn beside their data (rule 8, #903).
+        if series.has_pixel_offset() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::PixelOffsetStreamed,
+            });
+        }
         let primitives = effective_series_primitives(&config.draw_style, &series.render_type);
         if primitives.contour
             || (primitives.field && !streaming_runtime::is_stream_heatmap(&series.render_type))
@@ -514,6 +521,8 @@ impl PrepareContext<'_> {
                 }
             },
             Some(streaming_runtime::StreamDrawPhase::Line),
+            // A streamed series is never drawn beside its data (rule 8).
+            &[],
         )?;
         let mut packet = PreparedSeries::from_layers(
             layers.remove(0),
@@ -608,6 +617,8 @@ impl PrepareContext<'_> {
                     })
             },
             Some(phase),
+            // A streamed series is never drawn beside its data (rule 8).
+            &[],
         )?;
         let mut prepared = PreparedSeries::from_layers(
             layers.remove(0),

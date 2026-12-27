@@ -91,6 +91,8 @@ pub(in crate::renderer) struct PickSeriesResource {
     pub(in crate::renderer) stem: Option<crate::gpu_pick::GpuPickStem>,
     /// Whether the line is a closed polygon (a radar outline).
     pub(in crate::renderer) line_closed: bool,
+    /// Where the series is drawn beside its data (#903), logical pixels.
+    pub(in crate::renderer) pixel_offset: [f32; 2],
     /// A streamline series' arrowheads along its line.
     pub(in crate::renderer) path_arrows: Option<crate::data_config::StreamlineArrows>,
     /// A box plot's raw points, placed in their category slot.
@@ -134,6 +136,7 @@ impl PartialEq for PickSeriesResource {
             area,
             stem,
             line_closed,
+            pixel_offset,
             path_arrows,
             category_jitter,
             ternary_c,
@@ -152,6 +155,7 @@ impl PartialEq for PickSeriesResource {
             area: other_area,
             stem: other_stem,
             line_closed: other_line_closed,
+            pixel_offset: other_pixel_offset,
             path_arrows: other_path_arrows,
             category_jitter: other_category_jitter,
             ternary_c: other_ternary_c,
@@ -192,6 +196,7 @@ impl PartialEq for PickSeriesResource {
             })
         };
         line_closed == other_line_closed
+            && pixel_offset.map(f32::to_bits) == other_pixel_offset.map(f32::to_bits)
             && stem_bits(stem) == stem_bits(other_stem)
             && arrow_bits(path_arrows) == arrow_bits(other_path_arrows)
             && jitter_bits(category_jitter) == jitter_bits(other_category_jitter)
@@ -236,6 +241,7 @@ impl PickSeriesResource {
             area,
             stem: _,
             line_closed: _,
+            pixel_offset: _,
             path_arrows: _,
             category_jitter: _,
             ternary_c,
@@ -523,6 +529,7 @@ impl OwnedGpuPickSeriesDescriptor {
             area,
             stem,
             line_closed,
+            pixel_offset,
             path_arrows,
             category_jitter,
             ternary_c,
@@ -577,6 +584,7 @@ impl OwnedGpuPickSeriesDescriptor {
             area: area.clone(),
             stem: stem.clone(),
             line_closed: *line_closed,
+            pixel_offset: *pixel_offset,
             path_arrows: *path_arrows,
             category_jitter: *category_jitter,
             ternary_c: ternary_c.clone(),
@@ -650,6 +658,7 @@ pub(super) fn box_points_pick_descriptor(
             area: None,
             stem: None,
             line_closed: false,
+            pixel_offset: [0.0, 0.0],
             path_arrows: None,
             category_jitter: Some(crate::gpu_pick::GpuPickCategoryJitter {
                 member: member as u32,

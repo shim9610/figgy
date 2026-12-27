@@ -11,6 +11,11 @@ pub(in crate::renderer) struct PreparedSeries {
     pub(in crate::renderer) _style_charge: Option<crate::gpu_memory::SharedCharge>,
     pub(in crate::renderer) _stream_style_charge: Option<crate::gpu_memory::SharedCharge>,
     pub(in crate::renderer) _stream_transform_charge: Option<crate::gpu_memory::SharedCharge>,
+    /// The transforms of a series drawn beside its data (#903): its layers
+    /// bind `base` as their group 0, and a shifted `Panels` piece draws them
+    /// at its own entry. `None` for a series drawn at its data, whose layers
+    /// bind the panel's.
+    pub(in crate::renderer) shift: Option<Arc<SeriesTransform>>,
     pub(in crate::renderer) area: Option<PreparedAreaLayer>,
     pub(in crate::renderer) field: Option<PreparedFieldLayer>,
     pub(in crate::renderer) mesh: Option<PreparedTriMeshLayer>,
@@ -160,6 +165,44 @@ pub(in crate::renderer) struct PieceTransform {
     pub(in crate::renderer) genomic_bind_group: Option<wgpu::BindGroup>,
 }
 
+/// The transforms of a series drawn beside its data (#903,
+/// `SeriesConfig::pixel_offset`): the panel's transform moved by the offset
+/// at the view's scale ([`data_render::ScatterTransform::moved_by_px`]), and
+/// for each shifted piece of a `Panels` axis that piece's transform moved the
+/// same way. One 304-byte uniform each, with its bind groups; no column is
+/// read or copied. Built by the prepare that draws the series.
+pub(in crate::renderer) struct SeriesTransform {
+    pub(in crate::renderer) base: PieceTransform,
+    /// `Some` exactly where the panel's `piece_transforms` entry is.
+    pub(in crate::renderer) pieces: [Option<PieceTransform>; super::composite::MAX_DATA_PIECES],
+}
+
+impl PieceTransform {
+    pub(in crate::renderer) fn binding(&self) -> PieceBinding<'_> {
+        PieceBinding {
+            plain: &self.bind_group,
+            genomic: self.genomic_bind_group.as_ref(),
+        }
+    }
+}
+
+impl PreparedSeries {
+    /// The group 0 this series draws piece `k` with, where the panel draws
+    /// that piece at `panel` (`None`: at the panel's own transform, which
+    /// this series' layers already hold, moved or not).
+    pub(in crate::renderer) fn piece_binding<'a>(
+        &'a self,
+        k: usize,
+        panel: Option<PieceBinding<'a>>,
+    ) -> Option<PieceBinding<'a>> {
+        let panel = panel?;
+        match &self.shift {
+            Some(shift) => shift.pieces.get(k)?.as_ref().map(PieceTransform::binding),
+            None => Some(panel),
+        }
+    }
+}
+
 /// The group 0 a `Panels` piece draws its layers with (#200): the plain
 /// one, and the genomic one for a genomic layer (#645).
 #[derive(Clone, Copy)]
@@ -202,10 +245,7 @@ impl PreparedItem {
                 self.series
                     .iter()
                     .map(|series| {
-                        series.layers_with(Some(PieceBinding {
-                            plain: &transform.bind_group,
-                            genomic: transform.genomic_bind_group.as_ref(),
-                        }))
+                        series.layers_with(series.piece_binding(k, Some(transform.binding())))
                     })
                     .collect(),
             )
@@ -285,6 +325,7 @@ impl PreparedSeries {
             _style_charge: style_charge,
             _stream_style_charge: None,
             _stream_transform_charge: None,
+            shift: None,
             area: layers.area.map(|layer| PreparedAreaLayer {
                 pipeline: layer.pipeline.clone(),
                 transform_bg: layer.transform_bg.clone(),

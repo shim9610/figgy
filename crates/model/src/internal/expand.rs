@@ -3221,6 +3221,7 @@ mod tests {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type,
         };
         let color = crate::Color::from_rgb8(40, 120, 200);

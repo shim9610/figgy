@@ -106,8 +106,17 @@ pub(in crate::gpu_pick) fn query_params(
             (length * 0.5).hypot(width * 0.5),
         )
     });
+    // A series drawn beside its data (#903) is tested where it is drawn:
+    // the same move its draw's transform makes, at the pick's scale.
+    let transform = if series.pixel_offset == [0.0, 0.0] {
+        query.transform
+    } else {
+        query
+            .transform
+            .moved_by_px(series.pixel_offset.map(|v| v * display_scale))
+    };
     PickQueryParamsGpu {
-        transform: query.transform,
+        transform,
         cursor_chart: [cursor_x, cursor_y, chart_x, chart_y],
         chart_limits: [
             chart_width,
