@@ -367,17 +367,27 @@ fn category_wedge(resolved: ResolvedBarStyle, position: vec2<f32>, start: vec2<f
     }
     let first = a_low + dir * ((slot_span - span) * 0.5
         + f32(category_params.slot) * (thickness + gap));
-    // The wedge's polar ends for the half-open test of
-    // `category_wedge_coverage`, each from the value its neighbour takes
-    // the same end from: the next wedge's `first` (less the gap, which is
-    // exact when there is none) or, for the last wedge of a full slot, the
-    // slot's edge, which the next category's slot starts from. So wedges
-    // that meet tile without a gap at any width (#666).
-    let last = category_params.slot + 1u >= category_params.slots && span >= slot_span;
-    let next = a_low + dir * ((slot_span - span) * 0.5
-        + f32(category_params.slot + 1u) * (thickness + gap)) - dir * gap;
-    let to = select(next, a_high, last);
-    let ends = vec2<f32>(category_turn(min(first, to)), category_turn(max(first, to)));
+    // The wedge's ends along the angle axis in data units, for the
+    // half-open test of `category_wedge_coverage`: the slot's edges are the
+    // category's position less and plus half a slot, one addition each, so
+    // one category's high edge and the next one's low edge are the same
+    // bits under any compiler. Angles are not compared: an angle from those
+    // edges goes through a multiply and an add that a compiler may
+    // reassociate (Metal's fast math), and the two neighbours' angles of
+    // one edge then differ (#666). A grouped wedge's ends inside the slot
+    // are its share of the slot, one expression for both, the next wedge's
+    // start less the gap (exact when there is none).
+    let low_d = low.x + low.y;
+    let high_d = high.x + high.y;
+    var shares = vec2<f32>(0.0);
+    for (var j = 0u; j < 2u; j = j + 1u) {
+        let along = (slot_span - span) * 0.5 + f32(category_params.slot + j) * (thickness + gap) - f32(j) * gap;
+        shares[j] = low_d + along / slot_span * (high_d - low_d);
+    }
+    let full_slot = span >= slot_span;
+    let from_d = select(shares.x, low_d, full_slot && category_params.slot == 0u);
+    let to_d = select(shares.y, high_d, full_slot && category_params.slot + 1u >= category_params.slots);
+    let ends = vec2<f32>(min(from_d, to_d), max(from_d, to_d));
     let centre = category_px((transform.data_to_panel_offset + transform.data_to_panel_scale * 0.5) * 2.0 - 1.0);
     // The pixel frame has y down: the polar arc [θ, θ + thickness] is the
     // sector arc from −(θ + thickness), brought into [0, 2π).
@@ -822,22 +832,26 @@ fn category_turn(a: f32) -> f32 {
 
 /// Four subpixel samples of a rose wedge: `(coverage, outline coverage)`.
 /// Along the angle a sample is inside by a half-open test against the
-/// wedge's exact polar ends (`bar.radii.xy`, `[start, end)`), so wedges
-/// that meet claim each sample once, however narrow: the sector's edge
-/// lines, built from sines and cosines of each wedge's own angles, disagree
-/// where two wedges meet by the sine's error, which DX12 allows up to
-/// 0.0008 and WARP reaches (#666). Across, the sector's radii decide as the
-/// footprint does; rounded corners wider than half a pixel and the outline
-/// band take the sector's distance. The samples are placed from the
-/// pixel's exact centre, not from the interpolated `p`, which each wedge's
-/// quad interpolates a little differently: a sample at one place for every
-/// wedge is owned by one.
+/// wedge's ends in data units (`bar.radii.xy`, `[start, end)`, set by
+/// `category_wedge`), so wedges that meet claim each sample once, however
+/// narrow: the sector's edge lines, built from sines and cosines of each
+/// wedge's own angles, disagree where two wedges meet by the sine's error,
+/// which DX12 allows up to 0.0008 and WARP reaches (#666). The sample's
+/// angle goes back to the angle axis's data units in one expression every
+/// wedge evaluates alike, brought into the turn that starts at the axis
+/// minimum. Across, the sector's radii decide as the footprint does;
+/// rounded corners wider than half a pixel and the outline band take the
+/// sector's distance. The samples are placed from the pixel's exact
+/// centre, not from the interpolated `p`, which each wedge's quad
+/// interpolates a little differently.
 fn category_wedge_coverage(p: vec2<f32>, bar: CategoryBar, band: f32) -> vec2<f32> {
     let pixel = floor(p) + 0.5;
     let centre = bar.wedge.xy;
     let r_outer = bar.wedge.z;
-    let full = bar.arc.y >= TAU;
     let rounded = max(bar.arc.z, bar.arc.w) * r_outer >= 0.5;
+    let angle = transform.polar_angle;
+    let period = TAU / abs(angle.z);
+    let first = transform.data_min.x + transform.data_min_lo.x;
     var coverage = 0.0;
     var outline = 0.0;
     for (var y = 0u; y < 2u; y = y + 1u) {
@@ -848,11 +862,13 @@ fn category_wedge_coverage(p: vec2<f32>, bar: CategoryBar, band: f32) -> vec2<f3
             let d = category_wedge_distance(sample, bar);
             // The pixel frame has y down: the polar angle is the negated
             // screen angle.
-            let t = category_turn(-atan2(q.y, q.x));
-            let after_start = t >= bar.radii.x;
-            let before_end = t < bar.radii.y;
-            let wraps = bar.radii.y < bar.radii.x;
-            let along = full || select(after_start && before_end, after_start || before_end, wraps);
+            let v = (-atan2(q.y, q.x) - angle.y) / angle.z;
+            let turned = v - floor((v - first) / period) * period;
+            // A wedge across the turn's start (an angle range that does
+            // not begin on a slot edge) holds its samples a turn on.
+            let next = turned + period;
+            let along = (turned >= bar.radii.x && turned < bar.radii.y)
+                || (next >= bar.radii.x && next < bar.radii.y);
             let radial = r <= 1.0 && (bar.wedge.w <= 0.0 || r >= bar.wedge.w);
             let inside = along && radial && (!rounded || d <= 0.0);
             coverage = coverage + select(0.0, 0.25, inside);

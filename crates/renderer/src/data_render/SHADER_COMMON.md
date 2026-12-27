@@ -1734,21 +1734,26 @@ wedge's middle direction or at its middle radius.
 
 A wedge's coverage (`category_wedge_coverage`, which `category_coverage`
 hands a wedge to) tests each of the four samples half-open against the
-wedge's exact polar ends, `[start, end)` brought into [0, 2π), which
+wedge's ends in data units of the angle axis, `[start, end)`, which
 `category_wedge` sets in the bar's `radii.xy` (a wedge has no corner
-radii; a polar chart emits no vector marks). Each end comes from the value
-the neighbour takes the same end from: a wedge ends at the next grouped
-wedge's start less the gap (exact when there is none), and the last wedge
-of a full slot at the slot's edge, the next category's start. So wedges
-that meet claim each sample once however narrow they are; the sector's
-edge lines, built from each wedge's own sines and cosines, disagreed at a
-shared end by the sine's error, which DX12 allows up to 0.0008 and WARP
-reaches (#666). Across, the sector's radii decide; the distance still
-draws the outline band and any rounded corner wider than half a pixel.
-The samples are placed from the pixel's exact centre (`floor(p) + 0.5`),
-not from the interpolated `local`, which each wedge's quad interpolates a
-little differently: on lavapipe that alone left about one pixel in a
-hundred of a quarter-million-wedge rose a sample short.
+radii; a polar chart emits no vector marks). A slot's edges are the
+category's position less and plus half a slot, one addition each, so one
+category's high edge and the next one's low edge are the same bits under
+any compiler; a grouped wedge's ends inside the slot are its share of the
+slot, both from one expression, the next wedge's start less the gap. The
+sample's angle goes back to data units, `(θ − zero) / per_value`, brought
+into the turn that starts at the axis minimum, in one expression every
+wedge evaluates alike. Angles are not compared: the sector's edge lines,
+built from each wedge's own sines and cosines, disagreed at a shared end by
+the sine's error, which DX12 allows up to 0.0008 and WARP reaches, and the
+two neighbours' angles of one edge, a multiply and an add from the edge,
+differed where Metal's fast math reassociates them (#666). Across, the
+sector's radii decide; the distance still draws the outline band and any
+rounded corner wider than half a pixel. The samples are placed from the
+pixel's exact centre (`floor(p) + 0.5`), not from the interpolated
+`local`, which each wedge's quad interpolates a little differently: on
+lavapipe that alone left about one pixel in a hundred of a
+quarter-million-wedge rose a sample short.
 
 `category_bar(row, resolved)` builds the bar on every draw, and the draw,
 the selection and the pick all call it:
