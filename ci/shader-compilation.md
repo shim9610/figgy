@@ -5493,3 +5493,116 @@ the larger module once. Later frames and picks do not change; the box plot
 and filled line differences are within their spread. Chromium with
 SwiftShader was not run for this change: the final 0.20 run compares the
 whole shader set with 0.19.8 there.
+
+## The 0.20 release against 0.19.8
+
+The release check of the whole 0.20 shader set compared figgy-renderer 0.19.8
+(594d732f) with the 0.20 freeze, integration/0.20 at bee6e081, on
+2026-12-27. Each was built in its own worktree and target directory as a
+release build in the same cloud container, and each figure is the median
+of three runs with the range in brackets. Earlier sections measured on a
+busier container, so compare only the runs within one table.
+
+Every pipeline is compiled from the compilation capture (the lib test
+`shader_compile_tests::all_shader_compilation_times_and_entry_coverage`
+with `FIGGY_SHADER_COMPILE_REPORT`, then `ci/shader_compile.cjs` on its
+output). The capture keeps every pipeline of four renderers alive, so its
+memory is the worst case, not a page's:
+
+| | 0.19.8 | 0.20 (bee6e081) |
+|---|---:|---:|
+| WGSL sources / bytes | 59 / 4.07 MB | 121 / 11.53 MB |
+| Modules / pipelines created | 113 / 558 | 240 / 1,029 |
+| lavapipe, capture wall time | 37.4 s (36.8–39.1) | 87.3 s (86.2–92.9) |
+| lavapipe, peak RSS | 1,008 MiB (1,001–1,009) | 2,135 MiB (2,134–2,135) |
+| SwiftShader, every pipeline, wall time | 4 min 12 s (4:10–4:16) | 10 min 30 s (10:16–10:46) |
+| SwiftShader, GPU process peak | 796 MiB (792–800) | 1,489 MiB (1,487–1,501) |
+| SwiftShader, pipelines over 30 s | 0 | 0 |
+| SwiftShader, slowest pipeline | 7.0 s (6.8–7.2) | 12.2 s (11.5–12.4) |
+
+The slowest pipelines on SwiftShader at 0.20 are `figgy field cell style data
+pick pipeline` (#827) at 12.2 s, `figgy GPU pick exact candidate pipeline` at
+9.2 s, `figgy field contour data pick pipeline` at 7.6 s, and
+`vector_emit_box_plots` and `figgy field cell data pick pipeline` at 6.2 s
+each. None comes near the 30 s limit.
+
+Compile memory and time grow with the number of pipelines. The memory per
+pipeline stays the same: about 1.8 MiB (0.19.8) and 2.1 MiB (0.20) on
+lavapipe, and 1.4 MiB on SwiftShader for both. The 471 additional
+pipelines come from the 0.20 charts and options. They have 179 new
+labels, which take 30.6 s of lavapipe's create time. A host compiles all of them only when it calls
+`prewarm_all`. The 0.19.8 pipelines that 0.20 keeps take 54.3 s of
+lavapipe create time instead of 35.8 s, which is where a page of existing
+charts pays (below). The largest of these increases come from the bar
+module (`bar_columnar.wgsl`, 274 to 356 KB assembled), whose pipelines
+compile two to three times slower on lavapipe (`figgy selected histogram
+bin pipeline` 0.42 s to 1.48 s, `figgy bar columnar pipeline` 0.25 s to
+0.86 s). The module gained the per-column lane header reads (#630), the
+one-pixel stroke floors (#765) and the fill patterns (#790). The line,
+scatter and nearest-datum pick modules show the same pattern on a smaller
+scale, from the lane header reads.
+
+Existing charts, one per process, through the export path (`first_frame_and_first_pick`
+in `value_label_measure.rs`), on lavapipe, in seconds:
+
+| Scene | First frame | First pick | Peak at the end |
+|---|---:|---:|---:|
+| `bars-labels` | 0.861 → 0.992 | 0.835 → 0.881 | 180 → 186 MiB |
+| `box-plots` | 0.712 → 0.871 | 0.487 → 0.547 | 187 → 191 MiB |
+| `candles` | 0.575 → 0.710 | 0.332 → 0.373 | 167 → 169 MiB |
+| `hexbin` | 0.515 → 0.602 | 0.782 → 0.997 | 202 → 210 MiB |
+| `histogram-bins` | 0.383 → 0.418 | 0.275 → 0.296 | 157 → 159 MiB |
+| `points-linear` | 0.314 → 0.304 | 0.383 → 0.314 | 161 → 187 MiB |
+| `radar-plain` | 1.135 → 1.466 | 0.505 → 0.596 | 193 → 203 MiB |
+| `xy-linear` | 0.658 → 0.743 | 0.325 → 0.769 | 179 → 222 MiB |
+
+A later frame of every scene takes 0.02 to 0.05 s in 0.20, compared with
+0.2 to 1.1 s in 0.19.8, because the export pipelines are kept (#811, #817).
+
+A page of those eight charts goes through the on-screen path
+(`prepare_registered`, paint into a 480 x 360 target, wait), all on one
+renderer, on lavapipe:
+
+| | 0.19.8 | 0.20 |
+|---|---:|---:|
+| First page | 7.59 s (7.57–7.60) | 11.26 s (11.18–11.50) |
+| Later page | 0.084 s (0.082–0.085) | 0.081 s (0.079–0.083) |
+| First picks, all eight | 9.15 s (8.98–9.25) | 12.49 s (12.41–12.72) |
+| Peak after the first page | 295 MiB | 331 MiB |
+
+On that page the box plot's first frame grows most (1.49 s to 2.62 s),
+followed by candles (1.49 s to 2.24 s), histogram bins (1.33 s to 1.90 s)
+and the hexagonal bins' first pick (3.79 s to 5.03 s). In each case these
+are the same pipelines compiling more slowly, as described above, and
+nothing extra is compiled. An earlier compile log of the page showed no
+module of a chart that the page does not draw.
+
+Chromium with SwiftShader, one scene per page, built with
+`FIGGY_MEASURE_SCENE` (`value_label_timing.rs`), with the GPU process's
+peak:
+
+| Scene | First frame | Later frame | First pick | GPU process peak |
+|---|---:|---:|---:|---:|
+| `bars-labels`, 0.19.8 | 1.84 s (1.79–1.91) | 0.11 s (0.11–0.11) | 1.40 s (1.33–1.55) | 378 MiB (376–380) |
+| `bars-labels`, 0.20 | 3.23 s (3.21–3.29) | 0.12 s (0.12–0.12) | 0.90 s (0.85–0.91) | 383 MiB (381–386) |
+| `candles`, 0.19.8 | 1.62 s (1.56–1.83) | 0.10 s (0.10–0.10) | 1.04 s (0.78–1.08) | 379 MiB (379–381) |
+| `candles`, 0.20 | 2.13 s (2.12–2.14) | 0.13 s (0.12–0.14) | 0.78 s (0.77–0.78) | 401 MiB (399–405) |
+| `radar-plain`, 0.19.8 | 3.70 s (3.68–3.77) | 0.10 s (0.09–0.88) | 0.07 s (0.07–0.10) | 431 MiB (430–446) |
+| `radar-plain`, 0.20 | 4.10 s (3.47–4.15) | 0.09 s (0.08–0.10) | 0.08 s (0.07–0.63) | 466 MiB (456–467) |
+| `line` (1M points), 0.19.8 | 24.33 s (23.86–24.82) | 23.96 s (23.77–24.68) | 28.70 s (28.46–29.27) | 376 MiB (365–379) |
+| `line` (1M points), 0.20 | 23.72 s (22.66–23.88) | 23.08 s (23.01–24.19) | 29.81 s (29.28–30.91) | 368 MiB (366–369) |
+
+The bar chart's first frame grows by 1.4 s, from the bar module's slower
+compile. Its first pick is 0.5 s faster, and the first picks of the other
+scenes are the same or faster. The million-point line is limited by vertex
+work on SwiftShader (each frame about 24 s on both versions), not by
+compiling. The GPU process's peak grows by at most 35 MiB for a single
+chart.
+
+Summary: no pipeline reaches the 30 s budget on SwiftShader, and later
+frames take no longer than in 0.19.8. Total compile time and memory roughly double,
+in proportion to the pipeline count, and are paid in full only by
+`prewarm_all` or the capture. A page of existing charts compiles 30 to
+50 % longer on lavapipe and on SwiftShader's bar pipelines, because the
+same 0.19.8 pipelines now carry lane header reads, stroke floors and fill
+patterns. Export frames after the first are faster than in 0.19.8.
