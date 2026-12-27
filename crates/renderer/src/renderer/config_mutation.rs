@@ -985,6 +985,7 @@ where
 {
     let doc = serde_json::to_value(base).expect("the baseline serializes");
     let mut tally = Tally::default();
+    let mut recent = Recent::default();
     for leaf in leaves::<T>(&doc, strings) {
         tally.leaves += 1;
         let name = format!("{label}{}", leaf.name);
@@ -1003,7 +1004,9 @@ where
                 Edit::Set(_, value) => compact(value),
                 Edit::Pop(_) => "pop".into(),
             };
-            match check(&format!("{name} = {shown}"), value) {
+            let edit_label = format!("{name} = {shown}");
+            recent.push(&edit_label);
+            match check(&edit_label, value) {
                 Outcome::Rejected => continue,
                 Outcome::Held => {}
                 Outcome::Gap(evidence) => {
@@ -1029,6 +1032,50 @@ where
         }
     }
     tally
+}
+
+/// The last few mutations `run` started, with the milliseconds since the
+/// first, printed if a check panics: a device lost on a slow adapter (WARP)
+/// can surface a few edits after the one that lost it.
+struct Recent {
+    start: std::time::Instant,
+    edits: [(String, u128); 8],
+    next: usize,
+}
+
+impl Default for Recent {
+    fn default() -> Self {
+        Self {
+            start: std::time::Instant::now(),
+            edits: Default::default(),
+            next: 0,
+        }
+    }
+}
+
+impl Recent {
+    fn push(&mut self, label: &str) {
+        let slot = self.next % self.edits.len();
+        self.edits[slot] = (label.to_owned(), self.start.elapsed().as_millis());
+        self.next += 1;
+    }
+}
+
+impl Drop for Recent {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            return;
+        }
+        let len = self.edits.len();
+        let first = self.next.saturating_sub(len);
+        eprintln!(
+            "config mutation: a check panicked; the last edits started (ms since the first):"
+        );
+        for index in first..self.next {
+            let (label, at) = &self.edits[index % len];
+            eprintln!("  {at:>8} {label}");
+        }
+    }
 }
 
 fn compact(value: &Value) -> String {
