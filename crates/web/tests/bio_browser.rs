@@ -179,3 +179,166 @@ async fn every_bio_call_builds_its_chart_from_the_page_columns() {
     assert!(format!("{error:?}").contains("missing"), "{error:?}");
     assert_eq!(page.get_series_json("c").unwrap(), before);
 }
+
+/// The calls the first test leaves out: PAE, pLDDT, swimmer, embedding,
+/// ridgeline, biplot, MS/MS mirror and sequence logo.
+#[wasm_bindgen_test(async)]
+async fn the_other_bio_calls_build_their_charts_too() {
+    let mut page = FiggyPage::create(JsValue::UNDEFINED).await.expect("page");
+    page.add_chart("c".into(), canvas_320x240()).unwrap();
+    let blue = color(0.15, 0.4, 0.75);
+    let red = color(0.8, 0.25, 0.2);
+
+    // PAE: 20 residues, one column per aligned residue.
+    let n = 20;
+    column(&mut page, "residue", (1..=n).map(f64::from));
+    let mut pae = Vec::new();
+    for i in 0..n {
+        let id = format!("pae{i}");
+        column(
+            &mut page,
+            &id,
+            (0..n).map(|j| (0.5 + f64::from(i - j).abs()).min(30.0)),
+        );
+        pae.push(id);
+    }
+    // A helix then a strand, with pLDDT rising along the chain.
+    let (mut x, mut y, mut z, mut ss) = (vec![], vec![], vec![], vec![]);
+    for i in 0..40 {
+        let t = f64::from(i);
+        if i < 28 {
+            x.push(2.3 * (t * 1.745).cos());
+            y.push(2.3 * (t * 1.745).sin());
+            z.push(1.5 * t);
+            ss.push(1.0);
+        } else {
+            x.push(8.0 + (t - 28.0));
+            y.push(4.0);
+            z.push(42.0 - 3.3 * (t - 28.0));
+            ss.push(2.0);
+        }
+    }
+    column(&mut page, "ca.x", x);
+    column(&mut page, "ca.y", y);
+    column(&mut page, "ca.z", z);
+    column(&mut page, "ss", ss);
+    column(
+        &mut page,
+        "plddt",
+        (0..40).map(|i| 40.0 + 1.4 * f64::from(i)),
+    );
+    // Swimmer rows, embedding cells, a ridge, scores, loadings, stems, a logo.
+    column(&mut page, "sw.row", (0..6).map(f64::from));
+    column(&mut page, "sw.start", [0.0; 6]);
+    column(
+        &mut page,
+        "sw.end",
+        (0..6).map(|k| 3.0 + 2.0 * f64::from(k)),
+    );
+    column(&mut page, "sw.resp", (0..6).map(|k| f64::from(k % 2)));
+    column(
+        &mut page,
+        "cell.x",
+        (0..500).map(|i| (f64::from(i) * 0.37).sin() * 5.0),
+    );
+    column(
+        &mut page,
+        "cell.y",
+        (0..500).map(|i| (f64::from(i) * 0.53).cos() * 5.0),
+    );
+    column(&mut page, "cell.k", (0..500).map(|i| f64::from(i % 2)));
+    column(&mut page, "ridge.x", (0..=60).map(|i| f64::from(i) / 10.0));
+    column(
+        &mut page,
+        "ridge.d",
+        (0..=60).map(|i| (-(f64::from(i) / 10.0 - 3.0).powi(2)).exp()),
+    );
+    column(&mut page, "ms.x", [175.0, 262.0, 375.0, 488.0]);
+    column(&mut page, "ms.y", [40.0, 90.0, 25.0, 70.0]);
+    column(&mut page, "lx", [3.0, -2.0]);
+    column(&mut page, "ly", [1.0, 2.5]);
+    column(&mut page, "logo.pos", (0..8).map(f64::from));
+    for (base, k) in ["A", "C", "G", "T"].iter().zip(0..) {
+        column(
+            &mut page,
+            &format!("logo.{base}"),
+            (0..8).map(|p| if p % 4 == k { 1.6 } else { 0.1 }),
+        );
+    }
+    let letter = |l: &str, c: serde_json::Value| json!({ "letter": l, "color": c, "height": format!("logo.{l}") });
+
+    type Call = fn(&mut FiggyPage, &str, JsValue) -> Result<(), JsValue>;
+    let calls: [(&str, Call, serde_json::Value, &str); 8] = [
+        (
+            "pae",
+            FiggyPage::set_pae_matrix,
+            json!({ "residue": "residue", "matrix": { "columns": pae, "orientation": "ColumnsAreX", "grid_layout": "Centers" } }),
+            "pae",
+        ),
+        (
+            "plddt",
+            FiggyPage::set_plddt_structure,
+            json!({ "x": "ca.x", "y": "ca.y", "z": "ca.z", "structure": "ss", "plddt": "plddt" }),
+            "structure",
+        ),
+        (
+            "swimmer",
+            FiggyPage::set_swimmer_plot,
+            json!({ "names": ["P1", "P2", "P3", "P4", "P5", "P6"], "row": "sw.row",
+                    "start": "sw.start", "end": "sw.end", "response": "sw.resp",
+                    "responses": [{ "label": "Partial", "color": blue },
+                                  { "label": "Stable", "color": red }] }),
+            "bars",
+        ),
+        (
+            "embedding",
+            FiggyPage::set_embedding,
+            json!({ "x": "cell.x", "y": "cell.y",
+                    "color": { "Clusters": { "column": "cell.k",
+                               "classes": [{ "label": "T", "color": blue },
+                                           { "label": "B", "color": red }] } } }),
+            "cells",
+        ),
+        (
+            "ridgeline",
+            FiggyPage::set_ridgeline_plot,
+            json!({ "ridges": [{ "label": "One", "color": blue, "x": "ridge.x", "density": "ridge.d" },
+                               { "label": "Two", "color": red, "x": "ridge.x", "density": "ridge.d" }] }),
+            "ridge.0",
+        ),
+        (
+            "biplot",
+            FiggyPage::set_biplot,
+            json!({ "groups": [{ "label": "Cells", "color": blue, "x": "cell.x", "y": "cell.y" }],
+                    "loadings": ["lx", "ly"],
+                    "loading_names": [{ "name": "G1", "x": 3.0, "y": 1.0 },
+                                      { "name": "G2", "x": -2.0, "y": 2.5 }],
+                    "explained": [40.0, 20.0] }),
+            "scores.0",
+        ),
+        (
+            "mirror",
+            FiggyPage::set_mirror_spectrum,
+            json!({ "measured": [{ "label": "b ions", "color": blue, "x": "ms.x", "y": "ms.y" }],
+                    "library": [{ "label": "Library", "color": red, "x": "ms.x", "y": "ms.y" }] }),
+            "measured.0",
+        ),
+        (
+            "logo",
+            FiggyPage::set_sequence_logo,
+            json!({ "position": "logo.pos",
+                    "letters": [letter("A", blue.clone()), letter("C", red.clone()),
+                                letter("G", color(0.9, 0.7, 0.1)), letter("T", color(0.2, 0.6, 0.3))] }),
+            "letter.0",
+        ),
+    ];
+    for (name, call, value, first) in calls {
+        call(&mut page, "c", options(value)).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(
+            series_ids(&mut page, "c").first().map(String::as_str),
+            Some(first),
+            "{name}"
+        );
+        shows(&mut page, "c").await;
+    }
+}
