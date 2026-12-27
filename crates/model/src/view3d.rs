@@ -1130,6 +1130,7 @@ mod tests {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type: DataRenderType::Field(crate::data_config::FieldSeries {
                 matrix: matrix(3),
                 fill: Some(FieldFillConfig {

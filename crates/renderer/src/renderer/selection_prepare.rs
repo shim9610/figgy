@@ -97,6 +97,10 @@ pub(super) struct SelectionColumns<'a> {
     /// A 3D series' height column and camera group (#132): its ring draws
     /// through the 3D ring entries in the live slot.
     pub view3d: Option<(ColumnHandle, data_render::surface_mesh::View3dBinding)>,
+    /// The transforms of a series drawn beside its data (#903): its rings
+    /// are drawn where its markers are. `None` for a series at its data,
+    /// and for every streamed one (rule 8).
+    pub shift: Option<&'a crate::renderer::frame::SeriesTransform>,
 }
 
 pub(super) struct SelectionLayers<'a> {
@@ -1127,6 +1131,7 @@ mod tests {
                                 },
                                 mapped_point_bg: map.as_ref(),
                                 view3d: None,
+                                shift: None,
                             },
                             None,
                             true,

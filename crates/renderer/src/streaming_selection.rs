@@ -611,6 +611,8 @@ impl Renderer {
                     },
                     mapped_point_bg: None,
                     view3d: None,
+                    // A streamed series is never moved (rule 8, #903).
+                    shift: None,
                 },
                 None,
                 true,
@@ -902,6 +904,8 @@ impl Renderer {
                     },
                     mapped_point_bg: map.as_ref(),
                     view3d: None,
+                    // A streamed series is never moved (rule 8, #903).
+                    shift: None,
                 },
                 None,
                 matches!(config.draw_style, DrawStyle::Precise),

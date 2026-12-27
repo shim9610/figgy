@@ -113,6 +113,45 @@ struct SeriesInputs<'a, 's> {
     x_h: ColumnHandle,
     y_h: ColumnHandle,
     z_3d: Option<ColumnHandle>,
+    /// The transforms of a series drawn beside its data (#903); `None` for a
+    /// series at its data, which binds the panel's.
+    shift: Option<&'a super::frame::SeriesTransform>,
+}
+
+impl<'a> SeriesInputs<'a, '_> {
+    /// The group 0 this series' 2D layers bind: its own moved transform
+    /// when it is drawn beside its data (#903), else the panel's; the
+    /// genomic one (beside the panel's start table, #645) for a layer on a
+    /// genomic axis.
+    fn group0(&self, genomic: bool) -> Result<&'a wgpu::BindGroup> {
+        series_group0(self.view, self.chart_config, self.shift, genomic)
+    }
+}
+
+/// [`SeriesInputs::group0`] from its parts, for the selection layers too.
+pub(in crate::renderer) fn series_group0<'a>(
+    view: &'a ChartView,
+    chart_config: &Config,
+    shift: Option<&'a super::frame::SeriesTransform>,
+    genomic: bool,
+) -> Result<&'a wgpu::BindGroup> {
+    match (shift, genomic) {
+        (None, false) => Ok(&view.transform_bg),
+        (None, true) => genomic_group0(view, chart_config),
+        (Some(shift), false) => Ok(&shift.base.bind_group),
+        (Some(shift), true) => {
+            // The panel's start table must be this chart's, as for an
+            // unmoved series.
+            genomic_group0(view, chart_config)?;
+            shift
+                .base
+                .genomic_bind_group
+                .as_ref()
+                .ok_or(FiggyError::internal(
+                    "a moved series on a genomic panel has its genomic group 0",
+                ))
+        }
+    }
 }
 
 /// The field family's layers of one series.
@@ -145,6 +184,7 @@ impl PrepareContext<'_> {
         pipelines: &'a TargetPipelines,
         products: PreparedSeriesProducts<'a>,
         styled: Option<&'a StyleSet>,
+        series_transforms: &'a [Option<Arc<super::frame::SeriesTransform>>],
     ) -> Result<(Vec<data_render::SeriesLayers<'a>>, HashMap<ColumnId, u64>)> {
         let pool = &self.pool;
         let mut column_sources = HashMap::new();
@@ -170,6 +210,7 @@ impl PrepareContext<'_> {
             pool.buffer(),
             &mut lookup,
             None,
+            series_transforms,
         )?;
         Ok((layers, column_sources))
     }
@@ -189,6 +230,7 @@ impl PrepareContext<'_> {
         column_buffer: &'a wgpu::Buffer,
         mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
         phase: Option<streaming_runtime::StreamDrawPhase>,
+        series_transforms: &'a [Option<Arc<super::frame::SeriesTransform>>],
     ) -> Result<Vec<data_render::SeriesLayers<'a>>> {
         // The stem pipeline (#206) per draw style: the precise and sketch
         // stem entries, a Milkyway jet (its `vs_jet` stem branch), none
@@ -465,6 +507,7 @@ impl PrepareContext<'_> {
                 x_h,
                 y_h,
                 z_3d,
+                shift: series_transforms.get(idx).and_then(Option::as_deref),
             };
             let FieldLayers {
                 field,

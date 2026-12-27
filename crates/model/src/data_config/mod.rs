@@ -115,7 +115,31 @@ pub struct SeriesConfig {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub highlight_rows: Option<ColumnId>,
+    /// Where the series is drawn beside its data (#903), in logical pixels:
+    /// x to the right and y down, as every other logical-pixel offset of a
+    /// document. Its markers, line and fill, error bars, stems and picked
+    /// highlight move together; the data do not. Hover, picking, region
+    /// selection and `step_selection` find the series where it is drawn and
+    /// report its own rows and values. The export and display scale scale it
+    /// like any other length.
+    ///
+    /// Only an xy series (`DataRenderType::Xy`) on a rectangular panel takes
+    /// a nonzero offset, from a resident source; the components are finite.
+    /// Fitted ranges (`auto_fit_*`, `fit_ranges`) ignore it, as they ignore
+    /// marker radii: a series pushed past the data area is clipped at its
+    /// edge. `[0, 0]` (the default, omitted from JSON) draws the series at
+    /// its data.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "is_zero_pixel_offset")
+    )]
+    pub pixel_offset: [f32; 2],
     pub render_type: DataRenderType,
+}
+
+#[cfg(feature = "serde")]
+fn is_zero_pixel_offset(offset: &[f32; 2]) -> bool {
+    *offset == [0.0, 0.0]
 }
 
 impl SeriesConfig {
@@ -138,6 +162,7 @@ impl SeriesConfig {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
         }
     }
 
@@ -193,6 +218,18 @@ impl SeriesConfig {
     pub fn with_highlight_rows(mut self, row_set: Option<ColumnId>) -> Self {
         self.highlight_rows = row_set;
         self
+    }
+
+    /// Sets [`Self::pixel_offset`], for chained construction.
+    pub fn with_pixel_offset(mut self, pixel_offset: [f32; 2]) -> Self {
+        self.pixel_offset = pixel_offset;
+        self
+    }
+
+    /// Whether the series is drawn beside its data
+    /// ([`Self::pixel_offset`] is not zero).
+    pub fn has_pixel_offset(&self) -> bool {
+        self.pixel_offset != [0.0, 0.0]
     }
 
     /// Sets [`Self::render_type`], for chained construction.
