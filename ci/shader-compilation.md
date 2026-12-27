@@ -5606,3 +5606,32 @@ in proportion to the pipeline count, and are paid in full only by
 50 % longer on lavapipe and on SwiftShader's bar pipelines, because the
 same 0.19.8 pipelines now carry lane header reads, stroke floors and fill
 patterns. Export frames after the first are faster than in 0.19.8.
+
+## A width for each heat map gap (#922)
+
+Each gap entry of a heat map's cell style keeps its own width in the grid
+table word that held 0 (`GridColumn.len`, f32 bits), and
+`field_cell_gap_half` (`field_entry.wgsl`) returns it where
+`field_cell_list_has` returned whether the gap exists. Only the cell
+style's own entries (`fs_field_cell_style`, `pick_field_cell_style`) reach
+this code; `fs_main` and `pick_field_cell` are unchanged. No binding,
+layout, struct field, entry point or pipeline changes; the prewarm contract
+is regenerated (only source keys move).
+
+WGSL bytes of the assembled modules that change (integration/0.20 at
+9948730b → this change); the modules other than `field` change only by the
+`FieldParams` comment in `common/field_grid.wgsl` (+68 bytes):
+
+| Module | Basic set | Full set |
+|---|---:|---:|
+| `field` | 158,399 → 158,681 | 181,319 → 181,601 |
+| `field_emit` (vector marks) | 150,635 → 150,703 | 173,555 → 173,623 |
+| `contour_anchor` | 73,254 → 73,322 | 96,174 → 96,242 |
+| `surface` | 107,838 → 107,906 | 130,758 → 130,826 |
+| `tri_mesh` | 116,727 → 116,795 | 139,647 → 139,715 |
+| `tri_surface` | 111,616 → 111,684 | 134,536 → 134,604 |
+
+Timings were not taken for this change: the pipelines a plain heat map
+compiles run the same code as before (#827's table above holds for them),
+and the styled entries differ by one f32 read per found gap. The final
+0.20 run's shader capture covers both.

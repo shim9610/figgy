@@ -162,9 +162,10 @@ pub struct FieldParamsGpu {
     pub image: [u32; 4],
     /// With [`FIELD_FLAG_CELL_STYLE`] (#827): `[first, gaps along x, gaps
     /// along y, outlined cells]`, the cell style's lists in the grid table
-    /// from entry `first`.
+    /// from entry `first`; a gap entry's `len` is its width in render
+    /// pixels as f32 bits (#922).
     pub cell: [u32; 4],
-    /// `[border width, gap width, outline width, 0]` in render pixels.
+    /// `[border width, widest gap, outline width, 0]` in render pixels.
     pub cell_px: [f32; 4],
     /// The border's colour, premultiplied.
     pub border_color: [f32; 4],

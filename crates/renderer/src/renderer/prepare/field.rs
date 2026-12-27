@@ -1192,12 +1192,18 @@ fn cell_style_params(
         [c.r * a, c.g * a, c.b * a, a]
     };
     let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
-    let (gx, gy, gap) = fill
-        .cell_gaps
-        .as_ref()
-        .map_or((&[][..], &[][..], 0.0), |g| {
-            (g.after_x.as_slice(), g.after_y.as_slice(), g.width)
-        });
+    let gaps = fill.cell_gaps.as_ref();
+    let (gx, gy) = gaps.map_or((&[][..], &[][..]), |g| {
+        (g.after_x.as_slice(), g.after_y.as_slice())
+    });
+    // Each gap entry's `len` word is its width in render pixels, as f32
+    // bits (#922): its own from `widths_x` / `widths_y`, else `width`.
+    let gap_width = |widths: Option<&Vec<f32>>, i: usize| {
+        let all = gaps.map_or(0.0, |g| g.width);
+        widths.and_then(|w| w.get(i).copied()).unwrap_or(all) * scale
+    };
+    let widths_x = gaps.and_then(|g| g.widths_x.as_ref());
+    let widths_y = gaps.and_then(|g| g.widths_y.as_ref());
     let outlined = fill.outlined_cells.as_ref();
     let cells = outlined.map_or(&[][..], |o| o.cells.as_slice());
     let first = count(grid.len());
@@ -1206,9 +1212,27 @@ fn cell_style_params(
             resource: "heat map cell style table",
             reason: error.to_string(),
         })?;
-    let index = |base: u32| data_render::GridColumnGpu { base, len: 0 };
-    grid.extend(gx.iter().copied().map(index));
-    grid.extend(gy.iter().copied().map(index));
+    grid.extend(
+        gx.iter()
+            .enumerate()
+            .map(|(i, &base)| data_render::GridColumnGpu {
+                base,
+                len: gap_width(widths_x, i).to_bits(),
+            }),
+    );
+    grid.extend(
+        gy.iter()
+            .enumerate()
+            .map(|(i, &base)| data_render::GridColumnGpu {
+                base,
+                len: gap_width(widths_y, i).to_bits(),
+            }),
+    );
+    // The widest gap gates the shader's search: none is wider.
+    let widest = (0..gx.len())
+        .map(|i| gap_width(widths_x, i))
+        .chain((0..gy.len()).map(|i| gap_width(widths_y, i)))
+        .fold(0.0f32, f32::max);
     grid.extend(
         cells
             .iter()
@@ -1219,7 +1243,7 @@ fn cell_style_params(
         cell: [first, count(gx.len()), count(gy.len()), count(cells.len())],
         cell_px: [
             border.map_or(0.0, |b| b.width * scale),
-            gap * scale,
+            widest,
             outlined.map_or(0.0, |o| o.width * scale),
             0.0,
         ],
