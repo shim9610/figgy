@@ -62,7 +62,7 @@ fn sector_surface(h: Hit,s: Sector,pixel: vec2<f32>) -> vec3<f32> {
     let tangent=normalize(direction-h.n*dot(h.n,direction)+vec3(0.000001,0.0,0.0));
     let lit=material_surface(s.material,s.color.rgb,h.p,h.n,-rd,normalize(s.light.xyz),tangent,
         vec2(length(h.p.xy),atan2(turned.y,turned.x)*2.0),s.geometry.z,s.effects.x);
-    return fill_pattern_apply(lit,1.0,pixel,s.effects.x,s.pattern,s.pattern_color).rgb;
+    return fill_pattern_mix(lit,pixel,s.effects.x,s.pattern,s.pattern_color);
 }
 // `surface` inked with the outline of sector `s` where the sample at `pixel`
 // hits it at `h`. Taken per sample, so the ink keeps its antialiasing.
@@ -140,7 +140,7 @@ fn flat_pixel(pixel: vec2<f32>,margin: f32) -> FlatPixel {
         // so the width keeps at least 1; at most 1.5 keeps its smoothing
         // inside `margin`.
         let aa=clamp(fwidth(d),1.0,1.5);
-        let flat=fill_pattern_apply(min(s.color.rgb+vec3(s.material.finish.w),vec3(1.0)),1.0,pixel,s.effects.x,s.pattern,s.pattern_color).rgb;
+        let flat=fill_pattern_mix(min(s.color.rgb+vec3(s.material.finish.w),vec3(1.0)),pixel,s.effects.x,s.pattern,s.pattern_color);
         // `outlined` at a level Flat hit: the rim's band or half the
         // separators', the hit inked where one of its four neighbours that
         // far along x or y misses the sector. `ink` is the largest of their
