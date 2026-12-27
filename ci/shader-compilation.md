@@ -5755,3 +5755,35 @@ spliced only into `field`: 158,681 → 159,026 (basic set), 181,601 → 181,946
 (full set). Timings were not taken: plain heat maps do not reach this code,
 and the final 0.20 run's shader capture covers the styled entries. Only the
 WARP job can confirm the device no longer drops.
+
+## Fill patterns over translucent fills (#936)
+
+`fill_pattern_apply` (`common/fill_pattern.wgsl`, 3,845 → 4,414 bytes)
+takes the fill's alpha and returns the straight colour and the grown
+alpha (the ink over the fill); its six callers pass the alpha through, and
+`bar_emit.wgsl` marks a patterned bar's body as keeping its alpha. Every
+module that splices the fragment (bar, bar_emit, bar_letter, radial, line,
+line_genomic, line_emit, tree) grows by about 0.6 KB. No binding, bind
+group layout, entry point or pipeline is added; the prewarm contract is
+regenerated (source keys only).
+
+Scenes `bars-flat`, `violins` and `track-linear` of
+`crates/renderer/tests/value_label_measure.rs` with `FIGGY_MEASURE_MARKS=1`
+(no pattern set: what plain charts pay). Before is integration/0.20 at
+c6ad7811; after is this change. Measured on 2026-12-27: lavapipe (Mesa
+25.2.8, `MESA_SHADER_CACHE_DISABLE=true`, release, a fresh process per run,
+sides interleaved), 3 runs a side. Medians (min–max).
+
+| Scene | First frame | Later frame | First pick | First SVG with marks |
+|---|---:|---:|---:|---:|
+| Bars, before | 0.486 s (0.484–0.488) | 0.015 s | 0.297 s (0.295–0.298) | 0.187 s |
+| Bars, after | 0.488 s (0.484–0.506) | 0.015 s | 0.296 s (0.291–0.307) | 0.186 s (0.186–0.189) |
+| Violins, before | 1.019 s (1.003–1.020) | 0.025 s (0.024–0.026) | 0.824 s (0.814–0.832) | 0.691 s (0.683–0.694) |
+| Violins, after | 1.021 s (0.992–1.035) | 0.024 s (0.023–0.024) | 0.810 s (0.809–0.845) | 0.694 s (0.673–0.775) |
+| Filled line, before | 0.452 s (0.445–0.454) | 0.023 s | 0.249 s (0.247–0.253) | — |
+| Filled line, after | 0.452 s (0.452–0.454) | 0.025 s (0.022–0.026) | 0.247 s (0.229–0.250) | — |
+
+Every difference is within the runs' spread; peak memory is unchanged
+(violins 161 MiB, filled line 138–140 MiB after the first frame). Chromium
+with SwiftShader and the Windows WARP adapter were not run for this change:
+the final 0.20 run covers them.

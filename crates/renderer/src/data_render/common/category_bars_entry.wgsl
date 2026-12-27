@@ -33,8 +33,8 @@ fn fs_category_bars(in: CategoryVsOut) -> @location(0) vec4<f32> {
         in.outline_color,
         vec4<f32>(0.0, category_params.scale, in.metrics.w, 0.0),
     );
-    let surface = fill_pattern_apply(bar_surface(p, shaded), p, category_params.scale, in.pattern, in.pattern_color);
-    return category_body_color(surface, in.fill.a, in.outline_color, cover);
+    let surface = fill_pattern_apply(bar_surface(p, shaded), in.fill.a, p, category_params.scale, in.pattern, in.pattern_color);
+    return category_body_color(surface.rgb, surface.a, in.outline_color, cover);
 }
 
 @vertex

@@ -78,6 +78,33 @@ fn reach(scale: f32) -> u32 {
     scale.ceil() as u32 + 1
 }
 
+/// Check that the marks export of `series` paints the PNG's translucent
+/// insides in the same colour and alpha at 1x and 2x, SVG and PDF (#936).
+fn assert_translucent_written_as_drawn(
+    r: &mut Renderer,
+    chart: &Chart,
+    series: &[SeriesConfig],
+    name: &str,
+) {
+    for scale in SCALES {
+        let text = svg(r, chart, series, marks(scale)).expect("SVG export");
+        let drawn = png(r, chart, series, scale);
+        svg_raster::assert_same_translucent(
+            &drawn,
+            &svg_raster::rasterize(&text),
+            4,
+            &format!("{name} at {scale}x"),
+        );
+        let size = (drawn.width, drawn.height);
+        svg_raster::assert_same_translucent(
+            &drawn,
+            &pdf_raster::marks_picture(r, chart, series, scale, &text, size),
+            4,
+            &format!("{name} at {scale}x, PDF"),
+        );
+    }
+}
+
 /// Check that the marks export of `series` writes no image and paints the
 /// PNG's picture at 1x and 2x.
 fn assert_written_as_drawn(r: &mut Renderer, chart: &Chart, series: &[SeriesConfig], name: &str) {
@@ -792,5 +819,40 @@ fn patterned_violins_are_written_as_the_png_draws_them() {
             chart.config_mut().picked_data = Some(picked(vec![bin("v", 1, None)]));
             assert_written_as_drawn(&mut r, &chart, &series, &format!("{name}_picked"));
         }
+    }
+}
+
+/// A fill pattern over a translucent box or violin fill (#936) has one
+/// colour in every output: the PNG lays the ink, at the fill's alpha, over
+/// the fill, as the SVG and PDF tiles do. A coloured pattern and the
+/// automatic contrast, at 1x and 2x.
+#[test]
+fn patterns_over_translucent_boxes_and_violins_are_written_as_drawn() {
+    use renderer::{FillPattern, FillPatternKind};
+    let mut r = violin_renderer();
+    let lines = FillPattern::new(FillPatternKind::Horizontal)
+        .with_spacing(16.0)
+        .with_line_width(5.0);
+    let fill = Color::new(0.839, 0.329, 0.078, 0.35);
+    let direction = CategoryBarDirection::Vertical;
+    for (pattern, label) in [
+        (
+            lines.with_color(Some(Color::from_rgb8(118, 46, 11))),
+            "coloured",
+        ),
+        (lines, "auto"),
+    ] {
+        let style = box_style()
+            .with_outline(false)
+            .with_show_mean(false)
+            .with_median_width(0.0)
+            .with_pattern(Some(pattern));
+        let series = vec![boxes("two", fill, style)];
+        let chart = chart(direction);
+        assert_translucent_written_as_drawn(&mut r, &chart, &series, &format!("boxes_{label}"));
+        let mut h = half("sym", fill, false);
+        h.style.pattern = Some(pattern);
+        let series = vec![violin_series(ViolinBody::Symmetric(h), false)];
+        assert_translucent_written_as_drawn(&mut r, &chart, &series, &format!("violins_{label}"));
     }
 }
