@@ -35,7 +35,8 @@ pub(crate) const TRI_MESH_SHADER_BY_SET: crate::shader_assembly::AssembledBySet 
 /// The full assembly of [`TRI_MESH_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
-pub(crate) const TRI_MESH_SHADER: crate::shader_assembly::Assembled = TRI_MESH_SHADER_BY_SET.full;
+pub(crate) const TRI_MESH_SHADER: crate::shader_assembly::Assembled =
+    TRI_MESH_SHADER_BY_SET.mercator;
 
 /// Vertices per triangle instance.
 pub const TRI_MESH_VERTICES: u32 = 3;
@@ -93,7 +94,7 @@ impl TriMeshPass {
 /// The triangle mesh module, assembled for `cuts` (#299).
 pub(crate) fn shader_module(
     device: &wgpu::Device,
-    set: crate::shader_assembly::ShaderSet,
+    set: crate::shader_assembly::AssemblySet,
 ) -> wgpu::ShaderModule {
     crate::gpu_compile::shader_module(
         device,

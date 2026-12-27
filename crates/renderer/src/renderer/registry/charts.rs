@@ -382,7 +382,7 @@ impl Renderer {
         }
         // A chart with an axis break, a probability axis or polar
         // coordinates compiles the full shaders, before a host asks which preparation groups are ready (#299).
-        self.admit_full_shaders(config_needs_full_shaders(&config));
+        self.admit_shaders(config_shader_set(&config));
         self.chart_states.insert(
             id,
             ChartRenderState {
@@ -548,7 +548,7 @@ impl Renderer {
         // registered chart move the renderer to the full shaders now (#299),
         // before the host asks which preparation groups are ready or enables
         // picking for it.
-        self.admit_full_shaders(config_needs_full_shaders(&config));
+        self.admit_shaders(config_shader_set(&config));
         let state = self
             .chart_states
             .get(&id)

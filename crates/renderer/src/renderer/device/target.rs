@@ -143,7 +143,7 @@ impl Renderer {
             queue: self.queue.clone(),
             health: self.health.clone(),
             ledger: Arc::clone(&self.gpu_ledger),
-            shader_set: self.shader_set(),
+            shader_set: self.pipelines.shaders.set,
             pipeline_cache: self.pipeline_cache.clone(),
         }
     }
@@ -501,64 +501,76 @@ impl Renderer {
 
     /// Which shader set this renderer's data shaders are assembled as (#299):
     /// [`ShaderSet::Basic`] until it is first handed a chart with an axis
-    /// break, a probability axis or polar coordinates,
+    /// break, a probability or Web Mercator axis or polar coordinates,
     /// [`ShaderSet::Full`] from then on.
     pub fn shader_set(&self) -> ShaderSet {
-        self.pipelines.shaders.set
+        self.pipelines.shaders.set.public()
     }
 
     /// Move this renderer to at least `set` (#299). Asking for
     /// [`ShaderSet::Full`] makes it compile the full modules from now on,
-    /// as the first chart with an axis break, a probability axis or polar
-    /// coordinates would; a host that knows such a chart is coming calls it
-    /// early, so the pipelines are warm when the chart arrives. Asking for
-    /// [`ShaderSet::Basic`], or for the set the renderer is already on, does
-    /// nothing: a renderer never goes back. To start on the full set
-    /// without creating the basic modules at all, build the renderer with it
+    /// with every feature, as the first chart with an axis break, a
+    /// probability or Web Mercator axis or polar coordinates would; a host
+    /// that knows such a chart is coming calls it early, so the pipelines
+    /// are warm when the chart arrives. Asking for [`ShaderSet::Basic`], or
+    /// for the set the renderer is already on, does nothing: a renderer
+    /// never goes back. A renderer that moved to the full set by itself
+    /// for a chart without a Web Mercator axis compiles the full modules
+    /// without the Mercator placement; asking for [`ShaderSet::Full`] then
+    /// compiles them once more with it. To start on the full set without
+    /// creating the basic modules at all, build the renderer with it
     /// ([`RendererDevice::with_shader_set`],
     /// [`Self::for_window`] with [`WindowOptions::with_shader_set`]).
     pub fn require_shader_set(&mut self, set: ShaderSet) {
-        self.admit_full_shaders(set == ShaderSet::Full);
+        self.admit_shaders(AssemblySet::from(set));
     }
 
     /// Move this renderer to the shader set `config` needs (#299, #311),
     /// as `set_chart_state` does when it stores a config: the full set for
-    /// an axis break, a probability axis or polar coordinates on any layer,
-    /// nothing otherwise. A host that installs a chart through
-    /// [`ChartMut::begin_replace_sources`] calls it with the candidate
-    /// config first, so the pipelines are compiled for it from the start.
+    /// an axis break, a probability or Web Mercator axis or polar
+    /// coordinates on any layer, nothing otherwise. A host that installs a
+    /// chart through [`ChartMut::begin_replace_sources`] calls it with the
+    /// candidate config first, so the pipelines are compiled for it from
+    /// the start.
     pub fn require_shaders_for(&mut self, config: &Config) {
-        self.admit_full_shaders(config_needs_full_shaders(config));
+        self.admit_shaders(config_shader_set(config));
     }
 
-    /// Compile every data shader as its full module from now on, when
-    /// `needed` says a chart that needs one has arrived (#299): a chart with
-    /// an axis break, a probability axis or polar coordinates on any layer
-    /// ([`config_needs_full_shaders`]).
+    /// Compile every data shader from at least the set `needed` from now
+    /// on (#299): the set a chart that has arrived needs
+    /// ([`config_shader_set`]).
     ///
-    /// A new renderer assembles its data modules with the basic twins of the
-    /// fragments that hold those three (`shader_assembly::SET_FRAGMENTS`),
-    /// so a chart that uses none of them does not compile them. The first
-    /// chart that does replaces every pipeline cache that holds a basic
-    /// module: the target's pipeline set (emptied, so each pipeline is
-    /// compiled again by the draw that needs it), the contour label and arc
-    /// scan pipelines, and the picker's bundles and active registry. The
-    /// renderer never goes back: with no cut, no probability code and no
-    /// polar flag in a transform the full modules compute what the basic
-    /// ones do, so a chart without them draws the same through either.
+    /// A new renderer assembles its data modules with the basic twins of
+    /// the fragments that hold an axis break, a probability scale, the Web
+    /// Mercator placement and polar coordinates
+    /// (`shader_assembly::SET_FRAGMENTS`), so a chart that uses none of
+    /// them does not compile them; the full set holds all but the Web
+    /// Mercator placement, which is inlined at every call site of an axis
+    /// position, and the Mercator set holds all of them
+    /// (`shader_assembly::AssemblySet`). The first chart that needs a
+    /// higher set replaces every pipeline cache that holds a module of the
+    /// lower one: the target's pipeline set (emptied, so each pipeline is
+    /// compiled again by the draw that needs it), the contour label and
+    /// arc scan pipelines, and the picker's bundles and active registry.
+    /// The renderer never goes back: with no cut, no probability or
+    /// Mercator code and no polar flag in a transform the higher modules
+    /// compute what the lower ones do, so a chart draws the same through
+    /// any set at or above the one it needs.
     ///
     /// Nothing a caller holds is invalidated. A [`PreparedFrame`] prepared
     /// before the switch owns its pipelines and was prepared for charts
-    /// that need none of the three; the target generation is unchanged. A
+    /// that the lower set draws; the target generation is unchanged. A
     /// detached preparation begun before it is refused at installation.
     ///
     /// Called by every entry that is handed a chart: registration,
     /// `set_chart_config` and `set_chart_state`, frame preparation, export
     /// and picking.
-    /// Drawing and picking also refuse such a chart on basic shaders, so a
-    /// missed entry fails instead of drawing it without the feature.
-    pub(in crate::renderer) fn admit_full_shaders(&mut self, needed: bool) {
-        if !needed || self.pipelines.shaders.set == ShaderSet::Full {
+    /// Drawing and picking also refuse a chart on a set below the one it
+    /// needs, so a missed entry fails instead of drawing it without the
+    /// feature.
+    pub(in crate::renderer) fn admit_shaders(&mut self, needed: AssemblySet) {
+        let current = self.pipelines.shaders.set;
+        if needed <= current {
             return;
         }
         self.pipelines = create_target_pipelines(
@@ -570,20 +582,18 @@ impl Renderer {
             &self.per_point_style_map_bgl,
             self.surface_format,
             self.target_sample_count,
-            ShaderSet::Full,
+            needed,
         );
         self.contour_label_pipelines = None;
         self.arc_pipelines = None;
-        // A renderer that compiles its basic pipelines in the background
-        // does the same for the full ones, dropping the basic compiles not
-        // issued yet, so a pipeline first drawn later is not compiled cold.
+        // A renderer that compiles its lower set's pipelines in the
+        // background does the same for the higher ones, dropping the
+        // lower set's compiles not issued yet, so a pipeline first drawn
+        // later is not compiled cold.
         #[cfg(target_arch = "wasm32")]
         if let Some(queue) = &self.compile_queue {
-            let sources = data_render::browser_render_sources(ShaderSet::Full);
-            if queue
-                .switch_to(ShaderSet::Basic, ShaderSet::Full, &sources)
-                .is_err()
-            {
+            let sources = data_render::browser_render_sources(needed);
+            if queue.switch_to(current, needed, &sources).is_err() {
                 // The draw creates each pipeline when it needs it, which
                 // reports any failure.
                 self.compile_queue = None;
@@ -614,14 +624,14 @@ impl Renderer {
         }
     }
 
-    /// [`Self::admit_full_shaders`] for the registered chart `id`; an unknown
+    /// [`Self::admit_shaders`] for the registered chart `id`; an unknown
     /// id admits nothing, and the caller reports it.
     pub(in crate::renderer) fn admit_chart_shaders(&mut self, id: ChartId) {
         let needed = self
             .chart_states
             .get(&id)
-            .is_some_and(|state| config_needs_full_shaders(&state.config));
-        self.admit_full_shaders(needed);
+            .map_or(AssemblySet::Basic, |state| config_shader_set(&state.config));
+        self.admit_shaders(needed);
     }
 
     /// Block until submitted work on this device has completed.
@@ -700,46 +710,60 @@ impl Renderer {
     }
 }
 
-/// Whether an axis needs the full shaders (#299): its breaks cut it (the
-/// axes whose transform holds a break table, `data_render::break_constants`)
-/// or it has a probability or Web Mercator scale
-/// (`data_render::probability_code`).
-fn axis_needs_full_shaders(axis: &AxisOptions) -> bool {
-    axis.breaks
-        .as_ref()
-        .is_some_and(|breaks| !breaks.ranges.is_empty())
-        || matches!(
-            axis.scale,
-            crate::config::AxisScale::Probability(_) | crate::config::AxisScale::WebMercator
-        )
+/// The lowest shader set an axis can be drawn with (#299): the Mercator
+/// set for a Web Mercator scale (#699), the full set when its breaks cut it
+/// (the axes whose transform holds a break table,
+/// `data_render::break_constants`) or it has a probability scale
+/// (`data_render::probability_code`), the basic set otherwise.
+fn axis_shader_set(axis: &AxisOptions) -> AssemblySet {
+    match axis.scale {
+        crate::config::AxisScale::WebMercator => AssemblySet::Mercator,
+        crate::config::AxisScale::Probability(_) => AssemblySet::Full,
+        _ if axis
+            .breaks
+            .as_ref()
+            .is_some_and(|breaks| !breaks.ranges.is_empty()) =>
+        {
+            AssemblySet::Full
+        }
+        _ => AssemblySet::Basic,
+    }
 }
 
-/// Whether any layer of `config` uses a feature only the full shaders
-/// compile (#299): an axis break, a probability axis or polar coordinates,
-/// on the chart itself, an overlay, a subplot or a subplot's overlay. Such
-/// a chart is drawn and picked with the full shaders only
-/// ([`Renderer::admit_full_shaders`]). True for an expanded panel of such a
-/// layer too, whose own two data axes and coordinates carry the layer's.
-/// It never answers false for a config whose transform
-/// [`needs_full_shaders`](data_render::ScatterTransform::needs_full_shaders).
-pub(in crate::renderer) fn config_needs_full_shaders(config: &Config) -> bool {
-    config.polar().is_some()
-        || [
-            &config.bottom_x,
-            &config.left_y,
-            &config.top_x,
-            &config.right_y,
-        ]
-        .into_iter()
-        .chain(
-            config
-                .overlays
-                .iter()
-                .flat_map(|overlay| [&overlay.x_axis, &overlay.y_axis]),
-        )
-        .any(axis_needs_full_shaders)
-        || config
+/// The lowest shader set every layer of `config` can be drawn with (#299):
+/// the highest that an axis break, a probability or Web Mercator axis or
+/// polar coordinates needs, on the chart itself, an overlay, a subplot or a
+/// subplot's overlay. Such a chart is drawn and picked with that set or a
+/// higher one only ([`Renderer::admit_shaders`]). An expanded panel of
+/// such a layer needs the same, since its own two data axes and
+/// coordinates carry the layer's. It never answers a lower set than a
+/// transform of the config
+/// [`needs`](data_render::ScatterTransform::shader_set_needed).
+pub(in crate::renderer) fn config_shader_set(config: &Config) -> AssemblySet {
+    let polar = if config.polar().is_some() {
+        AssemblySet::Full
+    } else {
+        AssemblySet::Basic
+    };
+    [
+        &config.bottom_x,
+        &config.left_y,
+        &config.top_x,
+        &config.right_y,
+    ]
+    .into_iter()
+    .chain(
+        config
+            .overlays
+            .iter()
+            .flat_map(|overlay| [&overlay.x_axis, &overlay.y_axis]),
+    )
+    .map(axis_shader_set)
+    .chain(
+        config
             .subplots
             .iter()
-            .any(|subplot| config_needs_full_shaders(&subplot.config))
+            .map(|subplot| config_shader_set(&subplot.config)),
+    )
+    .fold(polar, AssemblySet::max)
 }

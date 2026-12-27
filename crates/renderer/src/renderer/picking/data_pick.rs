@@ -556,9 +556,9 @@ impl Renderer {
                 .map(TypedPick::Surface);
         }
         let data_bundle = self.picker.ready_data_bundle()?;
-        if data_bundle.set == ShaderSet::Basic && config_needs_full_shaders(display_config) {
+        if data_bundle.set < config_shader_set(display_config) {
             return Err(FiggyError::internal(
-                "a chart with an axis break, a probability axis or polar coordinates is picked with the full shaders",
+                "a chart with an axis break, a probability or Web Mercator axis or polar coordinates is picked with a shader set that holds them",
             ));
         }
         let encoded = self.encode_typed_layer(
@@ -945,8 +945,7 @@ impl Renderer {
                             });
                             if !bodies
                                 || display_config.view_3d().is_some()
-                                || (set == ShaderSet::Basic
-                                    && config_needs_full_shaders(display_config))
+                                || set < config_shader_set(display_config)
                             {
                                 return Ok(None);
                             }

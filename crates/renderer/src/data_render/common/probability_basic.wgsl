@@ -24,13 +24,3 @@ fn prob_slope(pair: vec2<f32>, kind: f32) -> f32 {
 fn prob_inverse(y: f32, kind: f32) -> vec2<f32> {
     return vec2<f32>(y, 0.0);
 }
-
-// Unreached with code 0 (a Web Mercator axis needs the full set, #699).
-fn merc_data_t(v: vec2<f32>, min_hi: f32, max_hi: f32, min_lo: f32, max_lo: f32) -> f32 {
-    return 0.0;
-}
-
-// Unreached with code 0.
-fn merc_inverse(t: f32, min_hi: f32, max_hi: f32, min_lo: f32, max_lo: f32) -> vec2<f32> {
-    return vec2<f32>(min_hi, min_lo);
-}

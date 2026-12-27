@@ -507,7 +507,7 @@ impl Renderer {
         &mut self,
         id: ChartId,
         queue: &crate::browser_compile::CompileQueue,
-        set: crate::shader_assembly::ShaderSet,
+        set: crate::shader_assembly::AssemblySet,
     ) -> bool {
         use crate::compile_schedule::LabelReadiness;
         if matches!(

@@ -17,7 +17,7 @@
 //!
 //! A module that places data is assembled twice, by `assembled_by_set!`
 //! (#299): basic, without the code only some charts need, and full
-//! (`ShaderSet`). `MODULES_BY_SET` names those.
+//! (`AssemblySet`). `MODULES_BY_SET` names those.
 
 /// The files' contents joined with one newline, a `&'static str` built by
 /// `concat!`: the form every module took before #620, kept for the tests
@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 157;
+pub const FRAGMENT_COUNT: usize = 159;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -154,6 +154,8 @@ fragment_table!(
     "data_render/common/marker.wgsl",
     "data_render/common/marker_emit.wgsl",
     "data_render/common/material.wgsl",
+    "data_render/common/mercator.wgsl",
+    "data_render/common/mercator_basic.wgsl",
     "data_render/common/path_arrow.wgsl",
     "data_render/common/polar.wgsl",
     "data_render/common/polar_basic.wgsl",
@@ -320,28 +322,80 @@ macro_rules! assembled {
 }
 pub(crate) use assembled;
 
-/// Which of its two assemblies a data module is compiled from (#299).
+/// Which shader set a renderer compiles its data modules from (#299).
 ///
 /// Three features cost every data pipeline most of its compile time in a
 /// browser and are used by few charts: the cut remap of a broken axis
-/// (#200), a probability scale (#209) and polar coordinates. Every module
-/// that places data is therefore assembled twice, from one fragment list
-/// (`assembled_by_set!`): [`Self::Full`] with the fragments that hold
-/// that code and [`Self::Basic`] with their basic twins
-/// (`SET_FRAGMENTS`), which have the same signatures and none of it. A
-/// renderer compiles the basic modules until it is first handed a chart with
-/// an axis break, a probability axis or polar coordinates, and the full
-/// modules from then on (`Renderer::admit_full_shaders`); such a chart is
-/// never drawn or picked through a basic module.
+/// (#200), a probability scale (#209) and polar coordinates. A renderer
+/// compiles its data modules without them, [`Self::Basic`], until it is
+/// first handed a chart that uses one, and with every feature,
+/// [`Self::Full`], from then on; such a chart is never drawn or picked
+/// through a basic module. Inside the full set the Web Mercator placement
+/// (#699) is compiled only once a chart has a Web Mercator axis
+/// (`AssemblySet`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ShaderSet {
-    /// The basic twins: no chart with an axis break, a probability axis or
-    /// polar coordinates has been seen.
+    /// The basic twins: no chart with an axis break, a probability axis,
+    /// a Web Mercator axis or polar coordinates has been seen.
     #[default]
     Basic,
     /// Every feature.
     Full,
+}
+
+/// Which of its three assemblies a data module is compiled from (#299):
+/// the renderer's side of [`ShaderSet`].
+///
+/// Every module that places data is assembled three times from one
+/// fragment list (`assembled_by_set!`): [`Self::Mercator`] with every
+/// fragment that holds a feature's code, [`Self::Full`] with all of them
+/// but the Web Mercator placement (`mercator.wgsl`, #699), whose basic
+/// twin it splices instead, and [`Self::Basic`] with the basic twins of
+/// all of them (`SET_FRAGMENTS`), which have the same signatures and none
+/// of the code. The Web Mercator placement is inlined at every call site
+/// of an axis position, so it costs each pipeline of the set that holds
+/// it, whether or not a chart has such an axis; a renderer moves to
+/// [`Self::Mercator`] only for a chart that has one.
+///
+/// A renderer compiles the basic modules until it is first handed a chart
+/// with an axis break, a probability axis, a Web Mercator axis or polar
+/// coordinates, then the full or the Mercator modules
+/// (`Renderer::admit_shaders`), and never goes back: the sets are ordered,
+/// each holding everything the one before it does. A chart is never drawn
+/// or picked through a set below the one it needs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AssemblySet {
+    /// The basic twins.
+    #[default]
+    Basic,
+    /// Every feature but the Web Mercator placement.
+    Full,
+    /// Every feature.
+    Mercator,
+}
+
+impl AssemblySet {
+    /// The public name of this set: [`ShaderSet::Full`] for both sets that
+    /// hold the full features.
+    pub fn public(self) -> ShaderSet {
+        match self {
+            AssemblySet::Basic => ShaderSet::Basic,
+            AssemblySet::Full | AssemblySet::Mercator => ShaderSet::Full,
+        }
+    }
+}
+
+impl From<ShaderSet> for AssemblySet {
+    /// A host that asks for [`ShaderSet::Full`] asks for every feature, so
+    /// a chart with a Web Mercator axis never makes its renderer compile
+    /// again.
+    fn from(set: ShaderSet) -> Self {
+        match set {
+            ShaderSet::Basic => AssemblySet::Basic,
+            ShaderSet::Full => AssemblySet::Mercator,
+        }
+    }
 }
 
 /// The fragments the two sets differ in, as `(basic, full)` pairs: the
@@ -361,6 +415,12 @@ pub const SET_FRAGMENTS: &[(&str, &str)] = &[
         "data_render/common/probability_basic.wgsl",
         "data_render/common/probability.wgsl",
     ),
+    // The Web Mercator placement (#699), in the Mercator set alone: the
+    // full set splices its basic twin too (`AssemblySet::Full`).
+    (
+        "data_render/common/mercator_basic.wgsl",
+        "data_render/common/mercator.wgsl",
+    ),
     // Where a value sits on its axis: linear and logarithmic in both, and
     // the two above in the full one.
     (
@@ -379,22 +439,26 @@ pub const SET_FRAGMENTS: &[(&str, &str)] = &[
     ),
 ];
 
-/// One module assembled twice from the same fragment list, apart from the
-/// fragments of [`SET_FRAGMENTS`] ([`ShaderSet`]).
+/// One module assembled three times from the same fragment list, apart
+/// from the fragments of [`SET_FRAGMENTS`] ([`AssemblySet`]).
 #[derive(Clone, Copy, Debug)]
 pub struct AssembledBySet {
     /// With the basic twins.
     pub basic: Assembled,
-    /// With the full fragments.
+    /// With the full fragments, but the Web Mercator placement's basic
+    /// twin.
     pub full: Assembled,
+    /// With every full fragment.
+    pub mercator: Assembled,
 }
 
 impl AssembledBySet {
     /// The assembly for `set`.
-    pub const fn of(&self, set: ShaderSet) -> Assembled {
+    pub const fn of(&self, set: AssemblySet) -> Assembled {
         match set {
-            ShaderSet::Basic => self.basic,
-            ShaderSet::Full => self.full,
+            AssemblySet::Basic => self.basic,
+            AssemblySet::Full => self.full,
+            AssemblySet::Mercator => self.mercator,
         }
     }
 }
@@ -402,30 +466,33 @@ impl AssembledBySet {
 /// An [`AssembledBySet`] from one literal list of fragment files, with
 /// the word `set` where the axis and polar fragments go and the word
 /// `field_polar` after `field_grid.wgsl`: [`assembled!`] over the list with
-/// the basic fragments of [`SET_FRAGMENTS`] there and again with the full
-/// ones, so the two modules cannot differ in anything else.
+/// the basic fragments of [`SET_FRAGMENTS`] there, again with the full
+/// ones but the Web Mercator placement's basic twin, and again with every
+/// full one, so the three modules cannot differ in anything else.
 macro_rules! assembled_by_set {
     ($($list:tt)+) => {
-        $crate::shader_assembly::assembled_by_set_step!([] [] $($list)+)
+        $crate::shader_assembly::assembled_by_set_step!([] [] [] $($list)+)
     };
 }
 pub(crate) use assembled_by_set;
 
-/// [`assembled_by_set!`], one list entry at a time: the basic and the
-/// full list so far, then the entries left.
+/// [`assembled_by_set!`], one list entry at a time: the basic, the full
+/// and the Mercator list so far, then the entries left.
 macro_rules! assembled_by_set_step {
-    ([$($basic:literal,)*] [$($full:literal,)*]) => {
+    ([$($basic:literal,)*] [$($full:literal,)*] [$($merc:literal,)*]) => {
         $crate::shader_assembly::AssembledBySet {
             basic: $crate::shader_assembly::assembled!($($basic),*),
             full: $crate::shader_assembly::assembled!($($full),*),
+            mercator: $crate::shader_assembly::assembled!($($merc),*),
         }
     };
-    ([$($basic:literal,)*] [$($full:literal,)*] set $(, $($rest:tt)*)?) => {
+    ([$($basic:literal,)*] [$($full:literal,)*] [$($merc:literal,)*] set $(, $($rest:tt)*)?) => {
         $crate::shader_assembly::assembled_by_set_step!(
             [
                 $($basic,)*
                 "data_render/common/axis_cuts_basic.wgsl",
                 "data_render/common/probability_basic.wgsl",
+                "data_render/common/mercator_basic.wgsl",
                 "data_render/common/axis_scale_basic.wgsl",
                 "data_render/common/polar_basic.wgsl",
             ]
@@ -433,23 +500,34 @@ macro_rules! assembled_by_set_step {
                 $($full,)*
                 "data_render/common/axis_cuts.wgsl",
                 "data_render/common/probability.wgsl",
+                "data_render/common/mercator_basic.wgsl",
+                "data_render/common/axis_scale.wgsl",
+                "data_render/common/polar.wgsl",
+            ]
+            [
+                $($merc,)*
+                "data_render/common/axis_cuts.wgsl",
+                "data_render/common/probability.wgsl",
+                "data_render/common/mercator.wgsl",
                 "data_render/common/axis_scale.wgsl",
                 "data_render/common/polar.wgsl",
             ]
             $($($rest)*)?
         )
     };
-    ([$($basic:literal,)*] [$($full:literal,)*] field_polar $(, $($rest:tt)*)?) => {
+    ([$($basic:literal,)*] [$($full:literal,)*] [$($merc:literal,)*] field_polar $(, $($rest:tt)*)?) => {
         $crate::shader_assembly::assembled_by_set_step!(
             [$($basic,)* "data_render/common/field_polar_basic.wgsl",]
             [$($full,)* "data_render/common/field_polar.wgsl",]
+            [$($merc,)* "data_render/common/field_polar.wgsl",]
             $($($rest)*)?
         )
     };
-    ([$($basic:literal,)*] [$($full:literal,)*] $fragment:literal $(, $($rest:tt)*)?) => {
+    ([$($basic:literal,)*] [$($full:literal,)*] [$($merc:literal,)*] $fragment:literal $(, $($rest:tt)*)?) => {
         $crate::shader_assembly::assembled_by_set_step!(
             [$($basic,)* $fragment,]
             [$($full,)* $fragment,]
+            [$($merc,)* $fragment,]
             $($($rest)*)?
         )
     };
@@ -464,85 +542,91 @@ pub const MODULES: &[(&str, Assembled)] = &[
     #[cfg(feature = "genomic")]
     (
         "scatter_genomic",
-        crate::data_render::SCATTER_GENOMIC_SHADER_BY_SET.full,
+        crate::data_render::SCATTER_GENOMIC_SHADER_BY_SET.mercator,
     ),
     (
         "scatter_emit",
-        crate::data_render::SCATTER_EMIT_SHADER_BY_SET.full,
+        crate::data_render::SCATTER_EMIT_SHADER_BY_SET.mercator,
     ),
     (
         "scatter_highlight",
-        crate::data_render::SCATTER_HIGHLIGHT_SHADER_BY_SET.full,
+        crate::data_render::SCATTER_HIGHLIGHT_SHADER_BY_SET.mercator,
     ),
     #[cfg(feature = "genomic")]
     (
         "scatter_genomic_highlight",
-        crate::data_render::SCATTER_GENOMIC_HIGHLIGHT_SHADER_BY_SET.full,
+        crate::data_render::SCATTER_GENOMIC_HIGHLIGHT_SHADER_BY_SET.mercator,
     ),
     #[cfg(feature = "monotonic")]
     (
         "monotonic_highlight",
-        crate::data_render::MONOTONIC_HIGHLIGHT_SHADER_BY_SET.full,
+        crate::data_render::MONOTONIC_HIGHLIGHT_SHADER_BY_SET.mercator,
     ),
     ("line", crate::data_render::LINE_SHADER),
     #[cfg(feature = "genomic")]
     (
         "line_genomic",
-        crate::data_render::LINE_GENOMIC_SHADER_BY_SET.full,
+        crate::data_render::LINE_GENOMIC_SHADER_BY_SET.mercator,
     ),
     #[cfg(feature = "hierarchy")]
-    ("tree", crate::data_render::TREE_SHADER_BY_SET.full),
+    ("tree", crate::data_render::TREE_SHADER_BY_SET.mercator),
     (
         "line_emit",
-        crate::data_render::LINE_EMIT_SHADER_BY_SET.full,
+        crate::data_render::LINE_EMIT_SHADER_BY_SET.mercator,
     ),
     #[cfg(feature = "genomic")]
     (
         "bar_range_genomic",
-        crate::data_render::RANGE_BAR_GENOMIC_SHADER_BY_SET.full,
+        crate::data_render::RANGE_BAR_GENOMIC_SHADER_BY_SET.mercator,
     ),
     (
         "bar_range_polar",
-        crate::data_render::RANGE_BAR_POLAR_SHADER_BY_SET.full,
+        crate::data_render::RANGE_BAR_POLAR_SHADER_BY_SET.mercator,
     ),
     #[cfg(feature = "genomic")]
     (
         "bar_range_polar_genomic",
-        crate::data_render::RANGE_BAR_POLAR_GENOMIC_SHADER_BY_SET.full,
+        crate::data_render::RANGE_BAR_POLAR_GENOMIC_SHADER_BY_SET.mercator,
     ),
     #[cfg(feature = "ribbon")]
     (
         "ribbon",
-        crate::data_render::ribbon::RIBBON_SHADER_BY_SET.full,
+        crate::data_render::ribbon::RIBBON_SHADER_BY_SET.mercator,
     ),
     #[cfg(feature = "ribbon")]
     (
         "ribbon_flow",
-        crate::data_render::ribbon::RIBBON_FLOW_SHADER_BY_SET.full,
+        crate::data_render::ribbon::RIBBON_FLOW_SHADER_BY_SET.mercator,
     ),
     #[cfg(all(feature = "ribbon", feature = "genomic"))]
     (
         "ribbon_genomic",
-        crate::data_render::ribbon::RIBBON_GENOMIC_SHADER_BY_SET.full,
+        crate::data_render::ribbon::RIBBON_GENOMIC_SHADER_BY_SET.mercator,
     ),
     ("errorbar", crate::data_render::ERRORBAR_SHADER),
     (
         "errorbar_emit",
-        crate::data_render::ERRORBAR_EMIT_SHADER_BY_SET.full,
+        crate::data_render::ERRORBAR_EMIT_SHADER_BY_SET.mercator,
     ),
     ("bar", crate::data_render::BAR_SHADER),
-    ("bar_emit", crate::data_render::BAR_EMIT_SHADER_BY_SET.full),
+    (
+        "bar_emit",
+        crate::data_render::BAR_EMIT_SHADER_BY_SET.mercator,
+    ),
     #[cfg(feature = "sequence")]
     ("bar_letter", crate::data_render::BAR_LETTER_SHADER),
     ("field", crate::data_render::FIELD_SHADER),
     (
         "field_emit",
-        crate::data_render::FIELD_EMIT_SHADER_BY_SET.full,
+        crate::data_render::FIELD_EMIT_SHADER_BY_SET.mercator,
     ),
     ("tri_mesh", crate::data_render::tri_mesh::TRI_MESH_SHADER),
     ("polygon", crate::data_render::polygon::POLYGON_SHADER),
     #[cfg(feature = "hierarchy")]
-    ("fish", crate::data_render::polygon::FISH_SHADER_BY_SET.full),
+    (
+        "fish",
+        crate::data_render::polygon::FISH_SHADER_BY_SET.mercator,
+    ),
     #[cfg(feature = "tile_matrix")]
     (
         "tile_matrix",
@@ -611,29 +695,32 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "pick_vector",
         crate::gpu_pick::PickShader::Vector.assembled(),
     ),
-    ("pick_nearest", crate::gpu_pick::NEAREST_PICK_MODULE.1.full),
+    (
+        "pick_nearest",
+        crate::gpu_pick::NEAREST_PICK_MODULE.1.mercator,
+    ),
     (
         "pick_nearest_3d",
-        crate::gpu_pick::NEAREST_PICK_3D_MODULE.1.full,
+        crate::gpu_pick::NEAREST_PICK_3D_MODULE.1.mercator,
     ),
     (
         "pick_nearest_bond_3d",
-        crate::gpu_pick::NEAREST_PICK_BOND_3D_MODULE.1.full,
+        crate::gpu_pick::NEAREST_PICK_BOND_3D_MODULE.1.mercator,
     ),
     #[cfg(feature = "genomic")]
     (
         "pick_nearest_genomic",
-        crate::gpu_pick::NEAREST_PICK_GENOMIC_MODULE.1.full,
+        crate::gpu_pick::NEAREST_PICK_GENOMIC_MODULE.1.mercator,
     ),
     #[cfg(feature = "region_select")]
     (
         "pick_select_region",
-        crate::gpu_pick::REGION_SELECT_MODULE.1.full,
+        crate::gpu_pick::REGION_SELECT_MODULE.1.mercator,
     ),
     #[cfg(all(feature = "region_select", feature = "genomic"))]
     (
         "pick_select_region_genomic",
-        crate::gpu_pick::REGION_SELECT_GENOMIC_MODULE.1.full,
+        crate::gpu_pick::REGION_SELECT_GENOMIC_MODULE.1.mercator,
     ),
 ];
 
@@ -814,15 +901,16 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
 /// The source of the module called `name` in [`MODULES_BY_SET`] assembled
 /// for `set`, or `None` when no module there has that name.
 #[cfg(any(test, feature = "test-internals"))]
-pub fn module_by_set(name: &str, set: ShaderSet) -> Option<String> {
+pub fn module_by_set(name: &str, set: AssemblySet) -> Option<String> {
     MODULES_BY_SET
         .iter()
         .find(|(n, _)| *n == name)
         .map(|(_, by_set)| by_set.of(set).source())
 }
 
-/// The basic assembly's source for a full assembly's `source`, and `source`
-/// itself for any other: the two compile to pipelines with the same
+/// The basic assembly's source for a full or Mercator assembly's `source`,
+/// and `source` itself for any other: the three compile to pipelines with
+/// the same
 /// descriptors, so the browser prewarm contract
 /// (`shader_pipeline_contract.json`) stores each pipeline once, under the
 /// basic source.
@@ -830,7 +918,7 @@ pub fn module_by_set(name: &str, set: ShaderSet) -> Option<String> {
 pub(crate) fn contract_source(source: &str) -> std::borrow::Cow<'_, str> {
     MODULES_BY_SET
         .iter()
-        .find(|(_, by_set)| by_set.full.is_source(source))
+        .find(|(_, by_set)| by_set.full.is_source(source) || by_set.mercator.is_source(source))
         .map_or(std::borrow::Cow::Borrowed(source), |(_, by_set)| {
             std::borrow::Cow::Owned(by_set.basic.source())
         })
@@ -846,7 +934,7 @@ pub fn module(name: &str) -> Option<String> {
         .map(|(_, assembled)| assembled.source())
 }
 
-/// Every assembly a pipeline can compile: [`MODULES`] and both
+/// Every assembly a pipeline can compile: [`MODULES`] and the three
 /// assemblies of [`MODULES_BY_SET`] (#299), each under a name that says
 /// which it is. Test support: the shader checks walk it, so a new module
 /// is checked without being listed again.
@@ -862,6 +950,10 @@ pub(crate) fn every_assembly() -> Vec<(&'static str, Assembled)> {
             Box::leak(format!("{name} (full)").into_boxed_str()),
             by_set.full,
         ));
+        all.push((
+            Box::leak(format!("{name} (mercator)").into_boxed_str()),
+            by_set.mercator,
+        ));
     }
     all
 }
@@ -875,24 +967,36 @@ mod tests {
     const FIELD_GRID: &str = "data_render/common/field_grid.wgsl";
     const PROJECTION: &str = "data_render/common/projection.wgsl";
 
-    /// The two assemblies of a module differ in the fragments of
-    /// [`super::SET_FRAGMENTS`] alone (#299): the four of `set`, in
-    /// the table's order, and the field grid's where the module splices
-    /// `field_grid.wgsl`. Every module that splices `projection.wgsl` is
-    /// assembled by variant, and [`super::MODULES`] names the full assembly.
+    /// The basic and the Mercator assembly of a module differ in the
+    /// fragments of [`super::SET_FRAGMENTS`] alone (#299): the five of
+    /// `set`, in the table's order, and the field grid's where the module
+    /// splices `field_grid.wgsl`. The full assembly is the Mercator one with
+    /// the Web Mercator placement's basic twin. Every module that splices
+    /// `projection.wgsl` is assembled by variant, and [`super::MODULES`]
+    /// names the Mercator assembly.
     #[test]
     fn modules_by_set_differ_in_the_variant_fragments_alone() {
-        use super::{SET_FRAGMENTS, ShaderSet};
+        use super::{AssemblySet, SET_FRAGMENTS};
+        const MERCATOR: (&str, &str) = (
+            "data_render/common/mercator_basic.wgsl",
+            "data_render/common/mercator.wgsl",
+        );
+        assert!(SET_FRAGMENTS.contains(&MERCATOR));
         let listed = |fragment: &str| {
             SET_FRAGMENTS
                 .iter()
                 .any(|(basic, full)| *basic == fragment || *full == fragment)
         };
         for (name, by_set) in super::MODULES_BY_SET {
-            let (basic, full) = (by_set.basic.fragments, by_set.full.fragments);
-            assert_eq!(basic.len(), full.len(), "{name}");
+            let (basic, full, mercator) = (
+                by_set.basic.fragments,
+                by_set.full.fragments,
+                by_set.mercator.fragments,
+            );
+            assert_eq!(basic.len(), mercator.len(), "{name}");
+            assert_eq!(full.len(), mercator.len(), "{name}");
             let mut pairs = Vec::new();
-            for (a, b) in basic.iter().zip(full) {
+            for (a, b) in basic.iter().zip(mercator) {
                 if a == b {
                     assert!(!listed(a), "{name}: {a}");
                     continue;
@@ -906,27 +1010,36 @@ mod tests {
                 &SET_FRAGMENTS[..SET_FRAGMENTS.len() - 1]
             };
             assert_eq!(pairs, expected, "{name}");
+            let differ: Vec<_> = full
+                .iter()
+                .zip(mercator)
+                .filter(|(a, b)| a != b)
+                .map(|(a, b)| (*a, *b))
+                .collect();
+            assert_eq!(differ, [MERCATOR], "{name}");
             assert!(basic.contains(&PROJECTION), "{name}");
-            assert_eq!(by_set.of(ShaderSet::Basic).source(), by_set.basic.source());
-            assert_eq!(by_set.of(ShaderSet::Full).source(), by_set.full.source());
+            for set in [AssemblySet::Basic, AssemblySet::Full, AssemblySet::Mercator] {
+                let expected = match set {
+                    AssemblySet::Basic => by_set.basic,
+                    AssemblySet::Full => by_set.full,
+                    AssemblySet::Mercator => by_set.mercator,
+                };
+                assert_eq!(by_set.of(set).source(), expected.source(), "{name}");
+                assert_eq!(
+                    super::contract_source(&expected.source()),
+                    by_set.basic.source(),
+                    "{name}"
+                );
+            }
             assert_ne!(by_set.basic.source(), by_set.full.source(), "{name}");
+            assert_ne!(by_set.full.source(), by_set.mercator.source(), "{name}");
             assert_eq!(
-                super::contract_source(&by_set.full.source()),
-                by_set.basic.source(),
-                "{name}"
-            );
-            assert_eq!(
-                super::contract_source(&by_set.basic.source()),
-                by_set.basic.source(),
-                "{name}"
-            );
-            assert_eq!(
-                super::module_by_set(name, ShaderSet::Basic),
+                super::module_by_set(name, AssemblySet::Basic),
                 Some(by_set.basic.source())
             );
-            // The plain name is the full assembly: the full contract.
+            // The plain name is the Mercator assembly: the full contract.
             if let Some(plain) = super::module(name) {
-                assert_eq!(plain, by_set.full.source(), "{name}");
+                assert_eq!(plain, by_set.mercator.source(), "{name}");
             }
         }
         // No module outside the table splices a variant fragment, the
@@ -976,7 +1089,7 @@ mod tests {
         // The field module splices every pair.
         let field = crate::data_render::FIELD_SHADER_BY_SET;
         let basic_module = parse("field (basic)", &field.basic.source());
-        let full_module = parse("field (full)", &field.full.source());
+        let full_module = parse("field (mercator)", &field.mercator.source());
         // A type as text: a struct by its name, anything else by its shape.
         fn type_text(module: &Module, handle: wgpu::naga::Handle<wgpu::naga::Type>) -> String {
             let ty = &module.types[handle];
@@ -1445,7 +1558,7 @@ mod tests {
                 );
             }
         }
-        let replaced = crate::data_render::value_label_oracle::source(super::ShaderSet::Full);
+        let replaced = crate::data_render::value_label_oracle::source(super::AssemblySet::Full);
         let replaced = parse("bar (full) with the replaced entries", &replaced);
         for (entry, copies) in [
             ("oracle_vs_value_label", 12),

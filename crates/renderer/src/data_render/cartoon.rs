@@ -46,7 +46,7 @@ pub const CARTOON_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate:
 
 /// The full assembly of [`CARTOON_SHADER_BY_SET`].
 #[cfg(any(test, feature = "test-internals"))]
-pub const CARTOON_SHADER: crate::shader_assembly::Assembled = CARTOON_SHADER_BY_SET.full;
+pub const CARTOON_SHADER: crate::shader_assembly::Assembled = CARTOON_SHADER_BY_SET.mercator;
 
 /// Vertices around a cross-section. Twin: `cartoon_entry.wgsl`.
 pub const CARTOON_RING: u32 = 12;
@@ -290,7 +290,7 @@ impl CartoonPass {
     }
 
     /// The module source for `set`.
-    pub fn source(self, set: crate::shader_assembly::ShaderSet) -> String {
+    pub fn source(self, set: crate::shader_assembly::AssemblySet) -> String {
         CARTOON_SHADER_BY_SET.of(set).source()
     }
 }
@@ -389,8 +389,8 @@ mod tests {
     /// probability code, private array or compute work in the basic set.
     #[test]
     fn the_cartoon_module_reaches_only_its_fragments() {
-        use crate::shader_assembly::ShaderSet;
-        let basic = CARTOON_SHADER_BY_SET.of(ShaderSet::Basic);
+        use crate::shader_assembly::AssemblySet;
+        let basic = CARTOON_SHADER_BY_SET.of(AssemblySet::Basic);
         for fragment in basic.fragments {
             assert!(
                 !fragment.contains("field")

@@ -34,7 +34,7 @@
 //! held as two `u32` words, `ARC_PAIR_BYTES` each (SHADER_COMMON.md §5.6 arc
 //! pairs, #107).
 
-use crate::shader_assembly::ShaderSet;
+use crate::shader_assembly::AssemblySet;
 use std::sync::Arc;
 
 use crate::gpu_compile::{storage_entry, uniform_entry};
@@ -81,7 +81,8 @@ pub(crate) const LINE_ARC_SHADER_BY_SET: crate::shader_assembly::AssembledBySet 
 /// The full assembly of [`LINE_ARC_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
-pub(crate) const LINE_ARC_SHADER: crate::shader_assembly::Assembled = LINE_ARC_SHADER_BY_SET.full;
+pub(crate) const LINE_ARC_SHADER: crate::shader_assembly::Assembled =
+    LINE_ARC_SHADER_BY_SET.mercator;
 
 const INIT_SCOPE: &str = "renderer.arc_scan";
 
@@ -329,7 +330,7 @@ pub(crate) const ARC_SCAN_GENOMIC_COMPRESSED_LABEL: &str =
 pub(crate) fn create_arc_scan_pipelines_by_set(
     device: &wgpu::Device,
     cache: Option<&wgpu::PipelineCache>,
-    set: ShaderSet,
+    set: AssemblySet,
     observer: &mut dyn FnMut(InitEvent),
 ) -> ArcScanPipelines {
     let mut pipelines = create_arc_scan_pipelines_2d_by_set(device, cache, set, observer);
@@ -345,7 +346,7 @@ pub(crate) fn create_arc_scan_pipelines_by_set(
 pub(crate) fn create_arc_scan_pipelines_2d_by_set(
     device: &wgpu::Device,
     cache: Option<&wgpu::PipelineCache>,
-    set: ShaderSet,
+    set: AssemblySet,
     observer: &mut dyn FnMut(InitEvent),
 ) -> ArcScanPipelines {
     started(observer, INIT_SCOPE, "setup");
@@ -555,7 +556,7 @@ const ARC_SCAN_ENTRIES: &[(&str, &str)] = &[
 pub(crate) async fn create_arc_scan_pipelines_by_set_async(
     device: &wgpu::Device,
     cache: Option<&wgpu::PipelineCache>,
-    set: ShaderSet,
+    set: AssemblySet,
     observer: &mut dyn FnMut(InitEvent),
 ) -> Result<ArcScanPipelines, String> {
     #[cfg(target_arch = "wasm32")]
@@ -1838,7 +1839,7 @@ mod replay_product_tests {
         assert!(adapter.limits().max_compute_workgroup_size_x >= WG);
         assert!(adapter.limits().max_compute_invocations_per_workgroup >= WG);
         let pipelines =
-            create_arc_scan_pipelines_by_set(&device, None, ShaderSet::Full, &mut |_| {});
+            create_arc_scan_pipelines_by_set(&device, None, AssemblySet::Full, &mut |_| {});
         let transform = ScatterTransform {
             data_min: [0.0, 0.0],
             data_max: [100.0, 100.0],

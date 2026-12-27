@@ -11,7 +11,7 @@ pub(in crate::renderer) fn create_target_pipelines(
     _per_point_style_map_bgl: &wgpu::BindGroupLayout,
     surface_format: wgpu::TextureFormat,
     sample_count: u32,
-    set: ShaderSet,
+    set: AssemblySet,
 ) -> TargetPipelines {
     let mut observer = |_| {};
     create_target_pipelines_observed(
@@ -38,7 +38,7 @@ pub(in crate::renderer) fn create_target_pipelines_observed(
     _per_point_style_map_bgl: &wgpu::BindGroupLayout,
     surface_format: wgpu::TextureFormat,
     sample_count: u32,
-    set: ShaderSet,
+    set: AssemblySet,
     observer: &mut dyn FnMut(InitEvent),
 ) -> TargetPipelines {
     let shaders = observe_value(observer, "renderer", "shader modules", || {
@@ -98,7 +98,7 @@ pub(in crate::renderer) async fn create_target_pipelines_observed_async(
     surface_format: wgpu::TextureFormat,
     sample_count: u32,
     _minimal: bool,
-    set: ShaderSet,
+    set: AssemblySet,
     observer: &mut dyn FnMut(InitEvent),
 ) -> Result<TargetPipelines> {
     let shaders = observe_value_async(observer, "renderer", "shader modules", || {

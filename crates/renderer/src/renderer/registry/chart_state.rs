@@ -58,7 +58,7 @@ impl Renderer {
         series: Vec<SeriesConfig>,
     ) -> Result<()> {
         // As `commit_chart_config` does (#299).
-        self.admit_full_shaders(config_needs_full_shaders(&config));
+        self.admit_shaders(config_shader_set(&config));
         let state = self
             .chart_states
             .get(&id)

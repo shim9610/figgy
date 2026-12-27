@@ -151,7 +151,7 @@ impl GpuPickEngine {
             Arc::new(GpuLedger::new()),
             crate::renderer::DeviceHealth::polled_for_test(&device),
             None,
-            crate::shader_assembly::ShaderSet::Full,
+            crate::shader_assembly::AssemblySet::Full,
             observer,
         )?;
         let reduce = observe_result(observer, INIT_SCOPE, "initial_reduce_resources", || {

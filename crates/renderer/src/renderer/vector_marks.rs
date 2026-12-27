@@ -326,7 +326,7 @@ pub(in crate::renderer) struct VectorEmit {
     /// The shader set the emit was compiled for: the renderer's, so a
     /// chart with an axis break or a probability axis places its marks as
     /// its draw does.
-    set: crate::shader_assembly::ShaderSet,
+    set: crate::shader_assembly::AssemblySet,
     layout: wgpu::PipelineLayout,
     /// Group 3: the value map (0, 1), the pool (2), the output (3), the
     /// parameters (4) and a line's arc pairs (5).
@@ -386,7 +386,7 @@ impl Renderer {
     /// Compile the emit modules of `families` for the renderer's shader set
     /// unless they are compiled.
     pub(in crate::renderer) fn ensure_vector_emit(&mut self, families: EmitFamilies) -> Result<()> {
-        let set = self.shader_set();
+        let set = self.pipelines.shaders.set;
         if self.vector_emit.as_ref().is_none_or(|emit| emit.set != set) {
             self.vector_emit = Some(self.vector_emit_layouts(set)?);
         }
@@ -460,7 +460,7 @@ impl Renderer {
 
     /// The layouts and neutral bindings every emit module of `set` is
     /// dispatched with.
-    fn vector_emit_layouts(&self, set: crate::shader_assembly::ShaderSet) -> Result<VectorEmit> {
+    fn vector_emit_layouts(&self, set: crate::shader_assembly::AssemblySet) -> Result<VectorEmit> {
         let device = &self.device;
         let uniform = crate::gpu_compile::uniform_entry;
         let storage = crate::gpu_compile::storage_entry;

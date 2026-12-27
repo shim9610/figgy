@@ -156,7 +156,7 @@ fn oracle_pick_value_labels(
 "#;
 
 /// The bar module of `set` with the oracle entries appended.
-pub(crate) fn source(set: crate::shader_assembly::ShaderSet) -> String {
+pub(crate) fn source(set: crate::shader_assembly::AssemblySet) -> String {
     format!("{}\n{ORACLE}", super::BAR_SHADER_BY_SET.of(set).source())
 }
 

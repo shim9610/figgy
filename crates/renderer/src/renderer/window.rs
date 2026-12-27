@@ -628,7 +628,7 @@ impl Renderer {
     ///
     /// With [`ShaderSet::Full`] the renderer creates and warms the full
     /// modules only: a host whose charts use an axis break, a probability
-    /// axis or polar coordinates does not compile the basic set first and
+    /// or Web Mercator axis or polar coordinates does not compile the basic set first and
     /// discard it. A renderer built from a host device takes the set from
     /// its bundle instead ([`RendererDevice::with_shader_set`]).
     // Keep the Arc-based RendererDevice API identical across targets. wgpu's
@@ -699,7 +699,7 @@ impl Renderer {
         .await?;
         #[cfg(target_arch = "wasm32")]
         if minimal {
-            inner.start_browser_compiles(set);
+            inner.start_browser_compiles(set.into());
         }
         Ok(WindowedRenderer {
             inner,
@@ -720,7 +720,7 @@ impl Renderer {
     /// Without a queue (a target the contract has no descriptors for) the
     /// renderer creates each pipeline when it first draws it, as before.
     #[cfg(target_arch = "wasm32")]
-    pub(in crate::renderer) fn start_browser_compiles(&mut self, set: ShaderSet) {
+    pub(in crate::renderer) fn start_browser_compiles(&mut self, set: AssemblySet) {
         let sources = data_render::browser_render_sources(set);
         let queue = crate::browser_compile::CompileQueue::new(
             &self.device,

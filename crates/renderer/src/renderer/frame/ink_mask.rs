@@ -274,7 +274,7 @@ pub(in crate::renderer) struct InkStamp {
     pool_layout_generation: u64,
     target_pipeline_generation: u64,
     font_generation: u64,
-    shader_set: ShaderSet,
+    shader_set: AssemblySet,
     /// Whether a 3D panel's lighting pass may be drawn (#564).
     lighting_ready: bool,
     /// A browser's compile queue: a series is drawn once its pipelines

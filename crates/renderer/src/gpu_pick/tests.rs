@@ -523,7 +523,7 @@ fn shared_bundle_creates_pipelines_once_for_multiple_engines() {
         Arc::new(GpuLedger::new()),
         crate::renderer::DeviceHealth::polled_for_test(&device),
         None,
-        crate::shader_assembly::ShaderSet::Full,
+        crate::shader_assembly::AssemblySet::Full,
         &mut |event| events.push(event),
     )
     .unwrap();
@@ -828,7 +828,7 @@ fn streamed_gates_keep_boundary_segment_and_exclude_unowned_halo() {
         Arc::new(GpuLedger::new()),
         crate::renderer::DeviceHealth::polled_for_test(&device),
         None,
-        crate::shader_assembly::ShaderSet::Full,
+        crate::shader_assembly::AssemblySet::Full,
         &mut |_| {},
     )
     .unwrap();

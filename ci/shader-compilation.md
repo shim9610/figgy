@@ -5641,6 +5641,66 @@ SwiftShader, three runs each.
   0.13 s before the bar module is created is CPU work (configuration,
   layout and text), not compiling.
 
+## The Web Mercator placement in a set of its own
+
+The Web Mercator placement (`merc_data_t`, `merc_inverse`, #732) moves from
+`probability.wgsl` to `mercator.wgsl`, with a basic twin
+`mercator_basic.wgsl`. The renderer's sets become three, in order
+(`shader_assembly::AssemblySet`): basic, full (every full fragment but
+`mercator.wgsl`, which it takes as its basic twin) and Mercator (all of
+them). A chart with a Web Mercator axis moves the renderer to the Mercator
+set, any other full feature to the full set. The public `ShaderSet` is
+unchanged: `shader_set()` reports `Full` for both, and a host that asks for
+`Full` gets the Mercator set. No binding, layout, entry point or pipeline is
+added; each set has the same 156 pipelines under `prewarm_all`, and the
+prewarm contract is regenerated (source keys only).
+
+integration/0.20 at d18a7dd7 against the change, lavapipe, release build,
+`MESA_SHADER_CACHE_DISABLE=true`, median of three (spread in brackets),
+seconds and MiB:
+
+| Measure | Before | After |
+|---|---|---|
+| 8-chart page (with radar), first page | 11.18 (11.17 to 12.61) | 9.17 (9.14 to 9.39) |
+| 8-chart page, first picks | 12.63 (12.56 to 13.02) | 10.47 (10.31 to 10.48) |
+| 8-chart page, peak at the end | 516 | 478 |
+| `radar-plain` first frame | 1.462 (1.443 to 1.467) | 1.281 (1.277 to 1.283) |
+| `radar-plain` first pick | 0.589 (0.583 to 0.596) | 0.523 (0.516 to 0.524) |
+| The page plus a Web Mercator chart, first page | 11.23 (11.17 to 11.39) | 11.12 (11.07 to 11.18) |
+| The page plus a Web Mercator chart, first picks | 12.61 (12.50 to 12.78) | 12.40 (12.29 to 12.74) |
+| `prewarm_all`, basic set | 4.86, 592 | 4.85, 592 |
+| `prewarm_all`, full set | 18.03, 1,166 | 15.47, 1,051 |
+| `prewarm_all`, Mercator set | (the full set above) | 18.06, 1,164 |
+
+The 8-chart page is points, bars with labels, candles, hexbin, box plots,
+`radar-plain`, histogram bins and an xy line (`page_of_charts`, a scratch
+measurement, not committed); 0.19.8 drew its first page in 7.6 s. A page
+that has a Web Mercator chart from the start compiles the Mercator set
+once, as before.
+
+A Web Mercator chart added after the page has drawn moves a renderer on
+the full set to the Mercator set. Every pipeline it drew is compiled again
+by the next draw and pick that needs it: the added chart's first frame
+0.59 s (before 0.009 s), the eight charts' next frames 10.66 s (0.085 s),
+their next picks 12.32 s (0.008 s). The old pipelines are dropped at the
+move, not held beside the new ones: the process peak ends at 526 to
+529 MiB against 516 MiB before. A host that knows a map overlay is coming
+avoids the second compile by asking for `ShaderSet::Full` first
+(`require_shader_set`, `WindowOptions::with_shader_set`, the web page's
+`shaders: "full"`), as with every full feature.
+
+Chromium with SwiftShader (`value_label_timing`, median of three):
+
+| Scene | First frame before | After | GPU process peak before | After |
+|---|---|---|---|---|
+| `radar-plain` | 4.06 s | 3.75 s | 455 MiB | 455 MiB |
+| `bars-labels` (basic set) | 2.99 s | 2.83 s | 391 MiB | 404 MiB |
+
+The bar scene compiles the basic set, which this change does not touch; its
+first frame is the compile-order race described above (2.2 to 3.2 s on
+both builds) and its first pick moves the other way (0.56 to 1.95 s
+before, 0.82 to 1.89 s after).
+
 ## A width for each heat map gap (#922)
 
 Each gap entry of a heat map's cell style keeps its own width in the grid

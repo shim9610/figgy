@@ -263,17 +263,18 @@ impl PrepareContext<'_> {
         Ok(Some((x_base, y_base, n)))
     }
 
-    /// A transform that holds axis cuts, a probability scale or polar
-    /// coordinates is read by the full modules only (#299). Every entry admits its charts before it reaches a scan
-    /// (`Renderer::admit_full_shaders`); one that did not fails here instead of
+    /// A transform that holds axis cuts, a probability or Web Mercator scale
+    /// or polar coordinates is read by a set that holds them only (#299).
+    /// Every entry admits its charts before it reaches a scan
+    /// (`Renderer::admit_shaders`); one that did not fails here instead of
     /// measuring the path without them.
     pub(in crate::renderer) fn require_full_shaders(
         &self,
         transform: &data_render::ScatterTransform,
     ) -> Result<()> {
-        if transform.needs_full_shaders() && self.pipelines.shaders.set == ShaderSet::Basic {
+        if self.pipelines.shaders.set < transform.shader_set_needed() {
             return Err(FiggyError::internal(
-                "a transform with axis cuts, a probability scale or polar coordinates is read with the full shaders",
+                "a transform with axis cuts, a probability or Web Mercator scale or polar coordinates is read with a shader set that holds them",
             ));
         }
         Ok(())
@@ -520,7 +521,7 @@ impl Renderer {
         interpolation: LineInterpolation,
     ) -> Option<Result<PreparedArc>> {
         // As the frame, export and pick entries do for their charts (#299).
-        self.admit_full_shaders(t.needs_full_shaders());
+        self.admit_shaders(t.shader_set_needed());
         self.preparation_parts()
             .1
             .ensure_arc_prefix(series_id, x_id, y_id, None, t, star_pitch, interpolation)

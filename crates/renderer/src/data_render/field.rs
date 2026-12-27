@@ -51,7 +51,7 @@ pub(crate) const FIELD_EMIT_SHADER_BY_SET: crate::shader_assembly::AssembledBySe
 /// The full assembly of [`FIELD_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
-pub(crate) const FIELD_SHADER: crate::shader_assembly::Assembled = FIELD_SHADER_BY_SET.full;
+pub(crate) const FIELD_SHADER: crate::shader_assembly::Assembled = FIELD_SHADER_BY_SET.mercator;
 
 /// Vertices per field draw. The field is **one** quad for the whole grid, not
 /// one per cell — `field_columnar.wgsl`'s header has the two reasons (25M

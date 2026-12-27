@@ -135,7 +135,7 @@ use crate::init::{
 use crate::layout::Rect;
 use crate::line::LineStylePreset;
 use crate::select::HitId;
-use crate::shader_assembly::ShaderSet;
+use crate::shader_assembly::{AssemblySet, ShaderSet};
 
 /// Stable identity for one renderer-owned chart state.
 ///

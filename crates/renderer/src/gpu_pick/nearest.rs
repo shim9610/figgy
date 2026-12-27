@@ -27,7 +27,7 @@
 
 use super::engine::{create_bind_group_checked, create_buffer_checked, pick_gpu_error};
 use super::*;
-use crate::shader_assembly::{AssembledBySet, ShaderSet, assembled_by_set};
+use crate::shader_assembly::{AssembledBySet, AssemblySet, assembled_by_set};
 
 /// The xy column kind's nearest-datum module on a flat chart.
 pub(crate) const NEAREST_PICK_MODULE: (&str, AssembledBySet) = (
@@ -152,7 +152,7 @@ const VIEW3D_ENTRIES: [wgpu::BindGroupLayoutEntry; 1] = [wgpu::BindGroupLayoutEn
 /// The nearest-datum pipelines of one shader set, each created on first
 /// use: the flat and the 3D projection of the xy column kind.
 pub(crate) struct NearestPickPipelines {
-    set: ShaderSet,
+    set: AssemblySet,
     flat: Option<wgpu::ComputePipeline>,
     view3d: Option<(wgpu::ComputePipeline, wgpu::BindGroupLayout)>,
     /// A molecule's bonds (#560), on the 3D layout.
@@ -167,7 +167,7 @@ pub(crate) struct NearestPickPipelines {
 }
 
 impl NearestPickPipelines {
-    pub(crate) fn new(set: ShaderSet) -> Self {
+    pub(crate) fn new(set: AssemblySet) -> Self {
         Self {
             set,
             flat: None,
@@ -181,13 +181,13 @@ impl NearestPickPipelines {
     }
 
     /// The shader set the pipelines are built from.
-    pub(crate) fn set(&self) -> ShaderSet {
+    pub(crate) fn set(&self) -> AssemblySet {
         self.set
     }
 
     fn create(
         bundle: &PickPipelineBundle,
-        set: ShaderSet,
+        set: AssemblySet,
         module: (&str, AssembledBySet),
         layout: &wgpu::PipelineLayout,
     ) -> wgpu::ComputePipeline {
@@ -198,7 +198,7 @@ impl NearestPickPipelines {
     /// (#670), for the genomic module.
     fn create_with(
         bundle: &PickPipelineBundle,
-        set: ShaderSet,
+        set: AssemblySet,
         module: (&str, AssembledBySet),
         layout: &wgpu::PipelineLayout,
         compressed: bool,
@@ -1353,7 +1353,7 @@ mod tests {
     }
 
     fn pick(engine: &GpuPickEngine, pool: &ColumnPool, slots: &[NearestSlot]) -> NearestPick {
-        let mut pipelines = NearestPickPipelines::new(ShaderSet::Full);
+        let mut pipelines = NearestPickPipelines::new(AssemblySet::Full);
         engine
             .pick_nearest(&mut pipelines, pool, 1.0, slots, crate::LayerRef::Base)
             .unwrap()

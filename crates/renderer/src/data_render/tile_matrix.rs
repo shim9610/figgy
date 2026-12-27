@@ -29,12 +29,12 @@ pub(crate) const TILE_MATRIX_SHADER_BY_SET: crate::shader_assembly::AssembledByS
 /// The full assembly of [`TILE_MATRIX_SHADER_BY_SET`].
 #[cfg(any(test, feature = "test-internals"))]
 pub(crate) const TILE_MATRIX_SHADER: crate::shader_assembly::Assembled =
-    TILE_MATRIX_SHADER_BY_SET.full;
+    TILE_MATRIX_SHADER_BY_SET.mercator;
 
 /// The tile matrix module, assembled for `set`.
 pub(crate) fn shader_module(
     device: &wgpu::Device,
-    set: crate::shader_assembly::ShaderSet,
+    set: crate::shader_assembly::AssemblySet,
 ) -> wgpu::ShaderModule {
     crate::gpu_compile::shader_module(
         device,

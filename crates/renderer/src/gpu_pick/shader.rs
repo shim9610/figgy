@@ -2,7 +2,7 @@
 //! variants and the compiled pipeline bundle.
 
 use super::*;
-use crate::shader_assembly::{Assembled, AssembledBySet, ShaderSet, assembled_by_set};
+use crate::shader_assembly::{Assembled, AssembledBySet, AssemblySet, assembled_by_set};
 
 pub(super) const INIT_SCOPE: &str = "renderer.gpu_pick";
 
@@ -183,15 +183,15 @@ impl PickShader {
         PickShader::Vector,
     ];
 
-    /// The full assembly: source and fragments
+    /// The Mercator assembly, with every feature: source and fragments
     /// (`shader_assembly::MODULES`).
     #[cfg(any(test, feature = "test-internals"))]
     pub(crate) const fn assembled(self) -> Assembled {
-        PICK_MODULES[self as usize].1.full
+        PICK_MODULES[self as usize].1.mercator
     }
 
     /// The assembly for `set` (#299).
-    pub(crate) const fn assembled_for(self, set: ShaderSet) -> Assembled {
+    pub(crate) const fn assembled_for(self, set: AssemblySet) -> Assembled {
         PICK_MODULES[self as usize].1.of(set)
     }
 
@@ -394,7 +394,7 @@ impl PickPipelineBundle {
 pub(crate) struct PickPipelineBundle {
     /// Which shader set the gate module was assembled as, and every exact
     /// module compiled for this bundle is (#299).
-    pub(crate) set: ShaderSet,
+    pub(crate) set: AssemblySet,
     pub(super) device: wgpu::Device,
     pub(super) queue: wgpu::Queue,
     /// Where pick scratch is charged. Carried by the bundle so every
@@ -440,7 +440,7 @@ pub(super) fn create_pipeline_bundle_observed(
     ledger: Arc<GpuLedger>,
     health: crate::renderer::DeviceHealth,
     pipeline_cache: Option<wgpu::PipelineCache>,
-    set: ShaderSet,
+    set: AssemblySet,
     observer: &mut dyn FnMut(InitEvent),
 ) -> Result<Arc<PickPipelineBundle>, GpuPickError> {
     started(observer, INIT_SCOPE, "setup");
@@ -652,7 +652,7 @@ pub(super) async fn create_pipeline_bundle_observed_async(
     ledger: Arc<GpuLedger>,
     health: crate::renderer::DeviceHealth,
     pipeline_cache: Option<wgpu::PipelineCache>,
-    set: ShaderSet,
+    set: AssemblySet,
     observer: &mut dyn FnMut(InitEvent),
 ) -> Result<Arc<PickPipelineBundle>, GpuPickError> {
     use crate::init::{observe_value_async, yield_init_frame};
@@ -888,7 +888,7 @@ impl PickPipelineBundle {
         ledger: Arc<GpuLedger>,
         health: crate::renderer::DeviceHealth,
         pipeline_cache: Option<wgpu::PipelineCache>,
-        set: ShaderSet,
+        set: AssemblySet,
         observer: &mut dyn FnMut(InitEvent),
     ) -> Result<Arc<Self>, GpuPickError> {
         validate_device_limits(&device)?;
@@ -909,7 +909,7 @@ impl PickPipelineBundle {
         ledger: Arc<GpuLedger>,
         health: crate::renderer::DeviceHealth,
         pipeline_cache: Option<wgpu::PipelineCache>,
-        set: ShaderSet,
+        set: AssemblySet,
         observer: &mut dyn FnMut(InitEvent),
     ) -> Result<Arc<Self>, GpuPickError> {
         validate_device_limits(&device)?;
