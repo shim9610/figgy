@@ -735,3 +735,67 @@ fn circos_draws_rings_and_links() {
     draws(&mut r, "synteny_circos", &built);
     round_trips("synteny_circos", &built);
 }
+
+/// `bins` bin centres from 126 Mb at 10 kb, and one column of contacts
+/// per bin: a decay with distance, raised in two domains.
+fn register_hic(r: &mut Renderer, bins: usize) -> renderer::data_config::MatrixRef {
+    let centres: Vec<f64> = (0..bins).map(|k| 126.0 + (k as f64 + 0.5) * 0.01).collect();
+    r.add_column("hic.pos", &centres).unwrap();
+    let mut columns = Vec::with_capacity(bins);
+    for i in 0..bins {
+        let values: Vec<f32> = (0..bins)
+            .map(|j| {
+                let d = i.abs_diff(j) as f32 + 1.0;
+                let domain = (i < bins / 2) == (j < bins / 2);
+                400.0 * d.powf(-1.1) * if domain { 2.5 } else { 1.0 }
+            })
+            .collect();
+        let id = format!("hic.{i}");
+        r.add_column(id.clone(), &values).unwrap();
+        columns.push(id);
+    }
+    renderer::data_config::MatrixRef::columns_are_x(columns)
+}
+
+/// A Hi-C map, square and turned; a pick answers the cell.
+#[test]
+fn hic_map_draws_square_and_turned() {
+    let mut r = renderer();
+    let matrix = register_hic(&mut r, 120);
+    let square = bio::HicMap::new("hic.pos", matrix.clone()).with_title("Hi-C contacts");
+    let built = square.build(&r, 800, 720).unwrap();
+    draws(&mut r, "hic", &built);
+    round_trips("hic", &built);
+    let tiny = square.build(&r, 320, 240).unwrap();
+    small(&mut r, "hic", tiny);
+    let config = built.0.config();
+    assert!(config.left_y.inverted, "rows run down");
+    // Cell (30, 80): x bin 30, y bin 80.
+    let at = px(config, 126.0 + 30.5 * 0.01, 126.0 + 80.5 * 0.01);
+    match pick(&mut r, &built, at) {
+        Some(PickedData::MatrixCell {
+            x_index, y_index, ..
+        }) => assert_eq!((x_index, y_index), (30, 80)),
+        other => panic!("expected cell (30, 80), got {other:?}"),
+    }
+    let turned = square
+        .clone()
+        .with_distance(Some(0.6))
+        .with_title("Hi-C contacts, turned 45°");
+    let built = turned.build(&r, 900, 420).unwrap();
+    draws(&mut r, "hic_turned", &built);
+    round_trips("hic_turned", &built);
+    let tiny = turned.build(&r, 320, 240).unwrap();
+    small(&mut r, "hic_turned", tiny);
+}
+
+/// No count limit: a 2,500 by 2,500 map draws.
+#[test]
+fn large_hic_map_builds_and_draws() {
+    let mut r = renderer();
+    let matrix = register_hic(&mut r, 2500);
+    let built = bio::HicMap::new("hic.pos", matrix)
+        .build(&r, 900, 820)
+        .unwrap();
+    draws(&mut r, "hic_large", &built);
+}

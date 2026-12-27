@@ -38,6 +38,8 @@ mod expression;
 #[cfg(all(feature = "genomic", feature = "ribbon"))]
 mod genome;
 mod gwas;
+#[cfg(feature = "field")]
+mod hic;
 #[cfg(feature = "polygon")]
 mod karyotype;
 #[cfg(all(feature = "tile_matrix", feature = "tracks"))]
@@ -61,6 +63,8 @@ pub use genome::{CoverageTrack, GeneModels, GenomeTracks, GenomicXy, Junctions};
 #[cfg(feature = "genomic")]
 pub use gwas::Manhattan;
 pub use gwas::QqPlot;
+#[cfg(feature = "field")]
+pub use hic::HicMap;
 #[cfg(feature = "polygon")]
 pub use karyotype::{ClassPolygons, Karyotype, cytoband_stains};
 #[cfg(all(feature = "tile_matrix", feature = "tracks", feature = "hierarchy"))]
