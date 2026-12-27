@@ -5857,3 +5857,10 @@ the uniform gap count; every step at least halves what is left, so that is
 enough for any count (no count limit). The bound is uniform, not read from
 the data. The spread between runs is about ±20 ms (export and readback
 included); the 32-step version was the only one slower with gaps.
+
+On an NVIDIA GeForce RTX 4070 Ti (Vulkan, driver 617.14), the same scene and
+the same four shaders measure within each other's run-to-run spread (about
+74–76 ms per export in every case with fewer gaps, 49–50 ms with 255 gaps per
+axis); there the export's other work hides the shader. WARP 1.0.20 draws
+`heatmap_cell_style_render` (8), `heatmap_gap_widths_render` (4) and passes
+`shader_consistency` (11) with this change, with no device loss.
