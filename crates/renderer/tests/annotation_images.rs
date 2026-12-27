@@ -4,7 +4,8 @@
 //! reduced levels without aliasing, the hit test, drag and resize of a
 //! rectangle annotation, the SVG and PDF exports, the JSON round trip with
 //! the bytes as base64 and shared rather than copied, and the refusal of
-//! bytes that are not a PNG file.
+//! bytes that are not a PNG file; a picture in the panel's margin and one
+//! under the data (#925).
 //!
 //! The test picture has four opaque primary quadrants, so a colour
 //! predicate attributes a pixel to one of them; the expected places come
@@ -21,7 +22,8 @@ use harness::save;
 use renderer::layout::{ChartArea, NudgeResult, Rect, RectF};
 use renderer::resize::ResizeHandle;
 use renderer::{
-    Anchor, Annotation, AnnotationKind, Chart, LayerRef, RasterImage, Renderer, RendererDevice,
+    Anchor, Annotation, AnnotationKind, Chart, Color, DataLineStyleConfig, DataRenderType,
+    LayerRef, RasterImage, Renderer, RendererDevice, SeriesConfig, ShapeArea,
 };
 use test_gpu::shared_device;
 
@@ -86,7 +88,28 @@ fn image(from: (f32, f32), to: (f32, f32), png: &Arc<[u8]>) -> Annotation {
         },
         to: Anchor::Ratio { x: to.0, y: to.1 },
         image: png.clone(),
+        area: ShapeArea::Plot,
+        below: false,
     })
+}
+
+/// [`image`] with `area` and `below` set (#925).
+fn placed(
+    from: (f32, f32),
+    to: (f32, f32),
+    png: &Arc<[u8]>,
+    area: ShapeArea,
+    below: bool,
+) -> Annotation {
+    let mut item = image(from, to, png);
+    if let AnnotationKind::Image {
+        area: a, below: b, ..
+    } = &mut item.kind
+    {
+        *a = area;
+        *b = below;
+    }
+    item
 }
 
 fn chart(items: Vec<Annotation>) -> Chart {
@@ -320,4 +343,170 @@ fn pictures_round_trip_and_other_bytes_are_refused() {
     assert!(format!("{err:?}").contains("AnnotationImage"), "{err:?}");
     let broken = json.replace("\"image\":\"iVBOR", "\"image\":\"!VBOR");
     assert!(serde_json::from_str::<renderer::Config>(&broken).is_err());
+}
+
+/// The pixel at `(x, y)` of `img`.
+fn pixel(img: &RasterImage, x: f32, y: f32) -> [u8; 4] {
+    let x = (x.floor() as u32).min(img.width - 1);
+    let y = (y.floor() as u32).min(img.height - 1);
+    let i = ((y * img.width + x) * 4) as usize;
+    [
+        img.rgba[i],
+        img.rgba[i + 1],
+        img.rgba[i + 2],
+        img.rgba[i + 3],
+    ]
+}
+
+/// A picture with `ShapeArea::Panel` reaches into the margin past the
+/// plot's right edge, drawn whole at 1x and 2x, and is hit and dragged
+/// there; with the default `Plot` it is cut at the edge (#925).
+#[test]
+fn a_panel_picture_reaches_into_the_margin() {
+    let mut r = renderer();
+    let png = quadrants(64);
+    for (area, inked) in [(ShapeArea::Panel, true), (ShapeArea::Plot, false)] {
+        let chart = chart(vec![placed((0.8, 0.2), (1.15, 0.6), &png, area, false)]);
+        for s in [1.0f32, 2.0] {
+            let img = export(&mut r, &chart, s);
+            save(&format!("annotation-image-{area:?}-{s}x"), &img);
+            let p = plot(&chart, s);
+            // The green quadrant's part right of the plot, in the margin.
+            let margin = (p.x + p.width + 6.0 * s, p.y + 0.3 * p.height);
+            let got = pixel(&img, margin.0, margin.1);
+            assert_eq!(near(got, GREEN), inked, "{area:?} {s}x margin: {got:?}");
+            assert!(near(at(&img, p, 0.85, 0.3), RED), "{area:?} {s}x inside");
+        }
+        let view = r
+            .create_chart_view(
+                &chart,
+                chart.config().chart_area.0,
+                renderer::ViewOptions::new(),
+            )
+            .unwrap();
+        let map = view.annotation_map();
+        let p = plot(&chart, 1.0);
+        let margin = [p.x + p.width + 6.0, p.y + 0.3 * p.height];
+        let hit = map.hit_test(margin);
+        assert_eq!(hit.is_some(), inked, "{area:?}: hit in the margin");
+        if let Some(id) = hit {
+            let bounds = map.bounds(id).unwrap();
+            assert!(bounds.x + bounds.width > p.x + p.width + 10.0, "{bounds:?}");
+            let mut layer = chart.config().annotations.clone();
+            assert_eq!(
+                map.drag_by(&mut layer, id, -12.0, 5.0),
+                Some(NudgeResult::Moved)
+            );
+        }
+    }
+}
+
+/// A picture with `below` is drawn under the data, an above one over it,
+/// in the PNG at 1x and 2x and in the SVG and PDF exports (#925).
+#[test]
+fn a_below_picture_sits_under_the_data() {
+    let mut r = renderer();
+    r.add_column("x", &vec![0.0, 1.0]).unwrap();
+    r.add_column("y", &vec![0.5, 0.5]).unwrap();
+    let line = SeriesConfig::new(
+        "line",
+        "x",
+        "y",
+        DataRenderType::Xy(renderer::data_config::XySeries::line(
+            DataLineStyleConfig::new()
+                .with_line_color(Color::BLACK)
+                .with_line_width(6.0),
+        )),
+    );
+    let png = quadrants(64);
+    for below in [true, false] {
+        let mut c = chart(vec![placed(
+            (0.2, 0.2),
+            (0.8, 0.8),
+            &png,
+            ShapeArea::Plot,
+            below,
+        )]);
+        let mut config = c.config().clone();
+        config.bottom_x.min = 0.0;
+        config.bottom_x.max = 1.0;
+        config.left_y.min = 0.0;
+        config.left_y.max = 1.0;
+        c = Chart::new(config);
+        for s in [1.0f32, 2.0] {
+            let img = r
+                .export_rgba(
+                    renderer::ExportSource::chart(&c, std::slice::from_ref(&line)),
+                    renderer::ExportOptions::document(s),
+                )
+                .block_on()
+                .unwrap();
+            save(&format!("annotation-image-below-{below}-{s}x"), &img);
+            let p = plot(&c, s);
+            let got = at(&img, p, 0.3, 0.5);
+            let black = got[3] > 240 && got[0] < 40 && got[1] < 40 && got[2] < 40;
+            assert_eq!(black, below, "below={below} {s}x on the line: {got:?}");
+            assert!(
+                near(at(&img, p, 0.3, 0.3), RED),
+                "below={below} {s}x picture"
+            );
+        }
+        let svg = r
+            .export_svg(
+                renderer::ExportSource::chart(&c, std::slice::from_ref(&line)),
+                renderer::ExportOptions::document(1.0),
+            )
+            .block_on()
+            .unwrap();
+        // The data is written as an image of the plot; the picture as one
+        // of its own rectangle, right of the plot's left edge. A below
+        // picture comes first.
+        let xs: Vec<f32> = svg
+            .split("<image x=\"")
+            .skip(1)
+            .map(|rest| rest[..rest.find('"').unwrap()].parse().unwrap())
+            .collect();
+        assert_eq!(
+            xs.len(),
+            2,
+            "below={below}: the picture and the data {xs:?}"
+        );
+        assert_eq!(xs[0] > xs[1], below, "below={below}: SVG order {xs:?}");
+        let pdf = r
+            .export_pdf(
+                renderer::ExportSource::chart(&c, std::slice::from_ref(&line)),
+                renderer::ExportOptions::document(1.0),
+            )
+            .block_on()
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&pdf).contains("/Subtype /Image"),
+            "below={below}: the PDF holds the picture"
+        );
+    }
+}
+
+/// `area` and `below` are omitted from JSON while default and round-trip
+/// when set; a document of today reads them as `Plot` and `false` (#925).
+#[test]
+fn picture_area_and_order_round_trip() {
+    let png = quadrants(8);
+    let plain = chart(vec![image((0.1, 0.1), (0.5, 0.5), &png)]);
+    let json = serde_json::to_string(plain.config()).unwrap();
+    assert!(
+        !json.contains("\"area\"") && !json.contains("\"below\""),
+        "{json}"
+    );
+    let set = chart(vec![placed(
+        (0.1, 0.1),
+        (0.5, 0.5),
+        &png,
+        ShapeArea::Panel,
+        true,
+    )]);
+    let json = serde_json::to_string(set.config()).unwrap();
+    assert!(json.contains("\"area\":\"Panel\"") && json.contains("\"below\":true"));
+    let back: renderer::Config = serde_json::from_str(&json).unwrap();
+    assert_eq!(back.annotations, set.config().annotations);
+    assert!(back.annotations.items[0].is_underlay());
 }

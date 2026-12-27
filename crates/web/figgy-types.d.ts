@@ -1026,8 +1026,8 @@ export type FiggyAnnotationKind =
     | { Rect: { from: FiggyAnchor; to: FiggyAnchor; style?: FiggyShapeStyle; } }
     | { Ellipse: { from: FiggyAnchor; to: FiggyAnchor; style?: FiggyShapeStyle; } }
     | { Polygon: { vertices: FiggyAnchor[]; style?: FiggyShapeStyle; } }
-    /** A picture between two anchors (#830): `image` is a PNG file as a base64 string. */
-    | { Image: { from: FiggyAnchor; to: FiggyAnchor; image: string; } }
+    /** A picture between two anchors (#830): `image` is a PNG file as a base64 string; `area` clips it as a shape's (default `"Plot"`), `below` draws it under the data (#925). */
+    | { Image: { from: FiggyAnchor; to: FiggyAnchor; image: string; area?: FiggyShapeArea; below?: boolean; } }
     | { Table: FiggyTableAnnotation };
 
 /** A table of text cells beside the plot whose cells follow one axis (#655, #676). */

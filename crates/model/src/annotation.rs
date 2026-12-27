@@ -529,14 +529,26 @@ pub enum AnnotationKind {
     },
     /// A picture between two anchors (#830): the PNG file `image`, kept in
     /// the document (serialized as base64) and stretched over the
-    /// rectangle between `from` and `to`, clipped to the plot area. Drawn
-    /// on the overlay; dragged, resized and picked as a [`Self::Rect`].
-    /// Needs the `annotation-image` feature to draw.
+    /// rectangle between `from` and `to`, clipped to `area` as a shape is.
+    /// Dragged, resized and picked as a [`Self::Rect`]. Needs the
+    /// `annotation-image` feature to draw.
     Image {
         from: Anchor,
         to: Anchor,
         #[cfg_attr(feature = "serde", serde(with = "png_base64"))]
         image: std::sync::Arc<[u8]>,
+        /// The area the picture is clipped to (#925): the plot (the
+        /// default) or the panel with its margins. The default is omitted
+        /// from JSON.
+        #[cfg_attr(
+            feature = "serde",
+            serde(default, skip_serializing_if = "ShapeArea::is_plot")
+        )]
+        area: ShapeArea,
+        /// Draw the picture under the data instead of over it (#925), as
+        /// a shape's `below`. `false` (the default) is omitted from JSON.
+        #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_false"))]
+        below: bool,
     },
     /// A table of text cells beside the plot whose cells follow one axis
     /// (#655, #676): a Kaplan-Meier number-at-risk table under the time
@@ -841,6 +853,7 @@ impl Annotation {
         match &self.kind {
             AnnotationKind::Span { .. } => true,
             AnnotationKind::ReferenceLine { below, label, .. } => *below && label.is_none(),
+            AnnotationKind::Image { below, .. } => *below,
             kind => kind.shape_style().is_some_and(|s| s.below),
         }
     }
@@ -2225,7 +2238,7 @@ pub fn geometry(
                 .collect::<Option<Vec<_>>>()?;
             shape_geometry(points, shape_clip(space, style))
         }
-        AnnotationKind::Image { from, to, .. } => {
+        AnnotationKind::Image { from, to, area, .. } => {
             let (a, b) = (space.anchor_to_px(from)?, space.anchor_to_px(to)?);
             let rect = RectF {
                 x: a[0].min(b[0]),
@@ -2233,7 +2246,7 @@ pub fn geometry(
                 width: (a[0] - b[0]).abs(),
                 height: (a[1] - b[1]).abs(),
             };
-            let clip = space.plot;
+            let clip = area_clip(space, *area);
             let shown = intersection(rect, clip)?;
             (shown.width > 1e-3 && shown.height > 1e-3)
                 .then_some(AnnotationGeometry::Image { rect, clip })
@@ -2261,7 +2274,12 @@ pub(crate) fn intersection(a: RectF, b: RectF) -> Option<RectF> {
 
 /// The rectangle a shape of `style` is clipped to in `space` (#799).
 fn shape_clip(space: &PixelSpace, style: &ShapeStyle) -> RectF {
-    match style.area {
+    area_clip(space, style.area)
+}
+
+/// The rectangle `area` stands for in `space`: the plot or the panel.
+fn area_clip(space: &PixelSpace, area: ShapeArea) -> RectF {
+    match area {
         ShapeArea::Plot => space.plot,
         ShapeArea::Panel => space.panel,
     }
@@ -2780,10 +2798,11 @@ pub fn emit_annotation(
     text: Option<&MeasuredText>,
     sink: &mut dyn Sink,
 ) {
-    if let (AnnotationKind::Image { image, .. }, AnnotationGeometry::Image { rect, clip }) =
+    if let (AnnotationKind::Image { image, below, .. }, AnnotationGeometry::Image { rect, clip }) =
         (kind, geometry)
     {
-        sink.image(Slot::Above, *rect, *clip, image);
+        let slot = if *below { Slot::Below } else { Slot::Above };
+        sink.image(slot, *rect, *clip, image);
         return;
     }
     if let (Some(style), AnnotationGeometry::Polygon(points)) = (kind.shape_style(), geometry) {
@@ -3646,10 +3665,14 @@ impl DragConfig for AnnotationLayer {
                         style: style.clone(),
                     },
                     // The picture is shared, not copied.
-                    AnnotationKind::Image { image, .. } => AnnotationKind::Image {
+                    AnnotationKind::Image {
+                        image, area, below, ..
+                    } => AnnotationKind::Image {
                         from: a,
                         to: b,
                         image: image.clone(),
+                        area: *area,
+                        below: *below,
                     },
                     _ => return reject,
                 }
