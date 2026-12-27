@@ -12,7 +12,7 @@
 //!
 //! - It computes no data. −log10 p, a gene's class, a Kaplan–Meier
 //!   estimate, a density or the positions of named points are the host's,
-//!   passed as columns or as [`NamedPoint`]s.
+//!   passed as columns or as [`NamedPoint`](crate::bio::NamedPoint)s.
 //! - It reads no column values and keeps no reference to them. `build`
 //!   borrows the renderer to check that each named column is registered and
 //!   resident (a streamed source is refused with
