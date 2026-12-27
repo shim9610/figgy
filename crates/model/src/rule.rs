@@ -349,6 +349,7 @@ rule_kinds! {
         EdgeAxis => "an edge series' axes have no breaks and are not genomic",
         StreamedEdges => "edge series require GPU-resident columns; streamed sources are not supported",
         StreamedBioChart => "a bio chart builder reads GPU-resident columns; streamed sources are not supported",
+        BioChartWindow => "a bio chart builder's window lies in a drawn segment of its genomic axis, and the chart draws at least one panel",
         MoleculeElements => "a molecule names its element column",
         MoleculeColumnEmpty => "a molecule's optional columns are named when given (radius, chain, residue, value)",
         MoleculeBondColumns => "molecule bonds name both atom index columns (from, to) and a named order column when given",
@@ -2361,6 +2362,10 @@ mod tests {
             (
                 RuleKind::StreamedBioChart,
                 "a bio chart builder reads GPU-resident columns; streamed sources are not supported",
+            ),
+            (
+                RuleKind::BioChartWindow,
+                "a bio chart builder's window lies in a drawn segment of its genomic axis, and the chart draws at least one panel",
             ),
             (
                 RuleKind::SubplotNested,

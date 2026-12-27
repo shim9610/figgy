@@ -33,6 +33,8 @@ use crate::{
 
 mod clinical;
 mod expression;
+#[cfg(all(feature = "genomic", feature = "ribbon"))]
+mod genome;
 mod gwas;
 #[cfg(all(feature = "tile_matrix", feature = "tracks"))]
 mod matrix;
@@ -46,6 +48,8 @@ mod volcano;
 pub use clinical::{ForestPlot, SwimmerEvent, SwimmerPlot};
 pub use clinical::{ForestRow, KaplanMeier, KaplanMeierArm, SpiderGroup, SpiderPlot};
 pub use expression::{Biplot, Embedding, EmbeddingColor, Ridge, RidgelinePlot, ScoreGroup};
+#[cfg(all(feature = "genomic", feature = "ribbon"))]
+pub use genome::{CoverageTrack, GeneModels, GenomeTracks, GenomicXy, Junctions};
 #[cfg(feature = "genomic")]
 pub use gwas::Manhattan;
 pub use gwas::QqPlot;
