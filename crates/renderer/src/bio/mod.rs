@@ -34,6 +34,8 @@ use crate::{
 mod clinical;
 mod expression;
 mod gwas;
+#[cfg(all(feature = "tile_matrix", feature = "tracks"))]
+mod matrix;
 mod protein;
 #[cfg(feature = "bar")]
 mod sequence;
@@ -47,6 +49,12 @@ pub use expression::{Biplot, Embedding, EmbeddingColor, Ridge, RidgelinePlot, Sc
 #[cfg(feature = "genomic")]
 pub use gwas::Manhattan;
 pub use gwas::QqPlot;
+#[cfg(all(feature = "tile_matrix", feature = "tracks", feature = "hierarchy"))]
+pub use matrix::{ClusteredHeatmap, Clustering, SampleStrip};
+#[cfg(all(feature = "tile_matrix", feature = "tracks"))]
+pub use matrix::{
+    DotPlot, MarginBars, Msa, Oncoprint, Residue, SizeKey, UpSet, alteration_glyphs, amino_acids,
+};
 #[cfg(feature = "field")]
 pub use protein::PaeMatrix;
 #[cfg(feature = "molecule")]
