@@ -486,3 +486,252 @@ fn large_karyotype_builds_and_draws() {
     let built = karyotype(400).build(&r, 1600, 600).unwrap();
     draws(&mut r, "karyotype_large", &built);
 }
+
+const GENOME_A: [(&str, f64); 4] = [("A1", 200e6), ("A2", 160e6), ("A3", 120e6), ("A4", 90e6)];
+const GENOME_B: [(&str, f64); 3] = [("B1", 230e6), ("B2", 180e6), ("B3", 140e6)];
+
+fn segments() -> Vec<GenomicSegment> {
+    GENOME_A
+        .iter()
+        .chain(GENOME_B.iter())
+        .map(|&(name, length)| GenomicSegment::new(name, length))
+        .collect()
+}
+
+/// `per` blocks on each chromosome of genome A, each landing on the
+/// chromosome of B at the same fraction, every third inverted (its target
+/// named backwards). Segment codes on the joint axis: A's first, then B's.
+/// Also each block's anchors (11 per block) for the dot plot, with codes
+/// on each genome's own axis. Returns the block count.
+fn register_blocks(r: &mut Renderer, per: usize) -> usize {
+    let n_a = GENOME_A.len() as u32;
+    let mut c: [Vec<f64>; 4] = Default::default();
+    let (mut sa, mut sb, mut la, mut lb, mut class) = (vec![], vec![], vec![], vec![], vec![]);
+    let (mut dx, mut dy, mut dxs, mut dys) = (vec![], vec![], vec![], vec![]);
+    for (a, &(_, length)) in GENOME_A.iter().enumerate() {
+        for k in 0..per {
+            let b = (a + k) % GENOME_B.len();
+            let b_length = GENOME_B[b].1;
+            let t0 = k as f64 / per as f64;
+            let t1 = t0 + 0.6 / per as f64;
+            let (b0, b1) = (t0 * b_length, t1 * b_length);
+            let inverted = k % 3 == 2;
+            c[0].push(t0 * length);
+            c[1].push(t1 * length);
+            c[2].push(if inverted { b1 } else { b0 });
+            c[3].push(if inverted { b0 } else { b1 });
+            sa.push(a as u32);
+            sb.push(n_a + b as u32);
+            la.push(1.0f32);
+            lb.push(0.0f32);
+            class.push((a % 4) as f32);
+            for s in 0..=10 {
+                let t = s as f64 / 10.0;
+                dx.push((t0 + t * (t1 - t0)) * length);
+                let u = if inverted { 1.0 - t } else { t };
+                dy.push(b0 + u * (b1 - b0));
+                dxs.push(a as u32);
+                dys.push(b as u32);
+            }
+        }
+    }
+    for (k, id) in ["blk.a0", "blk.a1", "blk.b0", "blk.b1"].iter().enumerate() {
+        r.add_column(*id, &c[k]).unwrap();
+    }
+    r.add_column("blk.aseg", &sa).unwrap();
+    r.add_column("blk.bseg", &sb).unwrap();
+    r.add_column("blk.alane", &la).unwrap();
+    r.add_column("blk.blane", &lb).unwrap();
+    r.add_column("blk.class", &class).unwrap();
+    r.add_column("dot.x", &dx).unwrap();
+    r.add_column("dot.y", &dy).unwrap();
+    r.add_column("dot.xs", &dxs).unwrap();
+    r.add_column("dot.ys", &dys).unwrap();
+    // The chromosomes, whole: genome A on lane 1, B on lane 0, class the
+    // genome.
+    let segs = segments();
+    let count = segs.len();
+    r.add_column("chr.start", &vec![0.0; count]).unwrap();
+    r.add_column(
+        "chr.end",
+        &segs.iter().map(|s| s.length).collect::<Vec<f64>>(),
+    )
+    .unwrap();
+    r.add_column("chr.seg", &(0..count as u32).collect::<Vec<u32>>())
+        .unwrap();
+    let lane: Vec<f32> = (0..count).map(|k| if k < 4 { 1.0 } else { 0.0 }).collect();
+    r.add_column("chr.lane", &lane).unwrap();
+    r.add_column("chr.zero", &vec![0.0f32; count]).unwrap();
+    r.add_column(
+        "chr.genome",
+        &(0..count)
+            .map(|k| if k < 4 { 0.0f32 } else { 1.0 })
+            .collect::<Vec<f32>>(),
+    )
+    .unwrap();
+    c[0].len()
+}
+
+fn palette() -> Vec<bio::Class> {
+    [(31, 119, 180), (255, 127, 14), (44, 160, 44), (214, 39, 40)]
+        .iter()
+        .enumerate()
+        .map(|(k, &(r, g, b))| {
+            bio::Class::new(format!("A{}", k + 1), Color::from_rgba8(r, g, b, 150))
+        })
+        .collect()
+}
+
+fn genomes() -> Vec<bio::Class> {
+    vec![
+        bio::Class::new("A", Color::from_rgb8(70, 80, 100)),
+        bio::Class::new("B", Color::from_rgb8(150, 155, 165)),
+    ]
+}
+
+fn blocks(lanes: bool) -> bio::Links {
+    let end = |s: &str, e: &str, seg: &str, lane: &str| {
+        bio::LinkEnd::new(s, e, seg).with_lane(lanes.then(|| lane.into()))
+    };
+    bio::Links::new(
+        end("blk.a0", "blk.a1", "blk.aseg", "blk.alane"),
+        end("blk.b0", "blk.b1", "blk.bseg", "blk.blane"),
+    )
+    .with_classes(Some("blk.class".into()), palette())
+}
+
+/// Linear synteny: two genomes as rows, blocks between them coloured by
+/// their source chromosome, inverted ones twisted.
+#[test]
+fn linear_synteny_links_the_hosts_rows() {
+    use renderer::genomic::GenomicRow;
+    let mut r = renderer();
+    register_blocks(&mut r, 8);
+    let rows = vec![
+        GenomicRow::new("Genome B", vec![4u32, 5, 6]),
+        GenomicRow::new("Genome A", vec![0u32, 1, 2, 3]),
+    ];
+    let axis = GenomicAxis::new(segments())
+        .with_gap_fraction(0.25)
+        .with_rows(Some(rows.into()));
+    let chromosomes = bio::Intervals::new("chr.start", "chr.end", "chr.seg", "chr.lane")
+        .with_classes(Some("chr.genome".into()), genomes());
+    let builder = bio::LinearSynteny::new(axis, chromosomes, blocks(true))
+        .with_title("Synteny between genome A and genome B");
+    let built = builder.build(&r, 1200, 500).unwrap();
+    draws(&mut r, "linear_synteny", &built);
+    round_trips("linear_synteny", &built);
+    let tiny = builder.build(&r, 320, 240).unwrap();
+    small(&mut r, "linear_synteny", tiny);
+}
+
+/// A genome dot plot: anchors on two genomic axes.
+#[test]
+fn genome_dot_plot_places_the_anchors() {
+    let mut r = renderer();
+    let blocks = register_blocks(&mut r, 8);
+    let axis = |genome: &[(&str, f64)]| {
+        GenomicAxis::new(
+            genome
+                .iter()
+                .map(|&(n, l)| GenomicSegment::new(n, l))
+                .collect::<Vec<_>>(),
+        )
+        .with_gap_fraction(0.04)
+    };
+    let builder = bio::GenomeDotPlot::new(
+        axis(&GENOME_A),
+        axis(&GENOME_B),
+        "dot.x",
+        "dot.y",
+        "dot.xs",
+        "dot.ys",
+    )
+    .with_titles("Genome A against genome B", "Genome A", "Genome B");
+    let built = builder.build(&r, 800, 720).unwrap();
+    draws(&mut r, "genome_dot_plot", &built);
+    round_trips("genome_dot_plot", &built);
+    let tiny = builder.build(&r, 320, 240).unwrap();
+    small(&mut r, "genome_dot_plot", tiny);
+    // The first anchor of block 0 (A1 at 0, B1 at 0) is a dot.
+    let config = built.0.config();
+    let (x, y) = (
+        axis(&GENOME_A).locate(0, 0.3 * 200e6 / 8.0).unwrap(),
+        axis(&GENOME_B).locate(0, 0.3 * 230e6 / 8.0).unwrap(),
+    );
+    match pick(&mut r, &built, px(config, x, y)) {
+        Some(PickedData::Point {
+            series_id,
+            point_index,
+            ..
+        }) => {
+            assert_eq!(series_id, "anchors");
+            assert!(point_index < 11, "an anchor of block 0, got {point_index}");
+        }
+        other => panic!("expected an anchor, got {other:?}"),
+    }
+    assert!(blocks > 0);
+}
+
+/// A Circos plot: the cytoband-like ideogram (here each chromosome by its
+/// genome), a dot ring, a line ring, a heat ring and the links; then the
+/// circular synteny plot is the same call without rings.
+#[test]
+fn circos_draws_rings_and_links() {
+    let mut r = renderer();
+    register_blocks(&mut r, 8);
+    // A value per 2 Mb bin on every chromosome; NaN between chromosomes.
+    let (mut pos, mut seg, mut value) = (vec![], vec![], vec![]);
+    for (k, s) in segments().iter().enumerate() {
+        let bins = (s.length / 2e6) as usize;
+        for b in 0..bins {
+            pos.push((b as f64 + 0.5) * 2e6);
+            seg.push(k as u32);
+            value.push((b as f64 / 9.0 + k as f64).sin());
+        }
+        pos.push(f64::NAN);
+        seg.push(k as u32);
+        value.push(f64::NAN);
+    }
+    r.add_column("bin.pos", &pos).unwrap();
+    r.add_column("bin.seg", &seg).unwrap();
+    r.add_column("bin.value", &value).unwrap();
+    let axis = GenomicAxis::new(segments()).with_gap_fraction(0.2);
+    let ideogram = bio::Intervals::new("chr.start", "chr.end", "chr.seg", "chr.zero")
+        .with_classes(Some("chr.genome".into()), genomes());
+    let rings = vec![
+        bio::CircosRing::new(bio::RingKind::Points {
+            position: "bin.pos".into(),
+            value: "bin.value".into(),
+            segment: "bin.seg".into(),
+            color: Color::BLACK,
+            stops: Some(vec![
+                Color::from_rgb8(33, 102, 172),
+                Color::from_rgb8(200, 200, 200),
+                Color::from_rgb8(178, 24, 43),
+            ]),
+        }),
+        bio::CircosRing::new(bio::RingKind::Line {
+            position: "bin.pos".into(),
+            value: "bin.value".into(),
+            segment: "bin.seg".into(),
+            color: Color::from_rgb8(40, 120, 90),
+        })
+        .with_range(Some((-1.0, 1.0))),
+    ];
+    let builder = bio::Circos::new(axis.clone(), ideogram.clone())
+        .with_rings(rings)
+        .with_links(Some(blocks(false)))
+        .with_title("Circos plot");
+    let built = builder.build(&r, 900, 900).unwrap();
+    draws(&mut r, "circos", &built);
+    round_trips("circos", &built);
+    let tiny = builder.build(&r, 320, 240).unwrap();
+    small(&mut r, "circos", tiny);
+    let synteny = bio::Circos::new(axis, ideogram)
+        .with_links(Some(blocks(false)))
+        .with_title("Synteny between genome A and genome B");
+    let built = synteny.build(&r, 800, 800).unwrap();
+    draws(&mut r, "synteny_circos", &built);
+    round_trips("synteny_circos", &built);
+}

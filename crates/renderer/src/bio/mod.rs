@@ -31,6 +31,8 @@ use crate::{
     Color, FiggyError, LogicalColumn, NoteAlign, Renderer, Result, SeriesConfig, StreamStatistics,
 };
 
+#[cfg(all(feature = "genomic", feature = "ribbon", feature = "tracks"))]
+mod circos;
 mod clinical;
 mod expression;
 #[cfg(all(feature = "genomic", feature = "ribbon"))]
@@ -44,8 +46,12 @@ mod protein;
 #[cfg(feature = "bar")]
 mod sequence;
 mod spectra;
+#[cfg(all(feature = "genomic", feature = "ribbon"))]
+mod synteny;
 mod volcano;
 
+#[cfg(all(feature = "genomic", feature = "ribbon", feature = "tracks"))]
+pub use circos::{Circos, CircosRing, RingKind};
 #[cfg(feature = "bar")]
 pub use clinical::{ForestPlot, SwimmerEvent, SwimmerPlot};
 pub use clinical::{ForestRow, KaplanMeier, KaplanMeierArm, SpiderGroup, SpiderPlot};
@@ -72,6 +78,8 @@ pub use sequence::SequenceLogo;
 #[cfg(feature = "bar")]
 pub use sequence::{LogoLetter, Sbs96};
 pub use spectra::{DomainTrack, MirrorSpectrum, MutationLollipop, StemClass};
+#[cfg(all(feature = "genomic", feature = "ribbon"))]
+pub use synteny::{GenomeDotPlot, Intervals, LinearSynteny, LinkEnd, Links};
 pub use volcano::{MaPlot, Volcano};
 
 /// A chart and its series, as every builder returns them: pass them to
