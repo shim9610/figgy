@@ -1086,3 +1086,35 @@ fn highlighted_rows_outline_as_picked_cells() {
         harness::RowRefs::Cells { x_cells: 3 },
     );
 }
+
+/// A picked cell's outline is as wide in logical pixels in a 2x export as
+/// at 1x.
+#[test]
+fn the_cell_highlight_keeps_its_width_at_2x() {
+    let Some(mut renderer) = try_renderer() else {
+        return;
+    };
+    edges_fixture(&mut renderer);
+    let chart = ranged_chart(colorbar(0.0, 5.0, AxisScale::Linear));
+    harness::check_highlight_scales(
+        "heat map",
+        &mut renderer,
+        chart.config(),
+        &heatmap(
+            &["z0", "z1", "z2"],
+            MatrixOrientation::ColumnsAreX,
+            GridLayout::Edges,
+            Shading::Flat,
+            FillMode::Continuous,
+            Vec::new(),
+        ),
+        &[],
+        PickedDataRef::MatrixCell {
+            source_id: None,
+            series_id: "field".into(),
+            x_index: 1,
+            y_index: 0,
+        },
+        None,
+    );
+}

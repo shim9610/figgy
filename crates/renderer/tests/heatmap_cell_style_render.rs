@@ -454,3 +454,65 @@ fn every_column_gapped_and_every_cell_outlined_draws() {
         2
     ));
 }
+
+/// Borders, gaps and outlined cells are as wide in logical pixels in a 2x
+/// export as at 1x: they change about four times the ink at 2x.
+#[test]
+fn cell_styles_keep_their_width_at_2x() {
+    let Some(mut r) = try_renderer() else {
+        return;
+    };
+    fixture(&mut r);
+    let chart = chart();
+    let parts = [
+        (
+            "border",
+            FieldFillConfig::new().with_cell_border(Some(CellBorder::new(BORDER, 2.0))),
+        ),
+        (
+            "gaps",
+            FieldFillConfig::new().with_cell_gaps(Some(CellGaps::new(vec![0], vec![0], 8.0))),
+        ),
+        (
+            "outline",
+            FieldFillConfig::new().with_outlined_cells(Some(CellOutlines::new(
+                vec![[2, 1]],
+                OUTLINE,
+                4.0,
+            ))),
+        ),
+    ];
+    for (name, fill) in parts {
+        let ink = |r: &mut Renderer, scale: f32| {
+            let plain = export(r, &chart, &[heatmap(FieldFillConfig::new())], scale);
+            let styled = export(r, &chart, &[heatmap(fill.clone())], scale);
+            harness::changed_ink(&styled, &plain)
+        };
+        let (one, two) = (ink(&mut r, 1.0), ink(&mut r, 2.0));
+        harness::assert_highlight_scales(&format!("cell {name}"), one, two);
+    }
+}
+
+/// A picked cell of a styled heat map keeps its outline's logical width
+/// in a 2x export.
+#[test]
+fn a_styled_cell_highlight_keeps_its_width_at_2x() {
+    let Some(mut r) = try_renderer() else {
+        return;
+    };
+    fixture(&mut r);
+    harness::check_highlight_scales(
+        "styled heat map",
+        &mut r,
+        chart().config(),
+        &heatmap(styled()),
+        &[],
+        renderer::config::PickedDataRef::MatrixCell {
+            source_id: None,
+            series_id: "field".into(),
+            x_index: 0,
+            y_index: 1,
+        },
+        None,
+    );
+}

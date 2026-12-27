@@ -9,6 +9,28 @@ use super::*;
 #[cfg(feature = "bar")]
 use crate::data_config::ViolinSide;
 
+/// The look of a chart's highlights in render pixels: its `picked_data`,
+/// whose widths the config already carries at its display or export scale
+/// (`Config::scale_in_place`), or the default look scaled by
+/// `display_scale`. Every highlight takes its widths from here and scales
+/// them no further: a second factor drew a 2x export's outline four times
+/// as wide as at 1x.
+pub(crate) fn selection_look(
+    chart_config: &Config,
+    display_scale: f32,
+) -> crate::DataSelectionsConfig {
+    match &chart_config.picked_data {
+        Some(look) => look.clone(),
+        None => {
+            let mut look = crate::DataSelectionsConfig::new();
+            look.outline_width_px *= display_scale;
+            look.point_radius_extra_px *= display_scale;
+            look.contour_width_extra_px *= display_scale;
+            look
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SelectionRefFilter {
     All,
@@ -261,24 +283,15 @@ impl PrepareContext<'_> {
         let Some(set_rows) = self.row_set_rows(cfg, id, &mut lookup)? else {
             return Ok(None);
         };
-        let visual = match &chart_config.picked_data {
-            Some(look) if !look.visible => return Ok(None),
-            Some(look) => PointSelectionVisual {
-                point_index: 0,
-                color: look.highlight_color,
-                width_px: look.outline_width_px,
-                radius_extra_px: look.point_radius_extra_px,
-            },
-            None => {
-                let scale = series.style.display_scale;
-                let look = crate::DataSelectionsConfig::new();
-                PointSelectionVisual {
-                    point_index: 0,
-                    color: look.highlight_color,
-                    width_px: look.outline_width_px * scale,
-                    radius_extra_px: look.point_radius_extra_px * scale,
-                }
-            }
+        let look = selection_look(chart_config, series.style.display_scale);
+        if !look.visible {
+            return Ok(None);
+        }
+        let visual = PointSelectionVisual {
+            point_index: 0,
+            color: look.highlight_color,
+            width_px: look.outline_width_px,
+            radius_extra_px: look.point_radius_extra_px,
         };
         if set_rows.len_values == 0 {
             return Ok(None);

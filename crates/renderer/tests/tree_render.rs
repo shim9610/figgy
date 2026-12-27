@@ -542,9 +542,19 @@ fn highlighted_nodes_draw_their_own_edges() {
         let want = draw(&mut r, &picked, &plain);
         let before = draw(&mut r, &bare_config(), &plain);
         let got = draw(&mut r, &linked, &highlighted);
+        // The rows come in another order than the subtree's pre-order, so
+        // where two legs' anti-aliased ends overlap the blend may round one
+        // step apart.
+        let worst = got
+            .rgba
+            .iter()
+            .zip(&want.rgba)
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap_or(0);
         assert!(
-            got.rgba == want.rgba,
-            "{scale}x: the clade's rows draw the picked subtree"
+            worst <= 1,
+            "{scale}x: the clade's rows draw the picked subtree (a channel {worst} apart)"
         );
         // In another order the same pieces draw: where two pieces' edges
         // overlap, blending them in another order may round a channel
@@ -806,4 +816,26 @@ fn a_resized_panel_keeps_the_edges_on_their_positions() {
             "row {row}"
         );
     }
+}
+
+/// A picked subtree's outline and a row set's outlines are as wide in
+/// logical pixels in a 2x export as at 1x: `picked_data` widths arrive
+/// scaled with the config and are not scaled again.
+#[test]
+fn tree_highlights_keep_their_width_at_2x() {
+    let mut r = renderer();
+    upload(&mut r, &PARENTS, &DISTANCES);
+    harness::check_highlight_scales(
+        "tree",
+        &mut r,
+        &bare_config(),
+        &tree_series(red_tree()),
+        &[],
+        PickedDataRef::Point {
+            source_id: None,
+            series_id: "tree".into(),
+            point_index: 4,
+        },
+        Some(&[2, 5]),
+    );
 }

@@ -2715,3 +2715,25 @@ fn chart_with_outline(
     );
     (export(r, &chart, series, scale), chart)
 }
+
+/// A picked bar's outline is as wide in logical pixels in a 2x export as
+/// at 1x.
+#[test]
+fn the_bar_highlight_keeps_its_width_at_2x() {
+    let mut r = renderer(&ONE, &TWO);
+    let direction = CategoryBarDirection::Vertical;
+    harness::check_highlight_scales(
+        "category bars",
+        &mut r,
+        chart(CategoryBarMode::Grouped, direction, (0.0, 40.0)).config(),
+        &bars("two", BLUE, direction),
+        &[bars("one", RED, direction)],
+        PickedDataRef::HistogramBin {
+            source_id: None,
+            series_id: "two".into(),
+            bin_index: 1,
+            half: None,
+        },
+        None,
+    );
+}

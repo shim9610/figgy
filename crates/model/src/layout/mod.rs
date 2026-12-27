@@ -19,9 +19,9 @@ pub use geometry::{
 #[cfg(feature = "genomic")]
 pub(crate) use geometry::axis_cross_at;
 pub(crate) use geometry::{
-    LEGEND_BORDER_WIDTH, LEGEND_INSET, axis_cross, axis_offset, axis_title_offset_to_screen,
-    chart_title_placement_in, drawn_colorbar_options, placed_colorbar_rect,
-    screen_offset_to_axis_title, span_fraction, visible_colorbar_rect,
+    LEGEND_INSET, axis_cross, axis_offset, axis_title_offset_to_screen, chart_title_placement_in,
+    drawn_colorbar_options, legend_border, placed_colorbar_rect, screen_offset_to_axis_title,
+    span_fraction, visible_colorbar_rect,
 };
 pub use nudge::{Element, NudgeReject, NudgeResult};
 pub use rect::{ChartArea, DataArea, Rect, RectF, inset_paint_order, inset_parent};

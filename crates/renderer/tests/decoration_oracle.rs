@@ -406,6 +406,15 @@ const EXCLUSIONS: &[Exclusion] = &[
     Exclusion {
         scene: "Annotations",
         layer: "annotations",
+        element: "annotation_0",
+        inv: Inv::I2,
+        detail: "*hit another element that has no ink there*annotation_1*",
+        reason: "the dashed reference line over the span is grabbed along its gaps, which are longer than the grab reach once its dashes follow the export scale (#861)",
+        issue: "#47",
+    },
+    Exclusion {
+        scene: "Annotations",
+        layer: "annotations",
         element: "annotation_3",
         inv: Inv::I2,
         detail: "* points of stroke outlines are farther than the grab reach from ink*",
@@ -1889,6 +1898,11 @@ impl Painter {
             }
             if segment.rule_band.is_some() {
                 segment.rule_band = Some(c);
+            }
+            // A swatch's outline (#825) is the text's ink: in its series'
+            // colour it would decode as whichever code lies nearest.
+            if let Some(outline) = segment.swatch_outline.as_mut() {
+                outline.color = c;
             }
         }
     }

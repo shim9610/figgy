@@ -1,11 +1,12 @@
 //! Every stroke of a vector export scales with the export (#860, #861):
-//! the SVG of a document at 600 dpi (scale 6.25) holds the same strokes as
-//! at half that scale, each `stroke-width` and every `stroke-dasharray`
-//! entry twice as long. The pair is above 1x because the writer raises a
-//! width under one output pixel to one (a hairline): at 3.125x every
-//! stroke of a third of a logical pixel or more is drawn at its width, so
-//! a stroke one pixel wide there is a width the emitter left at one pixel
-//! (#860), which no scene draws on purpose.
+//! the SVG of a document at 384 dpi (scale 4) holds the same strokes as at
+//! half that scale, each `stroke-width` and every `stroke-dasharray` entry
+//! twice as long. The pair is above 1x because the writer raises a width
+//! under one output pixel to one (a hairline): at 2x every stroke of half a
+//! logical pixel or more is drawn at its width, so a stroke one pixel wide
+//! there is a width the emitter left at one pixel (#860), which no scene
+//! draws on purpose. 4x, not 600 dpi (6.25x): the export of a 1000 x 800
+//! scene at 6.25x does not fit in WARP's memory (dx12 CI).
 //!
 //! The vector writer and the raster share one placement pass per part (the
 //! model's emitters), so a pixel constant an emitter forgot to scale shows
@@ -29,9 +30,9 @@ use renderer::{
 use scenes::SceneKind;
 use test_gpu::BlockOn as _;
 
-/// 600 dpi over the 96 dpi of a logical pixel.
-const PRINT: f32 = 6.25;
-/// The scale `PRINT` is compared with: 300 dpi.
+/// 384 dpi over the 96 dpi of a logical pixel.
+const PRINT: f32 = 4.0;
+/// The scale `PRINT` is compared with: 192 dpi.
 const HALF: f32 = PRINT / 2.0;
 
 /// The Cartesian scenes whose chrome and annotations hold every kind of
@@ -106,8 +107,8 @@ fn assert_scaled(name: &str, half: &str, print: &str) {
     );
     let mut wrong = Vec::new();
     for (i, (a, b)) in half.iter().zip(&print).enumerate() {
-        // One pixel at `HALF` is under a third of a logical pixel: a pixel
-        // constant the emitter did not scale, or a hairline no scene draws.
+        // One pixel at `HALF` is half a logical pixel: a pixel constant the
+        // emitter did not scale, or a hairline no scene draws.
         let width = a.width > 1.0 + 1e-3 && close(b.width, a.width * 2.0);
         let dash = a.dash.len() == b.dash.len()
             && a.dash.iter().zip(&b.dash).all(|(x, y)| close(*y, x * 2.0));

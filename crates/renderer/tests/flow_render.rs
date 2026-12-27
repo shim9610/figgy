@@ -668,3 +668,41 @@ fn chord_names_sit_past_the_rim() {
         }
     }
 }
+
+/// A picked flow link or node and a row set of them keep their outline's
+/// logical width in a 2x export.
+#[test]
+fn flow_highlights_keep_their_width_at_2x() {
+    let mut r = renderer();
+    upload_flow(&mut r, "flow", &SANKEY_LINKS);
+    let [links, nodes] = sankey_series(FlowColor::Series);
+    for (name, series, others, rows) in [
+        (
+            "flow links",
+            &links,
+            std::slice::from_ref(&nodes),
+            &[0u32, 2][..],
+        ),
+        (
+            "flow nodes",
+            &nodes,
+            std::slice::from_ref(&links),
+            &[1, 3][..],
+        ),
+    ] {
+        harness::check_highlight_scales(
+            name,
+            &mut r,
+            &sankey_config(),
+            series,
+            others,
+            PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id: series.series_id.clone(),
+                bin_index: 0,
+                half: None,
+            },
+            Some(rows),
+        );
+    }
+}

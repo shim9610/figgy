@@ -2013,3 +2013,25 @@ fn a_letter_glyph_draws_its_outline_and_hides_below_the_threshold() {
         assert!(err.to_string().contains("letter"), "{ch:?}: {err}");
     }
 }
+
+/// A picked entry's ring and a row set's keep their logical width in a 2x
+/// export.
+#[test]
+fn tile_highlights_keep_their_width_at_2x() {
+    let mut r = renderer();
+    let series = oncoprint(&mut r);
+    let chart = chart(5, 4);
+    harness::check_highlight_scales(
+        "tile matrix",
+        &mut r,
+        chart.config(),
+        &series,
+        &[],
+        renderer::config::PickedDataRef::Point {
+            source_id: None,
+            series_id: "onco".into(),
+            point_index: 2,
+        },
+        Some(&[0, 2]),
+    );
+}
