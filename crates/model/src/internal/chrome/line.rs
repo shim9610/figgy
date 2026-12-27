@@ -440,13 +440,25 @@ pub(crate) fn each_kept_axis_tick_label(
                 Side::Left => (gap_in, 0.0),
                 Side::Right => (-gap_in, 0.0),
             };
-            let drawn = crate::layout::label_rect(
-                (
-                    origin.0 - ls.label_offset_x + unscaled.0,
-                    origin.1 - ls.label_offset_y + unscaled.1,
-                ),
-                extents,
+            let at_rest = (
+                origin.0 - ls.label_offset_x + unscaled.0,
+                origin.1 - ls.label_offset_y + unscaled.1,
             );
+            // A turned label (#819) rests as its turned block.
+            if let Some(angle) = turned_angle(ls) {
+                let rest = turned_tick_rect(&side, (at_rest, extents), angle);
+                let mut clear = true;
+                if !keep {
+                    each_break_mark_box(axis, &side, plot, cross, scale, |mark| {
+                        clear &= !boxes_touch((&rest, ls.font_size), (&mark, ls.font_size));
+                    });
+                }
+                if clear {
+                    each(text, pos, rest);
+                }
+                return;
+            }
+            let drawn = crate::layout::label_rect(at_rest, extents);
             // Its height read from the font, from the edge or the middle that
             // is placed by the tick: glyph extents round to whole pixels at
             // each scale, the font size does not.
