@@ -417,6 +417,43 @@ impl Canvas {
         );
     }
 
+    /// Stroke the closed outline through `points` as one closed path, so
+    /// the first point gets a line join as every other one does (#923).
+    /// A non-finite point breaks the outline into open runs, as
+    /// [`Self::draw_polyline`] would draw it back to the first point.
+    pub(crate) fn draw_closed_polyline(&mut self, points: &[(f32, f32)], paint: &Paint) {
+        if points.len() < 2 {
+            return;
+        }
+        if points.iter().any(|(x, y)| !x.is_finite() || !y.is_finite()) {
+            let mut pb = PathBuilder::new();
+            let mut pen_down = false;
+            for &(x, y) in points.iter().chain(points.first()) {
+                if !x.is_finite() || !y.is_finite() {
+                    pen_down = false;
+                    continue;
+                }
+                if pen_down {
+                    pb.line_to(x, y);
+                } else {
+                    pb.move_to(x, y);
+                    pen_down = true;
+                }
+            }
+            let Some(path) = pb.finish() else { return };
+            self.stroke(&path, paint);
+            return;
+        }
+        let mut pb = PathBuilder::new();
+        pb.move_to(points[0].0, points[0].1);
+        for &(x, y) in &points[1..] {
+            pb.line_to(x, y);
+        }
+        pb.close();
+        let Some(path) = pb.finish() else { return };
+        self.stroke(&path, paint);
+    }
+
     /// The current transform's translation, or `None` when it rotates/scales.
     #[cfg(any(test, feature = "test-internals"))]
     pub fn translation(&self) -> Option<(f32, f32)> {

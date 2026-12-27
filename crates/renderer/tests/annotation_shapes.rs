@@ -653,3 +653,91 @@ fn shapes_round_trip_through_the_config() {
     let back: renderer::Config = serde_json::from_str(&json).unwrap();
     assert_eq!(back.annotations, chart.config().annotations);
 }
+
+/// How much border ink lies in the square of half side `half` around
+/// `(cx, y)`: the summed darkness of black ink over the export's
+/// background, in pixels.
+fn corner_ink(img: &RasterImage, (cx, cy): (f32, f32), half: f32) -> f32 {
+    let x0 = (cx - half).floor().max(0.0) as u32;
+    let y0 = (cy - half).floor().max(0.0) as u32;
+    let x1 = ((cx + half).ceil() as u32).min(img.width);
+    let y1 = ((cy + half).ceil() as u32).min(img.height);
+    let mut sum = 0.0;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let i = ((y * img.width + x) * 4) as usize;
+            let a = img.rgba[i + 3] as f32 / 255.0;
+            let luma = (img.rgba[i] as f32 + img.rgba[i + 1] as f32 + img.rgba[i + 2] as f32)
+                / (3.0 * 255.0);
+            // A transparent background reads as white.
+            sum += a * (1.0 - luma);
+        }
+    }
+    sum
+}
+
+/// Every corner of a closed outline is joined, the first one too (#923):
+/// a rectangle's border and a four-vertex polygon's, opaque and
+/// translucent, at borders of 1, 2, 5 and 12 px and scales 1, 2 and 4,
+/// hold the same ink at all four corners. The corners sit on whole
+/// pixels so the four squares sample the same coverage.
+#[test]
+fn closed_outlines_join_every_corner() {
+    let mut r = renderer();
+    let probe = chart(Vec::new());
+    let da = probe.config().data_area().expect("data area");
+    let (left, top, side) = (40.0f32, 40.0f32, 160.0f32);
+    let ratio = |px: f32, py: f32| (px / da.width as f32, py / da.height as f32);
+    let (rx0, ry0) = ratio(left, top);
+    let (rx1, ry1) = ratio(left + side, top + side);
+    for alpha in [1.0f32, 0.5] {
+        for width in [1.0f32, 2.0, 5.0, 12.0] {
+            let border = AnnotationLineStyle::new()
+                .with_color(Color::new(0.0, 0.0, 0.0, alpha))
+                .with_width(width);
+            let style = ShapeStyle::new()
+                .with_fill(None)
+                .with_border(border)
+                .with_area(ShapeArea::Panel);
+            let v = |x: f32, y: f32| Anchor::Ratio { x, y };
+            let shapes = [
+                ("rect", rect((rx0, ry0), (rx1, ry1), style.clone())),
+                (
+                    "polygon",
+                    Annotation::new(AnnotationKind::Polygon {
+                        vertices: vec![v(rx0, ry0), v(rx1, ry0), v(rx1, ry1), v(rx0, ry1)],
+                        style: style.clone(),
+                    }),
+                ),
+            ];
+            for (name, shape) in shapes {
+                let c = chart(vec![shape]);
+                for scale in [1.0f32, 2.0, 4.0] {
+                    let img = export(&mut r, &c, &[], scale);
+                    let x0 = (da.x as f32 + left) * scale;
+                    let y0 = (da.y as f32 + top) * scale;
+                    let x1 = x0 + side * scale;
+                    let y1 = y0 + side * scale;
+                    let half = width * scale * 0.5 + 2.0;
+                    let ink: Vec<f32> = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+                        .into_iter()
+                        .map(|p| corner_ink(&img, p, half))
+                        .collect();
+                    let (lo, hi) = ink
+                        .iter()
+                        .fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+                    if hi - lo > 0.1 {
+                        save(
+                            &format!("closed-outline-{name}-{width}-{alpha}-{scale}x"),
+                            &img,
+                        );
+                    }
+                    assert!(
+                        hi - lo <= 0.1,
+                        "{name} border {width} px, alpha {alpha}, {scale}x: corner ink {ink:?}"
+                    );
+                }
+            }
+        }
+    }
+}

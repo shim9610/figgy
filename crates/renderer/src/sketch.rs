@@ -374,18 +374,19 @@ impl DecoStroker {
         if points.len() < 2 {
             return;
         }
-        let closed: Vec<(f32, f32)> = points
-            .iter()
-            .copied()
-            .chain(points.first().copied())
-            .collect();
         match self {
-            DecoStroker::Precise => canvas.draw_polyline(&closed, paint),
+            // One closed path: the first corner is joined too (#923).
+            DecoStroker::Precise => canvas.draw_closed_polyline(points, paint),
             DecoStroker::Sketch {
                 amplitude_px,
                 wavelength_px,
                 seed,
             } => {
+                let closed: Vec<(f32, f32)> = points
+                    .iter()
+                    .copied()
+                    .chain(points.first().copied())
+                    .collect();
                 let pts =
                     sketch_polyline(&closed, *amplitude_px, *wavelength_px, seed ^ fnv1a(tag));
                 let paint = paint.clone().with_min_stroke_width(SKETCH_MIN_STROKE_PX);
@@ -435,6 +436,42 @@ impl DecoStroker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The canvas strokes a polygon's outline as one closed path: all four
+    /// corners of a square hold the same ink, the first one too (#923),
+    /// opaque or translucent, for widths 1, 2, 5 and 12 px.
+    #[test]
+    fn a_precise_polygon_outline_joins_its_first_corner() {
+        use crate::raster::{Canvas, Paint};
+        for alpha in [1.0f32, 0.5] {
+            for width in [1.0f32, 2.0, 5.0, 12.0] {
+                let mut canvas = Canvas::new(120, 120).unwrap();
+                let square = [(30.0, 30.0), (90.0, 30.0), (90.0, 90.0), (30.0, 90.0)];
+                let paint = Paint::stroke(&crate::Color::new(0.0, 0.0, 0.0, alpha), width);
+                DecoStroker::Precise.stroke_polygon_outline(&mut canvas, &square, &paint, "t");
+                let rgba = canvas.into_rgba();
+                let half = (width * 0.5 + 2.0) as i32;
+                let ink = |(cx, cy): (f32, f32)| -> f32 {
+                    let (cx, cy) = (cx as i32, cy as i32);
+                    let mut sum = 0.0;
+                    for y in cy - half..cy + half {
+                        for x in cx - half..cx + half {
+                            sum += rgba[((y * 120 + x) * 4 + 3) as usize] as f32 / 255.0;
+                        }
+                    }
+                    sum
+                };
+                let corners: Vec<f32> = square.iter().map(|p| ink(*p)).collect();
+                let (lo, hi) = corners
+                    .iter()
+                    .fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+                assert!(
+                    hi - lo <= 0.05,
+                    "width {width}, alpha {alpha}: corner ink {corners:?}"
+                );
+            }
+        }
+    }
 
     // (a) Determinism: identical inputs → identical outputs.
     #[test]
