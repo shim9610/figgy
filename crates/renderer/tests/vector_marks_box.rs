@@ -517,6 +517,44 @@ fn violins_and_raw_points_are_written_as_the_png_draws_them() {
     }
 }
 
+/// A picked box narrower than its highlight ring (a violin's box at 0.05
+/// of the slot) has no inside to brighten: the export writes a clip that
+/// holds nothing, never an empty path, and paints the PNG's picture.
+#[test]
+fn a_picked_box_narrower_than_its_ring_is_written_as_drawn() {
+    let mut r = violin_renderer();
+    for direction in [
+        CategoryBarDirection::Vertical,
+        CategoryBarDirection::Horizontal,
+    ] {
+        let mut series = violin_series(
+            ViolinBody::Symmetric(half("sym", Color::from_rgb8(120, 170, 230), true)),
+            false,
+        );
+        if let DataRenderType::BoxPlot(boxes) = &mut series.render_type {
+            if let Some(violin) = &mut boxes.violin {
+                violin.box_width = 0.05;
+            }
+        }
+        let series = vec![series];
+        let mut chart = chart(direction);
+        chart.config_mut().picked_data = Some(picked(vec![bin("v", 1, None)]));
+        for scale in SCALES {
+            let text = svg(&mut r, &chart, &series, marks(scale)).expect("SVG export");
+            assert!(
+                !text.contains("d=\"\""),
+                "{direction:?} {scale}x: an empty path"
+            );
+        }
+        assert_written_as_drawn(
+            &mut r,
+            &chart,
+            &series,
+            &format!("narrow_box_{direction:?}"),
+        );
+    }
+}
+
 #[test]
 fn violins_and_points_past_one_chunk_are_written_whole() {
     let mut r = renderer();
