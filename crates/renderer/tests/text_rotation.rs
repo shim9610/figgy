@@ -582,3 +582,96 @@ fn crowded_turned_category_labels_step_by_their_turned_depth() {
         depth(second) - near
     );
 }
+
+/// A turned text note whose level box would leave the panel but whose
+/// turned box lies on it is drawn (#896): upright text beside the plot,
+/// anchored at its first letter or at its last.
+#[test]
+fn a_turned_note_beside_the_plot_is_drawn_whatever_its_anchor() {
+    for (y, align) in [(0.15, NoteAlign::TopLeft), (0.85, NoteAlign::TopRight)] {
+        let mut chart = Chart::sized(400, 300).with_x_title("X").with_y_title("Y");
+        chart.fit_layout();
+        let mut config = chart.config().clone();
+        config.annotations.items = vec![Annotation::new(AnnotationKind::Text {
+            anchor: Anchor::Ratio { x: 1.05, y },
+            text: text("Name beside the plot", 14.0),
+            box_style: None,
+            align,
+            angle_degrees: Some(90.0),
+        })];
+        config.validate_chart().expect("valid");
+        let mut r = renderer();
+        let chart = Chart::new(config.clone());
+        let view = r
+            .create_chart_view(&chart, config.chart_area.0, renderer::ViewOptions::new())
+            .unwrap();
+        let map = view.annotation_map();
+        let id = map
+            .find(0)
+            .unwrap_or_else(|| panic!("{align:?}: the note is drawn"));
+        let bounds = map.bounds(id).unwrap();
+        // Upright: taller than wide, inside the chart.
+        assert!(bounds.height > bounds.width, "{align:?}: {bounds:?}");
+        assert!(
+            bounds.x + bounds.width <= 400.5
+                && bounds.y >= -0.5
+                && bounds.y + bounds.height <= 300.5
+        );
+        let image = export(&mut r, &config, 1.0);
+        assert!(
+            ink(&image, bounds).is_some(),
+            "{align:?}: ink in {bounds:?}"
+        );
+    }
+}
+
+/// Staggered category labels start again after an empty category (#898):
+/// the same names of two groups stand on the same rows, level or turned.
+#[test]
+fn staggered_groups_put_the_same_names_on_the_same_rows() {
+    let names = [
+        "Vehicle",
+        "Low dose",
+        "High dose",
+        "",
+        "",
+        "Vehicle",
+        "Low dose",
+        "High dose",
+    ];
+    for angle in [None, Some(-10.0f32)] {
+        let mut chart = Chart::sized(520, 320)
+            .with_x_title("Treatment")
+            .with_y_title("Response");
+        chart.with_decoration_change(|c| {
+            c.bottom_x.categories = Some(
+                names
+                    .iter()
+                    .enumerate()
+                    .map(|(i, name)| Category::new(i.to_string(), name.to_string()))
+                    .collect(),
+            );
+            c.bottom_x.label_style.angle_degrees = angle;
+        });
+        chart.fit_layout();
+        let labels = texts(chart.config(), &AxisLabelElement { side: Side::Bottom });
+        assert_eq!(labels.len(), 6, "{angle:?}: the named labels");
+        let depth = |k: usize| match labels[k].1 {
+            Some((_, at)) => at.1,
+            None => labels[k].0.y,
+        };
+        assert!(
+            (0..3).any(|k| (depth(k) - depth(0)).abs() > 6.0),
+            "{angle:?}: the labels stagger"
+        );
+        for k in 0..3 {
+            assert!(
+                (depth(k) - depth(k + 3)).abs() < 6.0,
+                "{angle:?}: {:?} at {} and {}",
+                names[k],
+                depth(k),
+                depth(k + 3)
+            );
+        }
+    }
+}
