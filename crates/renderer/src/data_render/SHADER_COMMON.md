@@ -46,6 +46,8 @@ To change shared shader code:
 | `marker.wgsl` (§5.4 size map, §5.5, §5.7) | scatter, bar (box plot means and outliers, §5.15), the pick marker modules |
 | `marker_emit.wgsl` (§5.30) | the marker and bar emits (the marker outline table and the marker record) |
 | `sketch_noise.wgsl`, `line_stroke.wgsl` (§5.6) | line, the pick line modules; the noise also scatter, errorbar, bar (read by `marker.wgsl`, `errorbar_segment.wgsl` and `category_jitter.wgsl`) and the pick marker modules |
+| `dash_pattern.wgsl` (§5.6 dashes) | every module that splices `line_stroke.wgsl`, before it; bar (the dashed box median, §5.15) |
+| `fill_pattern.wgsl` (§5.37) | bar, radial, line (the area fill, §2.2), the tree module |
 | `category_jitter.wgsl` (§5.20) | bar (the box group's slot layout and raw point placement), the pick marker modules |
 | `line_step.wgsl` (§5.6 step pieces) | line, line_arc, the pick line modules |
 | `arc_walk.wgsl` (§5.6 arc slots) | line, the path vector module (draw only: the pick walks a segment's arc through `pick_arc`) |
@@ -230,6 +232,8 @@ colour and outline width are never taken from the resolved fill or border.
 | `color_premul` | 알파를 미리 곱한 채움색 (`DataLineStyleConfig::effective_fill_color`) |
 | `primitive_flags` | bit 2-3 계단 보간 모드(선과 동일), bit 4 = `LineFill::ToSeries`(슬롯 4/5의 두 번째 y 컬럼까지 채움). 0이면 `LineFill::ToBaseline` |
 | `dash[1].xy` | 기준선을 풀과 같은 f32 쌍 `(hi, lo)`으로 저장 (막대와 같은 규칙). `ToSeries`에서는 읽지 않는다 |
+| `dash[0]` | The fill pattern (#901): `(kind, spacing, line width, has colour)` as §5.37, spacing and width already in render pixels (times the draw's scale); kind 0 draws a flat fill |
+| `shape_id` | The pattern's colour as straight RGBA8 (`r \| g << 8 \| b << 16 \| a << 24`, read with `unpack4x8unorm`) when `dash[0].w` is 1 |
 | `series_salt` | 선과 같은 값 |
 | 나머지 | 미사용 |
 
@@ -287,6 +291,17 @@ count, to-series flag, 0) and `area_baseline` the baseline pair; the
 segment count is the shortest of the three columns minus one, zero without a
 fill or for a fill whose colour has zero alpha (the descriptor's `paints`).
 A streamed series has no fill.
+
+**Pattern.** `fs_area` calls `area_fill_color(color_premul, local)`: with a
+pattern it unpremultiplies the fill, applies `fill_pattern_apply` at scale 1
+(the lanes are pre-scaled) at `local`, the fragment in render pixels of the
+chart area (`vs_area` derives it from the NDC position and
+`transform.pixel_to_ndc`), and premultiplies again, so a translucent fill
+keeps its alpha. Appearance only: the fill's coverage and pick do not read
+it. The vector emit (`vector_emit_area_pieces`) writes the pattern lanes and
+its premultiplied colour into the chunk header (`emit_out[0]`, `[1]`) and
+the chunk's pixel scale into `emit_out[2].xy`; the writer tiles the pattern
+over the union of the pieces.
 
 ### 2.3 `field_columnar.wgsl`의 `Style` 사용
 
@@ -1133,7 +1148,7 @@ on the drawn one after it, and a caller drops a slot whose segment has no
 arc length. The declarations and the search are the fragment
 [`data_render/common/arc_walk.wgsl`](common/arc_walk.wgsl).
 
-The stroke constants, `line_stroke_distance`, `dash_pattern_on` and `sketch_line_offset` are the fragment [`data_render/common/line_stroke.wgsl`](common/line_stroke.wgsl), spliced into the line and pick modules by `assembled!` (`shader_assembly.rs`). The noise they use is [`data_render/common/sketch_noise.wgsl`](common/sketch_noise.wgsl).
+The stroke constants, `line_stroke_distance` and `sketch_line_offset` are the fragment [`data_render/common/line_stroke.wgsl`](common/line_stroke.wgsl), spliced into the line and pick modules by `assembled!` (`shader_assembly.rs`). `dash_pattern_on`, `dash_gap` and `dash_period` are the fragment [`data_render/common/dash_pattern.wgsl`](common/dash_pattern.wgsl), spliced before it and into the bar module for the dashed box median (§5.15, #901). The noise they use is [`data_render/common/sketch_noise.wgsl`](common/sketch_noise.wgsl).
 
 ### 5.7 Styled markers
 
@@ -1734,21 +1749,26 @@ wedge's middle direction or at its middle radius.
 
 A wedge's coverage (`category_wedge_coverage`, which `category_coverage`
 hands a wedge to) tests each of the four samples half-open against the
-wedge's exact polar ends, `[start, end)` brought into [0, 2π), which
+wedge's ends in data units of the angle axis, `[start, end)`, which
 `category_wedge` sets in the bar's `radii.xy` (a wedge has no corner
-radii; a polar chart emits no vector marks). Each end comes from the value
-the neighbour takes the same end from: a wedge ends at the next grouped
-wedge's start less the gap (exact when there is none), and the last wedge
-of a full slot at the slot's edge, the next category's start. So wedges
-that meet claim each sample once however narrow they are; the sector's
-edge lines, built from each wedge's own sines and cosines, disagreed at a
-shared end by the sine's error, which DX12 allows up to 0.0008 and WARP
-reaches (#666). Across, the sector's radii decide; the distance still
-draws the outline band and any rounded corner wider than half a pixel.
-The samples are placed from the pixel's exact centre (`floor(p) + 0.5`),
-not from the interpolated `local`, which each wedge's quad interpolates a
-little differently: on lavapipe that alone left about one pixel in a
-hundred of a quarter-million-wedge rose a sample short.
+radii; a polar chart emits no vector marks). A slot's edges are the
+category's position less and plus half a slot, one addition each, so one
+category's high edge and the next one's low edge are the same bits under
+any compiler; a grouped wedge's ends inside the slot are its share of the
+slot, both from one expression, the next wedge's start less the gap. The
+sample's angle goes back to data units, `(θ − zero) / per_value`, brought
+into the turn that starts at the axis minimum, in one expression every
+wedge evaluates alike. Angles are not compared: the sector's edge lines,
+built from each wedge's own sines and cosines, disagreed at a shared end by
+the sine's error, which DX12 allows up to 0.0008 and WARP reaches, and the
+two neighbours' angles of one edge, a multiply and an add from the edge,
+differed where Metal's fast math reassociates them (#666). Across, the
+sector's radii decide; the distance still draws the outline band and any
+rounded corner wider than half a pixel. The samples are placed from the
+pixel's exact centre (`floor(p) + 0.5`), not from the interpolated
+`local`, which each wedge's quad interpolates a little differently: on
+lavapipe that alone left about one pixel in a hundred of a
+quarter-million-wedge rose a sample short.
 
 `category_bar(row, resolved)` builds the bar on every draw, and the draw,
 the selection and the pick all call it:
@@ -1890,7 +1910,7 @@ override row per part whose bin index is `row * BOX_PLOT_PARTS + part`
 | Part | Base | Lanes |
 |---|---|---|
 | `BOX_PART_BODY` (0) | `category_base_style` (the §2.5 `Style` lanes; the pick's `category_geometry_style`) | fill, border colour and width (the outline), `material`, `finish` = (corner radius px, emphasis, notch depth as a share of the thickness (0 = plain), 0) |
-| `BOX_PART_STROKES` (1) | zero | fill = median colour, border colour = whisker colour, border width = median width px, gap = whisker width px, width ratio = cap length as a share of the thickness (0 = no caps) |
+| `BOX_PART_STROKES` (1) | zero | fill = median colour, border colour = whisker colour, border width = median width px, gap = whisker width px, width ratio = cap length as a share of the thickness (0 = no caps); under `BAR_STYLE_MASK_PATTERN`, `pattern` and `pattern_color` hold the median's dash spans (on, off, ...) in render pixels, zero-padded to eight (#901); all zero draws a solid median |
 | `BOX_PART_MARKERS` (2) | zero | fill = mean colour, border colour = outlier colour, `material` = (mean size px, outlier size px, square (1) or circle (0), filled (1)); a size of 0 hides the part |
 
 One instance draws `BOX_PLOT_BASE_VERTICES` (42) plus six vertices per
@@ -1909,6 +1929,10 @@ summary fields; the mean and the interval are optional. Statistics the
 record does not order are clamped where they are drawn: the box spans
 min(q1, q3)..max(q1, q3), the median is held inside it and a whisker runs
 from the box outwards only. An outlier group is read as §5.14 says.
+A dashed median (#901) carries its start and direction in render pixels to
+the fragment (`rect`), which keeps a fragment where `dash_pattern_on` (§5.6)
+says its distance along the median is on; the dashes start at the median's
+low end. The pick and the median's extent ignore the dashes.
 
 `vs_box_plot_selection` / `fs_box_plot_selection` draw the picked box's
 body ring and emphasis as a category bar's. The compute entry
@@ -2334,7 +2358,14 @@ where the box stands), with these lane tables (CPU writers:
 map's slot `h` is half `h`'s fill, outline colour and outline width, and
 each box override is one row keyed by its category's row with the
 override's colour as the fill and its style's outline (CPU writer
-`renderer/style.rs::violin_style_map`).
+`renderer/style.rs::violin_style_map`). Slot `h` and an override with a
+violin style also carry the fill pattern (#901, §5.37) under
+`BAR_STYLE_MASK_PATTERN`; an override's violin style without one clears
+the half's. `ViolinVsOut` passes the resolved `pattern` and
+`pattern_color` flat (locations 7 and 8), and `fs_violin` applies
+`fill_pattern_apply` to the body colour at `local`, the fill and the
+outline's inner mix alike, before the selection emphasis. The vector emit
+writes them in the violin record's spare lanes (`at + 3`, `at + 4`).
 
 One instance is one curve segment, value `s` to `s + 1` of a half: it finds
 its category by a binary search over the half's group offsets (`log2` of
@@ -3782,7 +3813,9 @@ Appearance only: no fill coverage, extent or pick reads it.
 Carried by a bar style slot and override (`BarStyleSlot.pattern`,
 `.pattern_color`, under `BAR_STYLE_MASK_PATTERN`), a category bar series'
 params (`CategoryBarParams.pattern`, `.pattern_color`) and a sector's
-record (§5.9 `Sector.pattern`, `.pattern_color`).
+record (§5.9 `Sector.pattern`, `.pattern_color`). A violin half's slot (§5.19)
+uses the bar style lanes; a line's area fill (§2.2) uses the `Style`
+lanes `dash[0]` and `shape_id`, pre-scaled, and calls it at scale 1 (#901).
 
 ### 5.38 Highlighted rows (`common/highlight_rows.wgsl`, #651)
 

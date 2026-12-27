@@ -519,6 +519,7 @@ mod serde_tests {
             line_width: 1.5,
             fill: Some(LineFill::ToSeries("lower".into())),
             fill_color: Some(Color::from_rgba(0.5, 0.5, 0.5, 0.25)),
+            fill_pattern: None,
             interpolation: LineInterpolation::StepMid,
         };
         let json = serde_json::to_value(&line).expect("serialize line style");
@@ -721,6 +722,7 @@ mod serde_tests {
                 line_width: 1.5,
                 fill: None,
                 fill_color: None,
+                fill_pattern: None,
                 interpolation: crate::data_config::LineInterpolation::Linear,
             },
             per_level_color: Some(vec![Color::from_rgb8(255, 0, 0)]),
@@ -808,6 +810,7 @@ mod serde_tests {
                 line_width: 1.0,
                 fill: None,
                 fill_color: None,
+                fill_pattern: None,
                 interpolation: crate::data_config::LineInterpolation::Linear,
             },
             per_level_color: None,
@@ -1069,6 +1072,7 @@ mod contour_level_tests {
                 line_width: 1.0,
                 fill: None,
                 fill_color: None,
+                fill_pattern: None,
                 interpolation: crate::data_config::LineInterpolation::Linear,
             },
             per_level_color: None,
@@ -4968,6 +4972,7 @@ mod hexagonal_tests {
                 line_width: 1.0,
                 fill: None,
                 fill_color: None,
+                fill_pattern: None,
                 interpolation: LineInterpolation::Linear,
             },
             per_level_color: None,
@@ -5632,6 +5637,104 @@ mod pixel_offset_tests {
                 filled([2.0, 0.0])
             ]),
             Ok(())
+        );
+    }
+}
+
+/// Fill patterns on violins and line fills, and the median's dash (#901).
+#[cfg(test)]
+mod pattern_901_tests {
+    use super::*;
+    use crate::line::LineStylePreset;
+    use crate::{FillPattern, FillPatternKind};
+
+    fn bad_pattern() -> FillPattern {
+        let mut pattern = FillPattern::new(FillPatternKind::Diagonal);
+        pattern.spacing = 1.0;
+        pattern
+    }
+
+    #[test]
+    fn violin_pattern_validates() {
+        let style = ViolinStyle::new().with_pattern(Some(FillPattern::new(FillPatternKind::Dots)));
+        assert_eq!(style.validate_rule(), Ok(()));
+        let bad = ViolinStyle::new().with_pattern(Some(bad_pattern()));
+        assert_eq!(bad.validate_rule(), Err(crate::RuleKind::ViolinPattern));
+    }
+
+    #[test]
+    fn line_fill_pattern_validates() {
+        let line = DataLineStyleConfig::new()
+            .with_fill(Some(LineFill::ToBaseline(0.0)))
+            .with_fill_pattern(Some(FillPattern::new(FillPatternKind::Cross)));
+        assert_eq!(line.validate_fill_pattern_rule(), Ok(()));
+        let series = XySeries {
+            scatter: None,
+            line: Some(line.clone().with_fill_pattern(Some(bad_pattern()))),
+            errors: None,
+            stem: None,
+        };
+        assert_eq!(
+            series.validate_rule(),
+            Err(crate::RuleKind::LineFillPattern)
+        );
+    }
+
+    #[test]
+    fn median_line_style_defaults_to_solid() {
+        assert_eq!(
+            BoxPlotStyle::new().median_line_style,
+            LineStylePreset::Solid
+        );
+        let dashed = BoxPlotStyle::new().with_median_line_style(LineStylePreset::Dash);
+        assert_eq!(dashed.validate_rule(), Ok(()));
+    }
+
+    /// The new fields are written only when set, and a document written
+    /// before them reads back as the defaults.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn new_fields_round_trip_and_stay_out_of_older_documents() {
+        let plain = serde_json::to_value(BoxPlotStyle::new()).unwrap();
+        assert!(plain.get("median_line_style").is_none());
+        let dashed = BoxPlotStyle::new().with_median_line_style(LineStylePreset::Dot);
+        let text = serde_json::to_string(&dashed).unwrap();
+        assert!(text.contains("\"median_line_style\":\"Dot\""));
+        assert_eq!(serde_json::from_str::<BoxPlotStyle>(&text).unwrap(), dashed);
+        let mut older = plain.clone();
+        older.as_object_mut().unwrap().remove("median_line_style");
+        assert_eq!(
+            serde_json::from_value::<BoxPlotStyle>(older).unwrap(),
+            BoxPlotStyle::new()
+        );
+
+        let violin = serde_json::to_value(ViolinStyle::new()).unwrap();
+        assert!(violin.get("pattern").is_none());
+        let patterned =
+            ViolinStyle::new().with_pattern(Some(FillPattern::new(FillPatternKind::AntiDiagonal)));
+        let text = serde_json::to_string(&patterned).unwrap();
+        assert_eq!(
+            serde_json::from_str::<ViolinStyle>(&text).unwrap(),
+            patterned
+        );
+        assert_eq!(
+            serde_json::from_value::<ViolinStyle>(violin).unwrap(),
+            ViolinStyle::new()
+        );
+
+        let line = serde_json::to_value(DataLineStyleConfig::new()).unwrap();
+        assert!(line.get("fill_pattern").is_none());
+        let filled = DataLineStyleConfig::new()
+            .with_fill(Some(LineFill::ToBaseline(0.0)))
+            .with_fill_pattern(Some(FillPattern::new(FillPatternKind::Horizontal)));
+        let text = serde_json::to_string(&filled).unwrap();
+        assert_eq!(
+            serde_json::from_str::<DataLineStyleConfig>(&text).unwrap(),
+            filled
+        );
+        assert_eq!(
+            serde_json::from_value::<DataLineStyleConfig>(line).unwrap(),
+            DataLineStyleConfig::new()
         );
     }
 }

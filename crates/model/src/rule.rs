@@ -398,6 +398,8 @@ rule_kinds! {
         SizeLegendValues => "a size legend's values must be finite and not empty",
         SizeLegendGeometry => "a size legend's padding must be finite and not negative, its offsets finite and its label size positive",
         StreamedSizeLegend => "a size legend is not drawn on a streamed chart; streamed sources are not supported",
+        LineFillPattern => "a line fill's pattern has a finite spacing of 2..=64 px, a line width from 0.25 px up to the spacing, and colour channels in 0..=1",
+        StreamedFillPattern => "a fill pattern under a line is not drawn on a streamed series; streamed sources are not supported",
         StreamedAxisPlace => "ticks, labels and titles on a moved axis line are not drawn on a streamed chart; streamed sources are not supported",
         StreamedTickNumbers => "log bases other than 10 and plain number separators, signs, affixes and elapsed time are not drawn on a streamed chart; streamed sources are not supported",
         TextLineSpacing => "a text's line height must be 0.8 to 4 font sizes, a swatch outline 0.01 to 1 em wide in a colour of finite components in 0..1, and a swatch pattern valid",
@@ -501,6 +503,7 @@ rule_kinds! {
         ViolinHalfColumns => "a violin half names a ragged curve and a distinct density column",
         ViolinDensityScale => "a violin half's density_scale is finite and positive",
         ViolinOutline => "a violin outline is 0..=8 px wide with channels in 0..=1, its fill opaque",
+        ViolinPattern => "a violin's fill pattern has a finite spacing of 2..=64 px, a line width from 0.25 px up to the spacing, and colour channels in 0..=1",
         BoxPointsColumns => "box points name distinct position and value columns",
         BoxPointsStyle => "box points are 1..=24 px, jittered by 0..=1 and offset by -1..=1 of the half slot, with colour channels in 0..=1",
         BoxOverride => "a box override names its own series and, once, a category of the axis or, on a numeric axis, a row",
@@ -2471,6 +2474,14 @@ mod tests {
                 "a size legend is not drawn on a streamed chart; streamed sources are not supported",
             ),
             (
+                RuleKind::LineFillPattern,
+                "a line fill's pattern has a finite spacing of 2..=64 px, a line width from 0.25 px up to the spacing, and colour channels in 0..=1",
+            ),
+            (
+                RuleKind::StreamedFillPattern,
+                "a fill pattern under a line is not drawn on a streamed series; streamed sources are not supported",
+            ),
+            (
                 RuleKind::StreamedAxisPlace,
                 "ticks, labels and titles on a moved axis line are not drawn on a streamed chart; streamed sources are not supported",
             ),
@@ -2858,6 +2869,10 @@ mod tests {
             (
                 RuleKind::ViolinOutline,
                 "a violin outline is 0..=8 px wide with channels in 0..=1, its fill opaque",
+            ),
+            (
+                RuleKind::ViolinPattern,
+                "a violin's fill pattern has a finite spacing of 2..=64 px, a line width from 0.25 px up to the spacing, and colour channels in 0..=1",
             ),
             (
                 RuleKind::BoxPointsColumns,

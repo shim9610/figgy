@@ -1101,9 +1101,22 @@ swatch built by `series_symbol_segments` draws the series' pattern, scaled
 to three periods across the swatch (`RichSegment::swatch_pattern`); a
 legend written before the series had a pattern is reported by
 `Config::legend_warnings` until `update_legend_symbols_preserving_text`
-refreshes it. Violins draw no pattern. With `VectorData::Marks` a
+refreshes it. With `VectorData::Marks` a
 patterned fill is written as an SVG `<pattern>` or a PDF tiling pattern,
 one per distinct pattern and colour. `Material::Hatch` stays as it was.
+
+`ViolinStyle::pattern` draws the same patterns over a violin half's fill,
+and a box override's violin style sets or clears one category's;
+`DataLineStyleConfig::fill_pattern` draws one over a line's area fill, to
+a baseline or between two series, under the line
+([#901](https://github.com/shim9610/figgy/issues/901)). A translucent fill
+keeps its alpha under the pattern. The legend's box swatch shows a
+violin's pattern and a line's entry draws the pattern over its fill band.
+A streamed series refuses `fill_pattern` (`RuleKind::StreamedFillPattern`).
+`BoxPlotStyle::median_line_style` takes a `LineStylePreset` (`Dash`,
+`DashDot`, ...) for the median line; the dashes scale with the export, start
+at the median's low end and are written as a dashed stroke in SVG and PDF.
+The default, `Solid`, draws as before.
 
 The swatch of an outlined bar, range bar or box draws its outline inside
 the square too (`RichSegment::swatch_outline`,
@@ -2479,9 +2492,18 @@ x에서 픽셀로의 매핑(x 범위, 장치 픽셀 단위 플롯 너비, x 방�
 채우기는 밝게 한다. 막대별 덮어쓰기 스타일은 자기 무늬를 가진다. 무늬는 겉모습일 뿐이라 선택, 범위, 라벨을
 옮기지 않는다. `series_symbol_segments`로 만든 범례 견본은 시리즈의 무늬를 견본 폭에 세 주기가 들어가게
 줄여 그린다(`RichSegment::swatch_pattern`). 시리즈에 무늬를 넣기 전에 만든 범례는
-`Config::legend_warnings`가 알려 주고, `update_legend_symbols_preserving_text`로 새로 고친다. 바이올린에는
-무늬를 그리지 않는다. `VectorData::Marks`로 내보내면 무늬가 있는 채우기는 SVG `<pattern>`이나 PDF 타일링
+`Config::legend_warnings`가 알려 주고, `update_legend_symbols_preserving_text`로 새로 고친다.
+`VectorData::Marks`로 내보내면 무늬가 있는 채우기는 SVG `<pattern>`이나 PDF 타일링
 패턴으로 쓰고, 무늬와 색이 다를 때마다 하나씩 만든다. `Material::Hatch`는 그대로다.
+
+`ViolinStyle::pattern`은 바이올린 반쪽의 채우기 위에 같은 무늬를 그리고, 박스 덮어쓰기의 바이올린 스타일은
+한 범주의 무늬를 바꾸거나 지운다. `DataLineStyleConfig::fill_pattern`은 선 아래 면 채움(기준선까지, 또는 두
+시리즈 사이)에 무늬를 그리며 선은 그 위에 놓인다([#901](https://github.com/shim9610/figgy/issues/901)).
+반투명 채움은 무늬 아래에서도 알파를 유지한다. 범례의 박스 견본은 바이올린 무늬를, 선 항목은 채움 띠 위의
+무늬를 보여 준다. 스트리밍 시리즈는 `fill_pattern`을 거부한다(`RuleKind::StreamedFillPattern`).
+`BoxPlotStyle::median_line_style`은 중앙값 선에 `LineStylePreset`(`Dash`, `DashDot` 등)을 준다. 점선 간격은
+내보내기 배율을 따르고 중앙값 선의 낮은 끝에서 시작하며, SVG와 PDF에는 점선 스트로크로 쓴다. 기본값
+`Solid`는 이전과 같이 그린다.
 
 외곽선이 있는 막대, 범위 막대, 박스의 견본은 정사각형 안쪽에 외곽선도 그린다(`RichSegment::swatch_outline`,
 [#825](https://github.com/shim9610/figgy/issues/825)). 폭은 시리즈 외곽선 폭을 범례 기준 글자 크기의 em으로

@@ -58,6 +58,7 @@ pub(crate) fn box_plot_style() -> BoxPlotStyle {
         outline_color: ink,
         median_width: 1.2,
         median_color: ink,
+        median_line_style: LineStylePreset::Solid,
         whisker_width: 1.2,
         whisker_color: ink,
         caps: true,
@@ -188,6 +189,7 @@ pub(crate) fn data_line_style_config() -> DataLineStyleConfig {
         line_width: 1.0,
         fill: None,
         fill_color: None,
+        fill_pattern: None,
         interpolation: crate::data_config::LineInterpolation::Linear,
     }
 }
@@ -305,6 +307,7 @@ pub(crate) fn violin_style() -> ViolinStyle {
         outline: true,
         outline_width: 1.2,
         outline_color: Color::from_rgb8(32, 46, 60),
+        pattern: None,
     }
 }
 

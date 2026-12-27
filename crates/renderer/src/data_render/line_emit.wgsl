@@ -77,9 +77,20 @@ fn vector_emit_line_pieces(@builtin(global_invocation_id) id: vec3<u32>) {
 
 // One fill piece: the trapezoid `vs_area` draws, its corners in the draw's
 // strip order (A top, A base, B top, B base) in the fill's colour. A piece
-// whose segment has no fill draws nothing.
+// whose segment has no fill draws nothing. The first thread writes the
+// fill's pattern in the chunk's header.
 @compute @workgroup_size(64)
 fn vector_emit_area_pieces(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x == 0u) {
+        // The fill pattern (#901) in the header, as `area_fill_color` reads
+        // it: `(kind, spacing, line width, has colour)` in render pixels,
+        // the pattern's premultiplied colour, and the render pixel's size
+        // in NDC, so the export scales the pattern to its own pixels.
+        let ink = unpack4x8unorm(style.shape_id);
+        emit_out[0] = bitcast<vec4<u32>>(style.dash[0]);
+        emit_out[1] = bitcast<vec4<u32>>(vec4<f32>(ink.rgb * ink.a, ink.a));
+        emit_out[2] = bitcast<vec4<u32>>(vec4<f32>(transform.pixel_to_ndc, 0.0, 0.0));
+    }
     let per = max(emit_params.per, 1u);
     if (id.x >= emit_params.count * per) {
         return;

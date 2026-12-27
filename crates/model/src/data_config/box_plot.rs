@@ -83,6 +83,16 @@ pub struct BoxPlotStyle {
     pub outline_color: Color,
     pub median_width: f32,
     pub median_color: Color,
+    /// The median line's dash pattern (#901): `Solid` by default and left
+    /// out of JSON at that default.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default = "crate::defaults::line_style_preset",
+            skip_serializing_if = "crate::line::LineStylePreset::is_solid"
+        )
+    )]
+    pub median_line_style: crate::line::LineStylePreset,
     pub whisker_width: f32,
     pub whisker_color: Color,
     pub caps: bool,
@@ -161,6 +171,15 @@ impl BoxPlotStyle {
     /// Sets [`Self::median_color`], for chained construction.
     pub fn with_median_color(mut self, median_color: Color) -> Self {
         self.median_color = median_color;
+        self
+    }
+
+    /// Sets [`Self::median_line_style`], for chained construction (#901).
+    pub fn with_median_line_style(
+        mut self,
+        median_line_style: crate::line::LineStylePreset,
+    ) -> Self {
+        self.median_line_style = median_line_style;
         self
     }
 
@@ -302,6 +321,8 @@ impl BoxPlotStyle {
             outline_color,
             median_width,
             median_color,
+            // Every preset is drawable.
+            median_line_style: _,
             whisker_width,
             whisker_color,
             caps: _,
@@ -632,6 +653,13 @@ pub struct ViolinStyle {
     pub outline: bool,
     pub outline_width: f32,
     pub outline_color: Color,
+    /// A line or dot pattern over the fill (#901), as a box's
+    /// [`BoxPlotStyle::pattern`].
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub pattern: Option<crate::FillPattern>,
 }
 
 impl ViolinStyle {
@@ -643,6 +671,13 @@ impl ViolinStyle {
             || self.fill.is_some_and(|c| !valid_bar_color(c, false))
         {
             return Err(crate::RuleKind::ViolinOutline);
+        }
+        if !self
+            .pattern
+            .as_ref()
+            .is_none_or(crate::FillPattern::is_valid)
+        {
+            return Err(crate::RuleKind::ViolinPattern);
         }
         Ok(())
     }
@@ -675,6 +710,12 @@ impl ViolinStyle {
     /// Sets [`Self::outline_color`], for chained construction.
     pub fn with_outline_color(mut self, outline_color: Color) -> Self {
         self.outline_color = outline_color;
+        self
+    }
+
+    /// Sets [`Self::pattern`], for chained construction (#901).
+    pub fn with_pattern(mut self, pattern: Option<crate::FillPattern>) -> Self {
+        self.pattern = pattern;
         self
     }
 }

@@ -369,6 +369,8 @@ impl RadarPolygonSeries {
             line_width: width,
             fill: (fill.a > 0.0).then_some(LineFill::ToBaseline(RADAR_FILL_BASELINE)),
             fill_color: Some(fill),
+            // A radar fill has no pattern.
+            fill_pattern: None,
             interpolation: LineInterpolation::Linear,
         }
     }

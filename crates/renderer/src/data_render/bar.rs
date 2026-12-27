@@ -38,6 +38,7 @@ pub(crate) const BAR_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cra
     "data_render/common/marker.wgsl",
     "data_render/common/errorbar_segment.wgsl",
     "data_render/common/box_plot.wgsl",
+    "data_render/common/dash_pattern.wgsl",
     "data_render/common/box_plot_entry.wgsl",
     "data_render/common/range_bars.wgsl",
     "data_render/common/range_place.wgsl",

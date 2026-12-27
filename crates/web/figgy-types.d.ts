@@ -1360,6 +1360,8 @@ export interface FiggyBoxPlotStyle {
     outline_color: FiggyColor;
     median_width: number;
     median_color: FiggyColor;
+    /** The median line's dash pattern (#901); omitted while `"Solid"`. */
+    median_line_style?: FiggyLineStylePreset;
     whisker_width: number;
     whisker_color: FiggyColor;
     caps: boolean;
@@ -1693,6 +1695,8 @@ export interface FiggyDataLineStyleConfig {
     line_width: number;
     fill?: FiggyLineFill | null;
     fill_color?: FiggyColor | null;
+    /** A pattern drawn over the fill under the line (#901); omitted while unset. */
+    fill_pattern?: FiggyFillPattern | null;
     interpolation?: FiggyLineInterpolation;
 }
 
@@ -3161,6 +3165,8 @@ export interface FiggyViolinStyle {
     outline: boolean;
     outline_width: number;
     outline_color: FiggyColor;
+    /** A pattern drawn over the violin's fill (#901); omitted while unset. */
+    pattern?: FiggyFillPattern | null;
 }
 
 export type FiggyWavelengthUnit =

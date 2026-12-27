@@ -137,6 +137,7 @@ reader never needs the clamping.
 | `corner_radius` | 0 logical px, 0–3; capped by body size; notched silhouettes use the CI polygon |
 | `outline`, `outline_width`, `outline_color` | true, 1.2 px (0–8), dark ink |
 | `median_width`, `median_color` | 1.2 px (0–8), dark ink; zero hides the median |
+| `median_line_style` | `LineStylePreset::Solid`; `Dash`, `DashDot` and the other presets dash the median at their logical-pixel lengths (#901) |
 | `whisker_width`, `whisker_color` | 1.2 px (0–8), dark ink; zero hides whiskers and caps |
 | `caps`, `cap_ratio` | true, 0.5 (0–1 of box width) |
 | `notched`, `notch_depth` | false, 0.22 (0–0.45 of box width per side) |
@@ -188,7 +189,7 @@ that curve as given.
 | `ViolinHalf.curve` | a ragged column, one group per category: the positions along the value axis the density was evaluated at, ascending within a group |
 | `ViolinHalf.density` | a plain column index-aligned with the curve's values: the density at each position, drawn as the half width |
 | `ViolinHalf.density_scale` | the density drawn at the full half band; `fit_density_scale(max)` sets it from the density column's maximum |
-| `ViolinHalf.style` | `ViolinStyle`: the fill (`None` takes the series colour), the outline, its width and colour |
+| `ViolinHalf.style` | `ViolinStyle`: the fill (`None` takes the series colour), the outline, its width and colour, and an optional fill `pattern` (#901, the bars' `FillPattern`) |
 | `BoxPoints.positions`, `.values` | two plain columns: each point's category position (the index `x_column` uses) and its value |
 | `BoxPoints.style` | `BoxPointsStyle`: colour, size (1–24 px), circle or square, filled, `jitter` (0–1 of the half band, either way) and `offset` (−1–1 of the half band, negative on the low side) |
 
