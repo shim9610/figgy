@@ -643,19 +643,32 @@ pub(crate) fn area_fill_pattern_lanes(
 }
 
 /// The colour a fill pattern's lines take over `base` where they cover it
-/// fully (#790): the pattern's own colour, or the automatic contrast of
-/// `fill_pattern_apply` (`fill_pattern.wgsl`): `base` darkened by
-/// `FILL_PATTERN_AUTO_AMOUNT`, or lightened when its luminance is below
-/// `FILL_PATTERN_DARK`. For the geometry a legend swatch and a vector
-/// export draw the pattern with; the draw's fill computes it per pixel.
+/// fully (#790), drawn over the fill: the pattern's own colour, or the
+/// automatic contrast of `fill_pattern_apply` (`fill_pattern.wgsl`),
+/// `base` darkened by `FILL_PATTERN_AUTO_AMOUNT` or lightened when its
+/// luminance is below `FILL_PATTERN_DARK`; its alpha times `base`'s, as
+/// the draw lays the ink over a translucent fill (#936). For the geometry
+/// a legend swatch draws the pattern with; the draw's fill computes it per
+/// pixel.
 pub(crate) fn fill_pattern_ink(pattern: &model::FillPattern, base: model::Color) -> model::Color {
-    pattern.ink(base)
+    let ink = match pattern.color {
+        Some(color) => color,
+        None => fill_pattern_auto_ink(base),
+    };
+    model::Color {
+        a: ink.a * base.a.clamp(0.0, 1.0),
+        ..ink
+    }
 }
 
 /// The automatic contrast of a fill pattern without a colour over `base`
-/// ([`fill_pattern_ink`]).
+/// ([`fill_pattern_ink`]), at full alpha: the ink of an opaque fill, which
+/// a translucent fill's alpha then scales (#936).
 pub(crate) fn fill_pattern_auto_ink(base: model::Color) -> model::Color {
-    model::FillPattern::auto_ink(base)
+    model::Color {
+        a: 1.0,
+        ..model::FillPattern::auto_ink(base)
+    }
 }
 
 /// `BarStyleSlotGpu::params[3]` bits of `bar_columnar.wgsl`: the record sets
@@ -955,4 +968,31 @@ pub(crate) fn create_bar_style_map_written(
         ],
     });
     Ok(BarStyleMap { bind_group })
+}
+
+#[cfg(test)]
+mod fill_pattern_ink_tests {
+    use super::{fill_pattern_auto_ink, fill_pattern_ink};
+
+    /// A legend swatch's pattern ink over a translucent fill takes the
+    /// fill's alpha, as the draw lays it over the fill (#936): a coloured
+    /// ink its own alpha times the fill's, the automatic contrast the
+    /// fill's; over an opaque fill both keep their own.
+    #[test]
+    fn the_ink_takes_the_fill_alpha() {
+        let fill = model::Color::new(0.84, 0.33, 0.08, 0.35);
+        let coloured = model::FillPattern::new(model::FillPatternKind::Vertical)
+            .with_color(Some(model::Color::new(0.46, 0.18, 0.04, 0.5)));
+        let ink = fill_pattern_ink(&coloured, fill);
+        assert_eq!((ink.r, ink.g, ink.b), (0.46, 0.18, 0.04));
+        assert!((ink.a - 0.175).abs() < 1e-6, "{ink:?}");
+        let auto = model::FillPattern::new(model::FillPatternKind::Vertical);
+        let ink = fill_pattern_ink(&auto, fill);
+        assert!((ink.a - 0.35).abs() < 1e-6, "{ink:?}");
+        assert!((ink.r - 0.84 * 0.55).abs() < 1e-6, "{ink:?}");
+        assert_eq!(fill_pattern_auto_ink(fill).a, 1.0);
+        let opaque = model::Color::new(0.84, 0.33, 0.08, 1.0);
+        assert_eq!(fill_pattern_ink(&coloured, opaque).a, 0.5);
+        assert_eq!(fill_pattern_ink(&auto, opaque).a, 1.0);
+    }
 }

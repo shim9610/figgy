@@ -3810,17 +3810,21 @@ the same group 3, through its own copies of the entries it needs
 (`VALUE_LABEL_FLOW_*`, asserted equal to the ribbon's in Rust).
 ### 5.37 Fill patterns (`common/fill_pattern.wgsl`, #790)
 
-`fill_pattern_apply(base, p, scale, pattern, color)` draws a model
-`FillPattern` over a shaded fill (straight colour), after the material and
-before the outline mix. `p` is the fragment in render pixels of the chart
+`fill_pattern_apply(base, alpha, p, scale, pattern, color)` draws a model
+`FillPattern` over a shaded fill (straight colour `base` at `alpha`), after
+the material and before the outline mix, and returns the straight colour
+and alpha: the ink, at the fill's alpha times its own coverage and alpha,
+lies over the fill (#936), so the alpha grows on the lines of a
+translucent fill and the result is the SVG and PDF tile over the fill;
+an opaque fill mixes the ink in as before. `p` is the fragment in render pixels of the chart
 area (so the pattern does not move with the panel's place on the target),
 `scale` render pixels per logical pixel. `pattern` is `(kind, spacing,
 line width, has colour)`: kind 0 is none, then `FillPatternKind` in
 declaration order from 1 (`FILL_PATTERN_*`); spacing and width in logical
 pixels, so every export scale shows the 1x spacing. `color` is the
-premultiplied pattern colour when `pattern.w` is 1; otherwise the pattern
-darkens the fill by up to 45 %, or lightens a fill darker than luminance
-0.2. Coverage is analytic with a one-pixel ramp (antialiased, no texture).
+premultiplied pattern colour when `pattern.w` is 1; otherwise the ink is
+the fill darkened by 45 %, or lightened toward white when darker than
+luminance 0.2, at full alpha (`fill_pattern_auto_ink`). Coverage is analytic with a one-pixel ramp (antialiased, no texture).
 Appearance only: no fill coverage, extent or pick reads it.
 
 Carried by a bar style slot and override (`BarStyleSlot.pattern`,

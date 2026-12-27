@@ -88,6 +88,33 @@ fn reach(scale: f32) -> u32 {
     scale.ceil() as u32 + 1
 }
 
+/// Check that the marks export of `series` paints the PNG's translucent
+/// insides in the same colour and alpha at 1x and 2x, SVG and PDF (#936).
+fn assert_translucent_written_as_drawn(
+    r: &mut Renderer,
+    chart: &Chart,
+    series: &[SeriesConfig],
+    name: &str,
+) {
+    for scale in SCALES {
+        let text = svg(r, chart, series, marks(scale));
+        let drawn = png(r, chart, series, scale);
+        svg_raster::assert_same_translucent(
+            &drawn,
+            &svg_raster::rasterize(&text),
+            4,
+            &format!("{name} at {scale}x"),
+        );
+        let size = (drawn.width, drawn.height);
+        svg_raster::assert_same_translucent(
+            &drawn,
+            &pdf_raster::marks_picture(r, chart, series, scale, &text, size),
+            4,
+            &format!("{name} at {scale}x, PDF"),
+        );
+    }
+}
+
 /// Check that the marks export of `series` writes no image and paints the
 /// PNG's picture at 1x and 2x.
 fn assert_written_as_drawn(r: &mut Renderer, chart: &Chart, series: &[SeriesConfig], name: &str) {
@@ -451,4 +478,44 @@ fn a_line_past_one_chunk_is_written_whole() {
         .map(|l| l.matches('M').count())
         .sum();
     assert_eq!(segments, n - 1, "one stroke per segment");
+}
+
+/// A fill pattern over a translucent area fill (#936) has one colour in
+/// every output: the PNG lays the ink, at the fill's alpha, over the fill,
+/// as the SVG and PDF tiles do. The issue's colours, a coloured pattern
+/// and the automatic contrast, at 1x and 2x.
+#[test]
+fn patterns_over_translucent_area_fills_are_written_as_drawn() {
+    use renderer::{FillPattern, FillPatternKind};
+    let mut r = renderer_with(POOL_BYTES);
+    upload(&mut r, "x", vec![0.0, 4.0]);
+    upload(&mut r, "y", vec![3.0, 3.0]);
+    let lines = FillPattern::new(FillPatternKind::Vertical)
+        .with_spacing(16.0)
+        .with_line_width(5.0);
+    for (pattern, label) in [
+        (
+            lines.with_color(Some(Color::from_rgb8(118, 46, 11))),
+            "coloured",
+        ),
+        (lines, "auto"),
+    ] {
+        let series = vec![line(
+            "area",
+            "x",
+            "y",
+            DataLineStyleConfig::new()
+                .with_line_color(Color::from_rgb8(40, 90, 200))
+                .with_line_width(1.0)
+                .with_fill(Some(LineFill::ToBaseline(0.5)))
+                .with_fill_color(Some(Color::new(0.839, 0.329, 0.078, 0.35)))
+                .with_fill_pattern(Some(pattern)),
+        )];
+        assert_translucent_written_as_drawn(
+            &mut r,
+            &chart(420, 300),
+            &series,
+            &format!("area_{label}"),
+        );
+    }
 }

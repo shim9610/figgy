@@ -686,8 +686,8 @@ fn box_body_color(in: BoxVsOut) -> vec4<f32> {
     // Each covered sample is the premultiplied lit fill; a sample in the
     // outline band has the outline over it, as the former box plot shader
     // composed them.
-    let surface = fill_pattern_apply(bar_surface(p, shaded), p, category_params.scale, in.pattern, in.pattern_color);
-    let fill = vec4<f32>(surface * fill_alpha, fill_alpha);
+    let surface = fill_pattern_apply(bar_surface(p, shaded), fill_alpha, p, category_params.scale, in.pattern, in.pattern_color);
+    let fill = vec4<f32>(surface.rgb * surface.a, surface.a);
     let ring = in.outline_color + fill * (1.0 - in.outline_color.a);
     return fill * (cover.x - cover.y) + ring * cover.y;
 }
