@@ -3672,8 +3672,10 @@ fn pick_modules_splice_their_draw_modules_common_fragments() {
     // own 3D entries, never by this scan. And `data_pick.wgsl`: the line
     // module's `pick_parallel` is a typed data pick (`gpu_data_pick`), and
     // a parallel row is never a point of this scan. The depth cue and its
-    // linear depth (#564) colour the 3D composite only.
-    const DRAW_ONLY: [&str; 7] = [
+    // linear depth (#564) colour the 3D composite only. A fill pattern
+    // (#901) only decides which pixels of a fill take ink: the pick answers
+    // for the whole filled shape, as the bar pick does for hatched bars.
+    const DRAW_ONLY: [&str; 8] = [
         "data_render/common/transform.wgsl",
         "data_render/common/style.wgsl",
         "data_render/common/arc_walk.wgsl",
@@ -3681,6 +3683,7 @@ fn pick_modules_splice_their_draw_modules_common_fragments() {
         "data_render/common/data_pick.wgsl",
         "data_render/common/view_depth.wgsl",
         "data_render/common/depth_cue.wgsl",
+        "data_render/common/fill_pattern.wgsl",
     ];
     let common = |fragments: &[&'static str]| -> BTreeSet<&'static str> {
         fragments
