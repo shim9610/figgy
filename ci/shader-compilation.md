@@ -5875,6 +5875,12 @@ refuses to load from the executable's directory, which is where the tests
 copy it; 1.0.22 keeps 1.0.20's loading rules. The fixed-bound search stays: it is as
 fast as the `while` on lavapipe and draws on every WARP version tried.
 
+The pin went back to 1.0.20 before the first 0.20 beta: on 1.0.22 the
+Windows `scenes` job drew no ink for a line under the `milkyway` theme on
+log and broken axes (`theme_matrix`, run 52166629588), while 1.0.20 passes
+every job with the fixed-bound search. Why 1.0.22 drops that line is still
+to be found.
+
 ## Chromium SwiftShader check after the 0.20 fix batch (bee6e081 → f3d3b00c)
 
 Every captured pipeline (`ci/shader_compile.cjs`, the descriptors exported by
