@@ -175,7 +175,7 @@ impl Karyotype {
 }
 
 /// Polygons filled by their class.
-fn classed(id: &str, polygons: &ClassPolygons) -> SeriesConfig {
+pub(crate) fn classed(id: &str, polygons: &ClassPolygons) -> SeriesConfig {
     let categories: Arc<[PolygonCategory]> = polygons
         .classes
         .iter()

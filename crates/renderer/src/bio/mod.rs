@@ -31,6 +31,8 @@ use crate::{
     Color, FiggyError, LogicalColumn, NoteAlign, Renderer, Result, SeriesConfig, StreamStatistics,
 };
 
+#[cfg(feature = "field")]
+mod cells;
 #[cfg(all(feature = "genomic", feature = "ribbon", feature = "tracks"))]
 mod circos;
 mod clinical;
@@ -44,6 +46,10 @@ mod hic;
 mod karyotype;
 #[cfg(all(feature = "tile_matrix", feature = "tracks"))]
 mod matrix;
+#[cfg(feature = "network")]
+mod network;
+#[cfg(all(feature = "hierarchy", feature = "tile_matrix", feature = "tracks"))]
+mod phylo;
 mod protein;
 #[cfg(feature = "bar")]
 mod sequence;
@@ -52,6 +58,12 @@ mod spectra;
 mod synteny;
 mod volcano;
 
+#[cfg(all(feature = "field", feature = "polygon"))]
+pub use cells::SpatialOmics;
+#[cfg(feature = "field")]
+pub use cells::{
+    Arrowhead, ClassPoints, FluorescenceImage, GeneTrend, PseudotimeTrends, RgbImage, Trajectory,
+};
 #[cfg(all(feature = "genomic", feature = "ribbon", feature = "tracks"))]
 pub use circos::{Circos, CircosRing, RingKind};
 #[cfg(feature = "bar")]
@@ -73,6 +85,10 @@ pub use matrix::{ClusteredHeatmap, Clustering, SampleStrip};
 pub use matrix::{
     DotPlot, MarginBars, Msa, Oncoprint, Residue, SizeKey, UpSet, alteration_glyphs, amino_acids,
 };
+#[cfg(feature = "network")]
+pub use network::{EdgeGroup, PathwayNetwork};
+#[cfg(all(feature = "hierarchy", feature = "tile_matrix", feature = "tracks"))]
+pub use phylo::{Phylogeny, TipBars};
 #[cfg(feature = "field")]
 pub use protein::PaeMatrix;
 #[cfg(feature = "molecule")]
