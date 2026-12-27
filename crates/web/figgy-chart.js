@@ -1049,6 +1049,12 @@ const BIO_CALLS = new Map([
   ["setDotPlot", ["tile_matrix", "tracks"]],
   ["setClusteredHeatmap", ["tile_matrix", "tracks", "hierarchy"]],
   ["setMsa", ["tile_matrix", "tracks"]],
+  ["setGenomeTracks", ["genomic", "ribbon"]],
+  ["setKaryotype", ["polygon"]],
+  ["setLinearSynteny", ["genomic", "ribbon"]],
+  ["setGenomeDotPlot", ["genomic", "ribbon"]],
+  ["setCircos", ["genomic", "ribbon", "tracks"]],
+  ["setHicMap", ["field"]],
 ]);
 
 function requireBio(raw, name) {
@@ -3974,6 +3980,12 @@ export class FiggyChartElement extends HTMLElement {
   setDotPlot(options) { return this.#mutateChart("setDotPlot", objectArg(options, "options")); }
   setClusteredHeatmap(options) { return this.#mutateChart("setClusteredHeatmap", objectArg(options, "options")); }
   setMsa(options) { return this.#mutateChart("setMsa", objectArg(options, "options")); }
+  setGenomeTracks(options) { return this.#mutateChart("setGenomeTracks", objectArg(options, "options")); }
+  setKaryotype(options) { return this.#mutateChart("setKaryotype", objectArg(options, "options")); }
+  setLinearSynteny(options) { return this.#mutateChart("setLinearSynteny", objectArg(options, "options")); }
+  setGenomeDotPlot(options) { return this.#mutateChart("setGenomeDotPlot", objectArg(options, "options")); }
+  setCircos(options) { return this.#mutateChart("setCircos", objectArg(options, "options")); }
+  setHicMap(options) { return this.#mutateChart("setHicMap", objectArg(options, "options")); }
 
   // Columns of other shapes: a box plot record (`fields`: an object of
   // typed arrays keyed by field name), a ragged column (`values` and

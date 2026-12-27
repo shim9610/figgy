@@ -234,7 +234,7 @@ impl GenomeTracks {
         let mut series = Vec::new();
         // The panels in drawing order, top first: (series ids, kind).
         enum Panel<'a> {
-            Genes(f64),
+            Genes(&'a GeneModels, f64),
             Coverage(&'a CoverageTrack, f64),
         }
         let mut panels: Vec<Panel> = Vec::with_capacity(self.coverage.len() + 1);
@@ -244,7 +244,7 @@ impl GenomeTracks {
                 let lanes = facts(r, &genes.lane)?
                     .range
                     .map_or(0.0, |(_, hi)| hi.max(0.0));
-                Some(Panel::Genes(lanes))
+                Some(Panel::Genes(genes, lanes))
             }
             None => None,
         };
@@ -268,7 +268,7 @@ impl GenomeTracks {
         // Heights: the gene panel by its lanes, the coverage panels share
         // the rest equally; the title goes to the first panel.
         let lanes = panels.iter().find_map(|p| match p {
-            Panel::Genes(lanes) => Some(*lanes),
+            Panel::Genes(_, lanes) => Some(*lanes),
             _ => None,
         });
         // Each panel's height is its plot plus its frame: a few px, the
@@ -307,7 +307,7 @@ impl GenomeTracks {
         for (i, panel) in panels.iter().enumerate() {
             let panel_height = frame(i)
                 + match panel {
-                    Panel::Genes(_) => gene_plot,
+                    Panel::Genes(..) => gene_plot,
                     Panel::Coverage(..) => coverage_plot,
                 };
             let y = top.round() as u32;
@@ -335,8 +335,7 @@ impl GenomeTracks {
             }
             chart.set_x_range(from, to);
             let ids: Vec<String> = match panel {
-                Panel::Genes(lanes) => {
-                    let genes = self.genes.as_ref().expect("a gene panel has genes");
+                Panel::Genes(genes, lanes) => {
                     {
                         let config = chart.config_mut();
                         config.grid.show_major_y = false;
@@ -373,7 +372,12 @@ impl GenomeTracks {
                 }
             }
         }
-        let mut chart = main.expect("at least one panel");
+        let Some(mut chart) = main else {
+            return Err(crate::FiggyError::InvalidConfig {
+                field: "bio.genome_tracks",
+                kind: crate::RuleKind::BioChartWindow,
+            });
+        };
         finish(&mut chart);
         Ok((chart, series))
     }

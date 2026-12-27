@@ -309,4 +309,88 @@ impl FiggyPage {
         self.chart(chart)?
             .set_bio_chart(&options, renderer::bio::Msa::build)
     }
+
+    /// Genome browser tracks over one window of a genomic axis: gene models over coverage; with junctions and the genes below, a sashimi plot.
+    ///
+    /// JS: `page.setGenomeTracks("a", options);`
+    #[cfg(all(feature = "genomic", feature = "ribbon"))]
+    #[wasm_bindgen(js_name = setGenomeTracks)]
+    pub fn set_genome_tracks(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioGenomeTracks")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::GenomeTracks::build)
+    }
+
+    /// A karyotype: the host's band polygons by stain, chromosome outlines and calls beside them.
+    ///
+    /// JS: `page.setKaryotype("a", options);`
+    #[cfg(feature = "polygon")]
+    #[wasm_bindgen(js_name = setKaryotype)]
+    pub fn set_karyotype(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioKaryotype")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::Karyotype::build)
+    }
+
+    /// Genomes stacked as the rows of one genomic axis, syntenic blocks as ribbons between them.
+    ///
+    /// JS: `page.setLinearSynteny("a", options);`
+    #[cfg(all(feature = "genomic", feature = "ribbon"))]
+    #[wasm_bindgen(js_name = setLinearSynteny)]
+    pub fn set_linear_synteny(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioLinearSynteny")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::LinearSynteny::build)
+    }
+
+    /// A whole-genome dot plot: block anchors on two genomic axes.
+    ///
+    /// JS: `page.setGenomeDotPlot("a", options);`
+    #[cfg(all(feature = "genomic", feature = "ribbon"))]
+    #[wasm_bindgen(js_name = setGenomeDotPlot)]
+    pub fn set_genome_dot_plot(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioGenomeDotPlot")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::GenomeDotPlot::build)
+    }
+
+    /// A Circos plot: an ideogram round a circle, data rings inside it and links through the middle.
+    ///
+    /// JS: `page.setCircos("a", options);`
+    #[cfg(all(feature = "genomic", feature = "ribbon", feature = "tracks"))]
+    #[wasm_bindgen(js_name = setCircos)]
+    pub fn set_circos(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioCircos")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::Circos::build)
+    }
+
+    /// A Hi-C contact map, square or turned 45 degrees.
+    ///
+    /// JS: `page.setHicMap("a", options);`
+    #[cfg(feature = "field")]
+    #[wasm_bindgen(js_name = setHicMap)]
+    pub fn set_hic_map(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioHicMap")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::HicMap::build)
+    }
 }

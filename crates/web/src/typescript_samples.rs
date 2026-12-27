@@ -760,6 +760,115 @@ fn samples() -> Vec<(String, &'static str, Value)> {
                     .with_conservation("position", "score"),
             ),
         );
+        let genome = || {
+            renderer::genomic::GenomicAxis::new(vec![
+                renderer::genomic::GenomicSegment::new("chr1", 2.0e6),
+                renderer::genomic::GenomicSegment::new("chr2", 1.0e6),
+            ])
+        };
+        bio_sample(
+            "genome_tracks",
+            "FiggyBioGenomeTracks",
+            to_value(
+                &bio::GenomeTracks::new(genome(), 0, 1.0e5, 3.0e5)
+                    .with_genes(Some(
+                        bio::GeneModels::new("lane", "start", "end", "seg").with_introns(Some(
+                            bio::GenomicXy::new("intron.x", "intron.y", "intron.seg"),
+                        )),
+                    ))
+                    .with_coverage(vec![
+                        bio::CoverageTrack::new(
+                            "Control",
+                            renderer::Color::BLACK,
+                            "cov.x",
+                            "cov.depth",
+                            "cov.seg",
+                        )
+                        .with_junctions(Some(bio::Junctions {
+                            donor: "jx.donor".into(),
+                            acceptor: "jx.acceptor".into(),
+                            count: "jx.count".into(),
+                            base: "jx.base".into(),
+                            segment: "jx.seg".into(),
+                        })),
+                    ])
+                    .with_genes_below(true),
+            ),
+        );
+        bio_sample(
+            "karyotype",
+            "FiggyBioKaryotype",
+            to_value(
+                &bio::Karyotype::new(
+                    vec!["1".into()],
+                    bio::ClassPolygons::new(
+                        "band.x",
+                        "band.y",
+                        "band.stain",
+                        bio::cytoband_stains(),
+                    ),
+                )
+                .with_outlines(Some(("chrom.x".into(), "chrom.y".into()))),
+            ),
+        );
+        let links = || {
+            bio::Links::new(
+                bio::LinkEnd::new("a0", "a1", "aseg").with_lane(Some("alane".into())),
+                bio::LinkEnd::new("b0", "b1", "bseg"),
+            )
+            .with_classes(Some("class".into()), classes())
+        };
+        let intervals = || {
+            bio::Intervals::new("chr.start", "chr.end", "chr.seg", "chr.lane")
+                .with_classes(Some("chr.class".into()), classes())
+        };
+        bio_sample(
+            "linear_synteny",
+            "FiggyBioLinearSynteny",
+            to_value(&bio::LinearSynteny::new(genome(), intervals(), links())),
+        );
+        bio_sample(
+            "genome_dot_plot",
+            "FiggyBioGenomeDotPlot",
+            to_value(&bio::GenomeDotPlot::new(
+                genome(),
+                genome(),
+                "x",
+                "y",
+                "xs",
+                "ys",
+            )),
+        );
+        bio_sample(
+            "circos",
+            "FiggyBioCircos",
+            to_value(
+                &bio::Circos::new(genome(), intervals())
+                    .with_rings(vec![
+                        bio::CircosRing::new(bio::RingKind::Points {
+                            position: "bin.x".into(),
+                            value: "bin.v".into(),
+                            segment: "bin.seg".into(),
+                            color: renderer::Color::BLACK,
+                            stops: None,
+                        })
+                        .with_range(Some((-1.0, 1.0))),
+                        bio::CircosRing::new(bio::RingKind::Intervals(intervals())),
+                    ])
+                    .with_links(Some(links())),
+            ),
+        );
+        bio_sample(
+            "hic_map",
+            "FiggyBioHicMap",
+            to_value(
+                &bio::HicMap::new(
+                    "position",
+                    renderer::data_config::MatrixRef::columns_are_x(vec!["c0".to_string()]),
+                )
+                .with_distance(Some(1.0)),
+            ),
+        );
     }
     out
 }

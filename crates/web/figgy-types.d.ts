@@ -3522,3 +3522,154 @@ export interface FiggyBioMsa {
     conservation?: [string, string] | null;
     title?: string;
 }
+
+/** A genomic axis: its segments (chromosomes), optional draw order, gap, stacked rows and compression. */
+export interface FiggyBioGenomicAxis {
+    segments: { name: string; length: number }[];
+    order?: number[] | null;
+    gap_fraction?: number;
+    rows?: { name: string; segments: number[] }[] | null;
+    compress?: { keep: { segment: number; start: number; end: number }[]; squeezed_fraction: number } | null;
+    row_scale?: "Shared" | "Fill";
+}
+
+/** Columns of x, y and the segment code of each row. */
+export interface FiggyBioGenomicXy {
+    x: string;
+    y: string;
+    segment: string;
+}
+
+export interface FiggyBioGeneModels {
+    lane: string;
+    start: string;
+    end: string;
+    segment: string;
+    introns?: FiggyBioGenomicXy | null;
+    forward?: FiggyBioGenomicXy | null;
+    reverse?: FiggyBioGenomicXy | null;
+    color?: FiggyColor;
+}
+
+export interface FiggyBioJunctions {
+    donor: string;
+    acceptor: string;
+    count: string;
+    /** Each arc's baseline, such as the coverage at its ends. */
+    base: string;
+    segment: string;
+}
+
+export interface FiggyBioCoverageTrack {
+    label?: string;
+    color?: FiggyColor;
+    position: string;
+    depth: string;
+    segment: string;
+    junctions?: FiggyBioJunctions | null;
+}
+
+/** The window is `start..end` inside `segment`; with junctions and `genes_below`, a sashimi plot. */
+export interface FiggyBioGenomeTracks {
+    genome: FiggyBioGenomicAxis;
+    segment: number;
+    start: number;
+    end: number;
+    genes?: FiggyBioGeneModels | null;
+    coverage?: FiggyBioCoverageTrack[];
+    genes_below?: boolean;
+    title?: string;
+}
+
+/** Polygons (x a ragged column, y a column) filled by a class code. */
+export interface FiggyBioClassPolygons {
+    x: string;
+    y: string;
+    class: string;
+    classes: FiggyBioClass[];
+}
+
+export interface FiggyBioKaryotype {
+    chromosomes: string[];
+    bands: FiggyBioClassPolygons;
+    /** Outline polygons: [x (ragged), y]. */
+    outlines?: [string, string] | null;
+    calls?: FiggyBioClassPolygons | null;
+    position_title?: string;
+    title?: string;
+}
+
+/** Intervals on a genomic axis, a lane each, optionally by class. */
+export interface FiggyBioIntervals {
+    start: string;
+    end: string;
+    segment: string;
+    lane: string;
+    class?: string | null;
+    classes?: FiggyBioClass[];
+}
+
+export interface FiggyBioLinkEnd {
+    start: string;
+    end: string;
+    segment: string;
+    lane?: string | null;
+}
+
+export interface FiggyBioLinks {
+    source: FiggyBioLinkEnd;
+    target: FiggyBioLinkEnd;
+    class?: string | null;
+    classes?: FiggyBioClass[];
+    color?: FiggyColor;
+}
+
+export interface FiggyBioLinearSynteny {
+    genome: FiggyBioGenomicAxis;
+    chromosomes: FiggyBioIntervals;
+    links: FiggyBioLinks;
+    title?: string;
+}
+
+export interface FiggyBioGenomeDotPlot {
+    x_genome: FiggyBioGenomicAxis;
+    y_genome: FiggyBioGenomicAxis;
+    x: string;
+    y: string;
+    x_segment: string;
+    y_segment: string;
+    color?: FiggyColor;
+    x_title?: string;
+    y_title?: string;
+    title?: string;
+}
+
+export type FiggyBioRingKind =
+    | { Intervals: FiggyBioIntervals }
+    | { Points: { position: string; value: string; segment: string; color: FiggyColor; stops?: FiggyColor[] | null } }
+    | { Line: { position: string; value: string; segment: string; color: FiggyColor } };
+
+export interface FiggyBioCircosRing {
+    kind: FiggyBioRingKind;
+    range?: [number, number] | null;
+    thickness?: number;
+    gap?: number;
+}
+
+export interface FiggyBioCircos {
+    genome: FiggyBioGenomicAxis;
+    ideogram: FiggyBioIntervals;
+    rings?: FiggyBioCircosRing[];
+    links?: FiggyBioLinks | null;
+    title?: string;
+}
+
+/** `distance` turns the map 45 degrees, the distance between bins up to it along y. */
+export interface FiggyBioHicMap {
+    position: string;
+    matrix: FiggyMatrixRef;
+    contacts?: [number, number] | null;
+    distance?: number | null;
+    position_title?: string;
+    title?: string;
+}
