@@ -5864,3 +5864,10 @@ the same four shaders measure within each other's run-to-run spread (about
 axis); there the export's other work hides the shader. WARP 1.0.20 draws
 `heatmap_cell_style_render` (8), `heatmap_gap_widths_render` (4) and passes
 `shader_consistency` (11) with this change, with no device loss.
+
+**WARP pin.** #922's `while` search draws on WARP 1.0.21, 1.0.22 and 1.0.23
+(`heatmap_cell_style_render` 8 of 8 each, checked on the same PC, the loaded
+driver string confirming each DLL) and loses the device only on 1.0.20, so
+the loss was a WARP defect fixed in 1.0.21. `ci/setup_windows.py` now pins
+1.0.23 (nupkg SHA-256 checked there). The fixed-bound search stays: it is as
+fast as the `while` on lavapipe and draws on every WARP version tried.

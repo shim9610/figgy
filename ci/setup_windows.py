@@ -29,8 +29,8 @@ def main():
     )
     extract_verified(
         "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.warp/"
-        "1.0.20/microsoft.direct3d.warp.1.0.20.nupkg",
-        "e5fe5de661ce98b58ef9cfb736e73c0a7a2623d3bbf5f14839b2d55566d87e40",
+        "1.0.23/microsoft.direct3d.warp.1.0.23.nupkg",
+        "700769c2beeea43561f0a0e4337532fbd712be37db8a005ab72f17823f34f3f5",
         ["build/native/bin/x64/d3d10warp.dll"], destination,
     )
     with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
