@@ -521,19 +521,24 @@ pub fn label_stride(count: usize, font_size: f32, bounds: impl Fn(usize) -> Rect
     }
 }
 
-/// How many rows `count` labels are staggered over (#205): the fewest at
-/// which each named label's box (`bounds(index)`) stays half an em of
-/// `font_size` clear of the previous named label on its row, either across
-/// or along the screen. Every row is checked, not only the first, so a
-/// long label never overlaps a neighbour on its own row. Rows are dealt by
-/// [`stagger_row`], which starts again after an empty label (#898). At
-/// most `count` rows (one label each).
+/// How many rows `count` labels are staggered over (#205), and whether the
+/// rows start again after an empty label: the fewest rows at which each
+/// named label's box (`bounds(index)`) stays half an em of `font_size`
+/// clear of the previous named label on its row, either across or along
+/// the screen. Every row is checked, not only the first, so a long label
+/// never overlaps a neighbour on its own row.
+///
+/// Rows are dealt by [`stagger_row`]. First they start again after every
+/// empty label, so the same names of two groups stand on the same rows
+/// (#898). When no row count fits that way, as when every second name is
+/// empty and each run holds one name (#937), the rows are dealt over the
+/// named labels alone, which fits at the latest with one label per row.
 pub(crate) fn stagger_rows(
     count: usize,
     font_size: f32,
     named: impl Fn(usize) -> bool,
     bounds: impl Fn(usize) -> RectF,
-) -> usize {
+) -> (usize, bool) {
     let gap = font_size * 0.5;
     let apart = |a: (f32, f32), b: (f32, f32)| b.0 >= a.1 + gap || a.0 >= b.1 + gap;
     let clear = |a: RectF, b: RectF| {
@@ -542,31 +547,45 @@ pub(crate) fn stagger_rows(
     };
     // The last named label of each row, reused for every row count tried.
     let mut last: Vec<Option<usize>> = Vec::new();
-    (1..count.max(1))
-        .find(|&rows| {
-            last.clear();
-            last.resize(rows, None);
-            let mut run = 0;
-            (0..count).all(|index| {
-                let Some(row) = stagger_row(&mut run, named(index), rows) else {
-                    return true;
-                };
-                let fits = last[row].is_none_or(|before| clear(bounds(before), bounds(index)));
-                last[row] = Some(index);
-                fits
-            })
+    let mut fits = |rows: usize, restart: bool| {
+        last.clear();
+        last.resize(rows, None);
+        let mut run = 0;
+        (0..count).all(|index| {
+            let Some(row) = stagger_row(&mut run, named(index), rows, restart) else {
+                return true;
+            };
+            let fits = last[row].is_none_or(|before| clear(bounds(before), bounds(index)));
+            last[row] = Some(index);
+            fits
         })
-        .unwrap_or(count.max(1))
+    };
+    let most = count.max(1);
+    if let Some(rows) = (1..most).find(|&rows| fits(rows, true)) {
+        return (rows, true);
+    }
+    (
+        (1..most).find(|&rows| fits(rows, false)).unwrap_or(most),
+        false,
+    )
 }
 
-/// The row of the next label over `rows` staggered rows (#898), `run`
-/// counting the named labels since the last empty one: an empty label
-/// (`named` false) has no row and starts the count again, so every run of
+/// The row of the next label over `rows` staggered rows, `run` counting
+/// the named labels dealt so far: an empty label (`named` false) has no
+/// row. With `restart` it starts the count again (#898), so every run of
 /// names (a group between blank categories) begins on the first row and
-/// the same names of two groups stand on the same rows.
-pub(crate) fn stagger_row(run: &mut usize, named: bool, rows: usize) -> Option<usize> {
+/// the same names of two groups stand on the same rows; without it the
+/// rows go round the named labels alone (#937).
+pub(crate) fn stagger_row(
+    run: &mut usize,
+    named: bool,
+    rows: usize,
+    restart: bool,
+) -> Option<usize> {
     if !named {
-        *run = 0;
+        if restart {
+            *run = 0;
+        }
         return None;
     }
     let row = *run % rows.max(1);
@@ -732,7 +751,7 @@ fn each_measured_staggered_label<'t, I>(
     if boxes.is_empty() {
         return;
     }
-    let rows = stagger_rows(boxes.len(), ls.font_size, |k| !boxes[k].0, |k| boxes[k].2);
+    let (rows, restart) = stagger_rows(boxes.len(), ls.font_size, |k| !boxes[k].0, |k| boxes[k].2);
     // One row's step away from the axis: the largest extent across it.
     let step = if rows > 1 {
         boxes
@@ -749,7 +768,7 @@ fn each_measured_staggered_label<'t, I>(
         let finite = [bounds.x, bounds.y, bounds.width, bounds.height]
             .into_iter()
             .all(f32::is_finite);
-        let slot = stagger_row(&mut run, !empty, rows);
+        let slot = stagger_row(&mut run, !empty, rows, restart);
         if let (Some(slot), true) = (slot, finite) {
             let away = slot as f32 * step;
             let position = match side {
