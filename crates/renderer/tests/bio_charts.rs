@@ -751,3 +751,77 @@ fn sbs96_and_logo() {
         round_trips("logo", &built);
     }
 }
+
+/// Every builder's axes hold every value the host gives, also values
+/// before the usual origin (screening times, a start before baseline) and
+/// past a declared length: no fixed axis end cuts data (the class of the
+/// lollipop lane bug Bugbot found on #950).
+#[test]
+fn axes_hold_values_past_the_usual_origin() {
+    let mut r = renderer();
+    let c = renderer::Color::from_rgb8(36, 110, 190);
+    let x_of = |built: &BioChart| (built.0.config().bottom_x.min, built.0.config().bottom_x.max);
+    // Kaplan-Meier: a censor mark past the last step.
+    r.add_column("km.t", &[0.0, 5.0, 10.0].as_slice()).unwrap();
+    r.add_column("km.s", &[1.0, 0.8, 0.6].as_slice()).unwrap();
+    r.add_column("km.ct", &[14.0].as_slice()).unwrap();
+    r.add_column("km.cs", &[0.6].as_slice()).unwrap();
+    let km = bio::KaplanMeier::new(vec![
+        bio::KaplanMeierArm::new("Arm", c, "km.t", "km.s").with_censored("km.ct", "km.cs"),
+    ])
+    .build(&r, 600, 400)
+    .unwrap();
+    assert!(x_of(&km).1 >= 14.0, "KM {:?}", x_of(&km));
+    // Spider: a screening visit before baseline.
+    r.add_column("sp.t", &[-4.0, 0.0, 6.0].as_slice()).unwrap();
+    r.add_column("sp.c", &[5.0, 0.0, -20.0].as_slice()).unwrap();
+    let spider = bio::SpiderPlot::new(vec![bio::SpiderGroup::new("All", c, "sp.t", "sp.c")])
+        .build(&r, 600, 400)
+        .unwrap();
+    assert!(x_of(&spider).0 < -4.0, "spider {:?}", x_of(&spider));
+    // Lollipop: a stem and a domain past the declared length.
+    r.add_column("lo.x", &[100.0, 650.0].as_slice()).unwrap();
+    r.add_column("lo.y", &[3.0, 2.0].as_slice()).unwrap();
+    r.add_column("lo.lane", &[0.0].as_slice()).unwrap();
+    r.add_column("lo.start", &[600.0].as_slice()).unwrap();
+    r.add_column("lo.end", &[700.0].as_slice()).unwrap();
+    let lollipop = bio::MutationLollipop::new(
+        vec![bio::StemClass::new("Missense", c, "lo.x", "lo.y")],
+        600.0,
+    )
+    .with_domains(Some(bio::DomainTrack::new(
+        "lo.lane",
+        "lo.start",
+        "lo.end",
+        vec!["Tail".into()],
+        vec![c],
+    )))
+    .build(&r, 800, 500)
+    .unwrap();
+    assert!(x_of(&lollipop).1 >= 700.0, "lollipop {:?}", x_of(&lollipop));
+    draws(&mut r, "lollipop_past_length", &lollipop);
+}
+
+/// Swimmer: a start before baseline.
+#[cfg(feature = "bar")]
+#[test]
+fn swimmer_axis_holds_a_start_before_baseline() {
+    let r = renderer();
+    let mut r = r;
+    r.add_column("sw.row", &[0.0, 1.0].as_slice()).unwrap();
+    r.add_column("sw.start", &[-3.0, 0.0].as_slice()).unwrap();
+    r.add_column("sw.end", &[5.0, 8.0].as_slice()).unwrap();
+    let built = bio::SwimmerPlot::new(
+        vec!["P1".into(), "P2".into()],
+        "sw.row",
+        "sw.start",
+        "sw.end",
+    )
+    .build(&r, 600, 400)
+    .unwrap();
+    assert!(
+        built.0.config().bottom_x.min < -3.0,
+        "{}",
+        built.0.config().bottom_x.min
+    );
+}

@@ -100,9 +100,11 @@ impl KaplanMeier {
     pub fn build(&self, r: &Renderer, width: u32, height: u32) -> Result<BioChart> {
         let mut series = Vec::with_capacity(self.arms.len() * 2);
         let mut steps = Vec::with_capacity(self.arms.len());
-        let mut end: f64 = 0.0;
+        // Time from 0, or from the earliest time the host gives.
+        let (mut start, mut end): (f64, f64) = (0.0, 0.0);
         for (k, arm) in self.arms.iter().enumerate() {
-            if let Some((_, hi)) = facts(r, &arm.time)?.range {
+            if let Some((lo, hi)) = facts(r, &arm.time)?.range {
+                start = start.min(lo);
                 end = end.max(hi);
             }
             facts(r, &arm.survival)?;
@@ -115,7 +117,11 @@ impl KaplanMeier {
             steps.push(line.clone());
             series.push(line);
             if let Some((time, survival)) = &arm.censored {
-                super::check(r, [time.as_str(), survival.as_str()])?;
+                if let Some((lo, hi)) = facts(r, time)?.range {
+                    start = start.min(lo);
+                    end = end.max(hi);
+                }
+                facts(r, survival)?;
                 series.push(
                     SeriesConfig::scatter(
                         format!("arm.{k}.censored"),
@@ -140,7 +146,7 @@ impl KaplanMeier {
             "Time",
             "Survival probability",
         );
-        chart.set_x_range(0.0, end);
+        chart.set_x_range(start, end);
         chart.set_y_range(0.0, 1.05);
         if !self.at_risk_times.is_empty() {
             let lines = self
@@ -460,8 +466,9 @@ impl SwimmerPlot {
         use crate::data_config::{BarGroups, CategoryBarDirection, RangeColor, RangeStateStyle};
         use crate::{Category, RangeBarSeries};
         facts(r, &self.row)?;
-        let mut end =
-            range_of(r, [self.start.as_str(), self.end.as_str()])?.map_or(1.0, |(_, hi)| hi);
+        // From 0, or from the earliest start or event the host gives.
+        let (mut start, mut end) = range_of(r, [self.start.as_str(), self.end.as_str()])?
+            .map_or((0.0, 1.0), |(lo, hi)| (lo.min(0.0), hi));
         let mut bars = RangeBarSeries::new(Color::from_rgb8(120, 120, 120), self.start.as_str());
         if let Some(column) = &self.response {
             facts(r, column)?;
@@ -482,7 +489,8 @@ impl SwimmerPlot {
             DataRenderType::RangeBars(bars),
         ));
         for (k, event) in self.events.iter().enumerate() {
-            if let Some((_, hi)) = facts(r, &event.time)?.range {
+            if let Some((lo, hi)) = facts(r, &event.time)?.range {
+                start = start.min(lo);
                 end = end.max(hi);
             }
             facts(r, &event.row)?;
@@ -502,7 +510,11 @@ impl SwimmerPlot {
             );
         }
         let mut chart = titled(width, height, "Time on treatment", "Time", "Patient");
-        chart.set_x_range(0.0, (end * 1.04).max(f64::MIN_POSITIVE));
+        let pad = (end - start) * 0.04;
+        chart.set_x_range(
+            if start < 0.0 { start - pad } else { 0.0 },
+            (end + pad).max(start + f64::MIN_POSITIVE),
+        );
         {
             let config = chart.config_mut();
             config.left_y.categories = Some(
@@ -604,7 +616,11 @@ impl SpiderPlot {
             change = Some(change.map_or((t, t), |(lo, hi)| (lo.min(t), hi.max(t))));
         }
         let (y_lo, y_hi) = padded(change, 0.08, (-100.0, 100.0));
-        let x_hi = time.map_or(1.0, |(_, hi)| hi * 1.04).max(f64::MIN_POSITIVE);
+        // From 0, or from the earliest time the host gives (screening).
+        let (t_lo, t_hi) = time.map_or((0.0, 1.0), |(lo, hi)| (lo.min(0.0), hi.max(0.0)));
+        let pad = (t_hi - t_lo) * 0.04;
+        let x_lo = if t_lo < 0.0 { t_lo - pad } else { 0.0 };
+        let x_hi = (t_hi + pad).max(x_lo + f64::MIN_POSITIVE);
         let series: Vec<SeriesConfig> = self
             .groups
             .iter()
@@ -638,7 +654,7 @@ impl SpiderPlot {
             "Time",
             "Change from baseline (%)",
         );
-        chart.set_x_range(0.0, x_hi);
+        chart.set_x_range(x_lo, x_hi);
         chart.set_y_range(y_lo, y_hi);
         let mut notes = Vec::with_capacity(1 + self.thresholds.len());
         notes.push(Annotation::reference_line(

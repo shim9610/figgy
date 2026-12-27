@@ -198,7 +198,17 @@ impl MutationLollipop {
     /// `width` × `height` in all; with domains the stems take the top
     /// 80 % and the domain track the rest.
     pub fn build(&self, r: &Renderer, width: u32, height: u32) -> Result<BioChart> {
-        range_of(r, self.classes.iter().map(|c| c.x.as_str()))?;
+        // The protein's residues, and any stem the host places past them.
+        let (x_lo, x_hi) = range_of(r, self.classes.iter().map(|c| c.x.as_str()))?
+            .map_or((0.0, self.length), |(lo, hi)| {
+                (lo.min(0.0), hi.max(self.length))
+            });
+        // The domains, also one that runs past the declared length.
+        let (x_lo, x_hi) = match &self.domains {
+            Some(d) => range_of(r, [d.start.as_str(), d.end.as_str()])?
+                .map_or((x_lo, x_hi), |(lo, hi)| (x_lo.min(lo), x_hi.max(hi))),
+            None => (x_lo, x_hi),
+        };
         let top = range_of(r, self.classes.iter().map(|c| c.y.as_str()))?.map_or(1.0, |(_, hi)| hi);
         let y_max = (top * 1.18).ceil().max(1.0);
         let main_height = if self.domains.is_some() {
@@ -214,7 +224,7 @@ impl MutationLollipop {
             } else {
                 "Residue"
             });
-        chart.set_x_range(0.0, self.length);
+        chart.set_x_range(x_lo, x_hi);
         chart.set_y_range(0.0, y_max);
         {
             let config = chart.config_mut();
@@ -241,7 +251,7 @@ impl MutationLollipop {
             let (low, high) = super::facts(r, &domains.lane)?.range.unwrap_or((0.0, 0.0));
             series.push(Self::domain_series(domains)?);
             let mut track = lower_panel(width, main_height, height - main_height, "Residue");
-            track.set_x_range(0.0, self.length);
+            track.set_x_range(x_lo, x_hi);
             track.set_y_range(low - 0.6, high + 0.6);
             {
                 let config = track.config_mut();
