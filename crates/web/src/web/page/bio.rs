@@ -1,0 +1,242 @@
+//! The page's bio chart calls (#946): one per builder of
+//! `figgy_renderer::bio`. Each takes the chart's id and the builder's
+//! options as an object (the builder's fields in snake_case, columns by
+//! their registered ids), builds the chart at its size from the page's
+//! columns and installs it as the chart's config and series in one step.
+//! The builders compute no data: the host registers what is drawn
+//! (p values, densities, survival steps, ...). A column that is not
+//! registered rejects with `UnknownColumn`, a streamed one with
+//! `StreamedBioChart`; the chart is then left as it was.
+
+use super::*;
+
+#[wasm_bindgen]
+impl FiggyPage {
+    /// Volcano plot: fold change against -log10 p, classes coloured, thresholds dashed.
+    ///
+    /// JS: `page.setVolcano("a", options);`
+    #[wasm_bindgen(js_name = setVolcano)]
+    pub fn set_volcano(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioVolcano")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::Volcano::build)
+    }
+
+    /// MA plot: fold change against mean expression.
+    ///
+    /// JS: `page.setMaPlot("a", options);`
+    #[wasm_bindgen(js_name = setMaPlot)]
+    pub fn set_ma_plot(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioMaPlot")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::MaPlot::build)
+    }
+
+    /// Manhattan plot over a genomic axis, segments in alternating colours, significance lines.
+    ///
+    /// JS: `page.setManhattan("a", options);`
+    #[cfg(feature = "genomic")]
+    #[wasm_bindgen(js_name = setManhattan)]
+    pub fn set_manhattan(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioManhattan")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::Manhattan::build)
+    }
+
+    /// QQ plot of observed against expected -log10 p, with the y = x line.
+    ///
+    /// JS: `page.setQqPlot("a", options);`
+    #[wasm_bindgen(js_name = setQqPlot)]
+    pub fn set_qq_plot(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioQqPlot")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::QqPlot::build)
+    }
+
+    /// Predicted aligned error matrix with its colour bar.
+    ///
+    /// JS: `page.setPaeMatrix("a", options);`
+    #[cfg(feature = "field")]
+    #[wasm_bindgen(js_name = setPaeMatrix)]
+    pub fn set_pae_matrix(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioPaeMatrix")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::PaeMatrix::build)
+    }
+
+    /// Predicted structure as a cartoon coloured by pLDDT bands.
+    ///
+    /// JS: `page.setPlddtStructure("a", options);`
+    #[cfg(feature = "molecule")]
+    #[wasm_bindgen(js_name = setPlddtStructure)]
+    pub fn set_plddt_structure(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioPlddtStructure")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::PlddtStructure::build)
+    }
+
+    /// Kaplan-Meier curves with censoring marks and a number-at-risk table.
+    ///
+    /// JS: `page.setKaplanMeier("a", options);`
+    #[wasm_bindgen(js_name = setKaplanMeier)]
+    pub fn set_kaplan_meier(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioKaplanMeier")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::KaplanMeier::build)
+    }
+
+    /// Forest plot: estimates with intervals per row, pooled diamond, table.
+    ///
+    /// JS: `page.setForestPlot("a", options);`
+    #[cfg(feature = "bar")]
+    #[wasm_bindgen(js_name = setForestPlot)]
+    pub fn set_forest_plot(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioForestPlot")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::ForestPlot::build)
+    }
+
+    /// Swimmer plot: time on treatment per patient with response and events.
+    ///
+    /// JS: `page.setSwimmerPlot("a", options);`
+    #[cfg(feature = "bar")]
+    #[wasm_bindgen(js_name = setSwimmerPlot)]
+    pub fn set_swimmer_plot(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioSwimmerPlot")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::SwimmerPlot::build)
+    }
+
+    /// Spider plot: change from baseline per patient over time.
+    ///
+    /// JS: `page.setSpiderPlot("a", options);`
+    #[wasm_bindgen(js_name = setSpiderPlot)]
+    pub fn set_spider_plot(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioSpiderPlot")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::SpiderPlot::build)
+    }
+
+    /// Embedding scatter (UMAP, t-SNE) by cluster or by a value.
+    ///
+    /// JS: `page.setEmbedding("a", options);`
+    #[wasm_bindgen(js_name = setEmbedding)]
+    pub fn set_embedding(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioEmbedding")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::Embedding::build)
+    }
+
+    /// Ridgeline plot of densities the host computed, one ridge per group.
+    ///
+    /// JS: `page.setRidgelinePlot("a", options);`
+    #[wasm_bindgen(js_name = setRidgelinePlot)]
+    pub fn set_ridgeline_plot(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioRidgelinePlot")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::RidgelinePlot::build)
+    }
+
+    /// PCA biplot: scores per group and loading arrows.
+    ///
+    /// JS: `page.setBiplot("a", options);`
+    #[wasm_bindgen(js_name = setBiplot)]
+    pub fn set_biplot(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioBiplot")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::Biplot::build)
+    }
+
+    /// Mutation lollipop over a protein with a domain track.
+    ///
+    /// JS: `page.setMutationLollipop("a", options);`
+    #[wasm_bindgen(js_name = setMutationLollipop)]
+    pub fn set_mutation_lollipop(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioMutationLollipop")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::MutationLollipop::build)
+    }
+
+    /// MS/MS spectrum, mirrored against a library spectrum.
+    ///
+    /// JS: `page.setMirrorSpectrum("a", options);`
+    #[wasm_bindgen(js_name = setMirrorSpectrum)]
+    pub fn set_mirror_spectrum(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioMirrorSpectrum")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::MirrorSpectrum::build)
+    }
+
+    /// SBS96 mutational spectrum: 96 trinucleotide contexts in six classes.
+    ///
+    /// JS: `page.setSbs96("a", options);`
+    #[cfg(feature = "bar")]
+    #[wasm_bindgen(js_name = setSbs96)]
+    pub fn set_sbs96(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioSbs96")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::Sbs96::build)
+    }
+
+    /// Sequence logo: stacked letters per position.
+    ///
+    /// JS: `page.setSequenceLogo("a", options);`
+    #[cfg(all(feature = "bar", feature = "sequence"))]
+    #[wasm_bindgen(js_name = setSequenceLogo)]
+    pub fn set_sequence_logo(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioSequenceLogo")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::SequenceLogo::build)
+    }
+}

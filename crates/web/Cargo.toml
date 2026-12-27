@@ -17,7 +17,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "hierarchy", "tile_matrix", "tracks", "annotation-image", "polygon", "ribbon", "network", "sequence", "vector-text", "region_select"]
+default = ["feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "hierarchy", "tile_matrix", "tracks", "annotation-image", "polygon", "ribbon", "network", "sequence", "vector-text", "region_select", "bio"]
 # Series kinds (#620), forwarded to the renderer; on by default.
 # Feynman diagrams.
 feynman = ["renderer/feynman"]
@@ -54,6 +54,9 @@ hierarchy = ["renderer/hierarchy"]
 # Tile matrix series (#648).
 tile_matrix = ["renderer/tile_matrix"]
 sequence = ["renderer/sequence"]
+# One call per bio chart builder (#946): `setVolcano`, `setManhattan`,
+# ... turn registered columns into a chart's document.
+bio = ["renderer/bio"]
 # Lasso and box selection (#684): `selectRegion`.
 region_select = ["renderer/region_select"]
 # Annotation tracks docked beside a plot (#647).

@@ -3,10 +3,7 @@
 
 use super::{BioChart, facts, titled};
 use crate::config::{Category, CategoryGroup, CategoryGroups, TickVisibility};
-use crate::data_config::{
-    BarGroups, CategoryBarMode, CategoryBarOverride, CategoryBarStyle, CategoryBarTarget,
-    StackOrder,
-};
+use crate::data_config::{BarGroups, CategoryBarOverride, CategoryBarStyle, CategoryBarTarget};
 use crate::text::{RichSegment, RichText};
 use crate::{
     Anchor, Annotation, AnnotationKind, CategoryBarSeries, Color, ColumnId, DataRenderType,
@@ -270,9 +267,9 @@ impl SequenceLogo {
             config.legend.visible = false;
             config.set_bar_groups(Some(
                 BarGroups::new()
-                    .with_mode(CategoryBarMode::Stacked)
+                    .with_mode(crate::data_config::CategoryBarMode::Stacked)
                     .with_group_width(0.95)
-                    .with_stack_order(StackOrder::Ascending),
+                    .with_stack_order(crate::data_config::StackOrder::Ascending),
             ));
         }
         chart.set_y_range(0.0, max);

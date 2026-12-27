@@ -1,7 +1,9 @@
 //! Clinical charts (#655, #676, #675, #683): Kaplan–Meier survival, forest,
 //! swimmer and spider plots.
 
-use super::{BioChart, Class, INK, facts, padded, range_of, reference, titled};
+#[cfg(feature = "bar")]
+use super::Class;
+use super::{BioChart, INK, facts, padded, range_of, reference, titled};
 use crate::config::LegendCorner;
 use crate::data_config::{
     DataLineStyleConfig, DataScatterStyleConfig, LineInterpolation, XySeries,
@@ -371,6 +373,7 @@ impl ForestPlot {
 
 /// One kind of event on a [`SwimmerPlot`]: a marker at each of the host's
 /// (time, row) pairs.
+#[cfg(feature = "bar")]
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SwimmerEvent {
@@ -381,6 +384,7 @@ pub struct SwimmerEvent {
     pub row: ColumnId,
 }
 
+#[cfg(feature = "bar")]
 impl SwimmerEvent {
     pub fn new(
         label: impl Into<String>,

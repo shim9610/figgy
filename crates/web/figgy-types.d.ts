@@ -3191,3 +3191,221 @@ export interface FiggyExtraTick {
     mark?: boolean;
     grid?: boolean;
 }
+
+// ---- Bio chart builders (#946): the options of `setVolcano`, `setManhattan`, ...
+// Columns are named by their registered ids; the builders compute no data.
+
+/** A class of a colour code column: its name in the legend and its colour. */
+export interface FiggyBioClass {
+    label: string;
+    color: FiggyColor;
+}
+
+/** A point to name on the plot, at its data coordinates. */
+export interface FiggyBioNamedPoint {
+    name: string;
+    x: number;
+    y: number;
+}
+
+/** Fields left out take the builder's defaults (thresholds 1 and 0.05, Up/Down/Not significant); `null` turns a threshold off. */
+export interface FiggyBioVolcano {
+    fold?: string;
+    log_p?: string;
+    class?: string | null;
+    classes?: FiggyBioClass[];
+    fold_threshold?: number | null;
+    p_threshold?: number | null;
+    names?: FiggyBioNamedPoint[];
+}
+
+export interface FiggyBioMaPlot {
+    mean?: string;
+    fold?: string;
+    class?: string | null;
+    classes?: FiggyBioClass[];
+    fold_threshold?: number | null;
+    names?: FiggyBioNamedPoint[];
+}
+
+export interface FiggyBioManhattan {
+    /** The segment (chromosome) index per variant, a `u32` column. */
+    segment: string;
+    position: string;
+    log_p: string;
+    genome: { segments: { name: string; length: number }[]; order?: number[] | null; gap_fraction?: number };
+    colors?: FiggyColor[];
+    /** p of the genome-wide line, drawn at its -log10. */
+    genome_wide?: number | null;
+    suggestive?: number | null;
+}
+
+export interface FiggyBioQqPlot {
+    expected: string;
+    observed: string;
+}
+
+export interface FiggyBioPaeMatrix {
+    residue: string;
+    matrix: FiggyMatrixRef;
+    max_error?: number;
+}
+
+export interface FiggyBioPlddtStructure {
+    x: string;
+    y: string;
+    z: string;
+    structure: string;
+    plddt: string;
+    highlight?: string | null;
+}
+
+export interface FiggyBioKaplanMeierArm {
+    label: string;
+    color: FiggyColor;
+    time: string;
+    survival: string;
+    /** The censoring marks' (time, survival) columns. */
+    censored?: [string, string] | null;
+    at_risk?: string[];
+}
+
+export interface FiggyBioKaplanMeier {
+    arms: FiggyBioKaplanMeierArm[];
+    at_risk_times?: number[];
+}
+
+export interface FiggyBioForestRow {
+    row: number;
+    estimate: number;
+    low: number;
+    high: number;
+}
+
+export interface FiggyBioForestPlot {
+    names: string[];
+    row: string;
+    estimate: string;
+    low: string;
+    high: string;
+    pooled?: FiggyBioForestRow | null;
+    columns?: { label?: string; cells: string[] }[];
+    log_scale?: boolean;
+    null_value?: number | null;
+}
+
+export interface FiggyBioSwimmerEvent {
+    label: string;
+    shape: FiggyScatterShape;
+    color: FiggyColor;
+    time: string;
+    row: string;
+}
+
+export interface FiggyBioSwimmerPlot {
+    names: string[];
+    row: string;
+    start: string;
+    end: string;
+    response?: string | null;
+    responses?: FiggyBioClass[];
+    events?: FiggyBioSwimmerEvent[];
+}
+
+export interface FiggyBioSpiderGroup {
+    label: string;
+    color: FiggyColor;
+    time: string;
+    change: string;
+}
+
+export interface FiggyBioSpiderPlot {
+    groups: FiggyBioSpiderGroup[];
+    thresholds?: number[];
+}
+
+export type FiggyBioEmbeddingColor =
+    | { Plain: FiggyColor }
+    | { Clusters: { column: string; classes: FiggyBioClass[] } }
+    | { Value: { column: string; map: FiggyColorMap; min: number; max: number; title: string } };
+
+export interface FiggyBioEmbedding {
+    x: string;
+    y: string;
+    color: FiggyBioEmbeddingColor;
+    names?: FiggyBioNamedPoint[];
+    point_size?: number | null;
+}
+
+export interface FiggyBioRidge {
+    label: string;
+    color: FiggyColor;
+    x: string;
+    density: string;
+}
+
+export interface FiggyBioRidgelinePlot {
+    ridges: FiggyBioRidge[];
+    overlap?: number;
+}
+
+export interface FiggyBioScoreGroup {
+    label: string;
+    color: FiggyColor;
+    x: string;
+    y: string;
+}
+
+export interface FiggyBioBiplot {
+    groups: FiggyBioScoreGroup[];
+    /** The loadings' (x, y) columns, drawn as arrows from the origin. */
+    loadings?: [string, string] | null;
+    loading_names?: FiggyBioNamedPoint[];
+    /** The variance explained by the two components, in percent. */
+    explained?: [number, number] | null;
+}
+
+export interface FiggyBioStemClass {
+    label: string;
+    color: FiggyColor;
+    x: string;
+    y: string;
+}
+
+export interface FiggyBioDomainTrack {
+    lane: string;
+    start: string;
+    end: string;
+    names: string[];
+    colors: FiggyColor[];
+}
+
+export interface FiggyBioMutationLollipop {
+    classes: FiggyBioStemClass[];
+    length: number;
+    domains?: FiggyBioDomainTrack | null;
+    names?: FiggyBioNamedPoint[];
+}
+
+export interface FiggyBioMirrorSpectrum {
+    measured: FiggyBioStemClass[];
+    library?: FiggyBioStemClass[];
+    names?: FiggyBioNamedPoint[];
+}
+
+export interface FiggyBioSbs96 {
+    position: string;
+    value: string;
+}
+
+export interface FiggyBioLogoLetter {
+    letter: string;
+    color: FiggyColor;
+    height: string;
+}
+
+export interface FiggyBioSequenceLogo {
+    position: string;
+    letters: FiggyBioLogoLetter[];
+    max_bits?: number | null;
+}
