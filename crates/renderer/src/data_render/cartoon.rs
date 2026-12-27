@@ -397,6 +397,7 @@ mod tests {
                     && !fragment.contains("contour")
                     && !fragment.ends_with("/polar.wgsl")
                     && !fragment.ends_with("/probability.wgsl")
+                    && !fragment.ends_with("/mercator.wgsl")
                     && !fragment.ends_with("/axis_cuts.wgsl")
                     && !fragment.ends_with("molecule_element.wgsl")
                     && !fragment.ends_with("molecule_input.wgsl"),

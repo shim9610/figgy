@@ -529,6 +529,7 @@ impl ContourLabelPipelines {
             "data_render/common/transform.wgsl",
             "data_render/common/axis_cuts.wgsl",
             "data_render/common/probability.wgsl",
+            "data_render/common/mercator.wgsl",
             "data_render/common/axis_scale.wgsl",
             "data_render/common/polar.wgsl",
             "data_render/common/projection.wgsl",
