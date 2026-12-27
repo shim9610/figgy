@@ -86,9 +86,10 @@ fn field_cell_box(t: vec2<f32>) -> FieldCellBox {
 /// hold the gap indices in their `base` words, strictly increasing, and
 /// each gap's own width as f32 bits in `len`.
 ///
-/// A branch-free lower bound with a fixed 32 steps (every `u32` count),
-/// not a `while` that ends on the data: WARP 1.0.20 lost its device
-/// drawing a width read after such a loop, whatever form the read took.
+/// A branch-free lower bound whose step count is the bit length of the
+/// uniform `count` (each step at least halves what is left), not a `while`
+/// that ends on the data: WARP 1.0.20 lost its device drawing a width read
+/// after such a loop, whatever form the read took.
 fn field_cell_gap_half(first: u32, count: u32, key: u32) -> f32 {
     if (count == 0u) {
         return 0.0;
@@ -96,7 +97,9 @@ fn field_cell_gap_half(first: u32, count: u32, key: u32) -> f32 {
     let last = first + count - 1u;
     var lo = first;
     var n = count;
-    for (var step = 0u; step < 32u; step = step + 1u) {
+    // As many steps as `count` has bits: each step at least halves `n`.
+    let steps = 32u - countLeadingZeros(count);
+    for (var step = 0u; step < steps; step = step + 1u) {
         let h = n / 2u;
         let m = lo + h;
         let less = n > 0u && grid[min(m, last)].base < key;
