@@ -383,11 +383,15 @@ fn pictures_draw_what_the_canvas_draws_and_a_pan_keeps_them() {
             from: ratio(0.05, 0.1),
             to: ratio(0.5, 0.8),
             image: gradient,
+            area: crate::ShapeArea::Plot,
+            below: false,
         }),
         Annotation::new(AnnotationKind::Image {
             from: Anchor::Data { x: 0.6, y: 0.2 },
             to: Anchor::Data { x: 0.9, y: 0.6 },
             image: checks,
+            area: crate::ShapeArea::Plot,
+            below: false,
         }),
     ];
     for scale in [1.0f32, 2.0] {
