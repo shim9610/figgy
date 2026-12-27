@@ -236,18 +236,13 @@ impl MutationLollipop {
         let mut chart = chart.with_legend_from(&series);
         chart.config_mut().legend.corner = LegendCorner::TopRight;
         if let Some(domains) = &self.domains {
-            super::check(
-                r,
-                [
-                    domains.lane.as_str(),
-                    domains.start.as_str(),
-                    domains.end.as_str(),
-                ],
-            )?;
+            super::check(r, [domains.start.as_str(), domains.end.as_str()])?;
+            // Every lane the host uses, half a lane of room on each side.
+            let (low, high) = super::facts(r, &domains.lane)?.range.unwrap_or((0.0, 0.0));
             series.push(Self::domain_series(domains)?);
             let mut track = lower_panel(width, main_height, height - main_height, "Residue");
             track.set_x_range(0.0, self.length);
-            track.set_y_range(-0.6, 0.6);
+            track.set_y_range(low - 0.6, high + 0.6);
             {
                 let config = track.config_mut();
                 config.grid.show_major_y = false;

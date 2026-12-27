@@ -637,7 +637,8 @@ fn lollipop_and_mirror_spectrum() {
     r.add_column("lp.y", &counts.as_slice()).unwrap();
     r.add_column("lp.x2", &[300.0, 500.0].as_slice()).unwrap();
     r.add_column("lp.y2", &[5.0, 2.0].as_slice()).unwrap();
-    r.add_column("dom.lane", &[0.0, 0.0].as_slice()).unwrap();
+    // The SH2 domain on a second lane.
+    r.add_column("dom.lane", &[0.0, 1.0].as_slice()).unwrap();
     r.add_column("dom.start", &[81.5, 383.5].as_slice())
         .unwrap();
     r.add_column("dom.end", &[338.5, 468.5].as_slice()).unwrap();
@@ -673,6 +674,14 @@ fn lollipop_and_mirror_spectrum() {
     .unwrap();
     draws(&mut r, "lollipop", &built);
     round_trips("lollipop", &built);
+    // The track holds every lane the host uses.
+    let track = &built.0.config().subplots[0].config.left_y;
+    assert!(
+        track.min < -0.4 && track.max > 1.4,
+        "lanes 0 and 1 in {}..{}",
+        track.min,
+        track.max
+    );
     let at = data_px(&built.0, 250.0, 25.0);
     assert_eq!(point_index(pick(&mut r, &built, at), "class.0"), 2);
 
