@@ -1523,6 +1523,22 @@ pub(crate) trait GlyphSink {
     /// delimiters, radicals, assembled parts) are drawn without it and stay
     /// outlines. Only the vector sink keeps it.
     fn source_char(&mut self, _ch: char) {}
+    /// The ring of a legend mark (#921): glyph `glyph` grown by `reach`
+    /// past its edge, filled in `color`, handed before the glyph itself so
+    /// the glyph is drawn over it. A sink that neither paints nor records
+    /// ink ignores it.
+    #[allow(clippy::too_many_arguments)]
+    fn glyph_ring(
+        &mut self,
+        _font: FontRef<'static>,
+        _glyph: u16,
+        _size: f32,
+        _script: bool,
+        _pen: (f32, f32),
+        _color: &Color,
+        _reach: f32,
+    ) {
+    }
     /// A filled rectangle: rules, dashes, bands, underlines, fraction bars.
     fn rect(&mut self, rect: RectF, color: &Color);
     /// A filled convex polygon through `points`: the lines and dots of a
@@ -1575,6 +1591,26 @@ impl GlyphSink for InkSink<'_> {
                 y: pen.1 + g.ink_top,
                 width: g.ink_right - g.ink_left,
                 height: g.ink_bottom - g.ink_top,
+            });
+        }
+    }
+    fn glyph_ring(
+        &mut self,
+        font: FontRef<'static>,
+        glyph: u16,
+        size: f32,
+        _: bool,
+        pen: (f32, f32),
+        _: &Color,
+        reach: f32,
+    ) {
+        let g = glyph_extents_id(font, size, glyph);
+        if g.ink_right > g.ink_left && g.ink_bottom > g.ink_top {
+            (self.0)(RectF {
+                x: pen.0 + g.ink_left - reach,
+                y: pen.1 + g.ink_top - reach,
+                width: g.ink_right - g.ink_left + 2.0 * reach,
+                height: g.ink_bottom - g.ink_top + 2.0 * reach,
             });
         }
     }
@@ -1649,6 +1685,36 @@ impl GlyphSink for CanvasSink<'_> {
         }
         let hint = glyph_hinting(font, size, self.2, script);
         if let Err(error) = draw_glyph(self.0, font, size, glyph, hint, pen.0, pen.1, color) {
+            self.1 = Some(error);
+        }
+    }
+    /// The glyph's mask stroked `2 * reach` wide, centred on its edge, as
+    /// the text outline (#357) is.
+    fn glyph_ring(
+        &mut self,
+        font: FontRef<'static>,
+        glyph: u16,
+        size: f32,
+        script: bool,
+        pen: (f32, f32),
+        color: &Color,
+        reach: f32,
+    ) {
+        if self.1.is_some() {
+            return;
+        }
+        let hint = glyph_hinting(font, size, self.2, script);
+        if let Err(error) = draw_glyph_stroked(
+            self.0,
+            font,
+            size,
+            glyph,
+            hint,
+            pen.0,
+            pen.1,
+            color,
+            2.0 * reach,
+        ) {
             self.1 = Some(error);
         }
     }
@@ -1902,40 +1968,76 @@ fn place_cell(
             let g = resolved.map_or(GlyphExtents::EMPTY, |(font, glyph)| {
                 glyph_extents_id(font, size, glyph)
             });
-            let pen_advance = match seg.field_em {
-                Some(f) => {
-                    // Center the glyph ink inside the fixed field.
-                    let field = f * base;
+            let has_ink = g.ink_right > g.ink_left && g.ink_bottom > g.ink_top;
+            // A swatch wider than its square (#924) and a ring around the
+            // glyph (#921) grow the field and the ink.
+            let wide = seg.swatch_width_em.filter(|_| seg.field_em.is_some());
+            let ring = seg
+                .swatch_outline
+                .as_ref()
+                .filter(|_| wide.is_none() && ch != SWATCH_SQUARE)
+                .map(|outline| (outline.color, swatch_ring_reach(outline, base)));
+            let field_advance = seg
+                .field_em
+                .map(|f| f * base)
+                .map(|field| wide.map_or(field, |w| field.max(w * base)));
+            let pen_advance = match field_advance {
+                Some(field) => {
+                    // Center the glyph ink (or the wide swatch) inside the
+                    // fixed field.
                     let inset = (field - g.advance) * 0.5;
-                    if let Some((font, glyph)) = resolved {
-                        sink.source_char(ch);
-                        sink.glyph(font, glyph, size, at_script, (pen_x + inset, y), &color);
+                    let ink = |left: f32, width: f32| RectF {
+                        x: left,
+                        y: y + g.ink_top,
+                        width,
+                        height: g.ink_bottom - g.ink_top,
+                    };
+                    let mark = match wide {
+                        Some(w) => ink(pen_x + (field - w * base) * 0.5, w * base),
+                        None => ink(pen_x + inset + g.ink_left, g.ink_right - g.ink_left),
+                    };
+                    if let Some(ground) = &seg.swatch_ground
+                        && wide.is_none()
+                        && sink.paints()
+                        && has_ink
+                    {
+                        place_swatch_ground(sink, mark, ch, ground);
+                    }
+                    match (wide, resolved) {
+                        (Some(_), _) => {
+                            if has_ink {
+                                sink.rect(mark, &color);
+                            }
+                        }
+                        (None, Some((font, glyph))) => {
+                            if let Some((ring_color, reach)) = &ring {
+                                sink.glyph_ring(
+                                    font,
+                                    glyph,
+                                    size,
+                                    at_script,
+                                    (pen_x + inset, y),
+                                    ring_color,
+                                    *reach,
+                                );
+                            }
+                            sink.source_char(ch);
+                            sink.glyph(font, glyph, size, at_script, (pen_x + inset, y), &color);
+                        }
+                        (None, None) => {}
                     }
                     if let Some(pattern) = &seg.swatch_pattern
                         && sink.paints()
-                        && g.ink_right > g.ink_left
-                        && g.ink_bottom > g.ink_top
+                        && has_ink
                     {
-                        let ink = RectF {
-                            x: pen_x + inset + g.ink_left,
-                            y: y + g.ink_top,
-                            width: g.ink_right - g.ink_left,
-                            height: g.ink_bottom - g.ink_top,
-                        };
-                        place_swatch_pattern(sink, ink, pattern, &color, SWATCH_PATTERN_PERIODS);
+                        place_swatch_pattern(sink, mark, pattern, &color, SWATCH_PATTERN_PERIODS);
                     }
                     if let Some(outline) = &seg.swatch_outline
+                        && ring.is_none()
                         && sink.paints()
-                        && g.ink_right > g.ink_left
-                        && g.ink_bottom > g.ink_top
+                        && has_ink
                     {
-                        let ink = RectF {
-                            x: pen_x + inset + g.ink_left,
-                            y: y + g.ink_top,
-                            width: g.ink_right - g.ink_left,
-                            height: g.ink_bottom - g.ink_top,
-                        };
-                        place_swatch_outline(sink, ink, outline, base);
+                        place_swatch_outline(sink, mark, outline, base);
                     }
                     field
                 }
@@ -1949,15 +2051,16 @@ fn place_cell(
                 }
             };
             // A fixed field replaces both the kern and the glyph advance.
-            let adv = match seg.field_em {
-                Some(f) => f * base,
+            let adv = match field_advance {
+                Some(field) => field,
                 None => script.advance(g.advance),
             };
+            let reach = ring.map_or(0.0, |(_, reach)| reach);
             (
                 adv,
                 pen_advance,
-                y_offset + g.ink_top,
-                y_offset + g.ink_bottom,
+                y_offset + g.ink_top - reach,
+                y_offset + g.ink_bottom + reach,
             )
         };
 
@@ -1991,6 +2094,54 @@ fn place_cell(
         width: total_w,
         ascent: max_ascent,
         descent: max_descent,
+    }
+}
+
+/// The filled square, the glyph of a swatch: its outline is drawn inside
+/// it (#825); any other glyph's is a ring around it (#921).
+const SWATCH_SQUARE: char = '\u{25A0}';
+
+/// How far the ring of a legend mark (#921) reaches past its glyph's edge:
+/// the outline's width at the base font size `base`, at least one render
+/// pixel.
+fn swatch_ring_reach(outline: &model::SwatchOutline, base: f32) -> f32 {
+    (outline.width_em * base).max(1.0)
+}
+
+/// The points of a circle's ground, inscribed in its glyph's box.
+const GROUND_CIRCLE_POINTS: usize = 32;
+
+/// How much of an open glyph's box its ground covers (#921), about the
+/// box's centre: the ground stays under the glyph's stroke, so its
+/// antialiased edge never shows outside it.
+const GROUND_SHARE: f32 = 0.9;
+
+/// The ground of an open marker glyph `ch` (#921): the glyph's inside as a
+/// convex polygon in its ink box `ink`, filled in `ground` under the glyph.
+/// A glyph without an inside (`× + |`, the letters) draws none.
+fn place_swatch_ground(sink: &mut dyn GlyphSink, ink: RectF, ch: char, ground: &Color) {
+    let (cx, cy) = (ink.x + ink.width * 0.5, ink.y + ink.height * 0.5);
+    let (hw, hh) = (
+        ink.width * 0.5 * GROUND_SHARE,
+        ink.height * 0.5 * GROUND_SHARE,
+    );
+    let (l, r, t, b) = (cx - hw, cx + hw, cy - hh, cy + hh);
+    match ch {
+        '\u{25CB}' => {
+            let mut points = [(0.0, 0.0); GROUND_CIRCLE_POINTS];
+            for (i, p) in points.iter_mut().enumerate() {
+                let a = i as f32 * std::f32::consts::TAU / GROUND_CIRCLE_POINTS as f32;
+                *p = (cx + hw * a.cos(), cy + hh * a.sin());
+            }
+            sink.polygon(&points, ground);
+        }
+        '\u{25A1}' => sink.polygon(&[(l, t), (r, t), (r, b), (l, b)], ground),
+        '\u{25B3}' => sink.polygon(&[(cx, t), (r, b), (l, b)], ground),
+        '\u{25BD}' => sink.polygon(&[(l, t), (r, t), (cx, b)], ground),
+        '\u{25C1}' => sink.polygon(&[(l, cy), (r, t), (r, b)], ground),
+        '\u{25B7}' => sink.polygon(&[(l, t), (r, cy), (l, b)], ground),
+        '\u{25CA}' => sink.polygon(&[(cx, t), (r, cy), (cx, b), (l, cy)], ground),
+        _ => {}
     }
 }
 

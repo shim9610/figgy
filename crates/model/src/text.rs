@@ -279,11 +279,26 @@ pub struct RichSegment {
     /// drawn over the rule's band: a line's patterned fill (#901); a rule
     /// without a band ignores it. `None` on every other segment.
     pub swatch_pattern: Option<crate::FillPattern>,
-    /// The outline a legend swatch draws around its glyph's square (#825):
-    /// an outlined bar's, box's or range bar's mark
-    /// ([`crate::legend::series_symbol_segments`] sets it). `None` on every
+    /// The outline a legend mark draws around its glyph (#825, #921): an
+    /// outlined bar's, box's, polygon's or marker's mark
+    /// ([`crate::legend::series_symbol_segments`] sets it). On the filled
+    /// square, and on a swatch widened by [`Self::swatch_width_em`], it is
+    /// drawn inside the box; on any other glyph it is a ring `width_em` wide
+    /// outside the glyph's edge, drawn under the glyph. `None` on every
     /// other segment. Ignored on rules.
     pub swatch_outline: Option<SwatchOutline>,
+    /// The inside of an open marker glyph (`○ □ △ ▽ ◁ ▷ ◊`), drawn under
+    /// the glyph (#921): the mark of a marker with a
+    /// [`ground`](crate::data_config::DataScatterStyleConfig::ground).
+    /// Other glyphs and rules ignore it. `None` on every other segment.
+    pub swatch_ground: Option<Color>,
+    /// The width, in em of the segment's font size, of a swatch wider than
+    /// its square (#924): the glyph is drawn as a rectangle this wide and
+    /// as high as the glyph's ink, centred in its field, with the pattern
+    /// and outline filling it; the segment advances by the larger of its
+    /// field and this width. `0.1..=8`. `None` draws the glyph itself.
+    /// Ignored on rules and on segments without a field.
+    pub swatch_width_em: Option<f32>,
 }
 
 /// The outline of a legend swatch (#825): its colour and its width in em
@@ -434,6 +449,10 @@ mod segment_serde {
         swatch_pattern: Option<&'a crate::FillPattern>,
         #[serde(skip_serializing_if = "Option::is_none")]
         swatch_outline: Option<&'a super::SwatchOutline>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        swatch_ground: Option<&'a Color>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        swatch_width_em: Option<f32>,
     }
 
     impl<'a> From<&'a RichSegment> for RichSegmentOut<'a> {
@@ -459,6 +478,8 @@ mod segment_serde {
                 series_id: seg.series_id.as_deref(),
                 swatch_pattern: seg.swatch_pattern.as_ref(),
                 swatch_outline: seg.swatch_outline.as_ref(),
+                swatch_ground: seg.swatch_ground.as_ref(),
+                swatch_width_em: seg.swatch_width_em,
             }
         }
     }
@@ -509,6 +530,14 @@ mod segment_serde {
         /// swatches (#825).
         #[serde(default)]
         swatch_outline: Option<super::SwatchOutline>,
+        /// Additive: absent in every document written before marker grounds
+        /// in legends (#921).
+        #[serde(default)]
+        swatch_ground: Option<Color>,
+        /// Additive: absent in every document written before wide swatches
+        /// (#924).
+        #[serde(default)]
+        swatch_width_em: Option<f32>,
     }
 
     /// The error for a segment that names two character sets.
@@ -545,6 +574,8 @@ mod segment_serde {
                 series_id: wire.series_id,
                 swatch_pattern: wire.swatch_pattern,
                 swatch_outline: wire.swatch_outline,
+                swatch_ground: wire.swatch_ground,
+                swatch_width_em: wire.swatch_width_em,
             })
         }
     }
@@ -627,6 +658,8 @@ impl RichSegment {
             series_id: None,
             swatch_pattern: None,
             swatch_outline: None,
+            swatch_ground: None,
+            swatch_width_em: None,
         }
     }
 
@@ -685,6 +718,22 @@ impl RichSegment {
         }
     }
 
+    /// Sets [`Self::swatch_ground`], for chained construction (#921).
+    pub fn with_swatch_ground(self, ground: Option<Color>) -> Self {
+        Self {
+            swatch_ground: ground,
+            ..self
+        }
+    }
+
+    /// Sets [`Self::swatch_width_em`], for chained construction (#924).
+    pub fn with_swatch_width(self, width_em: Option<f32>) -> Self {
+        Self {
+            swatch_width_em: width_em,
+            ..self
+        }
+    }
+
     /// A glyph centered inside a fixed `width_em × font_size` advance.
     pub fn fielded(text: char, width_em: f32, color: Option<Color>) -> Self {
         Self {
@@ -736,22 +785,24 @@ impl RichText {
 
     /// Whether the text's line height (`0.8..=4` font sizes) and its
     /// swatches' outlines (`0.01..=1` em, a colour of finite components in
-    /// 0..1) and patterns are in range (#825): the part of
+    /// 0..1), grounds (such a colour, #921), widths (`0.1..=8` em, #924)
+    /// and patterns are in range (#825): the part of
     /// [`Self::within_limits`] a legend, which holds any number of entries,
     /// is also held to.
     pub fn spacing_and_swatches_valid(&self) -> bool {
         fn range(v: f32, lo: f32, hi: f32) -> bool {
             v.is_finite() && (lo..=hi).contains(&v)
         }
+        fn color_valid(c: &Color) -> bool {
+            [c.r, c.g, c.b, c.a].into_iter().all(|v| range(v, 0., 1.))
+        }
         self.line_height_em.is_none_or(|v| range(v, 0.8, 4.))
             && self.segments.iter().all(|s| {
                 s.swatch_pattern.is_none_or(|p| p.is_valid())
-                    && s.swatch_outline.is_none_or(|o| {
-                        range(o.width_em, 0.01, 1.)
-                            && [o.color.r, o.color.g, o.color.b, o.color.a]
-                                .into_iter()
-                                .all(|v| range(v, 0., 1.))
-                    })
+                    && s.swatch_outline
+                        .is_none_or(|o| range(o.width_em, 0.01, 1.) && color_valid(&o.color))
+                    && s.swatch_ground.is_none_or(|c| color_valid(&c))
+                    && s.swatch_width_em.is_none_or(|w| range(w, 0.1, 8.))
             })
     }
 

@@ -371,6 +371,46 @@ fn scatter_symbol(shape: &ScatterShape, color: Color) -> Vec<RichSegment> {
     )]
 }
 
+/// The legend glyph of a marker drawn with `scatter`'s style, `field_em`
+/// wide (#921), as the size legend draws the same marker: a filled shape
+/// in its point colour, ringed by its outline when the series sets one; an
+/// open shape, a cross, a plus and a tick in the outline colour (the point
+/// colour when none is set), an open shape over its ground.
+fn marker_segment(
+    scatter: &crate::data_config::DataScatterStyleConfig,
+    field_em: f32,
+) -> RichSegment {
+    let shape = &scatter.point_shape;
+    let (base, filled) = crate::internal::chrome::marker_base_shape(shape);
+    let outline_color = scatter.outline_color.unwrap_or(scatter.point_color);
+    if filled {
+        let outlined = scatter.outline_color.is_some() || scatter.outline_width.is_some();
+        RichSegment::fielded(
+            scatter_shape_char(shape),
+            field_em,
+            Some(scatter.point_color),
+        )
+        .with_swatch_outline(swatch_outline(
+            outlined,
+            scatter
+                .outline_width
+                .unwrap_or(crate::internal::chrome::MARKER_OUTLINE_WIDTH_PX),
+            outline_color,
+        ))
+    } else {
+        // A cross, a plus and a tick have no inside.
+        let ground = scatter.ground.filter(|_| !matches!(base, 4 | 8 | 13));
+        RichSegment::fielded(scatter_shape_char(shape), field_em, Some(outline_color))
+            .with_swatch_ground(ground)
+    }
+}
+
+/// A marker sample: the marker's glyph centered in the symbol field, with
+/// its outline and ground (#921).
+fn marker_symbol(scatter: &crate::data_config::DataScatterStyleConfig) -> Vec<RichSegment> {
+    vec![marker_segment(scatter, SYMBOL_FIELD_EM)]
+}
+
 /// A filled swatch: the filled square glyph, with the series' fill pattern
 /// drawn over it (#790) and its outline around it (#825).
 fn swatch_symbol(
@@ -386,6 +426,26 @@ fn swatch_symbol(
                 .with_swatch_outline(outline)
         })
         .collect()
+}
+
+/// The swatch outline of a polygon or fish series whose polygons are
+/// `fill`ed and outlined by `outline` (#921): the outline's colour, or the
+/// fill's when it names none, at the outline's opacity.
+fn polygon_swatch_outline(
+    outline: Option<&crate::polygon::PolygonOutline>,
+    fill: Color,
+) -> Option<crate::text::SwatchOutline> {
+    let outline = outline?;
+    let color = outline.color.unwrap_or(fill);
+    let alpha = (color.a * outline.opacity).clamp(0.0, 1.0);
+    swatch_outline(alpha > 0.0, outline.width_px, Color { a: alpha, ..color })
+}
+
+/// The swatch outline of a tile matrix glyph outlined by `outline` (#921).
+fn tile_swatch_outline(
+    outline: Option<&crate::data_config::TileOutline>,
+) -> Option<crate::text::SwatchOutline> {
+    outline.and_then(|outline| swatch_outline(true, outline.width, outline.color))
 }
 
 /// The swatch outline of a series outlined `width_px` wide in `color`
@@ -406,9 +466,8 @@ fn swatch_outline(on: bool, width_px: f32, color: Color) -> Option<crate::text::
 /// The rules take the line's colour and the glyph the points' colour, so a
 /// series whose line and points differ shows both (#824).
 fn line_scatter_symbol_with_style(
-    shape: &ScatterShape,
+    marker: impl FnOnce(f32) -> RichSegment,
     line_color: Color,
-    point_color: Color,
     style: LineStylePreset,
     band: Option<Color>,
     width_px: Option<f32>,
@@ -416,11 +475,7 @@ fn line_scatter_symbol_with_style(
     let glyph_em = 0.7;
     let rule_em = (SYMBOL_FIELD_EM - glyph_em) * 0.5;
     let rule = |width_em| styled_rule(width_em, line_color, style, band, width_px);
-    vec![
-        rule(rule_em),
-        RichSegment::fielded(scatter_shape_char(shape), glyph_em, Some(point_color)),
-        rule(rule_em),
-    ]
+    vec![rule(rule_em), marker(glyph_em), rule(rule_em)]
 }
 
 /// Arrow sample: a rule for the shaft, as thick as the series' shaft
@@ -449,8 +504,13 @@ pub fn symbol_segments(kind: &LegendEntryKind, color: Color) -> Vec<RichSegment>
         LegendEntryKind::Line => line_symbol(color, LineStylePreset::Solid, None, None),
         LegendEntryKind::Scatter => scatter_symbol(&ScatterShape::CircleFilled, color),
         LegendEntryKind::LineScatter => line_scatter_symbol_with_style(
-            &ScatterShape::CircleFilled,
-            color,
+            |em| {
+                RichSegment::fielded(
+                    scatter_shape_char(&ScatterShape::CircleFilled),
+                    em,
+                    Some(color),
+                )
+            },
             color,
             LineStylePreset::Solid,
             None,
@@ -549,9 +609,12 @@ fn series_mark_unpatterned(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> V
         }) => blank_symbol(),
         // A bar reads as a filled swatch; the glyph is already in the shape
         // table, so no new symbol machinery.
-        DataRenderType::Histogram(HistogramSeries { bar }) => {
-            scatter_symbol(&ScatterShape::SquareFilled, bar.fill_color)
-        }
+        // A bar reads as a filled swatch, ringed by the bar's border (#921).
+        DataRenderType::Histogram(HistogramSeries { bar }) => swatch_symbol(
+            bar.fill_color,
+            None,
+            swatch_outline(bar.border_color.a > 0.0, bar.border_width, bar.border_color),
+        ),
         // Contour lines are lines. When a fill is under them the line is still
         // the mark — the fill's colours belong to the colourbar.
         DataRenderType::Field(crate::data_config::FieldSeries {
@@ -591,14 +654,22 @@ fn series_mark_unpatterned(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> V
             crate::polygon::PolygonColor::Value { .. } => {
                 colormap.map_or_else(blank_symbol, colormap_symbol)
             }
-            _ => scatter_symbol(&ScatterShape::SquareFilled, polygons.color),
+            _ => swatch_symbol(
+                polygons.color,
+                None,
+                polygon_swatch_outline(polygons.outline.as_ref(), polygons.color),
+            ),
         },
         // A fish series reads as its polygons do (#674).
         DataRenderType::Fish(fish) => match fish.color_by {
             crate::polygon::PolygonColor::Value { .. } => {
                 colormap.map_or_else(blank_symbol, colormap_symbol)
             }
-            _ => scatter_symbol(&ScatterShape::SquareFilled, fish.color),
+            _ => swatch_symbol(
+                fish.color,
+                None,
+                polygon_swatch_outline(fish.outline.as_ref(), fish.color),
+            ),
         },
         // An edge series reads as its stroke, or the colourbar's ramp when a
         // value colours it (#669).
@@ -715,9 +786,14 @@ fn series_mark_unpatterned(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> V
         // A ribbon band reads as a filled swatch and a ribbon stroke as the
         // line it is drawn with (#649).
         DataRenderType::Ribbon(ribbon) => match ribbon.mode {
-            crate::ribbon::RibbonMode::Band => {
-                scatter_symbol(&ScatterShape::SquareFilled, ribbon.color)
-            }
+            crate::ribbon::RibbonMode::Band => swatch_symbol(
+                ribbon.color,
+                None,
+                ribbon
+                    .outline
+                    .as_ref()
+                    .and_then(|outline| swatch_outline(true, outline.width, outline.color)),
+            ),
             crate::ribbon::RibbonMode::Stroke => {
                 line_symbol(ribbon.color, ribbon.line_style, None, Some(ribbon.width))
             }
@@ -729,9 +805,17 @@ fn series_mark_unpatterned(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> V
             Some(crate::data_config::TileGlyph {
                 shape: crate::data_config::TileShape::Marker(shape),
                 color,
+                outline,
                 ..
-            }) => scatter_symbol(shape, *color),
-            Some(glyph) => scatter_symbol(&ScatterShape::SquareFilled, glyph.color),
+            }) => vec![
+                RichSegment::fielded(scatter_shape_char(shape), SYMBOL_FIELD_EM, Some(*color))
+                    .with_swatch_outline(tile_swatch_outline(outline.as_ref())),
+            ],
+            Some(glyph) => swatch_symbol(
+                glyph.color,
+                None,
+                tile_swatch_outline(glyph.outline.as_ref()),
+            ),
             None => blank_symbol(),
         },
         // A dependency link reads as the line it is drawn with (#357).
@@ -745,8 +829,7 @@ fn series_mark_unpatterned(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> V
             let band = line_fill_band(&line);
             match radar.scatter_style() {
                 Some(scatter) => line_scatter_symbol_with_style(
-                    &scatter.point_shape,
-                    radar.color,
+                    |em| marker_segment(&scatter, em),
                     radar.color,
                     LineStylePreset::Solid,
                     band,
@@ -764,15 +847,14 @@ fn series_mark_unpatterned(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> V
             scatter: Some(scatter),
             line: None,
             ..
-        }) => scatter_symbol(&scatter.point_shape, scatter.point_color),
+        }) => marker_symbol(scatter),
         DataRenderType::Xy(crate::data_config::XySeries {
             scatter: Some(scatter),
             line: Some(line),
             ..
         }) => line_scatter_symbol_with_style(
-            &scatter.point_shape,
+            |em| marker_segment(scatter, em),
             line.line_color,
-            scatter.point_color,
             line.line_style,
             line_fill_band(line),
             Some(line.line_width),
@@ -796,14 +878,13 @@ fn series_mark_unpatterned(cfg: &SeriesConfig, colormap: Option<&ColorMap>) -> V
             });
             match (scatter, line) {
                 (Some(scatter), Some(line)) => line_scatter_symbol_with_style(
-                    &scatter.point_shape,
+                    |em| marker_segment(scatter, em),
                     line.line_color,
-                    scatter.point_color,
                     line.line_style,
                     band,
                     Some(line.line_width),
                 ),
-                (Some(scatter), None) => scatter_symbol(&scatter.point_shape, scatter.point_color),
+                (Some(scatter), None) => marker_symbol(scatter),
                 (None, Some(line)) => line_symbol(
                     line.line_color,
                     line.line_style,
@@ -1049,11 +1130,24 @@ pub fn update_legend_symbols_preserving_text(
         let Some(cfg) = entry_series(span.series_id(content), position, series) else {
             continue;
         };
-        let symbol = series_symbol_segments(cfg, colormap);
+        let mut symbol = series_symbol_segments(cfg, colormap);
+        keep_swatch_width(&content.segments[span.symbol.clone()], &mut symbol);
         content.segments.splice(span.symbol, symbol);
         replaced += 1;
     }
     replaced
+}
+
+/// Give the swatch of `symbol` the width the host chose for the swatch of
+/// `old`, the symbol it replaces (#924): the width is the host's, not the
+/// series'.
+fn keep_swatch_width(old: &[RichSegment], symbol: &mut [RichSegment]) {
+    let Some(width) = old.iter().find_map(|segment| segment.swatch_width_em) else {
+        return;
+    };
+    for segment in symbol.iter_mut().filter(|segment| !segment.rule) {
+        segment.swatch_width_em = Some(width);
+    }
 }
 
 /// The entry that stands for series `series_id`: the one whose symbol names
@@ -1171,10 +1265,12 @@ fn colors_within(a: &[RichSegment], b: &[RichSegment]) -> bool {
 }
 
 /// Whether two symbol segments draw the same mark: the same glyph or rule,
-/// dash, thickness, field width, swatch fill pattern (#790) and swatch
-/// outline (#825). Text style and the series tag are not part of the mark.
+/// dash, thickness, field width, swatch fill pattern (#790), swatch
+/// outline (#825) and ground (#921). Text style, the series tag and the
+/// host's swatch width (#924) are not part of the mark.
 fn same_mark_segment(a: &RichSegment, b: &RichSegment) -> bool {
     a.text == b.text
+        && a.swatch_ground == b.swatch_ground
         && a.rule == b.rule
         && a.rule_dash == b.rule_dash
         && a.rule_thickness_em == b.rule_thickness_em
@@ -2445,6 +2541,319 @@ mod mismatch_tests {
         );
         update_legend_symbols_preserving_text(&mut text, &series, None);
         assert!(legend_symbol_mismatches(&text, &series, None).is_empty());
+    }
+
+    /// Every marker shape, in declaration order.
+    const ALL_SHAPES: [ScatterShape; 27] = [
+        ScatterShape::Circle,
+        ScatterShape::CircleFilled,
+        ScatterShape::Square,
+        ScatterShape::SquareFilled,
+        ScatterShape::Triangle,
+        ScatterShape::TriangleFilled,
+        ScatterShape::TriangleDown,
+        ScatterShape::TriangleDownFilled,
+        ScatterShape::TriangleLeft,
+        ScatterShape::TriangleLeftFilled,
+        ScatterShape::TriangleRight,
+        ScatterShape::TriangleRightFilled,
+        ScatterShape::Diamond,
+        ScatterShape::DiamondFilled,
+        ScatterShape::Cross,
+        ScatterShape::CrossFilled,
+        ScatterShape::Plus,
+        ScatterShape::PlusFilled,
+        ScatterShape::Pentagon,
+        ScatterShape::PentagonFilled,
+        ScatterShape::Hexagon,
+        ScatterShape::HexagonFilled,
+        ScatterShape::Octagon,
+        ScatterShape::OctagonFilled,
+        ScatterShape::Star,
+        ScatterShape::StarFilled,
+        ScatterShape::Tick,
+    ];
+
+    fn marker_series(
+        shape: ScatterShape,
+        point: Color,
+        outline: Option<(Color, f32)>,
+        ground: Option<Color>,
+        line_color: Option<Color>,
+    ) -> SeriesConfig {
+        let scatter = crate::data_config::DataScatterStyleConfig {
+            point_color: point,
+            point_shape: shape,
+            ..crate::defaults::data_scatter_style_config()
+        }
+        .with_outline_color(outline.map(|(c, _)| c))
+        .with_outline_width(outline.map(|(_, w)| w))
+        .with_ground(ground);
+        SeriesConfig {
+            render_type: DataRenderType::Xy(crate::data_config::XySeries {
+                scatter: Some(scatter),
+                line: line_color.map(|line_color| DataLineStyleConfig {
+                    line_color,
+                    ..crate::defaults::data_line_style_config()
+                }),
+                errors: None,
+                stem: None,
+            }),
+            ..line("s", Color::BLACK)
+        }
+    }
+
+    /// The marker glyph of a series' legend symbol: the lone glyph, or the
+    /// one between the rules of a line with markers.
+    fn marker_glyph(cfg: &SeriesConfig) -> RichSegment {
+        let symbol = series_symbol_segments(cfg, None);
+        let glyphs: Vec<_> = symbol.into_iter().filter(|s| !s.rule).collect();
+        assert_eq!(glyphs.len(), 1);
+        glyphs.into_iter().next().unwrap()
+    }
+
+    /// #921: the legend mark of a marker carries the outline and the ground
+    /// the plot draws, alone and on a line, for every shape: a filled
+    /// shape in its point colour ringed by its outline, an open shape, a
+    /// cross, a plus and a tick in the outline colour, an open shape over
+    /// its ground. Before, every mark was the glyph in the point colour.
+    #[test]
+    fn marker_marks_carry_the_outline_and_ground_the_plot_draws() {
+        let white = Color::new(1.0, 1.0, 1.0, 1.0);
+        let red = Color::new(0.8, 0.0, 0.0, 1.0);
+        let grey = Color::new(0.6, 0.6, 0.6, 1.0);
+        let blue = Color::new(0.0, 0.0, 1.0, 1.0);
+        for shape in ALL_SHAPES {
+            let shape = &shape;
+            let (base, filled) = crate::internal::chrome::marker_base_shape(shape);
+            let has_inside = !matches!(base, 4 | 8 | 13);
+            for line_color in [None, Some(blue)] {
+                // Without the #821 fields: the glyph in the point colour.
+                let plain =
+                    marker_glyph(&marker_series(shape.clone(), white, None, None, line_color));
+                assert_eq!(plain.color, Some(white), "{shape:?}");
+                assert_eq!(plain.swatch_outline, None, "{shape:?}");
+                assert_eq!(plain.swatch_ground, None, "{shape:?}");
+                let mark = marker_glyph(&marker_series(
+                    shape.clone(),
+                    white,
+                    Some((red, 2.0)),
+                    Some(grey),
+                    line_color,
+                ));
+                assert_eq!(mark.text, scatter_shape_char(shape));
+                if filled {
+                    assert_eq!(mark.color, Some(white), "{shape:?}");
+                    assert_eq!(
+                        mark.swatch_outline,
+                        Some(crate::text::SwatchOutline {
+                            color: red,
+                            width_em: 2.0 / LEGEND_NOMINAL_FONT_PX,
+                        }),
+                        "{shape:?}"
+                    );
+                    assert_eq!(mark.swatch_ground, None, "{shape:?}");
+                } else {
+                    assert_eq!(mark.color, Some(red), "{shape:?}");
+                    assert_eq!(mark.swatch_outline, None, "{shape:?}");
+                    assert_eq!(mark.swatch_ground, has_inside.then_some(grey), "{shape:?}");
+                }
+                // An outline width alone rings a filled shape in its point
+                // colour; an outline colour alone at the default width.
+                let mut width_only = marker_series(shape.clone(), white, None, None, line_color);
+                if let DataRenderType::Xy(xy) = &mut width_only.render_type {
+                    xy.scatter.as_mut().unwrap().outline_width = Some(3.5);
+                }
+                let width_only = marker_glyph(&width_only);
+                if filled {
+                    assert_eq!(
+                        width_only.swatch_outline.map(|o| (o.color, o.width_em)),
+                        Some((white, 3.5 / LEGEND_NOMINAL_FONT_PX)),
+                        "{shape:?}"
+                    );
+                }
+                let mut colour_only = marker_series(shape.clone(), white, None, None, line_color);
+                if let DataRenderType::Xy(xy) = &mut colour_only.render_type {
+                    let s = xy.scatter.as_mut().unwrap();
+                    s.outline_color = Some(red);
+                }
+                let colour_only = marker_glyph(&colour_only);
+                if filled {
+                    assert_eq!(
+                        colour_only.swatch_outline.map(|o| (o.color, o.width_em)),
+                        Some((red, 1.5 / LEGEND_NOMINAL_FONT_PX)),
+                        "{shape:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// #921: the marks of a legend refreshed from outlined markers match
+    /// their series, and a stale mark without the ground is reported.
+    #[test]
+    fn a_mark_without_the_markers_ground_is_reported() {
+        let grey = Color::new(0.6, 0.6, 0.6, 1.0);
+        let blue = Color::new(0.0, 0.0, 1.0, 1.0);
+        let plain = marker_series(ScatterShape::Square, blue, None, None, None);
+        let mut text = derived(std::slice::from_ref(&plain));
+        let mut grounded = plain.clone();
+        if let DataRenderType::Xy(xy) = &mut grounded.render_type {
+            xy.scatter.as_mut().unwrap().ground = Some(grey);
+        }
+        let series = [grounded];
+        assert_eq!(
+            legend_symbol_mismatches(&text, &series, None)[0].reason,
+            LegendMismatch::MarkDiffers
+        );
+        update_legend_symbols_preserving_text(&mut text, &series, None);
+        assert!(legend_symbol_mismatches(&text, &series, None).is_empty());
+    }
+
+    /// #921, the same loss in other marks: a histogram's border, a polygon
+    /// or fish series' outline (its own colour when it names none, at its
+    /// opacity), a ribbon band's outline and a tile glyph's outline ring
+    /// their swatches as the plot does.
+    #[test]
+    fn swatches_carry_the_outline_every_series_draws() {
+        let fill = Color::new(0.2, 0.6, 0.2, 1.0);
+        let ink = Color::new(0.1, 0.1, 0.1, 1.0);
+        let outline_of = |render_type: DataRenderType| {
+            let cfg = SeriesConfig {
+                render_type,
+                ..line("s", Color::BLACK)
+            };
+            let symbol = series_symbol_segments(&cfg, None);
+            assert_eq!(symbol.len(), 1);
+            symbol[0].swatch_outline.map(|o| (o.color, o.width_em))
+        };
+        let em = |px: f32| px / LEGEND_NOMINAL_FONT_PX;
+        let bar = crate::data_config::DataBarStyleConfig {
+            fill_color: fill,
+            border_color: ink,
+            border_width: 2.0,
+            ..crate::defaults::data_bar_style_config()
+        };
+        assert_eq!(
+            outline_of(DataRenderType::Histogram(HistogramSeries {
+                bar: bar.clone()
+            })),
+            Some((ink, em(2.0)))
+        );
+        let borderless = crate::data_config::DataBarStyleConfig {
+            border_width: 0.0,
+            ..bar
+        };
+        assert_eq!(
+            outline_of(DataRenderType::Histogram(HistogramSeries {
+                bar: borderless
+            })),
+            None
+        );
+        let own = crate::polygon::PolygonOutline {
+            opacity: 0.5,
+            ..crate::polygon::PolygonOutline::new(3.0)
+        };
+        assert_eq!(
+            outline_of(DataRenderType::Polygons(
+                crate::polygon::PolygonSeries::new(fill).with_outline(Some(own))
+            )),
+            Some((Color { a: 0.5, ..fill }, em(3.0)))
+        );
+        assert_eq!(
+            outline_of(DataRenderType::Polygons(
+                crate::polygon::PolygonSeries::new(fill)
+            )),
+            None
+        );
+        let inked = crate::polygon::PolygonOutline {
+            color: Some(ink),
+            ..crate::polygon::PolygonOutline::new(1.0)
+        };
+        assert_eq!(
+            outline_of(DataRenderType::Fish(
+                crate::fish::FishSeries::new(fill).with_outline(Some(inked))
+            )),
+            Some((ink, em(1.0)))
+        );
+        let end = crate::ribbon::RibbonEnd::new(
+            "a",
+            Some("b".into()),
+            crate::ribbon::RibbonLane::Fixed(0.0),
+        );
+        assert_eq!(
+            outline_of(DataRenderType::Ribbon(
+                crate::ribbon::RibbonSeries::new(
+                    end.clone(),
+                    end,
+                    crate::ribbon::RibbonMode::Band,
+                    fill
+                )
+                .with_outline(Some(crate::ribbon::RibbonOutline::new(ink, 1.4)))
+            )),
+            Some((ink, em(1.4)))
+        );
+        let outline = Some(crate::data_config::TileOutline::new(ink, 2.8));
+        for shape in [
+            crate::data_config::TileShape::Rect,
+            crate::data_config::TileShape::Marker(ScatterShape::CircleFilled),
+        ] {
+            assert_eq!(
+                outline_of(DataRenderType::TileMatrix(
+                    crate::data_config::TileMatrixSeries::new(vec![
+                        crate::data_config::TileGlyph::new("g", fill)
+                            .with_shape(shape)
+                            .with_outline(outline),
+                    ])
+                )),
+                Some((ink, em(2.8)))
+            );
+        }
+    }
+
+    /// #924: a swatch's width is the host's: a refresh of the legend keeps
+    /// it on the new mark, it is not a mismatch, and it round-trips and
+    /// holds its range.
+    #[cfg(feature = "bar")]
+    #[test]
+    fn a_hosts_swatch_width_survives_a_refresh() {
+        let mut bars = SeriesConfig::category_bars("a", "x", "y");
+        let mut text = derived(std::slice::from_ref(&bars));
+        for segment in text.segments.iter_mut().filter(|s| s.field_em.is_some()) {
+            segment.swatch_width_em = Some(2.0);
+        }
+        assert!(legend_symbol_mismatches(&text, std::slice::from_ref(&bars), None).is_empty());
+        let DataRenderType::CategoryBars(b) = &mut bars.render_type else {
+            unreachable!()
+        };
+        b.color = Color::new(0.0, 0.0, 1.0, 1.0);
+        assert_eq!(
+            update_legend_symbols_preserving_text(&mut text, std::slice::from_ref(&bars), None),
+            1
+        );
+        let marks: Vec<_> = text
+            .segments
+            .iter()
+            .filter(|s| s.field_em.is_some())
+            .collect();
+        assert!(!marks.is_empty());
+        assert!(marks.iter().all(|s| s.swatch_width_em == Some(2.0)));
+        assert!(
+            marks
+                .iter()
+                .all(|s| s.color == Some(Color::new(0.0, 0.0, 1.0, 1.0)))
+        );
+        assert!(text.spacing_and_swatches_valid());
+        for bad in [0.05, 9.0, f32::NAN] {
+            let mut wide = text.clone();
+            for segment in wide.segments.iter_mut().filter(|s| s.field_em.is_some()) {
+                segment.swatch_width_em = Some(bad);
+            }
+            assert!(!wide.spacing_and_swatches_valid(), "{bad}");
+        }
+        let mut grounded = text.clone();
+        grounded.segments[0].swatch_ground = Some(Color::new(2.0, 0.0, 0.0, 1.0));
+        assert!(!grounded.spacing_and_swatches_valid());
     }
 
     /// #825: a legend's line height out of range is refused with the chart.
