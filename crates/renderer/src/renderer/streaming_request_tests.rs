@@ -1047,7 +1047,7 @@ fn packed_view_pick_reduces_across_bounded_submission_batches() {
 fn packed_view_redraw_matches_exact_stream_pixels_after_zoom() {
     let _font_registration = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let x = [0.3, 0.3, -5.0, -5.0, 0.7, 0.7, 0.8, 0.8].to_vec();
     let y = [0.5, 2.0, 2.0, -5.0, -5.0, 0.5, 0.5, 2.0].to_vec();
     let bindings = [
@@ -1206,7 +1206,7 @@ fn zero_configured_view_limit_disables_candidate_without_changing_stream_draw() 
 fn packed_view_combined_errorbar_redraw_matches_exact_stream_pixels() {
     let _font_registration = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let x = vec![0.3, 0.4, -0.1, 0.6, 0.7, 0.8, 0.9, 1.0];
     let y = vec![0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0];
     let e = vec![0.1, 0.1, 0.5, 0.1, 0.1, 0.1, 0.1, 0.1];
@@ -5628,7 +5628,7 @@ fn progressive_fit_releases_resources_across_repeated_cancel_and_refit() {
 fn fitted_stream_two_passes_reveal_exact_chunks_before_completion() {
     let _font_registration = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     use std::cell::RefCell;
     struct Observed {
         column: Vec<f32>,
@@ -5846,7 +5846,7 @@ fn fitted_stream_two_passes_reveal_exact_chunks_before_completion() {
 fn initial_fit_rescales_earlier_points_with_logarithmic_and_inverted_axes() {
     let _font_registration = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for (logarithmic, inverted) in [(false, false), (false, true), (true, false), (true, true)] {
         let (mut r, chart, _) = renderer(2);
         let mut config = r.chart_config(chart).unwrap().clone();
@@ -6017,7 +6017,7 @@ fn explicit_chart_restore_supersedes_pending_stream_fit() {
 fn packed_view_resize_reuses_rows_and_matches_fresh_stream() {
     let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for markers in [false, true] {
         let (mut r, id, _) = renderer(2);
         if markers {
@@ -6176,7 +6176,7 @@ fn packed_view_resize_reuses_rows_and_matches_fresh_stream() {
 fn completed_stream_grid_toggle_recomposes_without_source_replay() {
     let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for cache in [false, true] {
         let (mut r, id, _) = renderer(2);
         let mut config = r.chart_config(id).unwrap().clone();
@@ -6267,7 +6267,7 @@ fn completed_stream_grid_toggle_recomposes_without_source_replay() {
 fn progressive_replay_styled_fit_finishes_exactly_and_cancel_retires_snapshots() {
     let font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for style in [
         DrawStyle::Sketch(Default::default()),
         DrawStyle::Milkyway(Default::default()),

@@ -55,7 +55,7 @@ fn guide_pixels(rgba: &[u8]) -> usize {
 fn a_drag_shows_its_guide_until_release_and_no_export_draws_it() {
     let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut r = renderer();
     let config = titled_config();
     let id = r.register_chart(config.clone(), Vec::new()).unwrap();

@@ -2214,7 +2214,7 @@ fn frame_values(
 fn matrix(resident: bool, cache: bool) {
     let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut failures = Vec::new();
     let suites = [
         (baseline(), edits()),
@@ -2578,7 +2578,7 @@ fn histogram_orientation_round_trip_refreshes_first_frame_without_reupload() {
     use crate::data_config::{BarOrientation, DataBarStyleConfig};
     let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut config = baseline();
     config.bottom_x.min = 0.0;
     config.bottom_x.max = 1.0;
@@ -3221,7 +3221,7 @@ fn feynman_family() -> EditFamily {
 fn series_family_edits_refresh_first_frame_without_reupload() {
     let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for family in [
         line_fill_and_step_family(),
         stem_family(),
@@ -3310,7 +3310,7 @@ fn vector_3d_edits_refresh_first_frame_without_reupload() {
     };
     let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut config = baseline_with_colorbar();
     config.legend.visible = false;
     config.set_view_3d(Some(crate::View3d::default()));
@@ -3494,7 +3494,7 @@ fn molecule_edits_refresh_first_frame_without_reupload() {
     };
     let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut config = baseline_with_colorbar();
     config.legend.visible = false;
     config.set_view_3d(Some(crate::View3d::default()));
@@ -3715,7 +3715,7 @@ fn cartoon_edits_refresh_first_frame_without_reupload() {
     use crate::{CartoonColor, CartoonHelix, CartoonSeries, CartoonStyle};
     let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut config = baseline_with_colorbar();
     config.legend.visible = false;
     config.set_view_3d(Some(crate::View3d::default()));
@@ -3913,7 +3913,7 @@ fn ssot_selection_edits_replace_only_the_overlay() {
     use crate::config::{DataSelectionsConfig, PickedDataRef};
     let font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let cases: &[(&str, fn(&mut DataSelectionsConfig))] = &[
         ("visible", |s| s.visible = false),
         ("highlight_color", |s| {
@@ -4057,7 +4057,7 @@ fn ssot_selection_edits_replace_only_the_overlay() {
 fn ssot_cached_fit_restores_secondary_axes_without_replaying_data() {
     let _font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (mut r, id) = fixture(&baseline(), false, false);
     frame(&mut r, id, false);
     r.request_stream_auto_fit(id, 0.0).unwrap();
@@ -4118,7 +4118,7 @@ fn monotonic_edits_refresh_first_frame_or_go_through_the_full_call() {
     };
     let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut config = baseline();
     config.legend.visible = false;
     config.bottom_x.min = 0.0;
@@ -4321,7 +4321,7 @@ fn ssot_genomic_axis_edits_rewrite_the_start_table_without_upload() {
     use std::sync::Arc;
     let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     fn genomic(c: &mut Config) -> &mut crate::genomic::GenomicAxis {
         c.bottom_x.genomic.as_mut().unwrap()
     }
@@ -4457,7 +4457,7 @@ fn compressed_genomic_pipelines_are_created_only_for_a_compressed_axis() {
     use crate::renderer::device::GenomicPipeline;
     let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let c = baseline_with_genomic();
     let (mut r, id) = genomic_fixture(&c);
     let _ = frame(&mut r, id, true);
@@ -4523,7 +4523,7 @@ fn ssot_category_order_edits_write_one_shared_table_without_column_upload() {
     use std::sync::Arc;
     let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut c = baseline();
     c.bottom_x.categories = Some(
         ["s0", "s1", "s2"]

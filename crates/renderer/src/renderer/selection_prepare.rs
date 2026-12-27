@@ -989,7 +989,7 @@ mod tests {
     fn selected_row_geometry_matches_resident_global_point_and_bin_overrides() {
         let _font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
             .lock()
-            .unwrap();
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (device, queue) = data_render::shared_device().expect("selection parity GPU required");
         let mut renderer = Renderer::try_new_with_sample_count(
             RendererDevice::new(device, queue).expect("figgy poll thread"),

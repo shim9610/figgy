@@ -49,7 +49,7 @@ fn pump_with_selection(f: &mut Fixture, operation: StreamingOperation) {
 fn heatmap_selection_matches_resident_with_bounded_axis_neighbours() {
     let _font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for (centers, interpolated, cy, same_axis) in [
         (false, false, false, false),
         (true, false, true, false),

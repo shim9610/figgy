@@ -108,7 +108,7 @@ fn display(
 fn progressive_replay_selects_one_image_without_double_alpha_or_blank_suffix() {
     let _font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (device, queue) = crate::data_render::shared_device().unwrap();
     for samples in [1, 4] {
         for opaque in [false, true] {
