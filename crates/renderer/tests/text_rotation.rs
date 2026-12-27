@@ -675,3 +675,51 @@ fn staggered_groups_put_the_same_names_on_the_same_rows() {
         }
     }
 }
+
+/// Long names with every second one empty (#937), as a host writes only
+/// every nth name: each run between blanks holds one name, so starting the
+/// rows again at every blank (#898) puts them all on the first row. They
+/// are dealt over the named labels instead, and no two boxes overlap.
+#[test]
+fn every_second_name_empty_still_staggers_apart() {
+    let mut chart = Chart::sized(480, 320)
+        .with_x_title("Treatment")
+        .with_y_title("Response");
+    chart.with_decoration_change(|c| {
+        c.bottom_x.categories = Some(
+            (0..12)
+                .map(|i| {
+                    let name = if i % 2 == 0 {
+                        format!("A rather long treatment name {}", i + 1)
+                    } else {
+                        String::new()
+                    };
+                    Category::new(i.to_string(), name)
+                })
+                .collect(),
+        );
+    });
+    chart.fit_layout();
+    let labels = texts(chart.config(), &AxisLabelElement { side: Side::Bottom });
+    assert_eq!(labels.len(), 6, "the named labels");
+    let rows = labels
+        .iter()
+        .map(|(rect, _)| rect.y)
+        .fold(Vec::<f32>::new(), |mut seen, y| {
+            if !seen.iter().any(|s| (s - y).abs() < 6.0) {
+                seen.push(y);
+            }
+            seen
+        });
+    assert!(rows.len() > 1, "staggered over rows: {rows:?}");
+    for i in 0..labels.len() {
+        for j in i + 1..labels.len() {
+            let (a, b) = (labels[i].0, labels[j].0);
+            let apart = a.x + a.width <= b.x
+                || b.x + b.width <= a.x
+                || a.y + a.height <= b.y
+                || b.y + b.height <= a.y;
+            assert!(apart, "labels {i} and {j} overlap: {a:?} {b:?}");
+        }
+    }
+}

@@ -607,6 +607,81 @@ mod break_map_tests {
             "{majors:?}"
         );
         assert!(!majors.contains(&502.0), "{majors:?}");
+        // A cut moved wholly below the range (a zoom) is dropped from the
+        // map: its interval is not the lowest piece's.
+        let mut z = axis(20.0, 1000.0, &[(1.0, 10.0), (100.0, 500.0)], 0.04);
+        z.major_spacing = 20.0;
+        z.breaks.as_mut().unwrap().ranges[0].interval_after = Some(7.0);
+        z.breaks.as_mut().unwrap().ranges[1].interval_after = Some(100.0);
+        let (pieces, count) = crate::tick::piece_ticks(&z).expect("pieces of their own");
+        assert_eq!(count, 2);
+        assert_eq!(pieces[0].spacing, 20.0, "{:?}", &pieces[..count]);
+    }
+
+    // #938: a cut sets the minor count of the piece above it; the lowest
+    // piece keeps the axis' count, and an axis whose cuts set none draws
+    // the minors it drew before, also with pieces of their own.
+    #[test]
+    fn a_cut_sets_the_minor_count_of_the_piece_above_it() {
+        let minors =
+            |a: &crate::config::AxisOptions| crate::internal::chrome::minor_tick_values_of(a, None);
+        // A control at 0 alone below the cut, doses from 10 up.
+        let mut a = axis(-1.0, 100.0, &[(1.0, 10.0)], 0.04);
+        a.major_spacing = 10.0;
+        a.minor_count = 4;
+        let before = minors(&a);
+        assert!(before.iter().any(|v| *v < 1.0) && before.iter().any(|v| *v > 10.0));
+        // Unset counts change nothing, nor does a count equal to the axis'.
+        a.breaks.as_mut().unwrap().ranges[0].minor_count_after = Some(4);
+        assert_eq!(minors(&a), before);
+        // No minors below the cut; four per major above it.
+        a.minor_count = 0;
+        let after = minors(&a);
+        assert!(!after.iter().any(|v| *v < 1.0), "{after:?}");
+        assert_eq!(
+            after,
+            before
+                .iter()
+                .copied()
+                .filter(|v| *v > 10.0)
+                .collect::<Vec<_>>()
+        );
+        assert!(!after.is_empty());
+        // The other way round: minors below the cut only, and a cut whose
+        // count is 0 on an axis that draws them.
+        a.minor_count = 4;
+        a.breaks.as_mut().unwrap().ranges[0].minor_count_after = Some(0);
+        let below = minors(&a);
+        assert_eq!(
+            below,
+            before
+                .iter()
+                .copied()
+                .filter(|v| *v < 1.0)
+                .collect::<Vec<_>>()
+        );
+        // Pieces with intervals of their own (#831) take the counts too.
+        a.breaks.as_mut().unwrap().ranges[0].interval_after = Some(20.0);
+        a.breaks.as_mut().unwrap().ranges[0].minor_count_after = Some(1);
+        let own = minors(&a);
+        assert!(own.contains(&30.0) && !own.contains(&20.0), "{own:?}");
+        assert!(!own.contains(&25.0), "{own:?}");
+        // The pairing follows the value on an inverted axis.
+        let mut r = a.clone();
+        r.inverted = true;
+        assert_eq!(minors(&r), own);
+        // A cut moved wholly below the range (a zoom) is dropped from the
+        // map and leaves the lowest piece the axis' count.
+        let mut z = axis(20.0, 100.0, &[(1.0, 10.0), (40.0, 60.0)], 0.04);
+        z.major_spacing = 10.0;
+        z.minor_count = 0;
+        z.breaks.as_mut().unwrap().ranges[0].minor_count_after = Some(4);
+        assert!(minors(&z).is_empty(), "{:?}", minors(&z));
+        // A cut whose top is just inside the range stays in the map and
+        // keeps its count for the piece above it.
+        z.min = 10.0 - 1e-12;
+        z.minor_count = 0;
+        assert!(!minors(&z).is_empty(), "a cut just inside lost its count");
     }
 
     #[test]

@@ -5787,3 +5787,23 @@ Every difference is within the runs' spread; peak memory is unchanged
 (violins 161 MiB, filled line 138–140 MiB after the first frame). Chromium
 with SwiftShader and the Windows WARP adapter were not run for this change:
 the final 0.20 run covers them.
+
+**Resolved (the section above named the wrong cause).** On a Windows PC with
+CI's pinned WARP (`d3d10warp.dll` 1.0.20, the nuget package
+`ci/setup_windows.py` installs; Windows' own WARP 10.0.26100 draws every
+case) the device loss reproduces in `heatmap_cell_style_render` alone, at
+the first draw, not at pipeline creation. Bisecting the entry there: #827's
+shader draws; any form of using a gap's width read from the grid table
+after the `while` binary search that ends on the data loses the device
+(read inside or after the loop, whole-struct or per-field load, `bitcast`
+or `f32()`, clamped, rounded through an integer, index clamped in range);
+the same search returning a uniform width draws. `field_cell_gap_half` is
+now a branch-free lower bound with a fixed 32 steps (enough for every
+`u32` count, so no count limit) followed by one read, and
+`field_cell_edge_px` is #922's four calls again. On WARP 1.0.20 that draws
+`heatmap_cell_style_render` (8) and `heatmap_gap_widths_render` (4), and
+`shader_consistency` passes. The outline search keeps its `while` (WARP
+draws it). Cost: each styled fragment runs 32 steps per searched side
+instead of about log2 of the gap count; only `fs_field_cell_style` and
+`pick_field_cell_style` run it, plain heat maps do not. Timings were not
+taken; the final 0.20 shader capture covers the styled entries.
