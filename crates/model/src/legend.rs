@@ -2275,6 +2275,7 @@ mod mismatch_tests {
     /// a band carries it, the glyph between two rules does not, and a line
     /// without a fill carries none. A monotonic line's fill does the same.
     #[test]
+    #[cfg(feature = "helpers")]
     fn a_patterned_line_fill_carries_its_pattern_on_the_band() {
         let pattern = crate::FillPattern::new(crate::FillPatternKind::Diagonal);
         let red = Color::new(1.0, 0.0, 0.0, 1.0);
