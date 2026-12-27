@@ -1284,6 +1284,7 @@ mod tests {
             breaks: crate::data_render::NO_BREAKS,
             break_info: crate::data_render::NO_BREAK_INFO,
             scale_prob: crate::data_render::NO_PROBABILITY,
+            marker_window: crate::data_render::NO_MARKER_WINDOW,
         }
     }
 

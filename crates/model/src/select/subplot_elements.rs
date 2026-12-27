@@ -80,6 +80,7 @@ pub(crate) fn edit_subplot(
             bar_groups,
             line_offsets,
             plot_background,
+            clip_markers,
             background,
             // A subplot's layout is the document's: the drag fixes the
             // document's below.
@@ -113,6 +114,7 @@ pub(crate) fn edit_subplot(
             bar_groups,
             line_offsets,
             plot_background,
+            clip_markers,
             background,
             layout_state: stored.layout_state,
             // The document owns the drag option; the stored one stays.

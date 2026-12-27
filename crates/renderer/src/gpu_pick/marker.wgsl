@@ -223,6 +223,10 @@ fn pick_marker_candidate(
     if marker.hidden || !pick_is_finite(marker.radius) {
         return pick_invalid_candidate(series_order);
     }
+    // A marker centred outside the marker window is not drawn (#895).
+    if !ternary && !pick_marker_kept(x, y) {
+        return pick_invalid_candidate(series_order);
+    }
     var point_px = pick_data_px(x, y);
     if pick_variant(PICK_VARIANT_CATEGORY_JITTER) && pick_query_params.category_slot.y != 0u {
         point_px = pick_category_jitter_px(point_index, x, y);

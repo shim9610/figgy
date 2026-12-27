@@ -1132,7 +1132,9 @@ impl PrepareContext<'_> {
         pieces: &super::composite::DataPieces,
     ) -> [Option<super::frame::PieceTransform>; super::composite::MAX_DATA_PIECES] {
         let mut out = super::frame::no_piece_transforms();
-        if !pieces.shifted() {
+        // A broken axis with whole markers (#895) gives every piece its own
+        // transform too ([`Self::shifted_piece_maps`]).
+        if !pieces.shifted() && !(pieces.whole_markers() && pieces.rects().len() > 1) {
             return out;
         }
         let base = data_render::scatter_transform_from_config(config);
@@ -1151,14 +1153,24 @@ impl PrepareContext<'_> {
         pieces: &super::composite::DataPieces,
     ) -> [Option<data_render::ScatterTransform>; super::composite::MAX_DATA_PIECES] {
         let mut out = [None; super::composite::MAX_DATA_PIECES];
-        if !pieces.shifted() {
+        // Markers drawn whole past the plot edge (#895) on a broken axis:
+        // every piece draws at a transform of its own whose marker window
+        // is its band, so each marker is drawn by the one piece it lies in.
+        let windows = pieces.whole_markers() && pieces.rects().len() > 1;
+        if !pieces.shifted() && !windows {
             return out;
         }
-        for (slot, shift) in out.iter_mut().zip(pieces.shifts()) {
-            if shift[0] == 0.0 && shift[1] == 0.0 {
+        for ((slot, shift), band) in out.iter_mut().zip(pieces.shifts()).zip(pieces.bands()) {
+            if shift[0] == 0.0 && shift[1] == 0.0 && !windows {
                 continue;
             }
             let mut transform = base;
+            if windows {
+                // The band is where the piece lies on screen, so the
+                // unshifted map places it; the shift below only moves the
+                // piece's samples into it.
+                transform.marker_window = base.marker_window_of(*band);
+            }
             for axis in 0..2 {
                 transform.data_to_panel_offset[axis] +=
                     (shift[axis] * f64::from(base.data_to_panel_scale[axis])) as f32;
@@ -1447,10 +1459,14 @@ pub(super) fn draw_panel_composite(
     let fills = steps != CompositeSteps::Bodies;
     let bodies = steps != CompositeSteps::Fills;
     let issue_bodies =
-        |pass: &mut wgpu::RenderPass<'_>, list: &[data_render::SeriesLayers<'_>]| match steps {
-            CompositeSteps::All => data_render::issue_series_bodies(pass, list),
+        |pass: &mut wgpu::RenderPass<'_>,
+         list: &[data_render::SeriesLayers<'_>],
+         markers: Option<data_render::MarkerScissor>| match steps {
+            CompositeSteps::All => data_render::issue_series_bodies(pass, list, markers),
             CompositeSteps::Fills => data_render::issue_series_fills(pass, list),
-            CompositeSteps::Bodies => data_render::issue_series_bodies_without_fills(pass, list),
+            CompositeSteps::Bodies => {
+                data_render::issue_series_bodies_without_fills(pass, list, markers)
+            }
         };
     let three_d = series
         .piece(0)
@@ -1490,6 +1506,22 @@ pub(super) fn draw_panel_composite(
             y: y0,
             width: x1 - x0,
             height: y1 - y0,
+        })
+    };
+    // Markers drawn whole past the plot edge (#895): under the whole
+    // composite, within the ink mask's box, each piece's transform hiding
+    // the markers centred outside it.
+    let whole = Rect {
+        x: 0,
+        y: 0,
+        width: w,
+        height: h,
+    };
+    let markers = |piece: &Rect| {
+        let wide = cut(&whole).filter(|_| data.whole_markers())?;
+        Some(data_render::MarkerScissor {
+            piece: [piece.x, piece.y, piece.width, piece.height],
+            markers: [wide.x, wide.y, wide.width, wide.height],
         })
     };
     let scissor = |pass: &mut wgpu::RenderPass<'_>, piece: &Rect| {
@@ -1565,7 +1597,7 @@ pub(super) fn draw_panel_composite(
                     data_render::issue_series_surfaces(&mut pass, series_list);
                 }
             } else if !two_passes {
-                issue_bodies(&mut pass, series_list);
+                issue_bodies(&mut pass, series_list, markers(&piece));
             }
         }
     }
@@ -1585,7 +1617,7 @@ pub(super) fn draw_panel_composite(
         });
         for (piece, series_list) in pieces() {
             scissor(&mut pass, &piece);
-            issue_bodies(&mut pass, series_list);
+            issue_bodies(&mut pass, series_list, markers(&piece));
         }
     }
 }

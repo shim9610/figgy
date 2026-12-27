@@ -46,7 +46,9 @@ struct Transform {
     // Probability axes (#209): (code x, code y, 0, 0), 0 linear or log,
     // 1 normal, 2 Weibull, 3 logistic. A code, never a mix weight.
     scale_prob: vec4<f32>,
-};  // 304 B (vec4 array at offset 64, stride 16; polar vec4s at 112 and 128; ternary vec4s at 144 and 160; breaks at 176, stride 16; break_info at 272)
+    // Where a marker's centre must lie (#895, `marker_kept`).
+    marker_window: vec4<f32>,
+};  // 320 B (vec4 array at offset 64, stride 16; polar vec4s at 112 and 128; ternary vec4s at 144 and 160; breaks at 176, stride 16; break_info at 272; scale_prob at 288; marker_window at 304)
 
 // A function that hands the whole `transform` to more than one call reads it
 // once into a local, `let tf = transform;`, and passes that: a compiler

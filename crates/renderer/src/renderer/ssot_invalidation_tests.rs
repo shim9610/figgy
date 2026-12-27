@@ -66,6 +66,20 @@ fn edits() -> Vec<Edit> {
         Some(crate::Color::from_rgb8(250, 246, 236)),
         Prefix
     );
+    // Markers drawn whole past the plot edge (#895): the data transforms'
+    // marker windows and the data pass's scissors; no chrome raster. The
+    // baseline's markers may not reach the edge, so the pixels may stay.
+    // The stream pass refuses it (rule 8).
+    cases.push(Edit {
+        name: "clip_markers",
+        apply: |c| c.clip_markers = Some(false),
+        work: Work::Packed,
+        differs: true,
+        raster: false,
+        annotation: false,
+        pixels: Pixels::Any,
+        streams: false,
+    });
     cases.push(Edit {
         name: "identical config",
         apply: |_| {},
@@ -2404,6 +2418,7 @@ fn config_fields_are_classified() {
         bar_groups: _,      // "bar_groups (None -> Some)" + resident display mutations
         line_offsets: _,    // "line_offsets (None -> Some)" + resident display mutations
         plot_background: _, // edit!(plot_background): Prefix, raster
+        clip_markers: _,    // "clip_markers": Packed, no raster
         background: _,      // edit!(background): Prefix, raster
         layout_state: _,    // layout_state_* tests: no raster, no pixels
         snap_to_guides: _,  // interaction option (#440): no raster, no pixels

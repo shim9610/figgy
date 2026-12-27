@@ -7791,6 +7791,16 @@ fn streamed_series_are_rejected_per_family() {
             RuleKind::StreamedMarkerPaint,
         ),
         (
+            "markers drawn whole past the plot edge",
+            {
+                let mut config = base.clone();
+                config.clip_markers = Some(false);
+                config
+            },
+            value_mapped_scatter_series("stream", None, None),
+            RuleKind::StreamedWholeMarkers,
+        ),
+        (
             "tick",
             base.clone(),
             {

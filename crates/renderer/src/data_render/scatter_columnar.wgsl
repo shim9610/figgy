@@ -47,6 +47,18 @@ struct VsTernaryIn {
     @location(3) c: vec2<f32>,
 };
 
+// Whether a marker centred at `center_ndc` is drawn (#895): inside the
+// transform's `marker_window` (x0, y0, x1, y1 in the panel's NDC: the data
+// area or the piece the transform draws, when the chart draws markers
+// whole past the plot edge), or anywhere when the window is empty (x1 <=
+// x0: the scissor clips the markers). Non-short-circuit `&` / `|` (#363).
+fn marker_kept(t: Transform, center_ndc: vec2<f32>) -> bool {
+    let w = t.marker_window;
+    let inside = (center_ndc.x >= w.x) & (center_ndc.x <= w.z)
+        & (center_ndc.y >= w.y) & (center_ndc.y <= w.w);
+    return (w.z <= w.x) | inside;
+}
+
 // The precise marker's vertex at `center_ndc`, placed by its entry; a
 // sample that is not `valid` is not drawn.
 fn scatter_vertex(in: VsIn, valid: bool, center_ndc: vec2<f32>) -> VsOut {
@@ -58,7 +70,8 @@ fn scatter_vertex(in: VsIn, valid: bool, center_ndc: vec2<f32>) -> VsOut {
 // `point_radius_px` on screen either way, at the point's depth.
 fn scatter_vertex_clip(in: VsIn, valid: bool, clip: vec4<f32>) -> VsOut {
     let tf = transform;
-    if (!valid) {
+    // A marker centred outside the marker window is not drawn (#895).
+    if (!valid || !marker_kept(tf, clip.xy / clip.w)) {
         var masked: VsOut;
         masked.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
         return masked;
@@ -413,7 +426,7 @@ fn mapped_vertex(in: VsMappedIn, inst: u32, valid: bool, center_ndc: vec2<f32>) 
 // chart, the perspective divisor on a 3D one; see `scatter_vertex_clip`).
 fn mapped_vertex_clip(in: VsMappedIn, inst: u32, valid: bool, clip: vec4<f32>) -> VsMappedOut {
     let tf = transform;
-    if (!valid) {
+    if (!valid || !marker_kept(tf, clip.xy / clip.w)) {
         var masked: VsMappedOut;
         masked.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
         return masked;
@@ -607,7 +620,7 @@ struct VsPickRingOut {
 // The ring's vertex around the marker at `center_ndc`.
 fn ring_vertex(in: VsIn, inst: u32, valid: bool, center_ndc: vec2<f32>) -> VsPickRingOut {
     let tf = transform;
-    if (!valid) {
+    if (!valid || !marker_kept(tf, center_ndc)) {
         var masked: VsPickRingOut;
         masked.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
         return masked;
@@ -634,7 +647,7 @@ fn ring_vertex(in: VsIn, inst: u32, valid: bool, center_ndc: vec2<f32>) -> VsPic
 // The mapped ring's vertex around the marker at `center_ndc`.
 fn mapped_ring_vertex(in: VsMappedIn, inst: u32, valid: bool, center_ndc: vec2<f32>) -> VsPickRingOut {
     let tf = transform;
-    if (!valid) {
+    if (!valid || !marker_kept(tf, center_ndc)) {
         var masked: VsPickRingOut;
         masked.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
         return masked;

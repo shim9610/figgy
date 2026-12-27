@@ -149,6 +149,8 @@ impl ChartViewState {
             // as they are when a view state moves the ranges.
             line_offsets: _,
             plot_background: _,
+            // How markers are clipped (#895): not the mapping.
+            clip_markers: _,
             background: _,
             // Who owns the layout: not part of the data-to-screen mapping.
             layout_state: _,
@@ -222,6 +224,8 @@ impl ChartViewState {
             bar_groups: _,
             line_offsets: _,
             plot_background: _,
+            // How markers are clipped (#895): not the mapping.
+            clip_markers: _,
             background: _,
             // Who owns the layout: not part of the data-to-screen mapping.
             layout_state: _,

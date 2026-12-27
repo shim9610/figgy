@@ -280,6 +280,7 @@ pub(crate) fn config() -> Config {
         // Every series drawn where its values are.
         line_offsets: None,
         plot_background: None,
+        clip_markers: None,
         background: None,
         // Drawn as stored: a chart made by `Chart::sized` asks for its fit.
         layout_state: LayoutState::Fixed,
