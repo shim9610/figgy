@@ -5839,3 +5839,28 @@ Every difference is within the runs' spread; peak memory is unchanged
 (violins 161 MiB, filled line 138–140 MiB after the first frame). Chromium
 with SwiftShader and the Windows WARP adapter were not run for this change:
 the final 0.20 run covers them.
+
+**Step count (follow-up to #941).** A fixed 32 steps cost the styled entries
+time where gaps are set. Lavapipe, release, a 1920×1080 export of a
+256×256 heat map with a 1 px border, median of six frames, two runs each
+(ms; plain = no cell style, border only = no gap list, so no search):
+
+| Shader | plain | border only | 2 gaps per axis | 255 gaps per axis |
+|---|---:|---:|---:|---:|
+| before #922 (one width) | 200 / 209 | 256 / 242 | 248 / 266 | 268 / 249 |
+| #922 (`while`) | 210 / 189 | 232 / 230 | 251 / 252 | 261 / 263 |
+| #941 (32 fixed steps) | 207 / 202 | 269 / 228 | 321 / 292 | 337 / 291 |
+| this change (bit length of the count) | 219 / 206 | 286 / 232 | 263 / 240 | 272 / 250 |
+
+The loop now runs `32 - countLeadingZeros(count)` steps, the bit length of
+the uniform gap count; every step at least halves what is left, so that is
+enough for any count (no count limit). The bound is uniform, not read from
+the data. The spread between runs is about ±20 ms (export and readback
+included); the 32-step version was the only one slower with gaps.
+
+On an NVIDIA GeForce RTX 4070 Ti (Vulkan, driver 617.14), the same scene and
+the same four shaders measure within each other's run-to-run spread (about
+74–76 ms per export in every case with fewer gaps, 49–50 ms with 255 gaps per
+axis); there the export's other work hides the shader. WARP 1.0.20 draws
+`heatmap_cell_style_render` (8), `heatmap_gap_widths_render` (4) and passes
+`shader_consistency` (11) with this change, with no device loss.
