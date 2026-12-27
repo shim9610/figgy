@@ -1277,7 +1277,8 @@ pub fn piece_ticks(
     for (drawn, raw) in map.pieces().zip(map.raw_pieces()) {
         let (a, b) = (axis.min + raw.0 * span, axis.min + raw.1 * span);
         let data_low = a.min(b);
-        let given = cut_below(cuts, data_low, span.abs()).map(|cut| cut.interval_after);
+        let given = cut_below(cuts, data_low, axis.min.min(axis.max), span.abs())
+            .map(|cut| cut.interval_after);
         let (a, b) = axis.shown_interval(a, b);
         let (low, high) = (a.min(b), a.max(b));
         if !(high > low) {
@@ -1327,15 +1328,21 @@ const EMPTY_PIECE: PieceTicks = PieceTicks {
 /// highest cut whose upper edge is at or below `low`, the piece's lower
 /// edge in data units, or `None` for the lowest piece, which has no cut
 /// below. Matching by value keeps the pairing on a reversed axis and when
-/// a cut outside the range is dropped from the map.
+/// a cut outside the range is dropped from the map; a cut whose upper edge
+/// is at or below the axis' lower end, `floor`, is outside it and never
+/// pairs (the map drops it), so the lowest piece keeps the axis' settings.
 fn cut_below(
     cuts: &[crate::config::AxisBreak],
     low: f64,
+    floor: f64,
     span: f64,
 ) -> Option<&crate::config::AxisBreak> {
     let tolerance = 1e-9 * span.max(f64::MIN_POSITIVE);
     cuts.iter()
-        .filter(|cut| cut.from.max(cut.to) <= low + tolerance)
+        .filter(|cut| {
+            let top = cut.from.max(cut.to);
+            top > floor + tolerance && top <= low + tolerance
+        })
         .max_by(|x, y| x.from.max(x.to).total_cmp(&y.from.max(y.to)))
 }
 
@@ -1348,7 +1355,8 @@ fn piece_minor_count(
     cuts: &[crate::config::AxisBreak],
     data_low: f64,
 ) -> usize {
-    cut_below(cuts, data_low, (axis.max - axis.min).abs())
+    let floor = axis.min.min(axis.max);
+    cut_below(cuts, data_low, floor, (axis.max - axis.min).abs())
         .and_then(|cut| cut.minor_count_after)
         .unwrap_or(axis.minor_count)
         .min(MAX_MINOR_SUBDIVISIONS - 1)

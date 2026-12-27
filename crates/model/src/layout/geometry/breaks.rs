@@ -607,6 +607,15 @@ mod break_map_tests {
             "{majors:?}"
         );
         assert!(!majors.contains(&502.0), "{majors:?}");
+        // A cut moved wholly below the range (a zoom) is dropped from the
+        // map: its interval is not the lowest piece's.
+        let mut z = axis(20.0, 1000.0, &[(1.0, 10.0), (100.0, 500.0)], 0.04);
+        z.major_spacing = 20.0;
+        z.breaks.as_mut().unwrap().ranges[0].interval_after = Some(7.0);
+        z.breaks.as_mut().unwrap().ranges[1].interval_after = Some(100.0);
+        let (pieces, count) = crate::tick::piece_ticks(&z).expect("pieces of their own");
+        assert_eq!(count, 2);
+        assert_eq!(pieces[0].spacing, 20.0, "{:?}", &pieces[..count]);
     }
 
     // #938: a cut sets the minor count of the piece above it; the lowest
@@ -661,6 +670,13 @@ mod break_map_tests {
         let mut r = a.clone();
         r.inverted = true;
         assert_eq!(minors(&r), own);
+        // A cut moved wholly below the range (a zoom) is dropped from the
+        // map and leaves the lowest piece the axis' count.
+        let mut z = axis(20.0, 100.0, &[(1.0, 10.0), (40.0, 60.0)], 0.04);
+        z.major_spacing = 10.0;
+        z.minor_count = 0;
+        z.breaks.as_mut().unwrap().ranges[0].minor_count_after = Some(4);
+        assert!(minors(&z).is_empty(), "{:?}", minors(&z));
     }
 
     #[test]
