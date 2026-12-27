@@ -278,6 +278,12 @@ export class FiggyPage {
             ? target.guard(name, own.bind(receiver))
             : own;
         }
+        if (BIO_CALLS.has(name)) {
+          return target.guard(name, (id, options) => {
+            requireBio(target.raw, name);
+            return target.raw[name](id, objectArg(options, "options"));
+          });
+        }
         const value = target.raw[name];
         return typeof value === "function"
           ? target.guard(name, value.bind(target.raw))
@@ -1016,35 +1022,46 @@ async function mapSettledAtOnce(promises) {
   return settled;
 }
 
-// The bio chart calls (#946): a Cargo feature of the wasm build (`bio`,
-// off by default); without it each is refused with `feature_disabled`.
-const BIO_CALLS = new Set([
-  "setVolcano",
-  "setMaPlot",
-  "setManhattan",
-  "setQqPlot",
-  "setPaeMatrix",
-  "setPlddtStructure",
-  "setKaplanMeier",
-  "setForestPlot",
-  "setSwimmerPlot",
-  "setSpiderPlot",
-  "setEmbedding",
-  "setRidgelinePlot",
-  "setBiplot",
-  "setMutationLollipop",
-  "setMirrorSpectrum",
-  "setSbs96",
-  "setSequenceLogo",
+// The bio chart calls (#946): the `bio` Cargo feature of the wasm build,
+// off by default, and for some calls another feature too. A call the
+// build lacks is refused with `feature_disabled`, naming what to build
+// with.
+const BIO_CALLS = new Map([
+  ["setVolcano", []],
+  ["setMaPlot", []],
+  ["setManhattan", ["genomic"]],
+  ["setQqPlot", []],
+  ["setPaeMatrix", ["field"]],
+  ["setPlddtStructure", ["molecule"]],
+  ["setKaplanMeier", []],
+  ["setForestPlot", ["bar"]],
+  ["setSwimmerPlot", ["bar"]],
+  ["setSpiderPlot", []],
+  ["setEmbedding", []],
+  ["setRidgelinePlot", []],
+  ["setBiplot", []],
+  ["setMutationLollipop", []],
+  ["setMirrorSpectrum", []],
+  ["setSbs96", ["bar"]],
+  ["setSequenceLogo", ["bar", "sequence"]],
 ]);
 
 function requireBio(raw, name) {
-  if (typeof raw[name] !== "function") {
+  if (typeof raw[name] === "function") {
+    return;
+  }
+  // `setVolcano` needs `bio` alone, so its absence means no bio at all.
+  if (typeof raw.setVolcano !== "function") {
     throw figgyError(
       "feature_disabled",
       "this figgy build has no bio charts: build the wasm package with the `bio` feature",
     );
   }
+  const features = BIO_CALLS.get(name).map((feature) => `\`${feature}\``).join(" and ");
+  throw figgyError(
+    "feature_disabled",
+    `this figgy build has no ${name}: it also needs the ${features} feature`,
+  );
 }
 
 function figgyError(code, message) {
