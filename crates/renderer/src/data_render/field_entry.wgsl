@@ -140,20 +140,22 @@ fn field_cell_edge_px(t: vec2<f32>, s: FieldCellBox) -> vec4<f32> {
     if (field.cell_px.y <= 0.0) {
         return d;
     }
-    let first = field.cell.x;
-    let gx = field.cell.y;
-    let gy = field.cell.z;
-    var inset = vec4<f32>(
-        0.0,
-        field_cell_gap_half(first, gx, s.xi),
-        0.0,
-        field_cell_gap_half(first + gx, gy, s.yi),
-    );
-    if (s.xi > 0u) {
-        inset.x = field_cell_gap_half(first, gx, s.xi - 1u);
-    }
-    if (s.yi > 0u) {
-        inset.z = field_cell_gap_half(first + gx, gy, s.yi - 1u);
+    // One search per side in a loop body, not four inlined searches: the
+    // inlined form grew the entry past what WARP compiles reliably (#222).
+    // Sides 0 and 1 search the x list for the gaps before and after cell
+    // `xi`, sides 2 and 3 the y list for `yi`.
+    var inset = vec4<f32>(0.0);
+    for (var side = 0u; side < 4u; side = side + 1u) {
+        let along_y = side >= 2u;
+        let cell = select(s.xi, s.yi, along_y);
+        let after = (side & 1u) == 1u;
+        if (after || cell > 0u) {
+            inset[side] = field_cell_gap_half(
+                field.cell.x + select(0u, field.cell.y, along_y),
+                select(field.cell.y, field.cell.z, along_y),
+                select(cell - 1u, cell, after),
+            );
+        }
     }
     return d - inset;
 }

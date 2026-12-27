@@ -5729,3 +5729,29 @@ Timings were not taken for this change: the pipelines a plain heat map
 compiles run the same code as before (#827's table above holds for them),
 and the styled entries differ by one f32 read per found gap. The final
 0.20 run's shader capture covers both.
+
+## One gap search per side in a loop (WARP lib regression after #922)
+
+After #922 the `windows-2025 / dx12 / lib` job lost its WARP device near the
+end of the heat map series in
+`resident_display::mutation::every_leaf_that_changes_the_resident_bodies_changes_the_key`
+(two runs, on f46f2f69 and 2e046f25; it passed on bee6e081). On lavapipe the
+test passes, and neither the renderer's GPU ledger (live bytes after each
+leaf, peak 3.6 MB) nor the process's resident memory (190 MB to 567 MB over
+the panel suite, mostly pipelines compiled once per renderer) differs between
+16275224 and 2e046f25: no leaf keeps a buffer it should free. The only change
+#922 made on that path is the heat map cell style code, so
+`field_cell_edge_px` (`field_entry.wgsl`) now runs one `field_cell_gap_half`
+call in a loop body over the four sides instead of four inlined searches,
+the mitigation that fixed the WARP entry size failure in #222. The result is
+the same (`heatmap_cell_style_render`, `heatmap_gap_widths_render` pass
+unchanged); only the cell style's own entries (`fs_field_cell_style`,
+`pick_field_cell_style`, and the gap test the cell style selection reaches)
+run this code. No binding, layout, struct, entry point or pipeline changes;
+the prewarm contract is regenerated (only source keys move).
+
+WGSL bytes: `field_entry.wgsl` grows by 345 bytes (the comment included),
+spliced only into `field`: 158,681 → 159,026 (basic set), 181,601 → 181,946
+(full set). Timings were not taken: plain heat maps do not reach this code,
+and the final 0.20 run's shader capture covers the styled entries. Only the
+WARP job can confirm the device no longer drops.

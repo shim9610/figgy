@@ -32,7 +32,7 @@ fn supply(
 fn heatmap_runtime_offscreen_draw_is_empty_but_fit_and_pick_remain_exact() {
     let _font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for (origin, target) in [((0, 0), (16, 16)), ((800, 600), (360, 240))] {
         let mut f = setup(false, false, false, 1, 2);
         let mut config = f.chart.config().clone();
@@ -187,7 +187,7 @@ impl crate::HiLoColumnSource for PartialFailure {
 fn heatmap_runtime_fit_and_pick_writer_failure_retire_before_tight_budget_retry() {
     let _font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for picking in [false, true] {
         let mut f = setup(false, false, false, 1, 2);
         let operation = if picking {

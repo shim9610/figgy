@@ -64,7 +64,7 @@ fn title_bounds(r: &mut RadialCache, chart: &RadialChart) -> crate::layout::Rect
 fn a_radial_title_drag_snaps_shows_its_guide_until_release_and_no_export_draws_it() {
     let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut r = renderer();
     let mut c = chart();
     c.decorations.selected = Some(DecorationId::ChartTitle);
@@ -171,7 +171,7 @@ fn a_radial_title_drag_snaps_shows_its_guide_until_release_and_no_export_draws_i
 fn a_radial_label_snaps_to_another_decoration_and_the_modifier_turns_it_off() {
     let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut r = renderer();
     let mut c = chart();
     let label = DecorationId::RadialLabel(RadialTarget::main(0));

@@ -1661,7 +1661,7 @@ mod tests {
     fn raster_splits_underlay_and_overlay_and_reports_skips() {
         let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
             .lock()
-            .unwrap();
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let layer = AnnotationLayer::new().with_visible(true).with_items(vec![
             Annotation::new(AnnotationKind::Span {
                 axis: AnnotationAxis::X,
@@ -1784,7 +1784,7 @@ mod tests {
     fn radial_space_rejects_data_anchors_with_a_warning() {
         let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
             .lock()
-            .unwrap();
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut s = space();
         s.x = AxisSpace::NONE;
         s.y = AxisSpace::NONE;

@@ -403,7 +403,7 @@ fn read_display(r: &mut Renderer, texture: &wgpu::Texture) -> Vec<u8> {
 fn stream_selection_preserves_data_ticket_and_atomically_replaces_ordered_suffix() {
     let _font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (mut r, mut resident, id, view, mut chart, series, values) = fixture();
     let job = r.active_stream_job(id).unwrap();
     let StreamDrawRequestStatus::Ready(data_ticket) = r.request_chart_stream_draw(job).unwrap()
@@ -579,7 +579,7 @@ fn stream_selection_preserves_data_ticket_and_atomically_replaces_ordered_suffix
 fn stream_selection_suspension_releases_single_slot_for_export_and_resumes_candidate() {
     let _font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (mut r, mut resident, id, view, mut chart, series, values) = fixture_with_slots(1);
     let bindings: Vec<_> = values
         .iter()
@@ -687,7 +687,7 @@ fn stream_selection_suspension_releases_single_slot_for_export_and_resumes_candi
 fn stream_selection_and_data_match_resident_at_exact_display_scale() {
     let _font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for scale in [0.5, 2.0] {
         let (mut r, mut resident, id, view, mut chart, series, values) =
             fixture_with_display(3, scale);
