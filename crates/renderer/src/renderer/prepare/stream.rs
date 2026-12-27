@@ -22,12 +22,26 @@ impl PrepareContext<'_> {
                 kind: streaming_runtime::STREAMED_IMAGE_REASON.into(),
             });
         }
+        // Nor to markers drawn whole past the plot edge (#895, rule 8).
+        if !config.clips_markers() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedWholeMarkers,
+            });
+        }
         // Nor to highlighted rows (rule 8, #651): a row set names rows
         // anywhere in the series, which only the resident pool holds.
         if series.highlight_rows.is_some() {
             return Err(FiggyError::InvalidSeriesConfig {
                 series_id: series.series_id.clone(),
                 kind: crate::RuleKind::StreamedHighlightRows,
+            });
+        }
+        // Nor to series drawn beside their data (rule 8, #903).
+        if series.has_pixel_offset() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::PixelOffsetStreamed,
             });
         }
         let primitives = effective_series_primitives(&config.draw_style, &series.render_type);
@@ -514,6 +528,8 @@ impl PrepareContext<'_> {
                 }
             },
             Some(streaming_runtime::StreamDrawPhase::Line),
+            // A streamed series is never drawn beside its data (rule 8).
+            &[],
         )?;
         let mut packet = PreparedSeries::from_layers(
             layers.remove(0),
@@ -608,6 +624,8 @@ impl PrepareContext<'_> {
                     })
             },
             Some(phase),
+            // A streamed series is never drawn beside its data (rule 8).
+            &[],
         )?;
         let mut prepared = PreparedSeries::from_layers(
             layers.remove(0),

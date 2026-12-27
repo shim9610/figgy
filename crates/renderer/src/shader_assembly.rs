@@ -1667,6 +1667,7 @@ mod tests {
                 dr::CATEGORY_BAR_MODE_SUPERIMPOSED,
             ),
             ("CATEGORY_FLAG_GAP_FRACTION", dr::CATEGORY_FLAG_GAP_FRACTION),
+            ("CATEGORY_FLAG_LOG_SLOT", dr::CATEGORY_FLAG_LOG_SLOT),
             ("CATEGORY_BAR_VERTICES", dr::CATEGORY_BAR_VERTICES),
             ("BAR_STYLE_MASK_FILL", dr::BAR_STYLE_MASK_FILL),
             (
@@ -2017,6 +2018,7 @@ mod tests {
                     breaks,
                     break_info,
                     scale_prob,
+                    marker_window,
                 }
             )
             .with(module, wgsl)

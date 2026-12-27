@@ -294,6 +294,10 @@ pub(crate) struct GpuPickSeriesDescriptor<'a> {
     /// from the last point back to the first is a candidate too, naming its
     /// nearer endpoint. Such a series scans every point directly.
     pub(crate) line_closed: bool,
+    /// Where the series is drawn beside its data (#903,
+    /// `SeriesConfig::pixel_offset`), in logical pixels, x right and y down:
+    /// the pick tests the series there and reports its own rows.
+    pub(crate) pixel_offset: [f32; 2],
     /// A streamline series' arrowheads along its line (`line_width_px` must
     /// be set too: they are part of the line primitive), in logical pixels.
     /// The exact pass binds the line's arc prefix for them.
@@ -908,7 +912,7 @@ pub(crate) struct PickCandidateGpu {
     pub(crate) _pad: u32,
 }
 
-const _: () = assert!(std::mem::size_of::<PickQueryParamsGpu>() == 784);
+const _: () = assert!(std::mem::size_of::<PickQueryParamsGpu>() == 800);
 const _: () = assert!(std::mem::size_of::<PickCandidateGpu>() == CANDIDATE_BYTES as usize);
 
 #[derive(Clone)]
@@ -962,6 +966,8 @@ pub(super) struct PickSeriesGpu {
     pub(super) line_step_mode: u32,
     /// [`GpuPickSeriesDescriptor::line_closed`].
     pub(super) line_closed: bool,
+    /// [`GpuPickSeriesDescriptor::pixel_offset`].
+    pub(super) pixel_offset: [f32; 2],
     /// [`GpuPickSeriesDescriptor::path_arrows`].
     pub(super) path_arrows: Option<crate::data_config::StreamlineArrows>,
     /// The dash pattern in logical pixels and how many of its lengths count.

@@ -376,6 +376,15 @@ pub struct BoxPlotOverride {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub violin: Option<ViolinStyle>,
+    /// On a numeric position axis (#900), the box's row in the series'
+    /// positions column; [`Self::target`]'s `category_id` is then empty.
+    /// `None` (omitted from JSON) on a categorical axis, where the target
+    /// names the box's category.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub row: Option<u64>,
 }
 
 impl BoxPlotOverride {
@@ -408,6 +417,12 @@ impl BoxPlotOverride {
         self.violin = violin;
         self
     }
+
+    /// Sets [`Self::row`], for chained construction.
+    pub fn with_row(mut self, row: Option<u64>) -> Self {
+        self.row = row;
+        self
+    }
 }
 
 impl BoxPlotOverride {
@@ -418,6 +433,7 @@ impl BoxPlotOverride {
             style: None,
             labels: None,
             violin: None,
+            row: None,
         }
     }
 }
@@ -904,6 +920,26 @@ pub struct BoxSeries {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub points: Option<BoxPoints>,
+    /// The slot of one box along a linear numeric position axis, in data
+    /// units (#900), as [`crate::data_config::RangeBarSeries::slot_width`]:
+    /// the box stands at its row of the positions column, and its violin
+    /// and raw points share the slot. `None` on a categorical axis, where
+    /// the slot is one category, and on a logarithmic one, which takes
+    /// [`Self::slot_decades`].
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub slot_width: Option<f64>,
+    /// The slot of one box along a logarithmic position axis, in decades
+    /// (#900): a box at `x` spans `x·10^(−d/2)..x·10^(d/2)`, so every slot
+    /// is equally wide on screen. A slot given as a ratio `r` of its edges
+    /// is `log10(r)` decades. `None` on any other axis.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub slot_decades: Option<f64>,
 }
 
 impl BoxSeries {
@@ -918,6 +954,8 @@ impl BoxSeries {
             overrides: None,
             violin: None,
             points: None,
+            slot_width: None,
+            slot_decades: None,
         }
     }
 
@@ -960,6 +998,18 @@ impl BoxSeries {
     /// Sets [`Self::points`], for chained construction.
     pub fn with_points(mut self, points: Option<BoxPoints>) -> Self {
         self.points = points;
+        self
+    }
+
+    /// Sets [`Self::slot_width`], for chained construction.
+    pub fn with_slot_width(mut self, slot_width: Option<f64>) -> Self {
+        self.slot_width = slot_width;
+        self
+    }
+
+    /// Sets [`Self::slot_decades`], for chained construction.
+    pub fn with_slot_decades(mut self, slot_decades: Option<f64>) -> Self {
+        self.slot_decades = slot_decades;
         self
     }
 }
@@ -1112,20 +1162,32 @@ impl SeriesConfig {
     }
 }
 
-/// The rules one box plot series is held to against the `categories` of its
-/// axis: a colour (alpha allowed, #823), a valid style, label decimals `0..=6`, a one-line
-/// value suffix of at most 24 characters, `labels.text` empty or one
-/// one-line string of at most [`MAX_BOX_PLOT_LABEL_CHARS`] characters per
-/// category, a record id, an outlier column id that is not empty when set,
-/// and overrides that name one of the categories and this series, at most
-/// one per box, with a colour and a valid style.
-pub(crate) fn validate_box_plot_series(
+/// The rules one box plot series is held to against the `categories` of a
+/// categorical position axis, or, with `None`, on a numeric one (#900): a
+/// colour (alpha allowed, #823), a valid style, a `slot_width` or
+/// `slot_decades` that is finite and positive when set, label decimals
+/// `0..=6`, a one-line value suffix of at most 24 characters, `labels.text`
+/// one-line strings of at most [`MAX_BOX_PLOT_LABEL_CHARS`] characters
+/// (empty or one per category on a categorical axis; one per row of the
+/// positions column on a numeric one, whose rows are data), a record id,
+/// an outlier column id that is not empty when set, and overrides of this
+/// series, at most one per box, each naming one of the categories or, on a
+/// numeric axis, a `row` with an empty category id, with a colour and a
+/// valid style.
+pub(crate) fn validate_box_series(
     series: &SeriesConfig,
-    categories: &[Category],
+    categories: Option<&[Category]>,
 ) -> Result<(), crate::RuleKind> {
     let Some(boxes) = series.render_type.box_plot() else {
         return Ok(());
     };
+    if [boxes.slot_width, boxes.slot_decades]
+        .into_iter()
+        .flatten()
+        .any(|w| !(w.is_finite() && w > 0.0))
+    {
+        return Err(crate::RuleKind::BoxPlotSlotWidth);
+    }
     if !valid_bar_color(boxes.color, false) {
         return Err(crate::RuleKind::BoxColor);
     }
@@ -1133,10 +1195,16 @@ pub(crate) fn validate_box_plot_series(
     if boxes.labels.decimals > 6 || !single_line_within(&boxes.labels.value_suffix, 24) {
         return Err(crate::RuleKind::BoxLabelFormat);
     }
-    if !boxes.labels.text.is_empty() && boxes.labels.text.len() != categories.len() {
-        return Err(crate::RuleKind::BoxLabelTextCount);
-    }
-    validate_value_label_offsets(&boxes.labels.offsets, categories.len())?;
+    let labelled = match categories {
+        Some(categories) => {
+            if !boxes.labels.text.is_empty() && boxes.labels.text.len() != categories.len() {
+                return Err(crate::RuleKind::BoxLabelTextCount);
+            }
+            categories.len()
+        }
+        None => boxes.labels.text.len(),
+    };
+    validate_value_label_offsets(&boxes.labels.offsets, labelled)?;
     if boxes
         .labels
         .text
@@ -1187,9 +1255,17 @@ pub(crate) fn validate_box_plot_series(
     }
     let overrides = boxes.overrides.as_deref().unwrap_or_default();
     for (index, o) in overrides.iter().enumerate() {
+        let names_its_box = match categories {
+            Some(categories) => {
+                o.row.is_none() && categories.iter().any(|c| c.id == o.target.category_id)
+            }
+            None => o.row.is_some() && o.target.category_id.is_empty(),
+        };
         if o.target.series_id != series.series_id
-            || !categories.iter().any(|c| c.id == o.target.category_id)
-            || overrides[..index].iter().any(|e| e.target == o.target)
+            || !names_its_box
+            || overrides[..index]
+                .iter()
+                .any(|e| e.target == o.target && e.row == o.row)
         {
             return Err(crate::RuleKind::BoxOverride);
         }
@@ -1214,11 +1290,14 @@ impl crate::config::Config {
     /// group: they stand side by side in series order, laid out by the
     /// layer's `bar_groups` ([`crate::config::Config::bar_groups_of`]), whose mode must be
     /// [`CategoryBarMode::Grouped`] (boxes do not stack). Any number of
-    /// them, drawn against a categorical axis (`bottom_x` for vertical boxes, `left_y`
-    /// for horizontal ones) and a linear numeric value axis, with any
-    /// number of boxes; a layer draws either
+    /// them, drawn against a position axis (`bottom_x` for vertical boxes,
+    /// `left_y` for horizontal ones) and a linear numeric value axis, with
+    /// any number of boxes. The position axis is categorical, with no slot,
+    /// linear numeric, with each series' `slot_width`, or logarithmic, with
+    /// each series' `slot_decades` (#900); on a numeric one the boxes are
+    /// the rows of the positions column. A layer draws either
     /// category bars or box plots. Each series passes
-    /// [`validate_box_plot_series`] against the axis' categories.
+    /// [`validate_box_series`] against the axis' categories, or as rows.
     /// Horizontal boxes cannot sit on an overlay layer, and a polar chart
     /// draws no box plots. Whether the record holds one row per category is
     /// data: the renderer checks it against the pool when it prepares.
@@ -1274,14 +1353,20 @@ impl crate::config::Config {
             } else {
                 (x_axis, y_axis)
             };
-            let Some(categories) = category_axis.categories.as_deref() else {
-                return Err(crate::RuleKind::BoxPlotsAxis);
-            };
+            let slot = super::range_bars::PositionSlot::of(category_axis)
+                .ok_or(crate::RuleKind::BoxPlotsAxis)?;
             if value_axis.categories.is_some() || value_axis.scale != AxisScale::Linear {
                 return Err(crate::RuleKind::BoxPlotsValueAxis);
             }
             for item in members() {
-                validate_box_plot_series(item, categories)?;
+                validate_box_series(item, category_axis.categories.as_deref())?;
+                let boxes = item.render_type.box_plot();
+                if !slot.fits(
+                    boxes.and_then(|b| b.slot_width),
+                    boxes.and_then(|b| b.slot_decades),
+                ) {
+                    return Err(crate::RuleKind::BoxPlotSlotAxis);
+                }
             }
         }
         Ok(())

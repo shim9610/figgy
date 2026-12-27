@@ -471,6 +471,16 @@ pub(crate) fn issue_series_fill(pass: &mut wgpu::RenderPass<'_>, series: &Series
 /// Issue draw calls for one series' data primitives. The caller must have
 /// already set the viewport (panel) and scissor (data_area).
 pub(crate) fn issue_series_data(pass: &mut wgpu::RenderPass<'_>, series: &SeriesLayers<'_>) {
+    issue_series_data_with(pass, series, None);
+}
+
+/// [`issue_series_data`] with the markers under their own scissor
+/// (`markers`, #895); every other mark keeps the piece's.
+pub(crate) fn issue_series_data_with(
+    pass: &mut wgpu::RenderPass<'_>,
+    series: &SeriesLayers<'_>,
+    markers: Option<MarkerScissor>,
+) {
     // The field is the backdrop: it paints every cell of the grid, so bars,
     // contour lines and markers all have to land on top of it.
     if let Some(f) = series.field.as_ref().filter(|f| f.drawable) {
@@ -602,7 +612,7 @@ pub(crate) fn issue_series_data(pass: &mut wgpu::RenderPass<'_>, series: &Series
     }
 
     if let Some(s) = series.scatter.as_ref() {
-        draw_scatter_layer(pass, s);
+        MarkerScissor::around(markers, pass, |pass| draw_scatter_layer(pass, s));
     }
 }
 
@@ -684,6 +694,16 @@ pub(crate) fn set_segment_slots(
 /// pick rings, after every body. The caller must have already set the
 /// viewport (panel) and scissor (data_area).
 pub(crate) fn issue_series_picked(pass: &mut wgpu::RenderPass<'_>, series: &SeriesLayers<'_>) {
+    issue_series_picked_with(pass, series, None);
+}
+
+/// [`issue_series_picked`] with the picked rings under the markers' own
+/// scissor (`markers`, #895).
+pub(crate) fn issue_series_picked_with(
+    pass: &mut wgpu::RenderPass<'_>,
+    series: &SeriesLayers<'_>,
+    markers: Option<MarkerScissor>,
+) {
     // The picked surface sample's patch (or a mesh's picked triangle, #210),
     // over whatever is in front of it (#49 D4): the live slot has no depth.
     if let Some(patch) = &series.highlighted_surface {
@@ -753,6 +773,11 @@ pub(crate) fn issue_series_picked(pass: &mut wgpu::RenderPass<'_>, series: &Seri
         pass.draw(0..selection.vertices, selection.instances.clone());
     }
 
+    if let Some(m) = markers
+        && !series.picked.is_empty()
+    {
+        MarkerScissor::set(pass, m.markers);
+    }
     for p in &series.picked {
         pass.set_pipeline(p.pipeline);
         pass.set_bind_group(0, p.transform_bg, &[]);
@@ -793,6 +818,11 @@ pub(crate) fn issue_series_picked(pass: &mut wgpu::RenderPass<'_>, series: &Seri
         }
         set_segment_slots(pass, p.pool_buffer, p.style_map_bg.is_some(), p.segments);
         pass.draw(0..4, p.instance..p.instance + 1);
+    }
+    if let Some(m) = markers
+        && !series.picked.is_empty()
+    {
+        MarkerScissor::set(pass, m.piece);
     }
 }
 
@@ -912,12 +942,47 @@ pub(crate) fn issue_series_surfaces(
     }
 }
 
+/// The scissors a piece's data draws switch between when its panel draws
+/// markers whole past the plot edge (#895): `piece` for every mark but the
+/// markers and their picked rings, `markers` (the panel, within the
+/// target and the host's clip) for those. Each is `[x, y, width, height]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MarkerScissor {
+    pub(crate) piece: [u32; 4],
+    pub(crate) markers: [u32; 4],
+}
+
+impl MarkerScissor {
+    fn set(pass: &mut wgpu::RenderPass<'_>, [x, y, w, h]: [u32; 4]) {
+        pass.set_scissor_rect(x, y, w, h);
+    }
+
+    /// Draw `draw` under the markers' scissor, then go back to the piece's.
+    fn around(
+        scissor: Option<Self>,
+        pass: &mut wgpu::RenderPass<'_>,
+        draw: impl FnOnce(&mut wgpu::RenderPass<'_>),
+    ) {
+        match scissor {
+            Some(s) => {
+                Self::set(pass, s.markers);
+                draw(pass);
+                Self::set(pass, s.piece);
+            }
+            None => draw(pass),
+        }
+    }
+}
+
+/// Every series' fill, then every series' body, the markers under their
+/// own scissor when `markers` gives one (#895).
 pub(crate) fn issue_series_bodies(
     pass: &mut wgpu::RenderPass<'_>,
     series_list: &[SeriesLayers<'_>],
+    markers: Option<MarkerScissor>,
 ) {
     issue_series_fills(pass, series_list);
-    issue_series_bodies_without_fills(pass, series_list);
+    issue_series_bodies_without_fills(pass, series_list, markers);
 }
 
 /// The first step of [`issue_series_bodies`]: every series' fill, under
@@ -932,13 +997,15 @@ pub(crate) fn issue_series_fills(
 }
 
 /// The second step of [`issue_series_bodies`]: every series' body over the
-/// fills.
+/// fills, the markers under their own scissor when `markers` gives one
+/// (#895).
 pub(crate) fn issue_series_bodies_without_fills(
     pass: &mut wgpu::RenderPass<'_>,
     series_list: &[SeriesLayers<'_>],
+    markers: Option<MarkerScissor>,
 ) {
     for s in series_list {
-        issue_series_data(pass, s);
+        issue_series_data_with(pass, s, markers);
     }
 }
 

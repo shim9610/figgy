@@ -1284,6 +1284,7 @@ mod tests {
             breaks: crate::data_render::NO_BREAKS,
             break_info: crate::data_render::NO_BREAK_INFO,
             scale_prob: crate::data_render::NO_PROBABILITY,
+            marker_window: crate::data_render::NO_MARKER_WINDOW,
         }
     }
 
@@ -1321,6 +1322,7 @@ mod tests {
             }),
             line_width_px: None,
             line_closed: false,
+            pixel_offset: [0.0, 0.0],
             path_arrows: None,
             line_interpolation: crate::data_config::LineInterpolation::Linear,
             line_style: crate::line::LineStylePreset::Solid,

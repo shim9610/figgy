@@ -48,6 +48,9 @@ pub(in crate::renderer) fn raster_config_equal(left: &Config, right: &Config) ->
         bar_groups: _,
         line_offsets,
         plot_background,
+        // Markers drawn whole past the plot edge (#895): the GPU data
+        // pass's transforms and scissors, not rasterized.
+        clip_markers: _,
         background,
         // Who owns the layout: the margins it chose are drawn through the
         // axes, the title and the legend above; the state draws nothing.

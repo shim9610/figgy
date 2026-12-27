@@ -378,6 +378,7 @@ impl GpuPickEngine {
                 line_half_width_px,
                 line_step_mode,
                 line_closed: descriptor.line_closed && descriptor.line_width_px.is_some(),
+                pixel_offset: descriptor.pixel_offset,
                 path_arrows: descriptor
                     .path_arrows
                     .filter(|_| descriptor.line_width_px.is_some()),

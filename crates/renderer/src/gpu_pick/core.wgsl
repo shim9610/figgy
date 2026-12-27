@@ -83,6 +83,9 @@ struct Transform {
     break_info: vec4<f32>,
     // Probability axes (#209), as the draw's `Transform`.
     scale_prob: vec4<f32>,
+    // Markers drawn whole past the plot edge (#895), as the draw's
+    // `Transform`: a marker whose centre lies outside is not picked.
+    marker_window: vec4<f32>,
 };
 
 struct PickQueryParams {
@@ -443,6 +446,17 @@ fn pick_cursor_px() -> vec2<f32> {
 // A data point in the draw's pixel frame, with the draw's projection.
 fn pick_data_px(x: vec2<f32>, y: vec2<f32>) -> vec2<f32> {
     return data_to_px(pick_query_params.transform, x, y);
+}
+
+// Whether the draw keeps the marker at (`x`, `y`) (#895): its centre in
+// the transform's marker window, or anywhere when the window is empty.
+fn pick_marker_kept(x: vec2<f32>, y: vec2<f32>) -> bool {
+    let w = pick_query_params.transform.marker_window;
+    if w.z <= w.x {
+        return true;
+    }
+    let c = data_to_ndc(pick_query_params.transform, x, y);
+    return c.x >= w.x && c.x <= w.z && c.y >= w.y && c.y <= w.w;
 }
 
 // Canvas pixels for the axis gates, which only prefilter (the exact pass

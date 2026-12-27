@@ -37,6 +37,7 @@ pub struct ConfigFields<'a> {
     pub bar_groups: &'a Option<crate::data_config::BarGroups>,
     pub line_offsets: &'a Option<crate::data_config::LineOffsets>,
     pub plot_background: &'a Option<crate::color::Color>,
+    pub clip_markers: &'a Option<bool>,
     pub background: &'a Option<crate::color::Color>,
     pub layout_state: &'a LayoutState,
     pub snap_to_guides: &'a Option<bool>,
@@ -65,6 +66,7 @@ pub fn config(value: &crate::config::Config) -> ConfigFields<'_> {
         bar_groups,
         line_offsets,
         plot_background,
+        clip_markers,
         background,
         layout_state,
         snap_to_guides,
@@ -92,6 +94,7 @@ pub fn config(value: &crate::config::Config) -> ConfigFields<'_> {
         bar_groups,
         line_offsets,
         plot_background,
+        clip_markers,
         background,
         layout_state,
         snap_to_guides,
@@ -121,6 +124,7 @@ pub struct ConfigFieldsMut<'a> {
     pub bar_groups: &'a mut Option<crate::data_config::BarGroups>,
     pub line_offsets: &'a mut Option<crate::data_config::LineOffsets>,
     pub plot_background: &'a mut Option<crate::color::Color>,
+    pub clip_markers: &'a mut Option<bool>,
     pub background: &'a mut Option<crate::color::Color>,
     pub layout_state: &'a mut LayoutState,
     pub snap_to_guides: &'a mut Option<bool>,
@@ -149,6 +153,7 @@ pub fn config_mut(value: &mut crate::config::Config) -> ConfigFieldsMut<'_> {
         bar_groups,
         line_offsets,
         plot_background,
+        clip_markers,
         background,
         layout_state,
         snap_to_guides,
@@ -176,6 +181,7 @@ pub fn config_mut(value: &mut crate::config::Config) -> ConfigFieldsMut<'_> {
         bar_groups,
         line_offsets,
         plot_background,
+        clip_markers,
         background,
         layout_state,
         snap_to_guides,
@@ -1174,6 +1180,7 @@ pub struct SeriesConfigFields<'a> {
     pub x_segment_column: &'a Option<ColumnId>,
     pub y_segment_column: &'a Option<ColumnId>,
     pub highlight_rows: &'a Option<ColumnId>,
+    pub pixel_offset: &'a [f32; 2],
     pub render_type: &'a DataRenderType,
 }
 
@@ -1189,6 +1196,7 @@ pub fn series_config(value: &crate::data_config::SeriesConfig) -> SeriesConfigFi
         x_segment_column,
         y_segment_column,
         highlight_rows,
+        pixel_offset,
         render_type,
     } = value;
     SeriesConfigFields {
@@ -1201,6 +1209,7 @@ pub fn series_config(value: &crate::data_config::SeriesConfig) -> SeriesConfigFi
         x_segment_column,
         y_segment_column,
         highlight_rows,
+        pixel_offset,
         render_type,
     }
 }

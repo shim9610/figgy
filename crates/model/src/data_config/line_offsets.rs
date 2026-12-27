@@ -273,3 +273,46 @@ impl crate::config::Config {
         Ok(())
     }
 }
+
+impl crate::config::Config {
+    /// The rules of series drawn beside their data
+    /// ([`SeriesConfig::pixel_offset`], #903): finite components, an xy
+    /// series only, drawn by a rectangular panel, and no
+    /// [`LineFill::ToSeries`] fill between two series with different offsets
+    /// (the fill is drawn with its own series' offset, so it would leave the
+    /// other line). A series with no offset is never held to these rules.
+    pub(crate) fn validate_pixel_offsets(
+        &self,
+        series: &[SeriesConfig],
+    ) -> Result<(), crate::RuleKind> {
+        for item in series {
+            if !item.has_pixel_offset() {
+                continue;
+            }
+            if !item.pixel_offset.iter().all(|v| v.is_finite()) {
+                return Err(crate::RuleKind::PixelOffsetValue);
+            }
+            if !matches!(item.render_type, DataRenderType::Xy(_)) {
+                return Err(crate::RuleKind::PixelOffsetKind);
+            }
+            if !matches!(
+                self.series_chart(&item.series_id).coordinates,
+                crate::coordinates::Coordinates::Cartesian
+            ) {
+                return Err(crate::RuleKind::PixelOffsetCoordinates);
+            }
+        }
+        for item in series {
+            if let Some(LineFill::ToSeries(target)) = item.render_type.line_fill() {
+                let other = series
+                    .iter()
+                    .find(|s| s.series_id == *target)
+                    .map_or([0.0, 0.0], |s| s.pixel_offset);
+                if other != item.pixel_offset {
+                    return Err(crate::RuleKind::PixelOffsetFill);
+                }
+            }
+        }
+        Ok(())
+    }
+}

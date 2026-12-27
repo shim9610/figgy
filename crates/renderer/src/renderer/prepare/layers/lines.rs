@@ -32,7 +32,6 @@ impl PrepareContext<'_> {
         mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
     ) -> Result<Option<ColumnLineLayer<'a>>> {
         let SeriesInputs {
-            view,
             chart_config,
             pipelines,
             products,
@@ -146,10 +145,7 @@ impl PrepareContext<'_> {
                     .or(segment.map(|(column, _)| column)),
                 view3d: line_3d.map(|(_, binding)| binding),
                 genomic: segment.is_some(),
-                transform_bg: match segment {
-                    Some(_) => genomic_group0(view, chart_config)?,
-                    None => &view.transform_bg,
-                },
+                transform_bg: s.group0(segment.is_some())?,
                 style_bg: &series.style.line_bg,
                 pool_buffer: column_buffer,
                 x: x_h,
@@ -185,7 +181,6 @@ impl PrepareContext<'_> {
         mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
     ) -> Result<Option<data_render::ColumnAreaLayer<'a>>> {
         let SeriesInputs {
-            view,
             chart_config,
             series_specs,
             pipelines,
@@ -268,10 +263,7 @@ impl PrepareContext<'_> {
             };
             let layer = data_render::ColumnAreaLayer {
                 pipeline: pipeline.pairs,
-                transform_bg: match segment {
-                    Some(_) => genomic_group0(view, chart_config)?,
-                    None => &view.transform_bg,
-                },
+                transform_bg: s.group0(segment.is_some())?,
                 style_bg: series.style.area_bg.as_ref().ok_or_else(|| {
                     FiggyError::InvalidSeriesConfig {
                         series_id: cfg.series_id.clone(),
@@ -386,7 +378,6 @@ impl PrepareContext<'_> {
         line_drawn: bool,
     ) -> Result<Option<data_render::ColumnStarLayer<'a>>> {
         let SeriesInputs {
-            view,
             products,
             picks,
             idx,
@@ -401,6 +392,7 @@ impl PrepareContext<'_> {
         // or desync it. A missing star (n < 2, or a
         // theoretically-impossible prepare miss) just skips the stars —
         // the ribbon still draws.
+        let group0 = s.group0(false)?;
         let line_extra = match (line_drawn, &stars_pick) {
             (true, Some(sp)) => products
                 .arcs
@@ -409,7 +401,7 @@ impl PrepareContext<'_> {
                 .and_then(|a| a.star.as_ref())
                 .map(|star| data_render::ColumnStarLayer {
                     pipeline: sp.pipeline,
-                    transform_bg: &view.transform_bg,
+                    transform_bg: group0,
                     style_bg: &series.style.line_bg,
                     texture_bg: sp.texture_bg,
                     star_bg: &star.vs_bg,

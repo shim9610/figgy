@@ -54,7 +54,8 @@ fn vector_emit_markers(@builtin(global_invocation_id) id: vec3<u32>) {
     let tf = transform;
     let xv = emit_read_pair(emit_base(EMIT_X), inst);
     let yv = emit_read_pair(emit_base(EMIT_Y), inst);
-    if (!sample_valid(tf, xv, yv)) {
+    // A marker centred outside the marker window is not drawn (#895).
+    if (!sample_valid(tf, xv, yv) || !marker_kept(tf, data_to_ndc(tf, xv, yv))) {
         emit_none(i);
         return;
     }

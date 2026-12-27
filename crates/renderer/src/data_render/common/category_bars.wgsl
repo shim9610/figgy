@@ -47,7 +47,9 @@ struct CategoryBarParams {
     seed: u32,
     /// Half a slot along the position axis in data units, as a `(hi, lo)`
     /// pair: `(0.5, 0)`, half a category, for category bars and boxes; half
-    /// a range bar series' `slot_width` on a numeric axis.
+    /// a range bar or box series' `slot_width` on a linear numeric axis;
+    /// with `CATEGORY_FLAG_LOG_SLOT`, `(log2(10) * slot_decades / 2, 0)`
+    /// on a logarithmic one (#900).
     slot_half: vec2<f32>,
     /// 1 on a polar chart: the bars are wedges of the angle axis along the
     /// radius, a rose (#133), built by `category_wedge`.
@@ -94,6 +96,9 @@ const CATEGORY_STACK_ASCENDING: u32 = 1u;
 const CATEGORY_BAR_MODE_SUPERIMPOSED: u32 = 3u;
 /// `CategoryBarParams::flags`: the gap is `gap_fraction` of a bar's slot.
 const CATEGORY_FLAG_GAP_FRACTION: u32 = 1u;
+/// `CategoryBarParams::flags`: a logarithmic slot (#900), `slot_half.x`
+/// half of it in log2 units.
+const CATEGORY_FLAG_LOG_SLOT: u32 = 2u;
 
 /// Whether the group's bars stack, sharing the edges between them.
 fn category_stacks() -> bool {
@@ -445,8 +450,13 @@ fn category_px(ndc: vec2<f32>) -> vec2<f32> {
 
 /// The position half a slot below (`side` -1) or above (`side` 1)
 /// `position`, both `(hi, lo)` pairs: the slot's edge along the position
-/// axis.
+/// axis. A logarithmic slot (#900) scales the position by
+/// `2^(side * slot_half.x)` instead, so every slot is equally wide on a
+/// logarithmic axis.
 fn category_slot_edge(position: vec2<f32>, side: f32) -> vec2<f32> {
+    if ((category_params.flags & CATEGORY_FLAG_LOG_SLOT) != 0u) {
+        return position * exp2(side * category_params.slot_half.x);
+    }
     return vec2<f32>(position.x + side * category_params.slot_half.x, position.y + side * category_params.slot_half.y);
 }
 

@@ -892,6 +892,8 @@ impl Config {
             // their own; the overlay panel draws none of them.
             line_offsets: _,
             plot_background: _,
+            // The overlay's markers are drawn as the chart's (#895).
+            clip_markers,
             background: _,
             // A panel is drawn as the document's layout places it.
             layout_state: _,
@@ -1021,6 +1023,7 @@ impl Config {
             bar_groups: bar_groups.clone(),
             line_offsets: None,
             plot_background: None,
+            clip_markers: *clip_markers,
             background: None,
             layout_state: LayoutState::Fixed,
             snap_to_guides: None,
@@ -1068,6 +1071,8 @@ impl Config {
             bar_groups,
             line_offsets: _,
             plot_background: _,
+            // The member's markers are drawn as the owner's (#895).
+            clip_markers,
             background: _,
             layout_state: _,
             snap_to_guides: _,
@@ -1109,6 +1114,7 @@ impl Config {
             bar_groups: bar_groups.clone(),
             line_offsets: None,
             plot_background: None,
+            clip_markers: *clip_markers,
             background: None,
             layout_state: LayoutState::Fixed,
             snap_to_guides: None,
@@ -1634,6 +1640,7 @@ impl Config {
             bar_groups: _,
             line_offsets: _,
             plot_background: _,
+            clip_markers: _,
             background: _,
             layout_state: _,
             snap_to_guides: _,
@@ -1693,6 +1700,7 @@ fn retain_picks(panel: &mut Config, keep: impl Fn(&str) -> bool) {
         bar_groups: _,
         line_offsets: _,
         plot_background: _,
+        clip_markers: _,
         background: _,
         layout_state: _,
         snap_to_guides: _,
@@ -3221,6 +3229,7 @@ mod tests {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type,
         };
         let color = crate::Color::from_rgb8(40, 120, 200);
@@ -3241,6 +3250,8 @@ mod tests {
                 overrides: None,
                 violin: None,
                 points: None,
+                slot_width: None,
+                slot_decades: None,
             })),
             series(DataRenderType::RangeBars(RangeBarSeries {
                 color,
@@ -3251,6 +3262,7 @@ mod tests {
                 progress: None,
                 connector: None,
                 slot_width: None,
+                slot_decades: None,
                 labels: crate::defaults::category_bar_series_labels(),
                 overrides: None,
             })),

@@ -53,7 +53,6 @@ impl PrepareContext<'_> {
         mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
     ) -> Result<Option<ColumnScatterLayer<'a>>> {
         let SeriesInputs {
-            view,
             pipelines,
             styled,
             column_buffer,
@@ -162,10 +161,7 @@ impl PrepareContext<'_> {
                 pipeline: pipeline.pairs,
                 third: scatter_3d.as_ref().map(|(z, _)| *z).or(ternary_c),
                 view3d: scatter_3d.map(|(_, binding)| binding),
-                transform_bg: match segments {
-                    Some(_) => genomic_group0(view, s.chart_config)?,
-                    None => &view.transform_bg,
-                },
+                transform_bg: s.group0(segments.is_some())?,
                 segments,
                 style_bg: &series.style.scatter_bg,
                 style_map_bg: precise_style_map.map(|m| &m.bind_group),
@@ -198,7 +194,6 @@ impl PrepareContext<'_> {
         mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
     ) -> Result<Option<ColumnErrorBarDraw<'a>>> {
         let SeriesInputs {
-            view,
             pipelines,
             styled,
             column_buffer,
@@ -309,7 +304,7 @@ impl PrepareContext<'_> {
                     };
                     let layer = ColumnErrorBarDraw {
                         pipeline: pipeline.pairs,
-                        transform_bg: &view.transform_bg,
+                        transform_bg: s.group0(false)?,
                         style_bg: &series.style.errorbar_bg,
                         style_map_bg: precise_errorbar_style_map.map(|m| &m.bind_group),
                         pool_buffer: column_buffer,
@@ -336,7 +331,6 @@ impl PrepareContext<'_> {
         s: &SeriesInputs<'a, '_>,
     ) -> Result<Option<ColumnErrorBarDraw<'a>>> {
         let SeriesInputs {
-            view,
             column_buffer,
             phase,
             picks,
@@ -358,7 +352,7 @@ impl PrepareContext<'_> {
                     stem_pipe.ok_or(FiggyError::internal("prepare ensured stem pipeline"))?;
                 let layer = ColumnErrorBarDraw {
                     pipeline: pipeline.pairs,
-                    transform_bg: &view.transform_bg,
+                    transform_bg: s.group0(false)?,
                     style_bg: stem_bg,
                     style_map_bg: None,
                     pool_buffer: column_buffer,

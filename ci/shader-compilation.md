@@ -5281,3 +5281,86 @@ comparable with the flat measurement above.
 | First genomic selection | 0.148 s (0.140–0.150) |
 | Later selection | 0.009 s (0.007–0.009) |
 | Peak RSS of the process | 282.8 MiB (282.8–283.1) |
+
+## Markers drawn whole at the plot edge (#895)
+
+The transform uniform gains one `vec4` (`marker_window`, 304 → 320 bytes)
+in every module that splices `common/transform.wgsl`; the scatter fragment
+(`scatter_columnar.wgsl`) gains `marker_kept`, which the marker, mapped
+marker, ring, sketch, constellation, planet and emit entries call, and the
+pick core gains `pick_marker_kept` for the marker candidate. A chart that
+keeps the default (`clip_markers` unset) has an empty window, so every
+marker passes. No binding, bind group layout, entry point or pipeline is
+added or removed; the prewarm contract is regenerated (source keys only).
+Module sizes (WGSL bytes, basic and full sets):
+
+| Module | Basic set | Full set |
+|---|---:|---:|
+| `scatter` | 89,974 → 91,082 | 107,365 → 108,473 |
+| `scatter_emit` | 92,835 → 93,912 | 110,226 → 111,303 |
+| `scatter_genomic`, `scatter_highlight`, `scatter_genomic_highlight` | +961 | +961 |
+| `pick_marker`, `pick_marker_line` | +776 | +776 |
+| other `pick_*` | +601 | +601 |
+| every other module (the uniform field only) | +134 | +134 |
+
+Scenes `points-linear` (1,000 markers, with the SVG and PDF exports with
+data marks) and `box-plots` of `crates/renderer/tests/value_label_measure.rs`
+and `crates/web/tests/value_label_timing.rs`. Before is integration/0.20 at
+9ecf4b75; after is this change. Measured on 2026-12-27: lavapipe (Mesa
+25.2.8, `MESA_SHADER_CACHE_DISABLE=true`, release, each run in a fresh
+process, sides interleaved); headed Chromium with SwiftShader under Xvfb
+(release wasm, each run in a fresh browser, sides interleaved). Medians
+(min–max).
+
+lavapipe, 3 runs a side:
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| Points, before | 0.340 s (0.320–0.479) | 0.028 s (0.028–0.030) | 0.388 s (0.308–0.461) | 127 MiB (127–128) |
+| Points, after | 0.366 s (0.357–0.426) | 0.025 s (0.024–0.028) | 0.404 s (0.336–0.672) | 127 MiB (127–129) |
+| Box plots, before | 1.257 s (1.140–1.280) | 0.035 s (0.031–0.035) | 0.714 s (0.633–0.735) | 148 MiB |
+| Box plots, after | 1.123 s (0.870–1.217) | 0.036 s (0.030–0.037) | 0.641 s (0.573–0.738) | 149 MiB |
+
+The points scene's first SVG export with marks: 0.473 s (0.423–0.517)
+before, 0.519 s (0.417–0.521) after; the PDF export 0.044 s (0.038–0.048)
+and 0.043 s (0.041–0.048). The files are the same size (SVG 81,168 B, PDF
+66,696 B).
+
+Chromium + SwiftShader, `points-linear`, 5 runs a side:
+
+| Side | First frame | Later frame | First pick |
+|---|---:|---:|---:|
+| Before | 754 ms (582–1027) | 166 ms (94–260) | 290 ms (147–376) |
+| After | 756 ms (545–878) | 138 ms (99–241) | 304 ms (161–446) |
+
+Every difference is inside the spread of the other side.
+
+## Boxes at numeric positions, log slots (#900)
+
+`category_slot_edge` (`common/category_bars.wgsl`) multiplies the position
+by `exp2(±slot_half.x)` when `CategoryBarParams::flags` has the new
+`CATEGORY_FLAG_LOG_SLOT` (a range bar or box series with `slot_decades`),
+and adds half the slot as before otherwise. No binding, bind group layout,
+params field or pipeline is added; the prewarm contract is regenerated.
+
+WGSL bytes of the assembled modules that change (the others are
+byte-identical), basic and full sets alike: +552 bytes each in `bar`,
+`bar_emit`, `bar_letter`, `bar_range_genomic`, `bar_range_polar`,
+`bar_range_polar_genomic`, `ribbon`, `ribbon_flow` and `ribbon_genomic`
+(for example `bar` full 337,979 → 338,531).
+
+lavapipe (Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`, release), scene
+`bars` of `crates/renderer/tests/column_lanes_measure.rs` (f64 columns),
+before = integration/0.20 at c40e6903, 5 runs a side, alternating, each in
+a fresh process. Medians (min–max):
+
+| | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| before | 0.465 s (0.455–0.471) | 0.013 s (0.013–0.014) | 0.304 s (0.301–0.588) | 150 MiB (150–151) |
+| after | 0.475 s (0.464–0.481) | 0.013 s (0.013–0.014) | 0.311 s (0.308–0.328) | 152 MiB (152–153) |
+
+The first frame's medians are 2% apart with overlapping ranges; the 2 MiB
+peak is the larger bar module. Chromium with SwiftShader was not measured
+for this change: a first run used a stale prewarm contract (so the bar
+module compiled at the first pick, not in the prewarm) and is not valid.
+The final 0.20 run compares the whole shader set with 0.19.8 there.

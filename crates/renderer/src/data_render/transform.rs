@@ -5,11 +5,12 @@ use super::*;
 
 /// Shared transform uniform for scatter / line / errorbar shaders.
 ///
-/// 304 bytes (eight `vec2<f32>` fields, one `array<vec4<f32>, 3>` at
+/// 320 bytes (eight `vec2<f32>` fields, one `array<vec4<f32>, 3>` at
 /// offset 64, stride 16, two polar `vec4<f32>` at 112 and 128, two
 /// ternary `vec4<f32>` at 144 and 160, the break table
-/// `array<vec4<f32>, 6>` at 176, its `vec4<f32>` info at 272 and the
-/// probability scale codes at 288, WGSL uniform layout). Pixel sizes (point radius, cap half-length) live in
+/// `array<vec4<f32>, 6>` at 176, its `vec4<f32>` info at 272, the
+/// probability scale codes at 288 and the marker window at 304, WGSL
+/// uniform layout). Pixel sizes (point radius, cap half-length) live in
 /// [`PrimitiveStyle`]; shaders convert them to NDC via `pixel_to_ndc`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -75,7 +76,40 @@ pub struct ScatterTransform {
     /// (#699, `probability_code`). On a probability axis `scale_log` is 0
     /// and `data_min` / `data_max` hold `F⁻¹` of the axis bounds; on a Web
     /// Mercator axis they hold the bounds' latitudes.
-    pub scale_prob: [f32; 4], // offset 288 → 304 byte
+    pub scale_prob: [f32; 4], // offset 288
+    /// Where a marker's centre must lie for the marker to be drawn when
+    /// the chart draws markers whole past the plot edge (#895,
+    /// `Config::clip_markers`): `(x0, y0, x1, y1)` in the panel's NDC, the
+    /// data area or the piece this transform draws. All zero (`x1 <= x0`)
+    /// keeps every marker, clipped by the scissor as before.
+    pub marker_window: [f32; 4], // offset 304 → 320 byte
+}
+
+/// The marker window of [`ScatterTransform`] that keeps every marker
+/// (#895): the chart clips them at the plot edge.
+pub const NO_MARKER_WINDOW: [f32; 4] = [0.0; 4];
+
+impl ScatterTransform {
+    /// The marker window (#895) of the band `[x0, x1, y0, y1]` of the data
+    /// area, as fractions in the shader's `t`, in this transform's panel
+    /// NDC, widened by a thousandth of a pixel so a marker exactly at an
+    /// axis end stays inside it. The band is placed by the unshifted map
+    /// of a `Panels` axis: a piece's own transform moves its samples there.
+    pub(crate) fn marker_window_of(&self, band: [f64; 4]) -> [f32; 4] {
+        let ndc = |f: f64, axis: usize| {
+            (f * f64::from(self.data_to_panel_scale[axis])
+                + f64::from(self.data_to_panel_offset[axis]))
+                * 2.0
+                - 1.0
+        };
+        let slack = |axis: usize| f64::from(self.pixel_to_ndc[axis]) * 1e-3;
+        [
+            (ndc(band[0], 0) - slack(0)) as f32,
+            (ndc(band[2], 1) - slack(1)) as f32,
+            (ndc(band[1], 0) + slack(0)) as f32,
+            (ndc(band[3], 1) + slack(1)) as f32,
+        ]
+    }
 }
 
 /// The probability codes of a chart with no probability axis.
@@ -114,6 +148,21 @@ impl ScatterTransform {
             || self.scale_prob[0] > 0.5
             || self.scale_prob[1] > 0.5
             || self.polar_angle[0] > 0.5
+    }
+}
+
+impl ScatterTransform {
+    /// This transform with everything it places moved by `offset_px` render
+    /// pixels, x right and y down (#903, `SeriesConfig::pixel_offset` times
+    /// the display or export scale). Only the panel offset moves: it is
+    /// applied after the axis map and the break remap (`axis_pair_to_t`),
+    /// so the move is the same number of pixels on every axis scale, broken
+    /// or not, and the marker window and every other field stay put. One
+    /// pixel of the target is `pixel_to_ndc / 2` of panel `t`; NDC y is up.
+    pub(crate) fn moved_by_px(mut self, offset_px: [f32; 2]) -> Self {
+        self.data_to_panel_offset[0] += offset_px[0] * self.pixel_to_ndc[0] * 0.5;
+        self.data_to_panel_offset[1] -= offset_px[1] * self.pixel_to_ndc[1] * 0.5;
+        self
     }
 }
 
@@ -403,7 +452,7 @@ pub fn scatter_transform_from_config(config: &Config) -> ScatterTransform {
     let (polar_angle, polar_extent) = transform_constants(config);
     let (ternary_lt, ternary_r) = ternary_constants(config, *ca, chart_w, chart_h);
     let (breaks, break_info) = break_constants(&config.bottom_x, &config.left_y, lens);
-    ScatterTransform {
+    let mut transform = ScatterTransform {
         data_min: [min_x_hi, min_y_hi],
         data_max: [max_x_hi, max_y_hi],
         data_min_lo: [min_x_lo, min_y_lo],
@@ -420,7 +469,15 @@ pub fn scatter_transform_from_config(config: &Config) -> ScatterTransform {
         breaks,
         break_info,
         scale_prob,
+        marker_window: NO_MARKER_WINDOW,
+    };
+    // Markers drawn whole past the plot edge (#895): a marker is kept
+    // where its centre lies in the data area. Only a rectangular chart
+    // takes the setting.
+    if !config.clips_markers() && matches!(config.coordinates(), ::model::Coordinates::Cartesian) {
+        transform.marker_window = transform.marker_window_of([0.0, 1.0, 0.0, 1.0]);
     }
+    transform
 }
 
 /// `(ternary_lt, ternary_r)` of [`ScatterTransform`] for `config`: the

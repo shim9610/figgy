@@ -202,9 +202,10 @@ impl Renderer {
                 let panel = position
                     .and_then(|position| position.checked_sub(first_member))
                     .map_or(&*inputs.panel, |member| &inputs.member_panels[member]);
-                let transform = data_render::scatter_transform_from_config(panel);
+                let mut transform = data_render::scatter_transform_from_config(panel);
+                transform.marker_window = pick_marker_window(panel, &request, &transform);
                 needs_full |= transform.needs_full_shaders();
-                let (moved, _) = pick_request_outside_gaps(panel, request);
+                let moved = pick_request_for_markers(panel, request);
                 let chart_rect = panel.chart_area.0;
                 let query = crate::gpu_pick::GpuPickQuery {
                     transform,

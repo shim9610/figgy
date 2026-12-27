@@ -35,11 +35,14 @@ pub struct Config {
     pub bar_groups: Option<BarGroups>,       // how the CategoryBars or BoxPlot series of a layer share a slot; None = the default
     pub line_offsets: Option<LineOffsets>,   // offset spectra: line series drawn stacked by a step; None = every series where its values are
     pub plot_background: Option<Color>,      // a fill under the data area and grid (#203); None = transparent
+    pub clip_markers: Option<bool>,          // whether markers are clipped at the data area's edge (#895); None (default, key absent) = clipped, Some(false) = a marker whose centre is inside the axis ranges is drawn whole; see below
     pub background: Option<Color>,           // a fill over the whole chart area, under everything else (#265); None = transparent
     pub layout_state: LayoutState,           // Fixed (default: drawn as stored) | Fitted (a new chart: the chart object keeps the layout fitted, fitted when created and on chart edits, never by a draw; `register_chart` also fits its ranges and vector scales once) (#357)
     pub snap_to_guides: Option<bool>,        // whether a decoration drag snaps to guides (#440); None (default, key absent) = on, Some(false) = off; read with `Config::snaps_while_dragging`; drawn and exported pixels do not depend on it
 }
 ```
+
+**Markers at the plot edge** ([#895](https://github.com/shim9610/figgy/issues/895)). By default every mark of the data, markers included, is clipped to the data area, so a point at an axis end shows half of its marker (a quarter at a corner). `clip_markers: Some(false)` draws a marker whose centre lies inside the axis ranges whole, the part past the data area included (into the axis band, or into a broken axis' gap), and keeps a marker whose centre lies outside the ranges hidden, also where it would reach back over the edge. Lines, fills, error bars, stems, value labels and every other mark stay clipped. On a broken axis the rule holds per piece: a marker at a piece's end reaches into the gap, a marker inside a cut stays hidden. The picked ring follows its marker; a pick reaches the part drawn past the edge and never a hidden marker; PNG, SVG and PDF exports (with `VectorData::Marks` too) draw the same. The marker still stays inside the panel and the region the host gives the chart (CLAUDE.md rule 11). Read it with `Config::clips_markers`. A rectangular chart only: a polar, ternary, 3D or parallel chart refuses `Some(false)` (`RuleKind::WholeMarkersChart`), and so does a streamed series (`RuleKind::StreamedWholeMarkers`). Overlay layers and line offset members draw with their chart's value; a subplot has its own. A chart that leaves it unset costs nothing more: its transforms carry an empty marker window that the vertex stage skips.
 
 ### `ChartArea` / `Rect`
 | Field | Type | Meaning |
@@ -1837,11 +1840,14 @@ pub struct Config {
     pub bar_groups: Option<BarGroups>,       // 한 레이어의 CategoryBars·BoxPlot 시리즈가 범주 칸을 나누는 방식, None이면 기본값
     pub line_offsets: Option<LineOffsets>,   // 오프셋 스펙트럼: 선 시리즈를 일정 간격씩 밀어 쌓아 그린다. None이면 모든 시리즈를 값 그대로 그린다
     pub plot_background: Option<Color>,      // 데이터 영역과 격자 아래를 채우는 색(#203). None이면 투명하다
+    pub clip_markers: Option<bool>,          // 마커를 데이터 영역 가장자리에서 자를지(#895). None(기본값, 키 생략)이면 자르고, Some(false)이면 중심이 축 범위 안에 있는 마커를 통째로 그린다. 아래 설명을 본다
     pub background: Option<Color>,           // 차트 영역 전체를 다른 모든 요소 아래에서 채우는 색(#265). None이면 투명하다
     pub layout_state: LayoutState,           // Fixed(기본값, 저장된 그대로 그린다) | Fitted(새 차트. 차트 객체가 레이아웃을 맞춘 상태로 유지한다. 만들 때와 차트 편집 때 맞추고, 그리기는 맞추지 않는다. `register_chart`는 범위와 벡터 배율도 한 번 맞춘다) (#357)
     pub snap_to_guides: Option<bool>,        // 장식을 끌 때 가이드에 붙일지(#440). None(기본값, 키 생략)이면 붙고 Some(false)이면 붙지 않는다. `Config::snaps_while_dragging`으로 읽는다. 그림과 출력에는 영향이 없다
 }
 ```
+
+**플롯 가장자리의 마커**([#895](https://github.com/shim9610/figgy/issues/895)). 기본값에서는 마커를 포함한 데이터의 모든 표시를 데이터 영역에서 자르므로, 축 끝에 놓인 점은 마커가 반만 보이고 모서리에서는 4분의 1만 보인다. `clip_markers: Some(false)`이면 중심이 축 범위 안에 있는 마커를 데이터 영역 밖으로 나간 부분(축 띠나 끊긴 축의 틈)까지 통째로 그리고, 중심이 범위 밖에 있는 마커는 가장자리 안으로 들어오는 부분이 있어도 그리지 않는다. 선, 채움, 오차 막대, 줄기, 값 라벨 등 나머지 표시는 계속 자른다. 끊긴 축에서는 조각마다 같은 규칙을 쓴다. 조각 끝의 마커는 틈으로 뻗고, 잘린 구간 안의 마커는 그리지 않는다. 선택 고리는 마커를 따르고, 픽은 가장자리 밖에 그린 부분에서도 잡히며 숨긴 마커는 잡지 않는다. PNG, SVG, PDF 출력(`VectorData::Marks` 포함)도 똑같이 그린다. 마커는 여전히 패널과 호스트가 준 영역 안에만 그린다(CLAUDE.md 규칙 11). `Config::clips_markers`로 읽는다. 직교 차트에서만 쓸 수 있으며 극좌표·삼각·3D·평행 좌표 차트는 `Some(false)`를 거부하고(`RuleKind::WholeMarkersChart`), 스트리밍 시리즈도 거부한다(`RuleKind::StreamedWholeMarkers`). 오버레이 레이어와 선 오프셋 멤버는 차트의 값을 따르고 서브플롯은 자기 값을 쓴다. 설정하지 않은 차트는 추가 비용이 없다. 변환에 빈 마커 창이 들어가고 정점 단계가 이를 건너뛴다.
 
 ### `ChartArea` / `Rect`
 | 필드 | 타입 | 의미 |

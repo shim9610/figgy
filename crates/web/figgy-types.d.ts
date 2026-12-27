@@ -572,6 +572,8 @@ export interface FiggyConfig {
     bar_groups?: FiggyBarGroups | null;
     line_offsets?: FiggyLineOffsets | null;
     plot_background?: FiggyColor | null;
+    /** `false` draws a marker whose centre is inside the axis ranges whole past the data area's edge (#895); omitted (clipped) by default. */
+    clip_markers?: boolean | null;
     background?: FiggyColor | null;
     layout_state?: FiggyLayoutState;
     snap_to_guides?: boolean | null;
@@ -594,6 +596,8 @@ export interface FiggySeriesConfig {
     x_column: string;
     y_column: string;
     z_column?: string | null;
+    /** Draw the series this many logical pixels beside its data, [x right, y down] (#903). Xy series on a rectangular panel only; omitted at [0, 0]. */
+    pixel_offset?: [number, number];
     render_type: FiggyDataRenderType;
 }
 
@@ -1336,6 +1340,8 @@ export interface FiggyBoxPlotOverride {
     labels?: FiggyBoxPlotLabels | null;
     /** This category's violin, both halves (#796): outline and fill. */
     violin?: FiggyViolinStyle | null;
+    /** On a numeric position axis, the box's row; `target.category_id` is then empty (#900). */
+    row?: number | null;
 }
 
 export interface FiggyBoxPlotSeries {
@@ -1640,6 +1646,10 @@ export interface FiggyBoxSeries {
     overrides?: FiggyBoxPlotOverride[] | null;
     violin?: FiggyViolin | null;
     points?: FiggyBoxPoints | null;
+    /** The slot of one box on a linear numeric position axis, in data units (#900). */
+    slot_width?: number | null;
+    /** The slot of one box on a logarithmic position axis, in decades (#900). */
+    slot_decades?: number | null;
 }
 
 export interface FiggyCategoryBarSeries {
@@ -1784,6 +1794,8 @@ export interface FiggyRangeBarSeries {
     progress?: FiggyRangeProgress | null;
     connector?: FiggyRangeConnector | null;
     slot_width?: number | null;
+    /** The slot of one row on a logarithmic position axis, in decades (#900). */
+    slot_decades?: number | null;
     labels?: FiggyCategoryBarSeriesLabels;
     /** Per-bar overrides by row (#796); later ones layer over earlier ones. */
     overrides?: FiggyRangeBarOverride[] | null;

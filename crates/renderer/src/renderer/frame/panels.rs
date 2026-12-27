@@ -68,6 +68,8 @@ pub(crate) fn annotation_request_for_config(
         line_offsets: _,
         // The plot fill is under the grid, not the annotations (#203).
         plot_background: _,
+        // How the data's markers are clipped (#895): not the annotations.
+        clip_markers: _,
         background: _,
         // Who owns the layout: the annotations follow the data area it set.
         layout_state: _,

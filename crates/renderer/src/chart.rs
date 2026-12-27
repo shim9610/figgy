@@ -759,22 +759,54 @@ pub fn range_bar_extents(
         value.union(&Chart::slot_extent(pool, &w.low)?);
         value.union(&Chart::slot_extent(pool, &w.high)?);
     }
-    if let Some(width) = bars.slot_width {
-        let positions = Chart::slot_extent(pool, &item.x_column)?;
-        if positions.min.is_finite() && positions.max.is_finite() {
-            let (min, max) = (positions.min - width * 0.5, positions.max + width * 0.5);
-            position.union(&FitExtent {
-                min,
-                max,
-                min_positive: if min > 0.0 {
-                    Some(min)
-                } else {
-                    (max > 0.0).then_some(max)
-                },
-            });
-        }
-    }
+    position.union(&slot_position_extent(
+        pool,
+        &item.x_column,
+        bars.slot_width,
+        bars.slot_decades,
+    )?);
     Ok((value, position, groups.direction))
+}
+
+/// The extent a range bar or box series' slots span along a numeric
+/// position axis (#900), from the positions column's scalar statistics:
+/// its positions grown by half a `width` on each side on a linear axis,
+/// or scaled by `10^(±decades/2)` on a logarithmic one (from its smallest
+/// positive position). Empty on a categorical axis (neither set), which
+/// no fit moves.
+pub(crate) fn slot_position_extent(
+    pool: &ColumnPool,
+    positions: &str,
+    width: Option<f64>,
+    decades: Option<f64>,
+) -> Result<FitExtent> {
+    if width.is_none() && decades.is_none() {
+        return Ok(FitExtent::EMPTY);
+    }
+    let stats = Chart::slot_extent(pool, positions)?;
+    let (min, max) = match (width, decades) {
+        (_, Some(decades)) => {
+            let Some(low) = stats.min_positive else {
+                return Ok(FitExtent::EMPTY);
+            };
+            let ratio = 10f64.powf(decades * 0.5);
+            (low / ratio, stats.max * ratio)
+        }
+        (Some(width), None) => (stats.min - width * 0.5, stats.max + width * 0.5),
+        (None, None) => return Ok(FitExtent::EMPTY),
+    };
+    if !(min.is_finite() && max.is_finite()) {
+        return Ok(FitExtent::EMPTY);
+    }
+    Ok(FitExtent {
+        min,
+        max,
+        min_positive: if min > 0.0 {
+            Some(min)
+        } else {
+            (max > 0.0).then_some(max)
+        },
+    })
 }
 
 /// The x and y extents of a ribbon series (#649), from the pool's scalar
@@ -2296,17 +2328,27 @@ impl Chart {
                 continue;
             }
             // A box plot series fits its value axis to its records' and
-            // outliers' statistics; its positions sit on a categorical axis.
-            if cfg!(feature = "bar") && cfg.render_type.box_plot().is_some() {
+            // outliers' statistics, and a numeric position axis to its
+            // slots (#900); a categorical one no fit moves.
+            if let Some(boxes) = cfg.render_type.box_plot().filter(|_| cfg!(feature = "bar")) {
                 let own = self.config.layer_of_series(&cfg.series_id);
                 let (extent, direction) =
                     box_plot_value_extent(pool, &self.config, own, std::slice::from_ref(cfg))?;
-                match direction {
-                    crate::data_config::CategoryBarDirection::Vertical if fit_y => y.union(&extent),
-                    crate::data_config::CategoryBarDirection::Horizontal if fit_x => {
-                        x.union(&extent)
-                    }
-                    _ => {}
+                let position = slot_position_extent(
+                    pool,
+                    cfg.box_plot_columns().0,
+                    boxes.slot_width,
+                    boxes.slot_decades,
+                )?;
+                let (along_x, along_y) = match direction {
+                    crate::data_config::CategoryBarDirection::Vertical => (position, extent),
+                    crate::data_config::CategoryBarDirection::Horizontal => (extent, position),
+                };
+                if fit_x {
+                    x.union(&along_x);
+                }
+                if fit_y {
+                    y.union(&along_y);
                 }
                 continue;
             }

@@ -1056,6 +1056,7 @@ mod tests {
                     breaks: crate::data_render::NO_BREAKS,
                     break_info: crate::data_render::NO_BREAK_INFO,
                     scale_prob: crate::data_render::NO_PROBABILITY,
+                    marker_window: crate::data_render::NO_MARKER_WINDOW,
                 };
                 let tb = create_scatter_transform_uniform_buffer(&device, &transform);
                 let tbg = create_scatter_transform_bind_group(&device, &tbgl, &tb);

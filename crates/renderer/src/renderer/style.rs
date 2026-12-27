@@ -682,11 +682,7 @@ pub(super) fn box_plot_style_map(
     let capacity = overrides.len().saturating_mul(BOX_PLOT_PARTS as usize);
     let write = |push: &mut dyn FnMut(&BarStyleOverrideGpu)| {
         for o in overrides {
-            let Some(row) = categories
-                .iter()
-                .position(|c| c.id == o.target.category_id)
-                .and_then(|row| u32::try_from(row).ok())
-            else {
+            let Some(row) = box_override_row(o, categories) else {
                 continue;
             };
             let parts = o
@@ -987,11 +983,7 @@ pub(super) fn violin_style_map(
     let overrides = boxes.overrides.as_deref().unwrap_or_default();
     let write = |push: &mut dyn FnMut(&BarStyleOverrideGpu)| {
         for o in overrides {
-            let Some(row) = categories
-                .iter()
-                .position(|c| c.id == o.target.category_id)
-                .and_then(|row| u32::try_from(row).ok())
-            else {
+            let Some(row) = box_override_row(o, categories) else {
                 continue;
             };
             let mut row_style: BarStyleOverrideGpu = bytemuck::Zeroable::zeroed();
@@ -1559,6 +1551,9 @@ impl Renderer {
             y_segment_column: _,
             // The highlight draws with the chart's selection look (#651).
             highlight_rows: _,
+            // Where the series is drawn, not how (#903): its own transform
+            // (`PrepareContext::series_transforms`).
+            pixel_offset: _,
             render_type,
         } = model::internal::fields::series_config(cfg);
         let series_salt = crate::sketch::fnv1a(series_id);
@@ -2102,5 +2097,23 @@ impl Renderer {
             &overrides,
         )
         .map(Some)
+    }
+}
+
+/// The row a box plot override restyles: its `row` on a numeric position
+/// axis (#900), else its category's place among `categories` (the axis'
+/// categories). `None` for a category not on the axis (the gate rejects
+/// it).
+#[cfg(feature = "bar")]
+fn box_override_row(
+    o: &crate::data_config::BoxPlotOverride,
+    categories: &[crate::config::Category],
+) -> Option<u32> {
+    match o.row {
+        Some(row) => u32::try_from(row).ok(),
+        None => categories
+            .iter()
+            .position(|c| c.id == o.target.category_id)
+            .and_then(|row| u32::try_from(row).ok()),
     }
 }

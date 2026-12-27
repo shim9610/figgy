@@ -19,8 +19,10 @@ pub(in crate::renderer) use cartoon::*;
 pub(in crate::renderer) use contour::*;
 pub(in crate::renderer) use energy_levels::*;
 pub(in crate::renderer) use field::*;
+#[cfg(feature = "bar")]
+pub(in crate::renderer) use layers::genomic_group0;
 pub(in crate::renderer) use layers::{
-    genomic_group0, genomic_segments, polygon_indexed, polygon_params,
+    genomic_segments, polygon_indexed, polygon_params, series_group0,
 };
 pub(in crate::renderer) use molecule::*;
 pub(in crate::renderer) use value_label::*;
@@ -1039,6 +1041,18 @@ impl PrepareContext<'_> {
                 arcs: &prepared_arc.series,
                 contours: &prepared_contour.series,
             };
+            let data_pieces = super::composite::DataPieces::of(
+                item.chart_config,
+                item.chart_config
+                    .data_area()
+                    .map(|area| area.0)
+                    .unwrap_or(item.view.panel_rect),
+            );
+            // The transforms of the series drawn beside their data (#903),
+            // one entry per series of `item.series` (`None` for a series at
+            // its data); empty, with no allocation, when none is.
+            let series_transforms =
+                self.series_transforms(item.chart_config, item.view, &data_pieces, item.series);
             let (layers, sources) = self.build_series_layers(
                 item.view,
                 item.chart_config,
@@ -1047,6 +1061,7 @@ impl PrepareContext<'_> {
                 pipelines,
                 products,
                 styled,
+                &series_transforms,
             )?;
 
             let column_fingerprint =
@@ -1055,13 +1070,6 @@ impl PrepareContext<'_> {
                 column_sources.entry(id).or_insert(allocation_epoch);
             }
 
-            let data_pieces = super::composite::DataPieces::of(
-                item.chart_config,
-                item.chart_config
-                    .data_area()
-                    .map(|area| area.0)
-                    .unwrap_or(item.view.panel_rect),
-            );
             let piece_transforms =
                 self.piece_transforms(item.chart_config, item.view, &data_pieces);
             prepared.push(PreparedItem {
@@ -1093,14 +1101,16 @@ impl PrepareContext<'_> {
                         item.series[i].config
                     })
                     .map(|i| {
-                        PreparedSeries::from_layers(
+                        let mut prepared = PreparedSeries::from_layers(
                             std::mem::replace(&mut layers[i], data_render::SeriesLayers::empty()),
                             prepared_arc.series[i]
                                 .arc
                                 .as_ref()
                                 .map(|arc| Arc::clone(&arc.charge)),
                             Some(Arc::clone(&item.series[i].style._charge)),
-                        )
+                        );
+                        prepared.shift = series_transforms.get(i).cloned().flatten();
+                        prepared
                     })
                     .collect()
                 },
@@ -1122,49 +1132,125 @@ impl PrepareContext<'_> {
         pieces: &super::composite::DataPieces,
     ) -> [Option<super::frame::PieceTransform>; super::composite::MAX_DATA_PIECES] {
         let mut out = super::frame::no_piece_transforms();
-        if !pieces.shifted() {
+        // A broken axis with whole markers (#895) gives every piece its own
+        // transform too ([`Self::shifted_piece_maps`]).
+        if !pieces.shifted() && !(pieces.whole_markers() && pieces.rects().len() > 1) {
             return out;
         }
         let base = data_render::scatter_transform_from_config(config);
-        for (slot, shift) in out.iter_mut().zip(pieces.shifts()) {
-            if shift[0] == 0.0 && shift[1] == 0.0 {
+        for (slot, transform) in out.iter_mut().zip(Self::shifted_piece_maps(base, pieces)) {
+            *slot = transform.map(|transform| self.transform_binding(view, &transform));
+        }
+        out
+    }
+
+    /// The transform of each piece of `pieces` that a `Panels` axis shifts
+    /// (#200), from the panel's `base`: its offset moved by the piece's
+    /// shift, in the same panel `t` the offset is in. `None` for a piece
+    /// drawn at `base`.
+    fn shifted_piece_maps(
+        base: data_render::ScatterTransform,
+        pieces: &super::composite::DataPieces,
+    ) -> [Option<data_render::ScatterTransform>; super::composite::MAX_DATA_PIECES] {
+        let mut out = [None; super::composite::MAX_DATA_PIECES];
+        // Markers drawn whole past the plot edge (#895) on a broken axis:
+        // every piece draws at a transform of its own whose marker window
+        // is its band, so each marker is drawn by the one piece it lies in.
+        let windows = pieces.whole_markers() && pieces.rects().len() > 1;
+        if !pieces.shifted() && !windows {
+            return out;
+        }
+        for ((slot, shift), band) in out.iter_mut().zip(pieces.shifts()).zip(pieces.bands()) {
+            if shift[0] == 0.0 && shift[1] == 0.0 && !windows {
                 continue;
             }
             let mut transform = base;
+            if windows {
+                // The band is where the piece lies on screen, so the
+                // unshifted map places it; the shift below only moves the
+                // piece's samples into it.
+                transform.marker_window = base.marker_window_of(*band);
+            }
             for axis in 0..2 {
                 transform.data_to_panel_offset[axis] +=
                     (shift[axis] * f64::from(base.data_to_panel_scale[axis])) as f32;
             }
-            let buffer = TrackedBuffer::new(
-                self.gpu_ledger,
-                GpuResourceKind::Uniform,
-                data_render::create_scatter_transform_uniform_buffer(self.device, &transform),
-            );
-            let bind_group = data_render::create_scatter_transform_bind_group(
-                self.device,
-                self.transform_bgl,
-                &buffer,
-            );
-            // A genomic layer draws the piece with its transform beside the
-            // panel's start table (#645).
-            #[cfg(feature = "genomic")]
-            let genomic_bind_group = view.genomic.as_ref().map(|genomic| {
-                data_render::create_genomic_transform_bind_group(
-                    self.device,
-                    &data_render::create_genomic_transform_bind_group_layout(self.device),
-                    &buffer,
-                    genomic.buffer(),
-                )
-            });
-            #[cfg(not(feature = "genomic"))]
-            let genomic_bind_group = None;
-            *slot = Some(super::frame::PieceTransform {
-                _buffer: buffer,
-                bind_group,
-                genomic_bind_group,
-            });
+            *slot = Some(transform);
         }
         out
+    }
+
+    /// `transform`'s uniform and the group 0 bind groups over it: the plain
+    /// one and, on a panel with a genomic axis, the genomic one beside the
+    /// panel's start table (#645).
+    #[cfg_attr(not(feature = "genomic"), allow(unused_variables))]
+    fn transform_binding(
+        &self,
+        view: &ChartView,
+        transform: &data_render::ScatterTransform,
+    ) -> super::frame::PieceTransform {
+        let buffer = TrackedBuffer::new(
+            self.gpu_ledger,
+            GpuResourceKind::Uniform,
+            data_render::create_scatter_transform_uniform_buffer(self.device, transform),
+        );
+        let bind_group = data_render::create_scatter_transform_bind_group(
+            self.device,
+            self.transform_bgl,
+            &buffer,
+        );
+        #[cfg(feature = "genomic")]
+        let genomic_bind_group = view.genomic.as_ref().map(|genomic| {
+            data_render::create_genomic_transform_bind_group(
+                self.device,
+                &data_render::create_genomic_transform_bind_group_layout(self.device),
+                &buffer,
+                genomic.buffer(),
+            )
+        });
+        #[cfg(not(feature = "genomic"))]
+        let genomic_bind_group = None;
+        super::frame::PieceTransform {
+            _buffer: buffer,
+            bind_group,
+            genomic_bind_group,
+        }
+    }
+
+    /// The transforms of each series of `series` drawn beside its data
+    /// (#903, `SeriesConfig::pixel_offset`): the panel's transform, and each
+    /// shifted `Panels` piece's, moved by the offset times the view's display
+    /// or export scale. `None` for a series at its data; an empty list, with
+    /// no allocation, when no series has an offset, so such a panel costs
+    /// nothing more. Validation admits an offset only on an xy series of a
+    /// rectangular panel.
+    fn series_transforms(
+        &self,
+        config: &crate::config::Config,
+        view: &ChartView,
+        pieces: &super::composite::DataPieces,
+        series: &[Series<'_>],
+    ) -> Vec<Option<Arc<super::frame::SeriesTransform>>> {
+        if !series.iter().any(|s| s.config.has_pixel_offset()) {
+            return Vec::new();
+        }
+        let base = data_render::scatter_transform_from_config(config);
+        let piece_maps = Self::shifted_piece_maps(base, pieces);
+        series
+            .iter()
+            .map(|s| {
+                if !s.config.has_pixel_offset() {
+                    return None;
+                }
+                let offset = s.config.pixel_offset.map(|v| v * view.display_scale);
+                Some(Arc::new(super::frame::SeriesTransform {
+                    base: self.transform_binding(view, &base.moved_by_px(offset)),
+                    pieces: piece_maps.map(|piece| {
+                        piece.map(|piece| self.transform_binding(view, &piece.moved_by_px(offset)))
+                    }),
+                }))
+            })
+            .collect()
     }
 
     /// The value-map buffers a mapped scatter series on a 3D chart binds
@@ -1373,10 +1459,14 @@ pub(super) fn draw_panel_composite(
     let fills = steps != CompositeSteps::Bodies;
     let bodies = steps != CompositeSteps::Fills;
     let issue_bodies =
-        |pass: &mut wgpu::RenderPass<'_>, list: &[data_render::SeriesLayers<'_>]| match steps {
-            CompositeSteps::All => data_render::issue_series_bodies(pass, list),
+        |pass: &mut wgpu::RenderPass<'_>,
+         list: &[data_render::SeriesLayers<'_>],
+         markers: Option<data_render::MarkerScissor>| match steps {
+            CompositeSteps::All => data_render::issue_series_bodies(pass, list, markers),
             CompositeSteps::Fills => data_render::issue_series_fills(pass, list),
-            CompositeSteps::Bodies => data_render::issue_series_bodies_without_fills(pass, list),
+            CompositeSteps::Bodies => {
+                data_render::issue_series_bodies_without_fills(pass, list, markers)
+            }
         };
     let three_d = series
         .piece(0)
@@ -1416,6 +1506,22 @@ pub(super) fn draw_panel_composite(
             y: y0,
             width: x1 - x0,
             height: y1 - y0,
+        })
+    };
+    // Markers drawn whole past the plot edge (#895): under the whole
+    // composite, within the ink mask's box, each piece's transform hiding
+    // the markers centred outside it.
+    let whole = Rect {
+        x: 0,
+        y: 0,
+        width: w,
+        height: h,
+    };
+    let markers = |piece: &Rect| {
+        let wide = cut(&whole).filter(|_| data.whole_markers())?;
+        Some(data_render::MarkerScissor {
+            piece: [piece.x, piece.y, piece.width, piece.height],
+            markers: [wide.x, wide.y, wide.width, wide.height],
         })
     };
     let scissor = |pass: &mut wgpu::RenderPass<'_>, piece: &Rect| {
@@ -1491,7 +1597,7 @@ pub(super) fn draw_panel_composite(
                     data_render::issue_series_surfaces(&mut pass, series_list);
                 }
             } else if !two_passes {
-                issue_bodies(&mut pass, series_list);
+                issue_bodies(&mut pass, series_list, markers(&piece));
             }
         }
     }
@@ -1511,7 +1617,7 @@ pub(super) fn draw_panel_composite(
         });
         for (piece, series_list) in pieces() {
             scissor(&mut pass, &piece);
-            issue_bodies(&mut pass, series_list);
+            issue_bodies(&mut pass, series_list, markers(&piece));
         }
     }
 }

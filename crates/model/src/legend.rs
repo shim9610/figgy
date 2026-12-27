@@ -146,6 +146,7 @@ mod legend_update_tests {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
                 scatter: None,
                 line: Some(DataLineStyleConfig {
@@ -1474,6 +1475,7 @@ mod tests {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
                 scatter: None,
                 line: Some(DataLineStyleConfig {
@@ -1759,6 +1761,7 @@ mod tests {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type,
         }
     }
@@ -2118,6 +2121,7 @@ mod mismatch_tests {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type: DataRenderType::Xy(XySeries {
                 scatter: None,
                 line: Some(DataLineStyleConfig {

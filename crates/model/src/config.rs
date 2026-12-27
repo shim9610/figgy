@@ -972,6 +972,21 @@ pub struct Config {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub plot_background: Option<crate::color::Color>,
+    /// Whether markers are clipped to the data area (#895). `None` (key
+    /// absent in JSON) and `Some(true)` clip them at its edge, as every
+    /// chart before the field. `Some(false)` draws a marker whose centre
+    /// lies inside the axis ranges whole, also the part that reaches past
+    /// the data area (into the axis band, or into a broken axis' gap), and
+    /// keeps a marker whose centre lies outside them hidden. Lines, fills,
+    /// error bars, value labels and every other mark stay clipped. Picks
+    /// and exports follow the drawing. Only a rectangular chart takes
+    /// `Some(false)`; overlay layers draw with their chart's value, a
+    /// subplot with its own.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub clip_markers: Option<bool>,
     /// A fill over the whole chart area, under everything else the chart
     /// draws (#265). `None` (key absent in JSON) leaves the chart area
     /// transparent, as every chart before the field: the host's clear colour
@@ -1208,6 +1223,12 @@ impl LayoutState {
 }
 
 impl Config {
+    /// Whether markers are clipped to the data area (#895): on unless the
+    /// document stores `"clip_markers": false` ([`Self::clip_markers`]).
+    pub fn clips_markers(&self) -> bool {
+        self.clip_markers != Some(false)
+    }
+
     /// Whether decoration drags snap to guides (#440): on unless the
     /// document stores `"snap_to_guides": false`.
     pub fn snaps_while_dragging(&self) -> bool {
@@ -1313,6 +1334,8 @@ impl Config {
             // dimension.
             line_offsets: _,
             plot_background: _,
+            // A switch: not a dimension.
+            clip_markers: _,
             background: _,
             // Who owns the layout: set below.
             layout_state,

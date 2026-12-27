@@ -160,6 +160,8 @@ pub(super) fn stream_config_equal(left: &Config, right: &Config, series: &[Serie
         && subplot_geometry_equal(left, right, series)
         // A member's shift moves every one of its samples.
         && left.line_offsets == right.line_offsets
+        // The marker window decides which markers draw (#895).
+        && left.clip_markers == right.clip_markers
         && left.draw_style == right.draw_style
         // The coordinate system maps every sample to its pixel.
         && left.polar() == right.polar()
