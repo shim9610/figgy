@@ -706,8 +706,9 @@ were. `field_cell_box` locates the cell's indices along x and y (`xi`,
 table from entry `FieldParams.cell.x`: the gap indices along x, then along
 y (each in `base`, with the gap's own width in render pixels as f32 bits
 in `len`, #922), then the outlined cells (`base` = x, `len` = y), each
-strictly increasing and binary-searched (`field_cell_gap_half`,
-`field_cell_outlined`). `field_cell_edge_px` gives the pixel distance to
+strictly increasing and binary-searched (`field_cell_list_find`, which
+returns the entry so that `field_cell_gap_half` reads the width outside
+the loop, and `field_cell_outlined`). `field_cell_edge_px` gives the pixel distance to
 the cell's four visible edges, an edge with a gap moved in by half that
 gap's width; `cell_px.y` is the widest gap and skips the search when it
 is 0. A negative distance is in a gap.

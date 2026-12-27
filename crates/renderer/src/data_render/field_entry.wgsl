@@ -81,18 +81,19 @@ fn field_cell_box(t: vec2<f32>) -> FieldCellBox {
     return out;
 }
 
-/// Half the width in render pixels of the gap after cell `key`, or 0
-/// without one (#827, #922): grid table entries `first .. first + count`
-/// hold the gap indices in their `base` words, strictly increasing, and
-/// each gap's own width as f32 bits in `len`.
-fn field_cell_gap_half(first: u32, count: u32, key: u32) -> f32 {
+/// Whether grid table entries `first .. first + count` hold `key` in their
+/// `base` words, a strictly increasing list (#827): the entry's index, or
+/// `FIELD_CELL_NONE`. The search returns the index, not the gap's width,
+/// so its loop stays as #827 had it; reading the f32 width inside the loop
+/// lost WARP's device when the cell style pipeline was created (#922).
+fn field_cell_list_find(first: u32, count: u32, key: u32) -> u32 {
     var lo = first;
     var hi = first + count;
     while (lo < hi) {
         let mid = lo + (hi - lo) / 2u;
         let v = grid[mid].base;
         if (v == key) {
-            return bitcast<f32>(grid[mid].len) * 0.5;
+            return mid;
         }
         if (v < key) {
             lo = mid + 1u;
@@ -100,7 +101,19 @@ fn field_cell_gap_half(first: u32, count: u32, key: u32) -> f32 {
             hi = mid;
         }
     }
-    return 0.0;
+    return FIELD_CELL_NONE;
+}
+
+const FIELD_CELL_NONE: u32 = 0xffffffffu;
+
+/// Half the width in render pixels of the gap whose entry
+/// `field_cell_list_find` returned, or 0 without one (#922): each gap
+/// entry keeps its own width as f32 bits in `len`.
+fn field_cell_gap_half(entry: u32) -> f32 {
+    if (entry == FIELD_CELL_NONE) {
+        return 0.0;
+    }
+    return bitcast<f32>(grid[entry].len) * 0.5;
 }
 
 /// Whether the outlined cell list holds cell `(xi, yi)`: `(base, len)`
@@ -140,23 +153,16 @@ fn field_cell_edge_px(t: vec2<f32>, s: FieldCellBox) -> vec4<f32> {
     if (field.cell_px.y <= 0.0) {
         return d;
     }
-    // One search per side in a loop body, not four inlined searches: the
-    // inlined form grew the entry past what WARP compiles reliably (#222).
-    // Sides 0 and 1 search the x list for the gaps before and after cell
-    // `xi`, sides 2 and 3 the y list for `yi`.
-    var inset = vec4<f32>(0.0);
-    for (var side = 0u; side < 4u; side = side + 1u) {
-        let along_y = side >= 2u;
-        let cell = select(s.xi, s.yi, along_y);
-        let after = (side & 1u) == 1u;
-        if (after || cell > 0u) {
-            inset[side] = field_cell_gap_half(
-                field.cell.x + select(0u, field.cell.y, along_y),
-                select(field.cell.y, field.cell.z, along_y),
-                select(cell - 1u, cell, after),
-            );
-        }
-    }
+    let first = field.cell.x;
+    let gx = field.cell.y;
+    let gy = field.cell.z;
+    let none = FIELD_CELL_NONE;
+    let inset = vec4<f32>(
+        field_cell_gap_half(select(none, field_cell_list_find(first, gx, s.xi - 1u), s.xi > 0u)),
+        field_cell_gap_half(field_cell_list_find(first, gx, s.xi)),
+        field_cell_gap_half(select(none, field_cell_list_find(first + gx, gy, s.yi - 1u), s.yi > 0u)),
+        field_cell_gap_half(field_cell_list_find(first + gx, gy, s.yi)),
+    );
     return d - inset;
 }
 

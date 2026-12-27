@@ -5695,3 +5695,15 @@ spliced only into `field`: 158,681 → 159,026 (basic set), 181,601 → 181,946
 (full set). Timings were not taken: plain heat maps do not reach this code,
 and the final 0.20 run's shader capture covers the styled entries. Only the
 WARP job can confirm the device no longer drops.
+
+**Follow-up.** The loop above did not fix it. A run of the same job with
+`config_mutation::run` naming the last edits before a panic showed the
+device lost at the first cell style edit
+(`/render_type/HeatmapContour/fill/cell_border (absent -> set)`), that is
+when `fs_field_cell_style` is first built and drawn, with no gaps at all.
+The one code that edit reaches which #827 did not have is the f32 width
+read (`bitcast` of a storage word) returned from inside the binary search
+loop. The search is now `field_cell_list_find`, #827's loop returning the
+entry index, and `field_cell_gap_half(entry)` reads the width after it;
+`field_cell_edge_px` keeps #827's four calls. Same results on lavapipe;
+the prewarm contract is regenerated. Again only the WARP job can confirm.
