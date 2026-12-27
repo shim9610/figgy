@@ -342,3 +342,152 @@ async fn the_other_bio_calls_build_their_charts_too() {
         shows(&mut page, "c").await;
     }
 }
+
+/// The tile matrix calls (#946, batch 2): oncoprint, UpSet, dot plot,
+/// clustered heat map and alignment.
+#[wasm_bindgen_test(async)]
+async fn the_matrix_bio_calls_build_their_charts() {
+    let mut page = FiggyPage::create(JsValue::UNDEFINED).await.expect("page");
+    page.add_chart("c".into(), canvas_320x240()).unwrap();
+    let names = |prefix: &str, n: u32| (1..=n).map(|i| format!("{prefix}{i}")).collect::<Vec<_>>();
+
+    // Oncoprint: 4 genes by 10 samples.
+    let (mut sample, mut gene, mut code) = (vec![], vec![], vec![]);
+    for s in 0..10u32 {
+        for g in 0..4u32 {
+            if (s + 2 * g) % 3 == 0 {
+                sample.push(f64::from(s));
+                gene.push(f64::from(g));
+                code.push(f64::from((s + g) % 5));
+            }
+        }
+    }
+    column(&mut page, "onco.sample", sample);
+    column(&mut page, "onco.gene", gene);
+    column(&mut page, "onco.code", code);
+    column(&mut page, "onco.s", (0..10).map(f64::from));
+    column(
+        &mut page,
+        "onco.count",
+        (0..10).map(|s| f64::from(s % 3 + 1)),
+    );
+    // UpSet: 3 sets, 4 intersections.
+    column(&mut page, "up.pos", (0..4).map(f64::from));
+    column(&mut page, "up.size", [90.0, 60.0, 30.0, 10.0]);
+    let bits = [0b001u32, 0b011, 0b100, 0b111];
+    let (mut ucol, mut uset, mut umem) = (vec![], vec![], vec![]);
+    for (i, b) in bits.iter().enumerate() {
+        for k in 0..3 {
+            ucol.push(i as f64);
+            uset.push(f64::from(k));
+            umem.push(f64::from(b >> k & 1));
+        }
+    }
+    column(&mut page, "up.col", ucol);
+    column(&mut page, "up.set", uset);
+    column(&mut page, "up.mem", umem);
+    // Dot plot: 3 genes in 2 groups.
+    column(&mut page, "dot.gene", [0.0, 0.0, 1.0, 1.0, 2.0, 2.0]);
+    column(&mut page, "dot.group", [0.0, 1.0, 0.0, 1.0, 0.0, 1.0]);
+    column(&mut page, "dot.frac", [0.9, 0.1, 0.4, 0.8, 0.2, 0.6]);
+    column(&mut page, "dot.mean", [2.0, 0.2, 1.0, 1.5, 0.4, 1.1]);
+    // Heat map: 3 rows by 4 columns, both clustered.
+    column(&mut page, "heat.z", (0..12).map(|i| f64::from(i % 5) - 2.0));
+    page.register_tree(
+        "heat.rows",
+        js_sys::Uint32Array::from(&[u32::MAX, 0, 1, 1, 0][..]),
+    )
+    .unwrap();
+    column(&mut page, "heat.rows.h", [2.0, 1.0, 0.0, 0.0, 0.0]);
+    page.register_tree(
+        "heat.cols",
+        js_sys::Uint32Array::from(&[u32::MAX, 0, 1, 1, 0, 4, 4][..]),
+    )
+    .unwrap();
+    column(
+        &mut page,
+        "heat.cols.h",
+        [2.0, 1.0, 0.0, 0.0, 1.5, 0.0, 0.0],
+    );
+    // Alignment: 3 sequences over 12 positions, a gap in the second.
+    column(
+        &mut page,
+        "msa.codes",
+        (0..36).map(|i| {
+            if (13..15).contains(&i) {
+                20.0
+            } else {
+                f64::from(i % 20)
+            }
+        }),
+    );
+    column(&mut page, "msa.pos", (0..12).map(f64::from));
+    column(
+        &mut page,
+        "msa.cons",
+        (0..12).map(|p| if p % 3 == 0 { 0.5 } else { 1.0 }),
+    );
+
+    type Call = fn(&mut FiggyPage, &str, JsValue) -> Result<(), JsValue>;
+    let calls: [(&str, Call, serde_json::Value, &str); 5] = [
+        (
+            "oncoprint",
+            FiggyPage::set_oncoprint,
+            json!({ "sample": "onco.sample", "gene": "onco.gene", "alteration": "onco.code",
+                    "samples": names("S", 10), "genes": names("G", 4),
+                    "sample_order": (0..10).rev().collect::<Vec<u32>>(),
+                    "sample_bars": { "position": "onco.s", "value": "onco.count" } }),
+            "alterations",
+        ),
+        (
+            "upset",
+            FiggyPage::set_up_set,
+            json!({ "position": "up.pos", "size": "up.size", "column": "up.col",
+                    "set": "up.set", "member": "up.mem", "sets": ["A", "B", "C"] }),
+            "intersections",
+        ),
+        (
+            "dotplot",
+            FiggyPage::set_dot_plot,
+            json!({ "gene": "dot.gene", "group": "dot.group", "fraction": "dot.frac",
+                    "mean": "dot.mean", "genes": names("M", 3), "groups": ["T", "B"] }),
+            "expression",
+        ),
+        (
+            "heatmap",
+            FiggyPage::set_clustered_heatmap,
+            json!({ "values": "heat.z", "rows": names("G", 3), "columns": names("S", 4),
+                    "row_tree": { "tree": "heat.rows", "height": "heat.rows.h", "leaves": [2, 0, 1] },
+                    "column_tree": { "tree": "heat.cols", "height": "heat.cols.h", "leaves": [3, 1, 0, 2] },
+                    "value_title": "z" }),
+            "values",
+        ),
+        (
+            "msa",
+            FiggyPage::set_msa,
+            json!({ "residues": "msa.codes", "names": names("seq", 3),
+                    "conservation": ["msa.pos", "msa.cons"] }),
+            "alignment",
+        ),
+    ];
+    for (name, call, value, first) in calls {
+        call(&mut page, "c", options(value)).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(
+            series_ids(&mut page, "c").first().map(String::as_str),
+            Some(first),
+            "{name}"
+        );
+        shows(&mut page, "c").await;
+    }
+    // A missing column leaves the chart as it was.
+    let before = page.get_series_json("c").unwrap();
+    assert!(
+        FiggyPage::set_msa(
+            &mut page,
+            "c",
+            options(json!({ "residues": "nope", "names": ["a"] }))
+        )
+        .is_err()
+    );
+    assert_eq!(page.get_series_json("c").unwrap(), before);
+}

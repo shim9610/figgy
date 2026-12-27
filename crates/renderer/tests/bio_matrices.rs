@@ -177,6 +177,16 @@ fn coloured(r: &mut Renderer, built: &BioChart) -> usize {
         .count()
 }
 
+/// `built` at the size of a small canvas (320 x 240) registers (every
+/// panel keeps a plot) and draws.
+fn small(r: &mut Renderer, name: &str, built: BioChart) {
+    let id = r
+        .register_chart(built.0.config().clone(), built.1.clone())
+        .unwrap_or_else(|e| panic!("{name} at 320 x 240: {e}"));
+    r.chart_mut(id).unwrap().remove().unwrap();
+    draws(r, &format!("{name}_small"), &built);
+}
+
 fn names(prefix: &str, n: usize) -> Vec<String> {
     (0..n).map(|i| format!("{prefix}{}", i + 1)).collect()
 }
@@ -239,6 +249,8 @@ fn oncoprint_places_alterations_by_the_hosts_orders() {
     );
     let built = builder.build(&r, 1000, 480).unwrap();
     draws(&mut r, "oncoprint", &built);
+    let compact = builder.build(&r, 320, 240).unwrap();
+    small(&mut r, "oncoprint", compact);
     round_trips("oncoprint", &built);
     // An amplification (code 0, the whole cell) at a known sample and gene.
     let i = code.iter().position(|&c| c == 0).expect("an amplification");
@@ -316,6 +328,17 @@ fn upset_draws_sizes_over_the_membership() {
     .build(&r, 900, 600)
     .unwrap();
     draws(&mut r, "upset", &built);
+    let compact = bio::UpSet::new(
+        "up.position",
+        "up.size",
+        "up.column",
+        "up.set",
+        "up.member",
+        vec!["Liver".into(), "Kidney".into(), "Heart".into()],
+    )
+    .with_set_sizes(Some(MarginBars::new("up.set.row", "up.set.size")));
+    let built_small = compact.build(&r, 320, 240).unwrap();
+    small(&mut r, "upset", built_small);
     round_trips("upset", &built);
     let y = &built.0.config().left_y;
     assert!(
@@ -367,7 +390,7 @@ fn dot_plot_maps_the_hosts_fractions_and_means() {
     r.add_column("key.row", &vec![0u32; 4]).unwrap();
     r.add_column("key.fraction", &vec![0.25f32, 0.5, 0.75, 1.0])
         .unwrap();
-    let built = bio::DotPlot::new(
+    let builder = bio::DotPlot::new(
         "dot.gene",
         "dot.group",
         "dot.fraction",
@@ -380,10 +403,11 @@ fn dot_plot_maps_the_hosts_fractions_and_means() {
         row: "key.row".into(),
         fraction: "key.fraction".into(),
         labels: ["25%", "50%", "75%", "100%"].map(String::from).to_vec(),
-    }))
-    .build(&r, 820, 560)
-    .unwrap();
+    }));
+    let built = builder.build(&r, 820, 560).unwrap();
     draws(&mut r, "dotplot", &built);
+    let compact = builder.build(&r, 320, 240).unwrap();
+    small(&mut r, "dotplot", compact);
     round_trips("dotplot", &built);
     let bar = built.0.config().colorbar.as_ref().unwrap();
     assert_eq!((bar.axis.min, bar.axis.max), (0.0, 2.8f32 as f64));
@@ -439,7 +463,7 @@ fn clustered_heatmap_orders_cells_by_the_trees() {
     .unwrap();
     let row_leaves = vec![2u32, 0, 3, 1];
     let col_leaves = vec![5u32, 1, 3, 0, 4, 2];
-    let built = bio::ClusteredHeatmap::new("heat.values", names("Gene ", rows), names("S", cols))
+    let builder = bio::ClusteredHeatmap::new("heat.values", names("Gene ", rows), names("S", cols))
         .with_trees(
             Some(bio::Clustering {
                 tree: "heat.row.tree".into(),
@@ -460,10 +484,11 @@ fn clustered_heatmap_orders_cells_by_the_trees() {
                 bio::Class::new("Tumour", renderer::Color::from_rgb8(200, 80, 60)),
                 bio::Class::new("Normal", renderer::Color::from_rgb8(90, 160, 110)),
             ],
-        }])
-        .build(&r, 760, 700)
-        .unwrap();
+        }]);
+    let built = builder.build(&r, 760, 700).unwrap();
     draws(&mut r, "clustered_heatmap", &built);
+    let compact = builder.build(&r, 320, 240).unwrap();
+    small(&mut r, "clustered_heatmap", compact);
     round_trips("clustered_heatmap", &built);
     // The colour bar is symmetric around 0 and holds every value.
     let bar = built.0.config().colorbar.as_ref().unwrap();
@@ -520,11 +545,12 @@ fn msa_draws_the_first_sequence_on_top() {
             .collect::<Vec<_>>(),
     )
     .unwrap();
-    let built = bio::Msa::new("msa.codes", names("seq", rows))
-        .with_conservation("msa.position", "msa.conservation")
-        .build(&r, 1100, 360)
-        .unwrap();
+    let builder = bio::Msa::new("msa.codes", names("seq", rows))
+        .with_conservation("msa.position", "msa.conservation");
+    let built = builder.build(&r, 1100, 360).unwrap();
     draws(&mut r, "msa", &built);
+    let compact = builder.build(&r, 320, 240).unwrap();
+    small(&mut r, "msa", compact);
     round_trips("msa", &built);
     let x = &built.0.config().bottom_x;
     assert_eq!((x.min, x.max), (-0.5, positions as f64 - 0.5));

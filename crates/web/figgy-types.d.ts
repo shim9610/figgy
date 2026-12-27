@@ -3409,3 +3409,116 @@ export interface FiggyBioSequenceLogo {
     letters: FiggyBioLogoLetter[];
     max_bits?: number | null;
 }
+
+// ---- Bio tile matrix builders (#946, batch 2): `setOncoprint`, `setUpSet`, `setDotPlot`, `setClusteredHeatmap`, `setMsa`.
+
+/** A tile glyph's shape in its box: the box, a marker inscribed in it, or a letter. */
+export type FiggyBioTileShape = "Rect" | { Marker: FiggyScatterShape } | { Letter: string };
+
+/** One glyph of a tile matrix: what an entry of its code draws in its cell, and its legend name. */
+export interface FiggyBioTileGlyph {
+    name: string;
+    shape: FiggyBioTileShape;
+    /** The glyph's box in its cell as fractions [x0, y0, x1, y1], y upwards. */
+    bounds: [number, number, number, number];
+    color: FiggyColor;
+    outline?: { color: FiggyColor; width: number } | null;
+}
+
+/** Bars beside a matrix: each bar's category index and value, both the host's. */
+export interface FiggyBioMarginBars {
+    position?: string;
+    value?: string;
+    title?: string;
+}
+
+/** Fields left out take the builder's defaults (the five alteration glyphs, index order). Orders are slot lists: slot 0 is the left column and the bottom row. */
+export interface FiggyBioOncoprint {
+    sample?: string;
+    gene?: string;
+    alteration?: string;
+    samples?: string[];
+    genes?: string[];
+    sample_order?: number[] | null;
+    gene_order?: number[] | null;
+    alterations?: FiggyBioTileGlyph[];
+    sample_bars?: FiggyBioMarginBars | null;
+    gene_bars?: FiggyBioMarginBars | null;
+    sample_labels?: boolean;
+    title?: string;
+}
+
+export interface FiggyBioUpSet {
+    position?: string;
+    size?: string;
+    column?: string;
+    set?: string;
+    member?: string;
+    sets?: string[];
+    /** The connectors' x and y columns, NaN between segments. */
+    connectors?: [string, string] | null;
+    set_sizes?: FiggyBioMarginBars | null;
+    title?: string;
+}
+
+/** The dots of a dot plot's size key, registered by the host. */
+export interface FiggyBioSizeKey {
+    column?: string;
+    row?: string;
+    fraction?: string;
+    labels?: string[];
+}
+
+export interface FiggyBioDotPlot {
+    gene?: string;
+    group?: string;
+    fraction?: string;
+    mean?: string;
+    genes?: string[];
+    groups?: string[];
+    key?: FiggyBioSizeKey | null;
+    title?: string;
+}
+
+/** A host's clustering: a tree column, each node's merge height, and the leaf order (slot 0 first). */
+export interface FiggyBioClustering {
+    tree?: string;
+    height?: string;
+    leaves?: number[];
+}
+
+/** A strip of one cell per sample, coloured by the host's class code. */
+export interface FiggyBioSampleStrip {
+    sample?: string;
+    row?: string;
+    class?: string;
+    classes?: FiggyBioClass[];
+}
+
+/** `values` is row-major: entry row * columns.length + column. */
+export interface FiggyBioClusteredHeatmap {
+    values?: string;
+    rows?: string[];
+    columns?: string[];
+    row_tree?: FiggyBioClustering | null;
+    column_tree?: FiggyBioClustering | null;
+    strips?: FiggyBioSampleStrip[];
+    value_title?: string;
+    title?: string;
+}
+
+/** A residue of an alignment's alphabet. */
+export interface FiggyBioResidue {
+    letter: string;
+    color: FiggyColor;
+}
+
+/** `residues` is row-major (entry row * positions + column); a code past the alphabet is a gap. The 20 amino acids by default. */
+export interface FiggyBioMsa {
+    residues?: string;
+    names?: string[];
+    alphabet?: FiggyBioResidue[];
+    /** Each position's index (from 0) and its conservation score. */
+    conservation?: [string, string] | null;
+    title?: string;
+}

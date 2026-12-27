@@ -18,13 +18,17 @@ import type {
   FiggyAppendOptions,
   FiggyAxisOptions,
   FiggyBioBiplot,
+  FiggyBioClusteredHeatmap,
+  FiggyBioDotPlot,
   FiggyBioEmbedding,
   FiggyBioForestPlot,
   FiggyBioKaplanMeier,
   FiggyBioMaPlot,
   FiggyBioManhattan,
   FiggyBioMirrorSpectrum,
+  FiggyBioMsa,
   FiggyBioMutationLollipop,
+  FiggyBioOncoprint,
   FiggyBioPaeMatrix,
   FiggyBioPlddtStructure,
   FiggyBioQqPlot,
@@ -33,6 +37,7 @@ import type {
   FiggyBioSequenceLogo,
   FiggyBioSpiderPlot,
   FiggyBioSwimmerPlot,
+  FiggyBioUpSet,
   FiggyBioVolcano,
   FiggyColor,
   FiggyColumnStage,
@@ -364,6 +369,11 @@ export declare class FiggyChartElement extends HTMLElement {
   setMirrorSpectrum(options: FiggyBioMirrorSpectrum): void;
   setSbs96(options: FiggyBioSbs96): void;
   setSequenceLogo(options: FiggyBioSequenceLogo): void;
+  setOncoprint(options: FiggyBioOncoprint): void;
+  setUpSet(options: FiggyBioUpSet): void;
+  setDotPlot(options: FiggyBioDotPlot): void;
+  setClusteredHeatmap(options: FiggyBioClusteredHeatmap): void;
+  setMsa(options: FiggyBioMsa): void;
 
   // Fits.
   autoFitX(column: string, padding: number): void;

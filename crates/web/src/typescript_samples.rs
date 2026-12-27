@@ -677,6 +677,89 @@ fn samples() -> Vec<(String, &'static str, Value)> {
                     .with_max_bits(Some(2.0)),
             ),
         );
+        bio_sample(
+            "oncoprint",
+            "FiggyBioOncoprint",
+            to_value(
+                &bio::Oncoprint::new(
+                    "sample",
+                    "gene",
+                    "alteration",
+                    vec!["S1".into(), "S2".into()],
+                    vec!["TP53".into()],
+                )
+                .with_orders(Some(vec![1, 0]), None)
+                .with_bars(
+                    Some(bio::MarginBars::new("sample.index", "sample.count")),
+                    Some(bio::MarginBars::new("gene.index", "gene.percent").with_title("%")),
+                ),
+            ),
+        );
+        bio_sample(
+            "upset",
+            "FiggyBioUpSet",
+            to_value(
+                &bio::UpSet::new(
+                    "position",
+                    "size",
+                    "column",
+                    "set",
+                    "member",
+                    vec!["A".into(), "B".into()],
+                )
+                .with_connectors("link.x", "link.y")
+                .with_set_sizes(Some(bio::MarginBars::new("set.row", "set.size"))),
+            ),
+        );
+        bio_sample(
+            "dotplot",
+            "FiggyBioDotPlot",
+            to_value(
+                &bio::DotPlot::new(
+                    "gene",
+                    "group",
+                    "fraction",
+                    "mean",
+                    vec!["CD3E".into()],
+                    vec!["T".into()],
+                )
+                .with_key(Some(bio::SizeKey {
+                    column: "key.column".into(),
+                    row: "key.row".into(),
+                    fraction: "key.fraction".into(),
+                    labels: vec!["50%".into()],
+                })),
+            ),
+        );
+        bio_sample(
+            "heatmap",
+            "FiggyBioClusteredHeatmap",
+            to_value(
+                &bio::ClusteredHeatmap::new("z", vec!["G1".into()], vec!["S1".into()])
+                    .with_trees(
+                        Some(bio::Clustering {
+                            tree: "gene.tree".into(),
+                            height: "gene.height".into(),
+                            leaves: vec![0],
+                        }),
+                        None,
+                    )
+                    .with_strips(vec![bio::SampleStrip {
+                        sample: "strip.sample".into(),
+                        row: "strip.row".into(),
+                        class: "strip.class".into(),
+                        classes: classes(),
+                    }]),
+            ),
+        );
+        bio_sample(
+            "msa",
+            "FiggyBioMsa",
+            to_value(
+                &bio::Msa::new("residues", vec!["seq1".into()])
+                    .with_conservation("position", "score"),
+            ),
+        );
     }
     out
 }

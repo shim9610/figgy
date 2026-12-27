@@ -153,6 +153,13 @@ fn cell_gap(chart: &mut Chart, count: [usize; 2], wanted: [f32; 2]) -> [f32; 2] 
     ]
 }
 
+/// A track's thickness: `design` pixels, or `fraction` of the chart's
+/// `extent` where that is less (at least 16), so a small chart keeps room
+/// for its plot.
+fn thick(extent: u32, design: f32, fraction: f32) -> f32 {
+    design.min((extent as f32 * fraction).max(16.0))
+}
+
 /// A frame with no grid, no ticks on the categorical axes and no legend.
 fn bare(config: &mut Config) {
     config.legend.visible = false;
@@ -532,7 +539,7 @@ impl Oncoprint {
                 "sample bars",
                 CellRef::Parent,
                 DockSide::Top,
-                70.0,
+                thick(height, 70.0, 0.14),
                 false,
             )?;
             chart.config_mut().subplots.push(track);
@@ -545,7 +552,7 @@ impl Oncoprint {
                 "gene bars",
                 CellRef::Parent,
                 DockSide::Right,
-                110.0,
+                thick(width, 110.0, 0.11),
                 false,
             )?;
             chart.config_mut().subplots.push(track);
@@ -702,7 +709,13 @@ impl UpSet {
         }
         // The intersections are numbered from 1, in the host's order.
         let labels: Vec<String> = (1..=count).map(|i| i.to_string()).collect();
-        let top = (f64::from(height) * 0.62).round() as u32;
+        // The matrix gets 38% of the height, and at least a row per set
+        // and its labels while the bars keep 40%.
+        let rows = self.sets.len() as f64 * 14.0 + 70.0;
+        let lower = (f64::from(height) * 0.38)
+            .max(rows)
+            .min(f64::from(height) * 0.6);
+        let top = height.saturating_sub(lower.round() as u32);
         let spacing = step(max);
         let mut chart = Chart::placed(0, 0, width, top)
             .with_title(&self.title)
@@ -740,7 +753,7 @@ impl UpSet {
                 "set sizes",
                 CellRef::Subplot(0),
                 DockSide::Left,
-                150.0,
+                thick(width, 150.0, 0.16),
                 true,
             )?;
             chart.config_mut().subplots.push(track);
@@ -849,8 +862,13 @@ impl DotPlot {
                     .with_size_map(Some(size(&self.fraction))),
             ),
         )];
+        // The key takes a fifth of the height, at least room for its dots,
+        // labels and title.
         let main = if self.key.is_some() {
-            (f64::from(height) * 0.8).round() as u32
+            let key = (f64::from(height) * 0.2)
+                .max(110.0)
+                .min(f64::from(height) * 0.45);
+            height.saturating_sub(key.round() as u32)
         } else {
             height
         };
@@ -1097,7 +1115,7 @@ impl ClusteredHeatmap {
             chart.config_mut().subplots.push(bare_track(
                 CellRef::Parent,
                 DockSide::Left,
-                110.0,
+                thick(width, 110.0, 0.14),
                 4.0,
                 top,
                 true,
@@ -1148,7 +1166,7 @@ impl ClusteredHeatmap {
             chart.config_mut().subplots.push(bare_track(
                 CellRef::Parent,
                 DockSide::Top,
-                90.0,
+                thick(height, 90.0, 0.12),
                 4.0,
                 top,
                 false,
@@ -1356,7 +1374,7 @@ impl Msa {
             let mut track = bar_track(
                 CellRef::Parent,
                 DockSide::Top,
-                70.0,
+                thick(height, 70.0, 0.18),
                 6.0,
                 rounded_max(max, spacing),
                 spacing,

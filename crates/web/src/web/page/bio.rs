@@ -239,4 +239,74 @@ impl FiggyPage {
         self.chart(chart)?
             .set_bio_chart(&options, renderer::bio::SequenceLogo::build)
     }
+
+    /// Oncoprint: an alteration glyph per gene and sample, the host's sorts as category orders, count bars beside.
+    ///
+    /// JS: `page.setOncoprint("a", options);`
+    #[cfg(all(feature = "tile_matrix", feature = "tracks"))]
+    #[wasm_bindgen(js_name = setOncoprint)]
+    pub fn set_oncoprint(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioOncoprint")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::Oncoprint::build)
+    }
+
+    /// UpSet plot: intersection sizes over the set membership matrix, set sizes beside it.
+    ///
+    /// JS: `page.setUpSet("a", options);`
+    #[cfg(all(feature = "tile_matrix", feature = "tracks"))]
+    #[wasm_bindgen(js_name = setUpSet)]
+    pub fn set_up_set(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioUpSet")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::UpSet::build)
+    }
+
+    /// Dot plot: a dot per gene and cell group, sized by fraction and coloured by mean.
+    ///
+    /// JS: `page.setDotPlot("a", options);`
+    #[cfg(all(feature = "tile_matrix", feature = "tracks"))]
+    #[wasm_bindgen(js_name = setDotPlot)]
+    pub fn set_dot_plot(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioDotPlot")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::DotPlot::build)
+    }
+
+    /// Clustered heat map: a dense value matrix ordered by the host's trees, dendrograms and strips docked to it.
+    ///
+    /// JS: `page.setClusteredHeatmap("a", options);`
+    #[cfg(all(feature = "tile_matrix", feature = "tracks", feature = "hierarchy"))]
+    #[wasm_bindgen(js_name = setClusteredHeatmap)]
+    pub fn set_clustered_heatmap(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioClusteredHeatmap")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::ClusteredHeatmap::build)
+    }
+
+    /// Multiple sequence alignment: residues coloured with their letters, gaps empty, conservation over it.
+    ///
+    /// JS: `page.setMsa("a", options);`
+    #[cfg(all(feature = "tile_matrix", feature = "tracks"))]
+    #[wasm_bindgen(js_name = setMsa)]
+    pub fn set_msa(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioMsa")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::Msa::build)
+    }
 }

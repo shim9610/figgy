@@ -1044,6 +1044,11 @@ const BIO_CALLS = new Map([
   ["setMirrorSpectrum", []],
   ["setSbs96", ["bar"]],
   ["setSequenceLogo", ["bar", "sequence"]],
+  ["setOncoprint", ["tile_matrix", "tracks"]],
+  ["setUpSet", ["tile_matrix", "tracks"]],
+  ["setDotPlot", ["tile_matrix", "tracks"]],
+  ["setClusteredHeatmap", ["tile_matrix", "tracks", "hierarchy"]],
+  ["setMsa", ["tile_matrix", "tracks"]],
 ]);
 
 function requireBio(raw, name) {
@@ -3964,6 +3969,11 @@ export class FiggyChartElement extends HTMLElement {
   setMirrorSpectrum(options) { return this.#mutateChart("setMirrorSpectrum", objectArg(options, "options")); }
   setSbs96(options) { return this.#mutateChart("setSbs96", objectArg(options, "options")); }
   setSequenceLogo(options) { return this.#mutateChart("setSequenceLogo", objectArg(options, "options")); }
+  setOncoprint(options) { return this.#mutateChart("setOncoprint", objectArg(options, "options")); }
+  setUpSet(options) { return this.#mutateChart("setUpSet", objectArg(options, "options")); }
+  setDotPlot(options) { return this.#mutateChart("setDotPlot", objectArg(options, "options")); }
+  setClusteredHeatmap(options) { return this.#mutateChart("setClusteredHeatmap", objectArg(options, "options")); }
+  setMsa(options) { return this.#mutateChart("setMsa", objectArg(options, "options")); }
 
   // Columns of other shapes: a box plot record (`fields`: an object of
   // typed arrays keyed by field name), a ragged column (`values` and
