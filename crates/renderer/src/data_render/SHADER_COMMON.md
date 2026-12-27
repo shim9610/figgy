@@ -704,11 +704,13 @@ were. `field_cell_box` locates the cell's indices along x and y (`xi`,
 `yi`) and its edges in axis `t` (`edges`, from `CellHit.lo_t` and
 `hi_t`). The lists follow the grid's columns in the same `GridColumn`
 table from entry `FieldParams.cell.x`: the gap indices along x, then along
-y (each in `base`), then the outlined cells (`base` = x, `len` = y), each
-strictly increasing and binary-searched (`field_cell_list_has`,
+y (each in `base`, with the gap's own width in render pixels as f32 bits
+in `len`, #922), then the outlined cells (`base` = x, `len` = y), each
+strictly increasing and binary-searched (`field_cell_gap_half`,
 `field_cell_outlined`). `field_cell_edge_px` gives the pixel distance to
-the cell's four visible edges, an edge with a gap moved in by half the
-gap's width (`cell_px.y`); a negative distance is in a gap.
+the cell's four visible edges, an edge with a gap moved in by half that
+gap's width; `cell_px.y` is the widest gap and skips the search when it
+is 0. A negative distance is in a gap.
 `field_cell_style` leaves a gap clear, lays the border (`cell_px.x`, centred
 on the visible edges) and then the outline (`cell_px.z`, inside them) over
 the fill, premultiplied; the cell style's pick asks `field_cell_in_gap` at

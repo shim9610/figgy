@@ -1761,6 +1761,10 @@ export interface FiggyCellGaps {
     after_x?: number[];
     after_y?: number[];
     width: number;
+    /** One width per entry of `after_x` (#922); without it, `width`. */
+    widths_x?: number[] | null;
+    /** One width per entry of `after_y` (#922); without it, `width`. */
+    widths_y?: number[] | null;
 }
 
 export interface FiggyCellOutlines {

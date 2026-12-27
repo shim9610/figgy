@@ -73,11 +73,12 @@ struct FieldParams {
     image: vec4<u32>,
     /// With `FIELD_CELL_STYLE` (#827): `(first, gaps along x, gaps along y,
     /// outlined cells)`. The grid table holds, from entry `first`, the gap
-    /// indices along x, then along y (each in `base`), then the outlined
-    /// cells (`base` = x index, `len` = y index); each list strictly
-    /// increasing, so a fragment binary-searches it.
+    /// indices along x, then along y (each in `base`, its own width in
+    /// render pixels as f32 bits in `len`, #922), then the outlined cells
+    /// (`base` = x index, `len` = y index); each list strictly increasing,
+    /// so a fragment binary-searches it.
     cell: vec4<u32>,
-    /// `(border width, gap width, outline width, 0)` in render pixels.
+    /// `(border width, widest gap, outline width, 0)` in render pixels.
     cell_px: vec4<f32>,
     /// The border's and the outline's colours, premultiplied.
     border_color: vec4<f32>,

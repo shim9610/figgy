@@ -386,8 +386,23 @@ pub struct CellGaps {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     pub after_y: Vec<u32>,
-    /// Logical pixels, in `0..=`[`MAX_CELL_GAP_PX`].
+    /// Logical pixels, in `0..=`[`MAX_CELL_GAP_PX`]: every gap's width
+    /// along an axis without its own list.
     pub width: f32,
+    /// One width per entry of `after_x`, in logical pixels in
+    /// `0..=`[`MAX_CELL_GAP_PX`] (#922): entry `i` is the gap after
+    /// `after_x[i]`. `None` gives every gap along x `width`.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub widths_x: Option<Vec<f32>>,
+    /// One width per entry of `after_y`, as `widths_x` (#922).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub widths_y: Option<Vec<f32>>,
 }
 
 impl CellGaps {
@@ -398,7 +413,17 @@ impl CellGaps {
             after_x,
             after_y,
             width,
+            widths_x: None,
+            widths_y: None,
         }
+    }
+
+    /// The gaps with a width for each entry of `after_x` and `after_y`
+    /// (#922); `None` keeps `width` for that axis.
+    pub fn with_widths(mut self, widths_x: Option<Vec<f32>>, widths_y: Option<Vec<f32>>) -> Self {
+        self.widths_x = widths_x;
+        self.widths_y = widths_y;
+        self
     }
 }
 
@@ -457,8 +482,22 @@ impl FieldFillConfig {
         {
             return bad();
         }
+        if let Some(gaps) = &self.cell_gaps {
+            // A width list holds one width per gap of its axis (#922).
+            let matches = |widths: &Option<Vec<f32>>, after: &[u32]| {
+                widths.as_ref().is_none_or(|w| w.len() == after.len())
+            };
+            if !(matches(&gaps.widths_x, &gaps.after_x) && matches(&gaps.widths_y, &gaps.after_y)) {
+                return Err(crate::RuleKind::HeatmapCellGapWidths);
+            }
+        }
         if let Some(gaps) = &self.cell_gaps
             && !(width(gaps.width, MAX_CELL_GAP_PX)
+                && [&gaps.widths_x, &gaps.widths_y]
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .all(|&w| width(w, MAX_CELL_GAP_PX))
                 && gaps.after_x.windows(2).all(|w| w[0] < w[1])
                 && gaps.after_y.windows(2).all(|w| w[0] < w[1]))
         {

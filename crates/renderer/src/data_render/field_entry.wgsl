@@ -81,16 +81,18 @@ fn field_cell_box(t: vec2<f32>) -> FieldCellBox {
     return out;
 }
 
-/// Whether grid table entries `first .. first + count` hold `key` in their
-/// `base` words, a strictly increasing list (#827).
-fn field_cell_list_has(first: u32, count: u32, key: u32) -> bool {
+/// Half the width in render pixels of the gap after cell `key`, or 0
+/// without one (#827, #922): grid table entries `first .. first + count`
+/// hold the gap indices in their `base` words, strictly increasing, and
+/// each gap's own width as f32 bits in `len`.
+fn field_cell_gap_half(first: u32, count: u32, key: u32) -> f32 {
     var lo = first;
     var hi = first + count;
     while (lo < hi) {
         let mid = lo + (hi - lo) / 2u;
         let v = grid[mid].base;
         if (v == key) {
-            return true;
+            return bitcast<f32>(grid[mid].len) * 0.5;
         }
         if (v < key) {
             lo = mid + 1u;
@@ -98,7 +100,7 @@ fn field_cell_list_has(first: u32, count: u32, key: u32) -> bool {
             hi = mid;
         }
     }
-    return false;
+    return 0.0;
 }
 
 /// Whether the outlined cell list holds cell `(xi, yi)`: `(base, len)`
@@ -122,8 +124,9 @@ fn field_cell_outlined(xi: u32, yi: u32) -> bool {
 }
 
 /// Pixels from the located cell's visible edges at `t`, low x, high x, low
-/// y and high y (#827): a gap after a cell takes half its width from each
-/// of the two cells beside it, so the visible edge moves in by that half.
+/// y and high y (#827): a gap after a cell takes half its width (its own,
+/// #922) from each of the two cells beside it, so the visible edge moves
+/// in by that half.
 /// A negative distance is inside a gap.
 fn field_cell_edge_px(t: vec2<f32>, s: FieldCellBox) -> vec4<f32> {
     let pixel_t = abs(transform.pixel_to_ndc * 0.5);
@@ -133,19 +136,25 @@ fn field_cell_edge_px(t: vec2<f32>, s: FieldCellBox) -> vec4<f32> {
         abs(t.y - s.edges.z) / pixel_t.y,
         abs(s.edges.w - t.y) / pixel_t.y,
     );
-    let half = field.cell_px.y * 0.5;
-    if (half <= 0.0) {
+    // `cell_px.y` is the widest gap: without one, no search.
+    if (field.cell_px.y <= 0.0) {
         return d;
     }
     let first = field.cell.x;
     let gx = field.cell.y;
     let gy = field.cell.z;
-    let inset = vec4<f32>(
-        select(0.0, half, s.xi > 0u && field_cell_list_has(first, gx, s.xi - 1u)),
-        select(0.0, half, field_cell_list_has(first, gx, s.xi)),
-        select(0.0, half, s.yi > 0u && field_cell_list_has(first + gx, gy, s.yi - 1u)),
-        select(0.0, half, field_cell_list_has(first + gx, gy, s.yi)),
+    var inset = vec4<f32>(
+        0.0,
+        field_cell_gap_half(first, gx, s.xi),
+        0.0,
+        field_cell_gap_half(first + gx, gy, s.yi),
     );
+    if (s.xi > 0u) {
+        inset.x = field_cell_gap_half(first, gx, s.xi - 1u);
+    }
+    if (s.yi > 0u) {
+        inset.z = field_cell_gap_half(first + gx, gy, s.yi - 1u);
+    }
     return d - inset;
 }
 

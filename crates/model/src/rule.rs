@@ -429,6 +429,7 @@ rule_kinds! {
         StemsWithoutMarkers => "stems are drawn with markers",
         FieldNothingDrawn => "a field draws a fill, contour lines or both",
         FieldSurfaceWithoutFill => "a surface look needs the field's fill",
+        HeatmapCellGapWidths => "a heat map's gap width lists hold one width per gap: widths_x as many as after_x, widths_y as many as after_y",
         HeatmapCellStyle => "a heat map's cell border and outline are 0..=64 logical pixels wide, its gaps 0..=64, its colours have every channel in 0..=1, and its gap and outline lists are strictly increasing",
         HeatmapCellStyleLattice => "cell borders, gaps and outlines are drawn on a flat-shaded heat map of rectangular cells on a flat, rectangular chart",
         XyWireNothingDrawn => "an xy series draws markers or a line",
@@ -2594,6 +2595,10 @@ mod tests {
             (
                 RuleKind::StreamedHeatmapCellStyle,
                 "a heat map's cell borders, gaps and outlines require GPU-resident columns; streamed sources are not supported",
+            ),
+            (
+                RuleKind::HeatmapCellGapWidths,
+                "a heat map's gap width lists hold one width per gap: widths_x as many as after_x, widths_y as many as after_y",
             ),
             (
                 RuleKind::HeatmapCellStyle,
