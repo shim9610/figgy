@@ -5533,14 +5533,9 @@ pipelines come from the 0.20 charts and options. They have 179 new
 labels, which take 30.6 s of lavapipe's create time. A host compiles all of them only when it calls
 `prewarm_all`. The 0.19.8 pipelines that 0.20 keeps take 54.3 s of
 lavapipe create time instead of 35.8 s, which is where a page of existing
-charts pays (below). The largest of these increases come from the bar
-module (`bar_columnar.wgsl`, 274 to 356 KB assembled), whose pipelines
-compile two to three times slower on lavapipe (`figgy selected histogram
-bin pipeline` 0.42 s to 1.48 s, `figgy bar columnar pipeline` 0.25 s to
-0.86 s). The module gained the per-column lane header reads (#630), the
-one-pixel stroke floors (#765) and the fill patterns (#790). The line,
-scatter and nearest-datum pick modules show the same pattern on a smaller
-scale, from the lane header reads.
+charts pays (below). Where that time goes was measured afterwards (next
+section): a pipeline-by-pipeline split, not the module sizes, names the
+causes.
 
 Existing charts, one per process, through the export path (`first_frame_and_first_pick`
 in `value_label_measure.rs`), on lavapipe, in seconds:
@@ -5592,20 +5587,59 @@ peak:
 | `line` (1M points), 0.19.8 | 24.33 s (23.86–24.82) | 23.96 s (23.77–24.68) | 28.70 s (28.46–29.27) | 376 MiB (365–379) |
 | `line` (1M points), 0.20 | 23.72 s (22.66–23.88) | 23.08 s (23.01–24.19) | 29.81 s (29.28–30.91) | 368 MiB (366–369) |
 
-The bar chart's first frame grows by 1.4 s, from the bar module's slower
-compile. Its first pick is 0.5 s faster, and the first picks of the other
-scenes are the same or faster. The million-point line is limited by vertex
-work on SwiftShader (each frame about 24 s on both versions), not by
-compiling. The GPU process's peak grows by at most 35 MiB for a single
-chart.
+The bar chart's first frame is bimodal in 0.20: the picker's and the bar's
+pick kernels are issued on the compile queue right after the screen's
+draw pipelines (#299, the same order as 0.19.8), and whether one more of
+them is compiled before the frame's own draw pipeline is a race that the
+slower 0.20 compiles now lose about as often as they win. First frame plus
+first pick is the stable figure: 3.3 s (0.19.8) and 3.7 to 4.1 s (0.20).
+The million-point line is limited by vertex work on SwiftShader (each frame
+about 24 s on both versions), not by compiling. The GPU process's peak
+grows by at most 35 MiB for a single chart.
 
 Summary: no pipeline reaches the 30 s budget on SwiftShader, and later
 frames take no longer than in 0.19.8. Total compile time and memory roughly double,
 in proportion to the pipeline count, and are paid in full only by
 `prewarm_all` or the capture. A page of existing charts compiles 30 to
-50 % longer on lavapipe and on SwiftShader's bar pipelines, because the
-same 0.19.8 pipelines now carry lane header reads, stroke floors and fill
-patterns. Export frames after the first are faster than in 0.19.8.
+50 % longer on lavapipe; the causes are in the next section. Export frames
+after the first are faster than in 0.19.8.
+
+### Where the existing charts' compile time went
+
+Measured on bee6e081 by removing one suspect at a time from the WGSL
+(scratch builds, never committed) and by a bisect over the first-parent
+merges of integration/0.20 since 0.19.8, on lavapipe and Chromium with
+SwiftShader, three runs each.
+
+- Fill patterns (#790, #901): `fill_pattern_apply` returning its input
+  leaves the 8-chart lavapipe page at 11.3 s (11.2 s with patterns) and
+  the browser bar scene's four bar pipelines at 2.01 s (2.02 s).
+- Lane header reads (#630): every header read replaced by a constant
+  2 lanes: 11.1 s on the page, 2.07 s on the bar pipelines. Both together:
+  10.9 s, at most 0.35 s of the 3.7 s the page lost.
+- Stroke floors (#765) touch only histogram, box plot and range bar
+  strokes; category bars carry none.
+- The Web Mercator axis scale (#732, 3004b248) is the largest single step.
+  A page of bars, candles and a radar chart takes 3.7 s in 0.19.8, 3.8 s
+  just before #732 and 4.4 s with it (4.8 s at the freeze). Its
+  placement (`merc_data_t`: Taylor series, `atanh`) is in the full shader
+  set's `axis_scale.wgsl` and is inlined at every placement call site, so
+  every pipeline of the full set compiles it whether or not an axis is
+  Web Mercator. A renderer moves to the full set as soon as a chart is
+  polar (the radar) or has a probability axis or an axis break. With
+  `merc_data_t` returning 0 the 8-chart page's first page goes from
+  12.0 s to 10.0 s (0.19.8: 7.6 s) and `radar-plain`'s first frame from
+  1.61 s to 1.31 s (0.19.8: 1.14 s); `merc_inverse` alone costs nothing
+  measurable. The basic set already stubs both, so a page without such a
+  chart, the browser bar scene among them, does not pay it.
+- The browser bar scene (basic set) compiles the same 12 pipelines as
+  0.19.8; they take 3.25 s and 3.73 s in total. The 0.48 s is spread over
+  about 18 additions to `category_bars.wgsl`, `value_label.wgsl` and
+  `material.wgsl` since 0.19.8 (overlay slots #770, the order table #647,
+  baseline and gap #826, translucent fills #823, numeric slots #900, error
+  bars #902 and others); about half was already in by 94fd8b00. A further
+  0.13 s before the bar module is created is CPU work (configuration,
+  layout and text), not compiling.
 
 ## A width for each heat map gap (#922)
 
