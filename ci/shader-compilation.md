@@ -5869,5 +5869,8 @@ axis); there the export's other work hides the shader. WARP 1.0.20 draws
 (`heatmap_cell_style_render` 8 of 8 each, checked on the same PC, the loaded
 driver string confirming each DLL) and loses the device only on 1.0.20, so
 the loss was a WARP defect fixed in 1.0.21. `ci/setup_windows.py` now pins
-1.0.23 (nupkg SHA-256 checked there). The fixed-bound search stays: it is as
+1.0.22 (nupkg SHA-256 checked there). Not 1.0.23: it is the first
+redistributable build, and its README says that with Developer Mode off it
+refuses to load from the executable's directory, which is where the tests
+copy it; 1.0.22 keeps 1.0.20's loading rules. The fixed-bound search stays: it is as
 fast as the `while` on lavapipe and draws on every WARP version tried.
