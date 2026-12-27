@@ -4429,3 +4429,33 @@ test("map calls are refused with feature_disabled on a build without the map fea
   assert.throws(() => page.map("m"), disabled);
   assert.throws(() => page.removeMapArchive("world"), disabled);
 });
+
+test("bio calls forward one options object, or are refused with feature_disabled (#946)", async () => {
+  const { Page } = await loadFacade({ createImpl: () => Promise.resolve(makeKernel("unused")) });
+  const page = await Page.create({});
+  await page.raw.addChart("bio", new FakeCanvas());
+  const disabled = (error) => error?.code === "feature_disabled";
+  // A wasm page built without `bio` has none of the calls.
+  assert.throws(() => page.chart("bio").setVolcano({ fold: 1, log_p: 2 }), disabled);
+  assert.throws(() => page.chart("bio").setSequenceLogo({ letters: [] }), disabled);
+  // The page call is refused the same way, not with a bare TypeError.
+  assert.throws(() => page.setVolcano("bio", { fold: 1, log_p: 2 }), disabled);
+  const calls = [];
+  page.raw.setVolcano = (id, options) => { calls.push([id, options]); };
+  page.chart("bio").setVolcano({ fold: 1, log_p: 2 });
+  page.setVolcano("bio", { fold: 3, log_p: 4 });
+  assert.deepEqual(calls, [["bio", { fold: 1, log_p: 2 }], ["bio", { fold: 3, log_p: 4 }]]);
+  // With `bio` but without a call's other feature, the refusal names it.
+  assert.throws(
+    () => page.chart("bio").setSequenceLogo({ letters: [] }),
+    (error) => disabled(error) && /`bar` and `sequence`/.test(error.message),
+  );
+  assert.throws(
+    () => page.setManhattan("bio", {}),
+    (error) => disabled(error) && /`genomic`/.test(error.message),
+  );
+  assert.throws(
+    () => page.chart("bio").setVolcano('{"fold":1}'),
+    (error) => error?.code === "invalid_argument",
+  );
+});

@@ -3,6 +3,8 @@
 
 use super::*;
 
+#[cfg(feature = "bio")]
+mod bio;
 pub(in crate::web) mod documents;
 pub(in crate::web) mod frame;
 mod init;

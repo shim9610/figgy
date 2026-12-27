@@ -215,6 +215,9 @@ fn annotations() -> Vec<Value> {
 
 /// Every sample: a name, its TypeScript type and the value.
 fn samples() -> Vec<(String, &'static str, Value)> {
+    fn to_value(v: &impl serde::Serialize) -> Value {
+        serde_json::to_value(v).expect("sample json")
+    }
     let mut out: Vec<(String, &'static str, Value)> = Vec::new();
     let mut push = |name: String, ty: &'static str, value: Value| out.push((name, ty, value));
 
@@ -466,6 +469,213 @@ fn samples() -> Vec<(String, &'static str, Value)> {
             format!("pick_data_{index}"),
             "FiggyDataPick",
             text(&crate::picked_data_json_string(picked).unwrap()),
+        );
+    }
+    // The options of each bio chart call, as the builders write them (#946).
+    {
+        use renderer::bio;
+        let c = renderer::Color::from_rgb8;
+        let name = || vec![bio::NamedPoint::new("TP53", 2.5, 12.0)];
+        let classes = || {
+            vec![
+                bio::Class::new("A", c(200, 60, 45)),
+                bio::Class::new("B", c(36, 110, 190)),
+            ]
+        };
+        let stems = || {
+            vec![bio::StemClass::new(
+                "Missense",
+                c(40, 140, 90),
+                "pos",
+                "count",
+            )]
+        };
+        let mut bio_sample =
+            |name: &str, ty: &'static str, v: Value| push(format!("bio_{name}"), ty, v);
+        bio_sample(
+            "volcano",
+            "FiggyBioVolcano",
+            to_value(
+                &bio::Volcano::new("fold", "logp")
+                    .with_class("class")
+                    .with_names(name()),
+            ),
+        );
+        bio_sample(
+            "ma",
+            "FiggyBioMaPlot",
+            to_value(&bio::MaPlot::new("mean", "fold").with_names(name())),
+        );
+        bio_sample(
+            "manhattan",
+            "FiggyBioManhattan",
+            to_value(&bio::Manhattan::new(
+                "chrom",
+                "pos",
+                "logp",
+                renderer::genomic::GenomicAxis::new(vec![renderer::genomic::GenomicSegment::new(
+                    "chr1", 2.5e8,
+                )]),
+            )),
+        );
+        bio_sample(
+            "qq",
+            "FiggyBioQqPlot",
+            to_value(&bio::QqPlot::new("expected", "observed")),
+        );
+        bio_sample(
+            "pae",
+            "FiggyBioPaeMatrix",
+            to_value(&bio::PaeMatrix::new(
+                "residue",
+                renderer::data_config::MatrixRef::columns_are_x(["pae0", "pae1"]),
+            )),
+        );
+        bio_sample(
+            "plddt",
+            "FiggyBioPlddtStructure",
+            to_value(
+                &bio::PlddtStructure::new("x", "y", "z", "ss", "plddt")
+                    .with_highlight(Some("site".into())),
+            ),
+        );
+        bio_sample(
+            "kaplan_meier",
+            "FiggyBioKaplanMeier",
+            to_value(
+                &bio::KaplanMeier::new(vec![
+                    bio::KaplanMeierArm::new("Treatment", c(36, 110, 190), "t", "s")
+                        .with_censored("ct", "cs")
+                        .with_at_risk(vec!["120".into(), "80".into()]),
+                ])
+                .with_at_risk_times(vec![0.0, 12.0]),
+            ),
+        );
+        bio_sample(
+            "forest",
+            "FiggyBioForestPlot",
+            to_value(
+                &bio::ForestPlot::new(
+                    vec!["Pooled".into(), "Study 1".into()],
+                    "row",
+                    "est",
+                    "low",
+                    "high",
+                )
+                .ratios()
+                .with_pooled(Some(bio::ForestRow {
+                    row: 0.0,
+                    estimate: 0.8,
+                    low: 0.7,
+                    high: 0.9,
+                }))
+                .with_columns(vec![renderer::TableLine::new(
+                    "HR",
+                    vec!["0.80".into(), "0.75".into()],
+                )]),
+            ),
+        );
+        bio_sample(
+            "swimmer",
+            "FiggyBioSwimmerPlot",
+            to_value(
+                &bio::SwimmerPlot::new(vec!["P01".into()], "row", "start", "end")
+                    .with_response("response", classes())
+                    .with_events(vec![bio::SwimmerEvent::new(
+                        "Response",
+                        renderer::ScatterShape::TriangleFilled,
+                        c(20, 20, 20),
+                        "event_t",
+                        "event_row",
+                    )]),
+            ),
+        );
+        bio_sample(
+            "spider",
+            "FiggyBioSpiderPlot",
+            to_value(&bio::SpiderPlot::new(vec![bio::SpiderGroup::new(
+                "Responders",
+                c(36, 110, 190),
+                "t",
+                "change",
+            )])),
+        );
+        bio_sample(
+            "embedding_clusters",
+            "FiggyBioEmbedding",
+            to_value(
+                &bio::Embedding::new("umap1", "umap2")
+                    .with_clusters("cluster", classes())
+                    .with_names(name()),
+            ),
+        );
+        bio_sample(
+            "embedding_value",
+            "FiggyBioEmbedding",
+            to_value(&bio::Embedding::new("umap1", "umap2").with_value(
+                "gene",
+                renderer::ColorMap::Viridis,
+                0.0,
+                4.0,
+                "Expression",
+            )),
+        );
+        bio_sample(
+            "ridgeline",
+            "FiggyBioRidgelinePlot",
+            to_value(&bio::RidgelinePlot::new(vec![bio::Ridge::new(
+                "Type 0",
+                c(36, 110, 190),
+                "x",
+                "density0",
+            )])),
+        );
+        bio_sample(
+            "biplot",
+            "FiggyBioBiplot",
+            to_value(
+                &bio::Biplot::new(vec![bio::ScoreGroup::new(
+                    "Control",
+                    c(120, 120, 120),
+                    "pc1",
+                    "pc2",
+                )])
+                .with_loadings("lx", "ly", name())
+                .with_explained(41.8, 23.6),
+            ),
+        );
+        bio_sample(
+            "lollipop",
+            "FiggyBioMutationLollipop",
+            to_value(
+                &bio::MutationLollipop::new(stems(), 600.0)
+                    .with_domains(Some(bio::DomainTrack::new(
+                        "lane",
+                        "start",
+                        "end",
+                        vec!["Kinase".into()],
+                        vec![c(86, 132, 196)],
+                    )))
+                    .with_names(name()),
+            ),
+        );
+        bio_sample(
+            "mirror",
+            "FiggyBioMirrorSpectrum",
+            to_value(&bio::MirrorSpectrum::new(stems()).with_library(stems())),
+        );
+        bio_sample(
+            "sbs96",
+            "FiggyBioSbs96",
+            to_value(&bio::Sbs96::new("context", "share")),
+        );
+        bio_sample(
+            "logo",
+            "FiggyBioSequenceLogo",
+            to_value(
+                &bio::SequenceLogo::new("position", bio::LogoLetter::nucleotides("bits"))
+                    .with_max_bits(Some(2.0)),
+            ),
         );
     }
     out

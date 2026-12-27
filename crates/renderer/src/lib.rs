@@ -205,6 +205,10 @@ pub use sink::{DrawnPart, PlacedText, Sink, Slot};
 mod helpers;
 #[cfg(feature = "helpers")]
 pub use helpers::{ExportFormat, HeadlessOptions, SaveError, check_theme_draw_style};
+/// One call per chart that is built from existing parts (#946): volcano,
+/// Manhattan, Kaplan–Meier and the other builders, behind the `bio` feature.
+#[cfg(feature = "bio")]
+pub mod bio;
 
 // Public API re-exports.
 pub use annotation::{
