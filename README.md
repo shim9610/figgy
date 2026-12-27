@@ -367,7 +367,7 @@ let (chart, series) = figgy_renderer::bio::Volcano::new("fold", "logp")
 let id = renderer.register_chart(chart.config().clone(), series)?;
 ```
 
-In the browser the same builders are page calls:
+In the browser (build the wasm package with `--features bio`) the same builders are page calls:
 `page.setVolcano("a", { fold: "fold", log_p: "logp", class: "class" })`.
 
 ### Polar plots and radar charts in a few lines

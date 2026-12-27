@@ -17,6 +17,23 @@ import type {
   FiggyAnnotationWarning,
   FiggyAppendOptions,
   FiggyAxisOptions,
+  FiggyBioBiplot,
+  FiggyBioEmbedding,
+  FiggyBioForestPlot,
+  FiggyBioKaplanMeier,
+  FiggyBioMaPlot,
+  FiggyBioManhattan,
+  FiggyBioMirrorSpectrum,
+  FiggyBioMutationLollipop,
+  FiggyBioPaeMatrix,
+  FiggyBioPlddtStructure,
+  FiggyBioQqPlot,
+  FiggyBioRidgelinePlot,
+  FiggyBioSbs96,
+  FiggyBioSequenceLogo,
+  FiggyBioSpiderPlot,
+  FiggyBioSwimmerPlot,
+  FiggyBioVolcano,
   FiggyColor,
   FiggyColumnStage,
   FiggyColumnUpload,
@@ -329,6 +346,24 @@ export declare class FiggyChartElement extends HTMLElement {
   setCategoricalDocument(document: object, options?: FiggyDocumentOptions): FiggyConversionReport;
   setBoxplotDocument(document: object, options?: FiggyDocumentOptions): FiggyConversionReport;
   setRadarDocument(document: object, options?: FiggyDocumentOptions): FiggyConversionReport;
+  // Bio charts (#946); `feature_disabled` without the `bio` build feature.
+  setVolcano(options: FiggyBioVolcano): void;
+  setMaPlot(options: FiggyBioMaPlot): void;
+  setManhattan(options: FiggyBioManhattan): void;
+  setQqPlot(options: FiggyBioQqPlot): void;
+  setPaeMatrix(options: FiggyBioPaeMatrix): void;
+  setPlddtStructure(options: FiggyBioPlddtStructure): void;
+  setKaplanMeier(options: FiggyBioKaplanMeier): void;
+  setForestPlot(options: FiggyBioForestPlot): void;
+  setSwimmerPlot(options: FiggyBioSwimmerPlot): void;
+  setSpiderPlot(options: FiggyBioSpiderPlot): void;
+  setEmbedding(options: FiggyBioEmbedding): void;
+  setRidgelinePlot(options: FiggyBioRidgelinePlot): void;
+  setBiplot(options: FiggyBioBiplot): void;
+  setMutationLollipop(options: FiggyBioMutationLollipop): void;
+  setMirrorSpectrum(options: FiggyBioMirrorSpectrum): void;
+  setSbs96(options: FiggyBioSbs96): void;
+  setSequenceLogo(options: FiggyBioSequenceLogo): void;
 
   // Fits.
   autoFitX(column: string, padding: number): void;

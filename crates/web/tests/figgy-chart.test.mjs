@@ -4429,3 +4429,21 @@ test("map calls are refused with feature_disabled on a build without the map fea
   assert.throws(() => page.map("m"), disabled);
   assert.throws(() => page.removeMapArchive("world"), disabled);
 });
+
+test("bio calls forward one options object, or are refused with feature_disabled (#946)", async () => {
+  const { Page } = await loadFacade({ createImpl: () => Promise.resolve(makeKernel("unused")) });
+  const page = await Page.create({});
+  await page.raw.addChart("bio", new FakeCanvas());
+  const disabled = (error) => error?.code === "feature_disabled";
+  // A wasm page built without `bio` has none of the calls.
+  assert.throws(() => page.chart("bio").setVolcano({ fold: 1, log_p: 2 }), disabled);
+  assert.throws(() => page.chart("bio").setSequenceLogo({ letters: [] }), disabled);
+  const calls = [];
+  page.raw.setVolcano = (id, options) => { calls.push([id, options]); };
+  page.chart("bio").setVolcano({ fold: 1, log_p: 2 });
+  assert.deepEqual(calls, [["bio", { fold: 1, log_p: 2 }]]);
+  assert.throws(
+    () => page.chart("bio").setVolcano('{"fold":1}'),
+    (error) => error?.code === "invalid_argument",
+  );
+});
