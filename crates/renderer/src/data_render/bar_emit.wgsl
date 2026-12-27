@@ -564,3 +564,43 @@ fn vector_emit_box_point_selection(@builtin(global_invocation_id) id: vec3<u32>)
         max(style.line_width_px, 0.0),
     );
 }
+
+// `emit_params.flags` of `vector_emit_bar_errors`: the layer is a range bar
+// series', whose error bars stand at their bars' ends.
+const BAR_ERROR_EMIT_RANGE: u32 = 1u;
+
+// The error bar of bar `first + id.x / 3` (#902, `emit_params.per` is 3):
+// quad `k` is the draw's vertices `6k..6k + 6` (`vs_category_bar_errors`,
+// `vs_range_bar_errors`), its corners in the draw's strip order and its
+// colour the record's. A quad the draw collapses writes nothing.
+@compute @workgroup_size(64)
+fn vector_emit_bar_errors(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x >= emit_params.count * BAR_ERROR_QUADS) {
+        return;
+    }
+    let row = emit_params.first + id.x / BAR_ERROR_QUADS;
+    let resolved = resolve_bar_style(category_geometry_style(), row);
+    var anchor = category_error_anchor(row, resolved);
+    if ((emit_params.flags & BAR_ERROR_EMIT_RANGE) != 0u) {
+        anchor = range_error_anchor(row, resolved);
+    }
+    let z = vec2<f32>(0.0);
+    if (!anchor.valid) {
+        emit_quad(id.x, z, z, z, z, vec4<f32>(0.0));
+        return;
+    }
+    let g = bar_error_segment(id.x % BAR_ERROR_QUADS, row, anchor, bar_error_stroke());
+    if (!(g.half_stroke > 0.0)) {
+        emit_quad(id.x, z, z, z, z, vec4<f32>(0.0));
+        return;
+    }
+    let tf = transform;
+    emit_quad(
+        id.x,
+        errorbar_corner_ndc(tf, g, true, -g.half_stroke),
+        errorbar_corner_ndc(tf, g, true, g.half_stroke),
+        errorbar_corner_ndc(tf, g, false, -g.half_stroke),
+        errorbar_corner_ndc(tf, g, false, g.half_stroke),
+        bar_error_color(),
+    );
+}

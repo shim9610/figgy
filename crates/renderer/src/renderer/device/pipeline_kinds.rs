@@ -1152,7 +1152,7 @@ thread_local! {
 }
 
 /// The precise pipelines (`TargetPipelines::precise`, #341).
-pub(in crate::renderer) const PRECISE_PIPELINES: usize = 61;
+pub(in crate::renderer) const PRECISE_PIPELINES: usize = 63;
 
 /// One of a target's precise (unstyled) pipelines (`TargetPipelines::precise`,
 /// #341): the one table that frame preparation, the prewarm and the format
@@ -1259,11 +1259,17 @@ pub(in crate::renderer) enum PrecisePipeline {
     /// value label entries over the series' ribbon group 3.
     ValueLabelFlow = 59,
     ValueLabelFlowSelection = 60,
+    /// The error bars of a category bar series with error columns (#902),
+    /// from the bar module's own entries, so a plain bar series compiles
+    /// none of them.
+    CategoryBarErrors = 61,
+    /// The error bars of a range bar series with error columns (#902).
+    RangeBarErrors = 62,
 }
 
 // `TargetPipelines::precise` is indexed by `kind as usize`: the last
 // discriminant is the last slot (#152).
-const _: () = assert!(PrecisePipeline::ValueLabelFlowSelection as usize + 1 == PRECISE_PIPELINES);
+const _: () = assert!(PrecisePipeline::RangeBarErrors as usize + 1 == PRECISE_PIPELINES);
 
 impl PrecisePipeline {
     /// Every kind, in the order the prewarm creates them.
@@ -1329,6 +1335,8 @@ impl PrecisePipeline {
         Self::FieldCellStyle,
         Self::ValueLabelFlow,
         Self::ValueLabelFlowSelection,
+        Self::CategoryBarErrors,
+        Self::RangeBarErrors,
     ];
 
     /// The prewarm's progress stage for this kind (#299).
@@ -1395,6 +1403,8 @@ impl PrecisePipeline {
             Self::TileMatrix => "tile matrix",
             Self::TileMatrixSelection => "selected tile matrix entry",
             Self::CategoryBarLetter => "letter bars",
+            Self::CategoryBarErrors => "category bar error bars",
+            Self::RangeBarErrors => "range bar error bars",
         }
     }
 
@@ -1464,6 +1474,8 @@ impl PrecisePipeline {
             Self::TileMatrix => "figgy tile matrix pipeline",
             Self::TileMatrixSelection => "figgy selected tile matrix entry pipeline",
             Self::CategoryBarLetter => "figgy letter bar pipeline",
+            Self::CategoryBarErrors => "figgy category bar error pipeline",
+            Self::RangeBarErrors => "figgy range bar error pipeline",
         }
     }
 
@@ -1503,6 +1515,8 @@ impl PrecisePipeline {
                     | Self::ValueLabelBoxesSelection
                     | Self::ValueLabelRange
                     | Self::ValueLabelRangeSelection
+                    | Self::CategoryBarErrors
+                    | Self::RangeBarErrors
             ))
             && (cfg!(feature = "field")
                 || !matches!(
@@ -1629,6 +1643,11 @@ impl PrecisePipeline {
             Self::VectorEdges | Self::VectorEdgesSelection => "vector_edges",
             Self::TileMatrix | Self::TileMatrixSelection => "tile_matrix",
             Self::CategoryBarLetter => "bar_letter",
+            // Not `bar` keys: the bars preparation leaves them out, and
+            // only the full prewarm or a series with error bars creates
+            // them (#902).
+            Self::CategoryBarErrors => "category_bar_errors",
+            Self::RangeBarErrors => "range_bar_errors",
         }
     }
 
@@ -2095,6 +2114,12 @@ pub(super) fn create_precise_pipeline(
         #[cfg(feature = "bar")]
         K::RangeBar => category_axis(shaders.bar(), ("vs_range_bars", "fs_range_bars")),
         #[cfg(feature = "bar")]
+        K::CategoryBarErrors => {
+            category_axis(shaders.bar(), ("vs_category_bar_errors", "fs_bar_errors"))
+        }
+        #[cfg(feature = "bar")]
+        K::RangeBarErrors => category_axis(shaders.bar(), ("vs_range_bar_errors", "fs_bar_errors")),
+        #[cfg(feature = "bar")]
         K::RangeBarSelection => category_axis(
             shaders.bar(),
             ("vs_range_bar_selection", "fs_range_bar_selection"),
@@ -2171,7 +2196,9 @@ pub(super) fn create_precise_pipeline(
         | K::Violin
         | K::ViolinSelection
         | K::BoxPoints
-        | K::BoxPointSelection => return None,
+        | K::BoxPointSelection
+        | K::CategoryBarErrors
+        | K::RangeBarErrors => return None,
         K::ValueLabelBars
         | K::ValueLabelBarsSelection
         | K::ValueLabelBoxes

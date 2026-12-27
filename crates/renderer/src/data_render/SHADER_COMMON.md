@@ -59,6 +59,7 @@ To change shared shader code:
 | `bounded_shading.wgsl` (§5.9 bars) | bar (category bars, box plots, range bars) |
 | `category_bars.wgsl` (§2.4, §5.13) | bar (with `category_bars_entry.wgsl`), the bar emit (§5.30), the letter bar (with `bar_letter_entry.wgsl`, #671), the ribbon modules (§5.36, for its group 3 bindings) |
 | `box_plot.wgsl` (§2.5, §5.15) | bar (with `box_plot_entry.wgsl`), the bar emit (§5.30) |
+| `bar_errors.wgsl` (§5.40) | bar (with `bar_errors_entry.wgsl`), the bar emit (§5.30) |
 | `range_bars.wgsl` (§2.6, §5.18) | bar (with `range_bars_entry.wgsl` and `range_place.wgsl`), the bar emit (§5.30, with `range_place.wgsl`), the genomic range bar module (§5.31, with `range_place_genomic.wgsl` and `range_bars_entry.wgsl`) |
 | `range_links.wgsl` (§5.18) | bar |
 | `violin.wgsl` (§2.5, §5.19) | bar (with `violin_entry.wgsl`), the bar emit (§5.30) |
@@ -1352,6 +1353,7 @@ fn errorbar_segment(seg: u32, s: ErrorBarSample, stroke: ErrorBarStroke) -> Erro
 fn errorbar_corner(vi: u32) -> ErrorBarCorner
 fn errorbar_corner_ndc(t: Transform, g: ErrorBarSegment, at_a: bool, across_px: f32) -> vec2<f32>
 fn errorbar_sketch_offset(amp: f32, seed: u32, seg: u32, at_a: bool) -> f32
+fn errorbar_cap_open(seg: u32, s: ErrorBarSample) -> bool
 struct StrokeFloor { extent: f32, weight: f32 };
 fn stroke_floor(extent_px: f32) -> StrokeFloor
 struct RectFloor { rect: vec4<f32>, weight: f32 };
@@ -1367,6 +1369,10 @@ fn rect_floor(rect: vec4<f32>, px_per_unit: vec2<f32>, across: vec2<bool>) -> Re
   along the cap. `perp` is the expansion axis, perpendicular to the quad, and
   `half_stroke` the half width along it: `stem_half` for a stem,
   `cap_stroke_half` for a cap.
+- `errorbar_cap_open` (#902): a cap whose error is 0, a bound at the value,
+  is not drawn. `errorbar_segment` collapses it at its bound (no length, no
+  width), so a one-sided error draws no cap across its marker or bar; a
+  stem, and a cap of any other error (NaN included), is drawn as before.
 - `errorbar_segment_enabled` reads `Style.primitive_flags`
   (`ERRORBAR_HAS_Y`, `ERRORBAR_HAS_X`): a direction the series does not draw
   collapses to the anchor, caps included, whatever its (filler) columns hold.
@@ -3858,6 +3864,48 @@ those two fields otherwise.
 
 A row past the series' rows draws nothing. A highlight draws under the
 picked selection, so a row both picked and highlighted shows as picked.
+
+### 5.40 Bar error bars (`common/bar_errors.wgsl`, #902)
+
+A category bar or range bar series with `errors` draws an error bar at the
+middle of each bar, in the error bar style: the fragment
+[`common/bar_errors.wgsl`](common/bar_errors.wgsl), spliced into the bar
+module (with `bar_errors_entry.wgsl`) and the bar emit (§5.30) after
+`range_place.wgsl`. Its entries use the category bar pipeline layout and
+group 3 unchanged, and a series draws them after its bars with the bars'
+own bind groups (`vs_category_bar_errors`, `vs_range_bar_errors` and
+`fs_bar_errors`, `BAR_ERROR_VERTICES` 18 per bar: the stem and the two
+caps). A series without `errors` compiles and binds none of them; its
+bars pick through `pick_category_bar_errors` or `pick_range_bar_errors`,
+the nearer of the bar's candidate and its error quads, which answer the
+bar's row.
+
+The series' error record is the last `BAR_ERROR_RECORD` (9) words of its
+lane table, read at `arrayLength(&category_lanes) - 9`, so it follows
+whatever the table holds before it (a group's value lanes and a letter's
+outline, §5.13, or the range lanes, §5.18). CPU writer:
+`renderer/series.rs::bar_error_record`.
+
+| Word | Meaning |
+|---|---|
+| 0, 1 | the f32 lane bases of the lower and the upper error column (the same column twice for a symmetric error) |
+| 2, 3, 4 | the stem width, the cap half length and the cap stroke width in render pixels, as f32 bits |
+| 5 to 8 | the premultiplied colour, as f32 bits |
+
+Nothing restates a bar's place. The anchor is the bar's category position
+and value as the bar reads them (`category_position`, `box_value`,
+`range_place`; a range bar's at its end), and its middle across the slot
+comes from the slot rule the bar's rect is built with:
+`category_bar_member` (the group layout under `category_gap`, #826) for a
+category bar, `box_slot` for a range bar. The quads are
+`errorbar_segment`'s (§5.11) with both ends moved across by the middle's
+offset from the category centre in pixels, as a box plot's whiskers are
+(`box_stroke`), and drawn at the one-pixel floor (#765). A category bar at
+its baseline draws no rect and keeps its error bar.
+
+A cap whose error is 0, a bound at the value, is not drawn
+(`errorbar_cap_open`): `errorbar_segment` collapses it at its bound, for
+the XY error bars too, and their emit writes no quad for it.
 
 ## Checklist
 

@@ -42,6 +42,8 @@ pub(crate) const BAR_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cra
     "data_render/common/range_bars.wgsl",
     "data_render/common/range_place.wgsl",
     "data_render/common/range_bars_entry.wgsl",
+    "data_render/common/bar_errors.wgsl",
+    "data_render/common/bar_errors_entry.wgsl",
     "data_render/common/range_links.wgsl",
     "data_render/common/violin.wgsl",
     "data_render/common/violin_entry.wgsl",
@@ -210,6 +212,7 @@ pub(crate) const BAR_EMIT_SHADER_BY_SET: crate::shader_assembly::AssembledBySet 
     "data_render/common/box_plot.wgsl",
     "data_render/common/range_bars.wgsl",
     "data_render/common/range_place.wgsl",
+    "data_render/common/bar_errors.wgsl",
     "data_render/common/violin.wgsl",
     "data_render/bar_columnar.wgsl",
     "data_render/common/vector_emit.wgsl",
@@ -570,6 +573,17 @@ pub(crate) const RANGE_LANE_COLOR_MODE: u32 = 6;
 pub(crate) const RANGE_LANE_STATES: u32 = 7;
 #[cfg(feature = "bar")]
 pub(crate) const RANGE_BAR_LANES: usize = RANGE_LANE_STATES as usize + 1;
+/// Vertices per bar error bar (#902): the stem and the two caps, one quad
+/// each. Must match `bar_errors.wgsl`'s `BAR_ERROR_VERTICES`. Without
+/// the `bar` feature no layer draws one.
+pub const BAR_ERROR_VERTICES: u32 = 18;
+/// Words of a bar series' error record, the last of its lane table
+/// (`bar_errors.wgsl`'s `BAR_ERROR_RECORD`): the lower and upper error
+/// column lanes, the stem width, cap half length and cap stroke width in
+/// render pixels and the premultiplied colour, as `f32` bits. A fixed
+/// schema, not a count of data.
+#[cfg(any(test, feature = "bar"))]
+pub(crate) const BAR_ERROR_RECORD: usize = 9;
 /// A range link series' lanes past its bars' (#357, `range_links.wgsl`):
 /// the link count and the stroke width, head length and exit inset in
 /// render pixels as f32 bits, then the links themselves.
@@ -1095,6 +1109,9 @@ pub struct ColumnCategoryBarLayer<'a> {
     /// What the layer draws.
     pub kind: BarLayerKind,
     pub pipeline: &'a wgpu::RenderPipeline,
+    /// The series' error bars (#902): drawn after its bars with the same
+    /// bind groups, [`BAR_ERROR_VERTICES`] per bar.
+    pub errors: Option<&'a wgpu::RenderPipeline>,
     /// Whether `transform_bg` is the panel's genomic group 0 (a range bar
     /// series on a genomic value axis, #645): a `Panels` piece binds its
     /// own genomic group in its place.

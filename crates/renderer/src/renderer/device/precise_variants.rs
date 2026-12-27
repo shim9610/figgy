@@ -259,6 +259,22 @@ impl PreciseNeeds {
                     K::RangeBarPolarSelection,
                     plain_range && polar_range && outlined,
                 );
+                // Error bars on bars (#902): through their own entries.
+                let bar_errors = series
+                    .config
+                    .render_type
+                    .category_bars()
+                    .is_some_and(|b| b.errors.is_some());
+                needs.add(K::CategoryBarErrors, primitives.category_bars && bar_errors);
+                let range_errors = series
+                    .config
+                    .render_type
+                    .range_bars()
+                    .is_some_and(|b| b.errors.is_some());
+                needs.add(
+                    K::RangeBarErrors,
+                    plain_range && !polar_range && range_errors,
+                );
                 needs.add(K::RangeLink, primitives.range_links);
                 needs.add(K::RangeLinkSelection, primitives.range_links && outlined);
                 needs.add(K::Violin, primitives.violin);

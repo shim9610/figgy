@@ -24,7 +24,8 @@
 //! time the SVG export with vector data marks (#752), whose first run
 //! compiles the marker emit, then the PDF export with marks and both file
 //! sizes (phase 6). `bars-flat` (the `bars-labels` bars, flat
-//! with rounded corners and an outline, no labels) and `histogram-bins`
+//! with rounded corners and an outline, no labels; `bars-errors` the same
+//! bars with symmetric error bars, #902) and `histogram-bins`
 //! (256 bordered bins), with `candles`, time it too where
 //! `FIGGY_MEASURE_MARKS` is set (#752 phase 3), as do `box-plots` (two flat
 //! notched box series over eight categories with means and outliers) and
@@ -77,15 +78,16 @@ use test_gpu::BlockOn as _;
 mod test_gpu;
 use renderer::config::{Category, TickVisibility};
 use renderer::data_config::{
-    BarGroups, BoxPlotSeriesLabels, BoxPlotStyle, BoxPoints, BoxPointsStyle, CategoryBarDirection,
-    CategoryBarLabels, CategoryBarMode, CategoryBarSeriesLabels, RangeColor, RangeWhiskers, Violin,
-    ViolinBody, ViolinHalf, ViolinStyle,
+    BarErrors, BarGroups, BoxPlotSeriesLabels, BoxPlotStyle, BoxPoints, BoxPointsStyle,
+    CategoryBarDirection, CategoryBarLabels, CategoryBarMode, CategoryBarSeriesLabels, RangeColor,
+    RangeWhiskers, Violin, ViolinBody, ViolinHalf, ViolinStyle,
 };
 use renderer::layout::{ChartArea, Rect};
 use renderer::{
     BOX_PLOT_RECORD, BoxSeries, CategoryBarSeries, Chart, Color, ColumnSource, Config,
-    DataRenderType, GpuPickRequest, PolarOptions, RadarLabels, RadarPolygonSeries,
-    RadarSeriesLabels, RaggedSource, RecordSource, Renderer, RendererDevice, SeriesConfig,
+    DataErrorBarStyleConfig, DataRenderType, ErrorRef, GpuPickRequest, PolarOptions, RadarLabels,
+    RadarPolygonSeries, RadarSeriesLabels, RaggedSource, RecordSource, Renderer, RendererDevice,
+    SeriesConfig,
 };
 
 const WIDTH: u32 = 480;
@@ -1254,7 +1256,7 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
         // Flat bars without labels, which the SVG export with marks writes
         // (#752): `bars-flat` the `bars-labels` bars with rounded corners
         // and an outline, `histogram-bins` 256 bordered bins.
-        "bars-flat" | "bars-stacked" => {
+        "bars-flat" | "bars-stacked" | "bars-errors" => {
             let mut config = base_config();
             config.bottom_x.categories = Some(categories(3));
             config.set_bar_groups(Some(
@@ -1286,7 +1288,15 @@ fn scene(name: &str) -> (Config, Vec<SeriesConfig>) {
                         CategoryBarSeries::new(Color::from_rgb8(40, 80, 200))
                             .with_style(style.clone())
                             .with_labels(CategoryBarSeriesLabels::new())
-                            .with_label_format(Default::default()),
+                            .with_label_format(Default::default())
+                            .with_errors((name == "bars-errors").then(|| {
+                                BarErrors::new(
+                                    ErrorRef::Symmetric {
+                                        column: "err".into(),
+                                    },
+                                    DataErrorBarStyleConfig::new(),
+                                )
+                            })),
                     ),
                 )
             };
@@ -1675,6 +1685,7 @@ fn first_frame_and_first_pick() {
         ("pos", vec![0.0, 1.0, 2.0]),
         ("one", vec![10.0, 20.0, 5.0]),
         ("two", vec![20.0, 10.0, 15.0]),
+        ("err", vec![2.0, 3.0, 1.5]),
     ]
     .into_iter()
     .chain(candle_columns())
@@ -1890,6 +1901,7 @@ fn first_frame_and_first_pick() {
             name.as_str(),
             "bars-flat"
                 | "bars-stacked"
+                | "bars-errors"
                 | "histogram-bins"
                 | "candles"
                 | "box-plots"

@@ -55,18 +55,29 @@ impl PrepareContext<'_> {
                 bars,
                 series.style.display_scale,
             )?;
-            // A letter's outline follows the group's value lanes (#671).
+            // A letter's outline follows the group's value lanes (#671),
+            // and an error record goes last (#902).
             let letter_words = category_bar_letter_words(cfg)?;
+            let errors = category_bar_error_record(
+                chart_config,
+                cfg,
+                series.style.display_scale,
+                &mut lookup,
+            )?;
+            let record = errors.as_ref().map_or(&[][..], |r| &r[..]);
             let data = data_render::create_category_bar_data_bind_group(
                 &self.device,
                 self.gpu_ledger,
                 self.category_bar_data_bgl,
                 column_buffer,
                 &params,
-                (params.members as usize).saturating_add(letter_words),
+                (params.members as usize)
+                    .saturating_add(letter_words)
+                    .saturating_add(record.len()),
                 |push| {
                     category_bar_lanes(chart_config, group, cfg, &mut lookup, &mut *push)?;
                     push_category_bar_letter(cfg, push);
+                    record.iter().for_each(|&word| push(word));
                     Ok(())
                 },
                 style_map,
@@ -84,6 +95,13 @@ impl PrepareContext<'_> {
                 pipelines.precise(kind).ok_or(FiggyError::internal(
                     "prepare ensured category bar pipeline",
                 ))?,
+                errors
+                    .map(|_| {
+                        pipelines.precise(PrecisePipeline::CategoryBarErrors).ok_or(
+                            FiggyError::internal("prepare ensured the bar error pipeline"),
+                        )
+                    })
+                    .transpose()?,
             ))
         } else if primitives.box_plot && phase.is_none() {
             // Box plots: the group is this panel's box plot series; the
@@ -136,6 +154,7 @@ impl PrepareContext<'_> {
                 pipelines
                     .precise(PrecisePipeline::BoxPlot)
                     .ok_or(FiggyError::internal("prepare ensured box plot pipeline"))?,
+                None,
             ))
         } else if primitives.range_bars && phase.is_none() {
             // Range bars: the group is this panel's range bar series; the
@@ -187,12 +206,24 @@ impl PrepareContext<'_> {
                     })
                     .ok_or(FiggyError::internal("prepare ensured range bar pipeline"))?
             };
+            // Error bars (#902) on the rectangular plain range bars the
+            // model lets carry them.
+            let errors =
+                rt.range_bars()
+                    .is_some_and(|bars| bars.errors.is_some())
+                    .then(|| {
+                        pipelines.precise(PrecisePipeline::RangeBarErrors).ok_or(
+                            FiggyError::internal("prepare ensured the bar error pipeline"),
+                        )
+                    })
+                    .transpose()?;
             Some((
                 data,
                 count,
                 data_render::BarLayerKind::RangeBars,
                 data_render::RANGE_BAR_VERTICES,
                 pipeline,
+                errors,
             ))
         } else if primitives.range_links && phase.is_none() {
             // Range links (#357): routed from the panel's range bar series
@@ -224,6 +255,7 @@ impl PrepareContext<'_> {
                 pipelines
                     .precise(PrecisePipeline::RangeLink)
                     .ok_or(FiggyError::internal("prepare ensured range link pipeline"))?,
+                None,
             ))
         } else if primitives.ribbon && phase.is_none() {
             // Ribbons (#649): the series' own group 3 over the pool, its
@@ -262,6 +294,7 @@ impl PrepareContext<'_> {
                     pipelines.ribbon[kind as usize]
                         .as_ref()
                         .ok_or(FiggyError::internal("prepare ensured the ribbon pipeline"))?,
+                    None,
                 ))
             }
             #[cfg(not(feature = "ribbon"))]
@@ -294,6 +327,7 @@ impl PrepareContext<'_> {
                     pipelines
                         .precise(PrecisePipeline::TileMatrix)
                         .ok_or(FiggyError::internal("prepare ensured tile matrix pipeline"))?,
+                    None,
                 ))
             }
             other => other,
@@ -306,10 +340,11 @@ impl PrepareContext<'_> {
             &view.transform_bg
         };
         Ok(
-            category_bars.map(|(data, count, kind, vertices, pipeline)| {
+            category_bars.map(|(data, count, kind, vertices, pipeline, errors)| {
                 data_render::ColumnCategoryBarLayer {
                     kind,
                     pipeline,
+                    errors,
                     genomic,
                     transform_bg,
                     style_bg: &series.style.bar_bg,
@@ -376,6 +411,7 @@ impl PrepareContext<'_> {
                 Ok(data_render::ColumnCategoryBarLayer {
                     genomic: false,
                     kind,
+                    errors: None,
                     pipeline: pipeline
                         .ok_or(FiggyError::internal("prepare ensured the violin pipelines"))?,
                     transform_bg: &view.transform_bg,

@@ -1170,6 +1170,9 @@ pub(super) enum AutoFitSeriesExtent {
     /// leads (#466), measured for this fit and never kept: they read the
     /// other members' columns too.
     Stacks(crate::gpu_extent::GpuCategoryStackTicket),
+    /// The error ends of a bar series with error bars (#902) along its
+    /// value axis, measured for this fit and never kept.
+    BarErrors(crate::gpu_extent::GpuErrorbarExtentTicket),
 }
 
 /// One series' resolved extent for a whole-chart fit.
@@ -1178,6 +1181,8 @@ pub(super) enum ResolvedSeriesExtent {
     Drawn(Option<crate::gpu_extent::GpuSeriesExtent>),
     /// The `[min, max]` stacks of the group the series leads (#466).
     Stacks([f64; 2]),
+    /// The span of a bar series' error ends along its value axis (#902).
+    BarErrors(Option<crate::gpu_extent::GpuErrorbarExtent>),
 }
 
 pub(super) struct AutoFitSeries {
@@ -1221,6 +1226,7 @@ impl AutoFitAllTicket {
             match &mut job.extent {
                 AutoFitSeriesExtent::Pending(ticket) => ticket.wait().await?,
                 AutoFitSeriesExtent::Stacks(ticket) => ticket.wait().await?,
+                AutoFitSeriesExtent::BarErrors(ticket) => ticket.wait().await?,
                 AutoFitSeriesExtent::Known(_) => {}
             }
         }
@@ -1237,6 +1243,7 @@ impl AutoFitAllTicket {
             match &mut job.extent {
                 AutoFitSeriesExtent::Pending(ticket) => ticket.wait_blocking()?,
                 AutoFitSeriesExtent::Stacks(ticket) => ticket.wait_blocking()?,
+                AutoFitSeriesExtent::BarErrors(ticket) => ticket.wait_blocking()?,
                 AutoFitSeriesExtent::Known(_) => {}
             }
         }
@@ -1258,6 +1265,7 @@ impl AutoFitAllTicket {
             match &mut job.extent {
                 AutoFitSeriesExtent::Pending(ticket) => ready &= ticket.poll_ready()?,
                 AutoFitSeriesExtent::Stacks(ticket) => ready &= ticket.poll_ready()?,
+                AutoFitSeriesExtent::BarErrors(ticket) => ready &= ticket.poll_ready()?,
                 AutoFitSeriesExtent::Known(_) => {}
             }
         }
@@ -1284,6 +1292,9 @@ impl AutoFitAllTicket {
                 AutoFitSeriesExtent::Known(extent) => ResolvedSeriesExtent::Drawn(extent),
                 AutoFitSeriesExtent::Stacks(mut ticket) => {
                     ResolvedSeriesExtent::Stacks(ticket.finish()?)
+                }
+                AutoFitSeriesExtent::BarErrors(mut ticket) => {
+                    ResolvedSeriesExtent::BarErrors(ticket.finish()?)
                 }
             };
             series.push((job.stamp, job.x, job.y, extent));
@@ -1425,6 +1436,36 @@ impl Renderer {
                             extent: AutoFitSeriesExtent::Stacks(ticket),
                         });
                     }
+                    continue;
+                }
+                // A bar series' error bars (#902) widen its value axis to
+                // their ends, which a reduction over its value and error
+                // columns measures; its bars fit from their columns'
+                // statistics at commit.
+                if (x || y)
+                    && let Some((value, lower, upper, _)) =
+                        bar_error_fit_columns(&state.config, item)
+                {
+                    if let Err(FiggyError::ColumnNotResident { id }) =
+                        self.require_resident_series(item)
+                    {
+                        return Err(GpuExtentError::ColumnNotResident { id }.into());
+                    }
+                    let ticket = begin_errorbar_extent_from_pool(
+                        prepared_errorbar_extent_engine(self.errorbar_extent_engine.as_ref())?,
+                        &self.device,
+                        &self.queue,
+                        &self.pool,
+                        value,
+                        lower,
+                        upper,
+                    )?;
+                    series.push(AutoFitSeries {
+                        stamp: stamp.clone(),
+                        x,
+                        y,
+                        extent: AutoFitSeriesExtent::BarErrors(ticket),
+                    });
                     continue;
                 }
                 // A histogram fits from its columns' statistics at commit.
@@ -1578,6 +1619,30 @@ impl Renderer {
                         }
                         crate::data_config::CategoryBarDirection::Horizontal if x => {
                             x_extent.union(&extent)
+                        }
+                        _ => {}
+                    }
+                }
+                // A bar series' error ends (#902) along its value axis.
+                for (stamp, x, y, extent) in &resolved.series {
+                    let ResolvedSeriesExtent::BarErrors(Some(extent)) = extent else {
+                        continue;
+                    };
+                    let Some((.., direction)) = state
+                        .series
+                        .iter()
+                        .find(|item| item.series_id == stamp.series_id)
+                        .and_then(|item| bar_error_fit_columns(&state.config, item))
+                    else {
+                        continue;
+                    };
+                    let own = fit_extent_of(*extent);
+                    match direction {
+                        crate::data_config::CategoryBarDirection::Vertical if *y => {
+                            y_extent.union(&own)
+                        }
+                        crate::data_config::CategoryBarDirection::Horizontal if *x => {
+                            x_extent.union(&own)
                         }
                         _ => {}
                     }
@@ -1806,7 +1871,7 @@ impl Renderer {
                 .into_iter()
                 .filter_map(|(stamp, _, _, extent)| match extent {
                     ResolvedSeriesExtent::Drawn(extent) => Some((stamp, extent)),
-                    ResolvedSeriesExtent::Stacks(_) => None,
+                    ResolvedSeriesExtent::Stacks(_) | ResolvedSeriesExtent::BarErrors(_) => None,
                 }),
         );
         // Auto-scaled arrows fit their spacing in the fitted chart (#357):
@@ -3919,6 +3984,40 @@ impl Renderer {
 /// The layer of the category-bar group `item` is the first member of, in
 /// `series` (#466): a group's value-axis extent is one for all its
 /// members, read at its first. `None` for any other series.
+/// The value column, the lower and upper error columns and the direction of
+/// a category or range bar series with error bars (#902): the whole-chart
+/// fit measures its error ends along its value axis. `None` for any other
+/// series.
+fn bar_error_fit_columns<'a>(
+    config: &Config,
+    item: &'a SeriesConfig,
+) -> Option<(
+    &'a str,
+    &'a str,
+    &'a str,
+    crate::data_config::CategoryBarDirection,
+)> {
+    if !cfg!(feature = "bar") {
+        return None;
+    }
+    let direction = config
+        .bar_groups_of(config.layer_of_series(&item.series_id))
+        .direction;
+    let (value, errors) = match (
+        item.render_type.category_bars(),
+        item.render_type.range_bars(),
+    ) {
+        (Some(bars), _) => (
+            item.category_bar_columns(direction).1,
+            bars.errors.as_ref()?,
+        ),
+        (None, Some(bars)) => (item.y_column.as_str(), bars.errors.as_ref()?),
+        (None, None) => return None,
+    };
+    let (lower, upper) = errors.columns();
+    Some((value, lower, upper, direction))
+}
+
 fn leads_category_bar_group(
     config: &Config,
     series: &[SeriesConfig],

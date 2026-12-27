@@ -911,6 +911,9 @@ impl Config {
             // Annular sectors (#666): the body only. A whisker, a
             // connector, a progress split or a label has no polar form.
             DataRenderType::RangeBars(bars) => {
+                if bars.errors.is_some() {
+                    return Err(crate::RuleKind::BarErrorsPolar);
+                }
                 if bars.whiskers.is_some()
                     || bars.connector.is_some()
                     || bars.progress.is_some()

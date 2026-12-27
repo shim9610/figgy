@@ -139,6 +139,9 @@ pub(crate) enum GpuDataPickGeometry {
         data: crate::data_render::CategoryBarData,
         /// The rows its kernel tests, which size its dispatch (#445).
         rows: u32,
+        /// Whether the series has error bars (#902): its bars pick through
+        /// `pick_category_bar_errors`, with their error bars.
+        errors: bool,
     },
     /// A box plot series' boxes, picked by the box plot entry
     /// (`pick_box_plot`) over the draw's group 3 and style map at the
@@ -167,6 +170,9 @@ pub(crate) enum GpuDataPickGeometry {
         /// On a polar chart the bars are sectors, picked by the polar entry
         /// (#666).
         polar: bool,
+        /// Whether the series has error bars (#902): its bars pick through
+        /// `pick_range_bar_errors`, with their error bars.
+        errors: bool,
     },
     /// A tile matrix series' entries (#648), picked by its module's entry
     /// (`pick_tile_matrix`) over the draw's group 3 and glyph table at the
@@ -686,10 +692,15 @@ pub(crate) enum DataPickKernel {
     FieldCellStyle,
     /// `RangeBarPolarGenomic` on a compressed axis (#670).
     RangeBarPolarGenomicCompressed,
+    /// The bars of a category bar series with error bars (#902), with
+    /// their error bars, so a plain series' kernel compiles none of them.
+    CategoryBarErrors,
+    /// The bars of a range bar series with error bars (#902).
+    RangeBarErrors,
 }
 
 impl DataPickKernel {
-    pub(crate) const ALL: [Self; 44] = [
+    pub(crate) const ALL: [Self; 46] = [
         Self::Histogram,
         Self::FieldContour,
         Self::FieldCell,
@@ -734,6 +745,8 @@ impl DataPickKernel {
         Self::RangeBarPolarGenomic,
         Self::FieldCellStyle,
         Self::RangeBarPolarGenomicCompressed,
+        Self::CategoryBarErrors,
+        Self::RangeBarErrors,
     ];
 
     /// The second pass that folds this body kernel's workgroup partials
@@ -742,6 +755,8 @@ impl DataPickKernel {
         match self {
             Self::Histogram => Some(Self::ReduceHistogram),
             Self::CategoryBar
+            | Self::CategoryBarErrors
+            | Self::RangeBarErrors
             | Self::BoxPlot
             | Self::RangeBar
             | Self::RangeBarGenomic
@@ -808,6 +823,8 @@ impl DataPickKernel {
             Self::FieldCellStyle => "pick_field_cell_style",
             Self::VectorCell => "pick_vector_cell",
             Self::CategoryBar => "pick_category_bar",
+            Self::CategoryBarErrors => "pick_category_bar_errors",
+            Self::RangeBarErrors => "pick_range_bar_errors",
             Self::BoxPlot => "pick_box_plot",
             Self::RangeBar | Self::RangeBarGenomic | Self::RangeBarGenomicCompressed => {
                 "pick_range_bar"
@@ -858,6 +875,8 @@ impl DataPickKernel {
             Self::FieldCellStyle => "figgy field cell style data pick pipeline",
             Self::VectorCell => "figgy vector grid data pick pipeline",
             Self::CategoryBar => "figgy category bar data pick pipeline",
+            Self::CategoryBarErrors => "figgy category bar error data pick pipeline",
+            Self::RangeBarErrors => "figgy range bar error data pick pipeline",
             Self::BoxPlot => "figgy box plot data pick pipeline",
             Self::RangeBar => "figgy range bar data pick pipeline",
             Self::RangeBarGenomic => "figgy range bar genomic data pick pipeline",
@@ -909,6 +928,8 @@ impl DataPickKernel {
         match self {
             Self::Histogram
             | Self::CategoryBar
+            | Self::CategoryBarErrors
+            | Self::RangeBarErrors
             | Self::BoxPlot
             | Self::RangeBar
             | Self::RangeLink
@@ -1139,6 +1160,12 @@ fn oracle_{entry}(@builtin(local_invocation_index) local_index: u32) {{
         let oracle = match kernel {
             DataPickKernel::Histogram => bar("data_pick_query.data.z", "data_pick_bar(row)"),
             DataPickKernel::CategoryBar => bar("category_params.count", "category_pick_bar(row)"),
+            DataPickKernel::CategoryBarErrors => {
+                bar("category_params.count", "category_bar_errors_pick_row(row)")
+            }
+            DataPickKernel::RangeBarErrors => {
+                bar("category_params.count", "range_bar_errors_pick_row(row)")
+            }
             DataPickKernel::BoxPlot => bar("category_params.count", "box_pick_row(row)"),
             DataPickKernel::RangeBar
             | DataPickKernel::RangeBarGenomic
@@ -1525,6 +1552,8 @@ impl DataPickKernels {
                 | DataPickKernel::FieldCellStyle => (&bundle.field_layout, &bundle.field),
                 DataPickKernel::VectorCell => (&bundle.vector_layout, &bundle.vector_grid),
                 DataPickKernel::CategoryBar
+                | DataPickKernel::CategoryBarErrors
+                | DataPickKernel::RangeBarErrors
                 | DataPickKernel::BoxPlot
                 | DataPickKernel::RangeBar
                 | DataPickKernel::RangeLink
@@ -2698,7 +2727,11 @@ impl DataPickPipelineBundle {
                     )
                 }
                 #[cfg(feature = "bar")]
-                GpuDataPickGeometry::CategoryBars { data, rows: count } => {
+                GpuDataPickGeometry::CategoryBars {
+                    data,
+                    rows: count,
+                    errors,
+                } => {
                     rows = count;
                     field_charges.push(FieldPickHold {
                         _charge: Arc::clone(&data.charge),
@@ -2706,7 +2739,7 @@ impl DataPickPipelineBundle {
                     });
                     (
                         category_axis_pick_query(cursor, max_distance_px, item.paint_order),
-                        PreparedKind::CategoryBars(data),
+                        PreparedKind::CategoryBars(data, errors),
                     )
                 }
                 #[cfg(feature = "bar")]
@@ -2727,6 +2760,7 @@ impl DataPickPipelineBundle {
                     rows: count,
                     genomic,
                     polar,
+                    errors,
                 } => {
                     rows = count;
                     field_charges.push(FieldPickHold {
@@ -2736,7 +2770,7 @@ impl DataPickPipelineBundle {
                     let kind = match genomic {
                         // Its group 0 is written with the pick's transform.
                         Some(starts) => PreparedKind::GenomicRangeBars(data, starts, None, polar),
-                        None => PreparedKind::RangeBars(data, polar),
+                        None => PreparedKind::RangeBars(data, polar, errors),
                     };
                     (
                         category_axis_pick_query(cursor, max_distance_px, item.paint_order),
@@ -2946,13 +2980,18 @@ impl DataPickPipelineBundle {
                 PreparedKind::Field(..) => DataPickKernel::FieldCell,
                 PreparedKind::VectorGrid(_) => DataPickKernel::VectorCell,
                 #[cfg(feature = "bar")]
-                PreparedKind::CategoryBars(_) => DataPickKernel::CategoryBar,
+                PreparedKind::CategoryBars(_, false) => DataPickKernel::CategoryBar,
+                #[cfg(feature = "bar")]
+                PreparedKind::CategoryBars(_, true) => DataPickKernel::CategoryBarErrors,
                 #[cfg(feature = "bar")]
                 PreparedKind::BoxPlot(_) => DataPickKernel::BoxPlot,
                 #[cfg(feature = "bar")]
-                PreparedKind::RangeBars(_, false) => DataPickKernel::RangeBar,
+                PreparedKind::RangeBars(_, false, false) => DataPickKernel::RangeBar,
+                // Error bars only on rectangular charts (#902).
                 #[cfg(feature = "bar")]
-                PreparedKind::RangeBars(_, true) => DataPickKernel::RangeBarPolar,
+                PreparedKind::RangeBars(_, false, true) => DataPickKernel::RangeBarErrors,
+                #[cfg(feature = "bar")]
+                PreparedKind::RangeBars(_, true, _) => DataPickKernel::RangeBarPolar,
                 // A compressed axis' kernels (#670) only for a series on one.
                 #[cfg(feature = "bar")]
                 PreparedKind::GenomicRangeBars(_, starts, _, polar) if starts.compressed() => {
@@ -3073,9 +3112,9 @@ impl DataPickPipelineBundle {
                         pass.set_bind_group(3, &data.bind_group, &[]);
                     }
                     #[cfg(feature = "bar")]
-                    PreparedKind::CategoryBars(data)
+                    PreparedKind::CategoryBars(data, _)
                     | PreparedKind::BoxPlot(data)
-                    | PreparedKind::RangeBars(data, _)
+                    | PreparedKind::RangeBars(data, ..)
                     | PreparedKind::RangeLinks(data)
                     | PreparedKind::Violin(data) => {
                         pass.set_bind_group(2, &data.style_map, &[]);
@@ -3430,13 +3469,15 @@ enum PreparedKind {
         bool,
     ),
     VectorGrid(wgpu::BindGroup),
+    /// Category bars, and whether they have error bars (#902).
     #[cfg(feature = "bar")]
-    CategoryBars(crate::data_render::CategoryBarData),
+    CategoryBars(crate::data_render::CategoryBarData, bool),
     #[cfg(feature = "bar")]
     BoxPlot(crate::data_render::CategoryBarData),
-    /// Range bars, and whether they are a polar chart's sectors (#666).
+    /// Range bars, whether they are a polar chart's sectors (#666) and
+    /// whether they have error bars (#902).
     #[cfg(feature = "bar")]
-    RangeBars(crate::data_render::CategoryBarData, bool),
+    RangeBars(crate::data_render::CategoryBarData, bool, bool),
     /// Range bars on a genomic value axis (#645): their group 3, the start
     /// table, and group 0, the pick's transform with the table, written
     /// once the transform buffer exists; and whether they are sectors.

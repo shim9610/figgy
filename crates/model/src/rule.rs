@@ -519,6 +519,11 @@ rule_kinds! {
         RangeBarStateColors => "range bar direction, state and row colours need channels in 0..=1",
         RangeBarRemainingOpacity => "a range bar's remaining opacity is in 0..=1",
         RangeBarSlotWidth => "a range bar slot_width or slot_decades is finite and greater than 0",
+        BarErrorsStacked => "bar error bars are drawn on grouped or superimposed bars, not on stacks",
+        BarErrorsPolar => "bar error bars are drawn on rectangular charts, not on polar ones",
+        BarErrorsGenomic => "range bar error bars are not drawn on a genomic axis",
+        BarErrorsColumns => "bar error columns are named",
+        BarErrorsStyle => "bar error bars take one style: finite widths and cap sizes of at least 0 and no per-point style table, style index column or style overrides",
         RangeBarLabelFormat => "range bar labels need 0..=6 decimals and a one-line suffix of at most 24 characters",
         RangeBarLabel => "a range bar label is one line of at most 160 characters",
         RangeBarContrastInk => "a range bar's contrast ink colours must be opaque",
@@ -2925,6 +2930,23 @@ mod tests {
             (
                 RuleKind::RangeBarSlotWidth,
                 "a range bar slot_width or slot_decades is finite and greater than 0",
+            ),
+            (
+                RuleKind::BarErrorsStacked,
+                "bar error bars are drawn on grouped or superimposed bars, not on stacks",
+            ),
+            (
+                RuleKind::BarErrorsPolar,
+                "bar error bars are drawn on rectangular charts, not on polar ones",
+            ),
+            (
+                RuleKind::BarErrorsGenomic,
+                "range bar error bars are not drawn on a genomic axis",
+            ),
+            (RuleKind::BarErrorsColumns, "bar error columns are named"),
+            (
+                RuleKind::BarErrorsStyle,
+                "bar error bars take one style: finite widths and cap sizes of at least 0 and no per-point style table, style index column or style overrides",
             ),
             (
                 RuleKind::RangeBarLabelFormat,

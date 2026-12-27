@@ -918,6 +918,7 @@ impl Config {
                     },
                     label_format: chart.label_format,
                     overrides: (!overrides.is_empty()).then_some(overrides),
+                    errors: None,
                 }),
             };
             let column = category_values_column(&s.id);

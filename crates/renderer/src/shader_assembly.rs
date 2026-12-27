@@ -97,7 +97,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 154;
+pub const FRAGMENT_COUNT: usize = 156;
 
 // `FRAGMENTS`: every fragment file a module can splice, with its text. A
 // `static`, so the binary holds each fragment's text once, however many
@@ -122,6 +122,8 @@ fragment_table!(
     "data_render/common/axis_cuts_basic.wgsl",
     "data_render/common/axis_scale.wgsl",
     "data_render/common/axis_scale_basic.wgsl",
+    "data_render/common/bar_errors.wgsl",
+    "data_render/common/bar_errors_entry.wgsl",
     "data_render/common/bounded_shading.wgsl",
     "data_render/common/box_plot.wgsl",
     "data_render/common/box_plot_entry.wgsl",
@@ -1711,6 +1713,8 @@ mod tests {
             ("RANGE_LANE_PROGRESS", dr::RANGE_LANE_PROGRESS),
             ("RANGE_LANE_COLOR_MODE", dr::RANGE_LANE_COLOR_MODE),
             ("RANGE_LANE_STATES", dr::RANGE_LANE_STATES),
+            ("BAR_ERROR_VERTICES", dr::BAR_ERROR_VERTICES),
+            ("BAR_ERROR_RECORD", dr::BAR_ERROR_RECORD as u32),
             ("RANGE_COLOR_SINGLE", dr::RANGE_COLOR_SINGLE),
             ("RANGE_COLOR_DIRECTION", dr::RANGE_COLOR_DIRECTION),
             ("RANGE_COLOR_STATE", dr::RANGE_COLOR_STATE),

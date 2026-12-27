@@ -1345,6 +1345,7 @@ mod category_bar_tests {
                 labels: crate::defaults::category_bar_series_labels(),
                 label_format: CategoryBarLabelFormat::Value,
                 overrides: None,
+                errors: None,
             }),
         }
     }
@@ -1456,6 +1457,153 @@ mod category_bar_tests {
         // Off, the overlay is a group of its own as before.
         config.bar_groups = Some(crate::defaults::bar_groups());
         assert_eq!(config.validate_category_bars(&list), Ok(()));
+    }
+
+    /// Error bars on bars (#902), symmetric on `{id}.err`.
+    pub(crate) fn bar_errors(id: &str) -> BarErrors {
+        BarErrors::new(
+            ErrorRef::Symmetric {
+                column: format!("{id}.err"),
+            },
+            crate::defaults::data_error_bar_style_config(),
+        )
+    }
+
+    fn with_errors(mut series: SeriesConfig, errors: BarErrors) -> SeriesConfig {
+        let DataRenderType::CategoryBars(bars) = &mut series.render_type else {
+            unreachable!()
+        };
+        bars.errors = Some(errors);
+        series
+    }
+
+    /// Error bars stand on grouped and superimposed bars of a rectangular
+    /// chart (#902); a stack, a percent stack and a rose are refused by
+    /// name.
+    #[test]
+    fn bar_errors_need_grouped_bars_on_a_rectangular_chart() {
+        let list = [with_errors(bars("a"), bar_errors("a")), bars("b")];
+        let mut config = chart(3);
+        assert_eq!(config.validate_category_bars(&list), Ok(()));
+        for (mode, expected) in [
+            (CategoryBarMode::Grouped, Ok(())),
+            (CategoryBarMode::Superimposed, Ok(())),
+            (
+                CategoryBarMode::Stacked,
+                Err(crate::RuleKind::BarErrorsStacked),
+            ),
+            (
+                CategoryBarMode::PercentStacked,
+                Err(crate::RuleKind::BarErrorsStacked),
+            ),
+        ] {
+            config.bar_groups = Some(BarGroups {
+                mode,
+                ..crate::defaults::bar_groups()
+            });
+            assert_eq!(config.validate_category_bars(&list), expected, "{mode:?}");
+        }
+        // A stack without error bars is still drawn.
+        assert_eq!(config.validate_category_bars(&[bars("a")]), Ok(()));
+        let mut polar = chart(3);
+        polar.set_polar(Some(crate::defaults::polar_options()));
+        assert_eq!(
+            polar.validate_category_bars(&list),
+            Err(crate::RuleKind::BarErrorsPolar)
+        );
+    }
+
+    /// The error bars of a bar series take one style and named columns
+    /// (#902).
+    #[test]
+    fn bar_errors_take_one_style_and_named_columns() {
+        let cats = categories(3);
+        let ok = with_errors(bars("a"), bar_errors("a"));
+        assert_eq!(validate_category_bar_series(&ok, &cats), Ok(()));
+        let asymmetric = BarErrors::new(
+            ErrorRef::Asymmetric {
+                lower: "lo".into(),
+                upper: "hi".into(),
+            },
+            crate::defaults::data_error_bar_style_config(),
+        );
+        assert_eq!(
+            validate_category_bar_series(&with_errors(bars("a"), asymmetric), &cats),
+            Ok(())
+        );
+        let unnamed = BarErrors::new(
+            ErrorRef::Asymmetric {
+                lower: "lo".into(),
+                upper: String::new(),
+            },
+            crate::defaults::data_error_bar_style_config(),
+        );
+        assert_eq!(
+            validate_category_bar_series(&with_errors(bars("a"), unnamed), &cats),
+            Err(crate::RuleKind::BarErrorsColumns)
+        );
+        let styles: Vec<Box<dyn Fn(&mut DataErrorBarStyleConfig)>> = vec![
+            Box::new(|s| s.error_bar_width = f32::NAN),
+            Box::new(|s| s.error_bar_width = -1.0),
+            Box::new(|s| s.error_bar_cap_size = f32::INFINITY),
+            Box::new(|s| s.cap_width = -0.5),
+            Box::new(|s| s.error_bar_style_table = Some(Vec::new())),
+            Box::new(|s| s.error_bar_style_index_column = Some("style".into())),
+            Box::new(|s| s.error_bar_style_overrides = Some(Vec::new())),
+        ];
+        for (k, change) in styles.iter().enumerate() {
+            let mut errors = bar_errors("a");
+            change(&mut errors.style);
+            assert_eq!(
+                validate_category_bar_series(&with_errors(bars("a"), errors), &cats),
+                Err(crate::RuleKind::BarErrorsStyle),
+                "style edit {k}"
+            );
+        }
+    }
+
+    /// A bar series names its error columns as columns it reads (#902):
+    /// removing one removes the series, and a streamed one is refused.
+    #[test]
+    fn bar_errors_are_columns_the_series_reads() {
+        let read = |series: &SeriesConfig| {
+            let mut ids = Vec::new();
+            series.visit_columns(&mut |id| ids.push(id.to_owned()));
+            ids
+        };
+        let plain = read(&bars("a"));
+        let symmetric = read(&with_errors(bars("a"), bar_errors("a")));
+        assert_eq!(symmetric[..plain.len()], plain[..]);
+        assert_eq!(symmetric[plain.len()..], ["a.err".to_owned()]);
+        let asymmetric = BarErrors::new(
+            ErrorRef::Asymmetric {
+                lower: "lo".into(),
+                upper: "hi".into(),
+            },
+            crate::defaults::data_error_bar_style_config(),
+        );
+        let both = read(&with_errors(bars("a"), asymmetric));
+        assert_eq!(both[plain.len()..], ["lo".to_owned(), "hi".to_owned()]);
+    }
+
+    /// Bar error bars round-trip through JSON, and a series without them
+    /// writes no `errors` key, so an older document reads and writes as
+    /// before (#902).
+    #[cfg(feature = "serde")]
+    #[test]
+    fn bar_errors_round_trip_and_stay_out_of_older_documents() {
+        let plain = bars("a");
+        let json = serde_json::to_string(&plain).unwrap();
+        assert!(!json.contains("errors"), "{json}");
+        assert_eq!(serde_json::from_str::<SeriesConfig>(&json).unwrap(), plain);
+        let mut errors = bar_errors("a");
+        errors.style.error_bar_cap_size = 7.5;
+        let with = with_errors(bars("a"), errors);
+        let json = serde_json::to_string(&with).unwrap();
+        assert!(json.contains("errors"), "{json}");
+        let back = serde_json::from_str::<SeriesConfig>(&json).unwrap();
+        assert_eq!(back, with);
+        assert_eq!(serde_json::to_string(&back).unwrap(), json);
     }
 
     #[test]
@@ -2355,6 +2503,7 @@ mod box_plot_tests {
                 labels: crate::defaults::category_bar_series_labels(),
                 label_format: CategoryBarLabelFormat::Value,
                 overrides: None,
+                errors: None,
             }),
             ..boxes("bars")
         };
@@ -3213,6 +3362,7 @@ mod step_selection_tests {
             labels: crate::defaults::category_bar_series_labels(),
             label_format: crate::defaults::category_bar_label_format(),
             overrides: None,
+            errors: None,
         })
     }
 
@@ -3866,6 +4016,7 @@ mod range_bar_tests {
                 slot_decades: None,
                 labels: crate::defaults::category_bar_series_labels(),
                 overrides: None,
+                errors: None,
             }),
         }
     }
@@ -4022,6 +4173,58 @@ mod range_bar_tests {
         assert!(values.validate_range_bars(&[ranges("one")]).is_err());
     }
 
+    /// Range bars take error bars at their end value (#902), with the
+    /// category bars' style and column rules; a polar chart and a genomic
+    /// value axis refuse them by name.
+    #[test]
+    fn range_bar_errors_hold_their_rules() {
+        let config = chart();
+        let errored = |errors: BarErrors| {
+            let mut series = ranges("one");
+            if let DataRenderType::RangeBars(b) = &mut series.render_type {
+                b.errors = Some(errors);
+            }
+            series
+        };
+        let style = crate::defaults::data_error_bar_style_config;
+        let ok = errored(BarErrors::new(
+            ErrorRef::Symmetric {
+                column: "err".into(),
+            },
+            style(),
+        ));
+        assert_eq!(
+            config.validate_range_bars(std::slice::from_ref(&ok)),
+            Ok(())
+        );
+        let mut ids = Vec::new();
+        ok.visit_columns(&mut |id| ids.push(id.to_owned()));
+        assert_eq!(ids.last().map(String::as_str), Some("err"));
+        let mut table = style();
+        table.error_bar_style_table = Some(Vec::new());
+        assert_eq!(
+            config.validate_range_bars(&[errored(BarErrors::new(
+                ErrorRef::Symmetric {
+                    column: "err".into()
+                },
+                table,
+            ))]),
+            Err(crate::RuleKind::BarErrorsStyle)
+        );
+        let mut polar = config.clone();
+        polar.set_polar(Some(crate::defaults::polar_options()));
+        assert_eq!(
+            polar.validate_series_on_polar(&ok),
+            Err(crate::RuleKind::BarErrorsPolar)
+        );
+        let mut genomic = ok.clone();
+        genomic.y_segment_column = Some("chrom".into());
+        assert_eq!(
+            config.validate_range_bars(&[genomic]),
+            Err(crate::RuleKind::BarErrorsGenomic)
+        );
+    }
+
     #[test]
     fn layer_rules_hold_the_group() {
         let config = chart();
@@ -4053,6 +4256,7 @@ mod range_bar_tests {
             labels: crate::defaults::category_bar_series_labels(),
             label_format: CategoryBarLabelFormat::Value,
             overrides: None,
+            errors: None,
         });
         assert!(config.validate_range_bars(&[bars, ranges("one")]).is_err());
         // A connector needs its series alone in its layer.
