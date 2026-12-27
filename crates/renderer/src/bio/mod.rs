@@ -36,6 +36,8 @@ mod expression;
 #[cfg(all(feature = "genomic", feature = "ribbon"))]
 mod genome;
 mod gwas;
+#[cfg(feature = "polygon")]
+mod karyotype;
 #[cfg(all(feature = "tile_matrix", feature = "tracks"))]
 mod matrix;
 mod protein;
@@ -53,6 +55,8 @@ pub use genome::{CoverageTrack, GeneModels, GenomeTracks, GenomicXy, Junctions};
 #[cfg(feature = "genomic")]
 pub use gwas::Manhattan;
 pub use gwas::QqPlot;
+#[cfg(feature = "polygon")]
+pub use karyotype::{ClassPolygons, Karyotype, cytoband_stains};
 #[cfg(all(feature = "tile_matrix", feature = "tracks", feature = "hierarchy"))]
 pub use matrix::{ClusteredHeatmap, Clustering, SampleStrip};
 #[cfg(all(feature = "tile_matrix", feature = "tracks"))]
