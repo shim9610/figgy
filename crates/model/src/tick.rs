@@ -1330,7 +1330,8 @@ const EMPTY_PIECE: PieceTicks = PieceTicks {
 /// below. Matching by value keeps the pairing on a reversed axis and when
 /// a cut outside the range is dropped from the map; a cut whose upper edge
 /// is at or below the axis' lower end, `floor`, is outside it and never
-/// pairs (the map drops it), so the lowest piece keeps the axis' settings.
+/// pairs (the map drops it, by the same strict test), so the lowest piece
+/// keeps the axis' settings.
 fn cut_below(
     cuts: &[crate::config::AxisBreak],
     low: f64,
@@ -1341,7 +1342,7 @@ fn cut_below(
     cuts.iter()
         .filter(|cut| {
             let top = cut.from.max(cut.to);
-            top > floor + tolerance && top <= low + tolerance
+            top > floor && top <= low + tolerance
         })
         .max_by(|x, y| x.from.max(x.to).total_cmp(&y.from.max(y.to)))
 }

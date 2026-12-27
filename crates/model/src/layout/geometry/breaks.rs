@@ -677,6 +677,11 @@ mod break_map_tests {
         z.minor_count = 0;
         z.breaks.as_mut().unwrap().ranges[0].minor_count_after = Some(4);
         assert!(minors(&z).is_empty(), "{:?}", minors(&z));
+        // A cut whose top is just inside the range stays in the map and
+        // keeps its count for the piece above it.
+        z.min = 10.0 - 1e-12;
+        z.minor_count = 0;
+        assert!(!minors(&z).is_empty(), "a cut just inside lost its count");
     }
 
     #[test]
