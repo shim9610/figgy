@@ -53,6 +53,10 @@ elif variant == "select-log":
     }
     return mix(v, lv, is_log);""",
         """    return select(mix(v, lv, is_log), lv, is_log > 0.5);""")
+elif variant == "stars-direct":
+    sub(Path("crates/renderer/src/data_render/composite.rs"),
+        "pass.draw_indirect(s.indirect, 0);",
+        "pass.draw(0..6, 0..400_000);")
 else:
     raise SystemExit(f"unknown variant {variant}")
 print(f"applied {variant}")

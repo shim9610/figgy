@@ -1,6 +1,5 @@
-//! Throwaway WARP probe (never merged): plain wgpu draws whose instance
-//! count comes from an indirect buffer written by the CPU or by a compute
-//! pass, against a direct draw.
+//! Throwaway WARP probe (never merged): plain wgpu draws that narrow which
+//! indirect draws lose their output on WARP 1.0.21+.
 #![cfg(not(target_arch = "wasm32"))]
 
 #[path = "support/gpu.rs"]
@@ -11,6 +10,8 @@ const N: u32 = 16;
 
 const SHADER: &str = r#"
 struct Out { @builtin(position) pos: vec4<f32> };
+@group(0) @binding(0) var<storage, read> cells: array<u32>;
+
 fn quad(corner: u32, cell: u32) -> vec4<f32> {
     var c = array<vec2<f32>, 6>(vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0),
                                 vec2(0.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0));
@@ -19,30 +20,87 @@ fn quad(corner: u32, cell: u32) -> vec4<f32> {
     let p = (g + 0.25 + c[corner] * 0.5) / 4.0 * 2.0 - 1.0;
     return vec4<f32>(p, 0.0, 1.0);
 }
-@vertex fn vs_instanced(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Out {
+@vertex fn vs_plain(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Out {
     return Out(quad(v % 6u, i));
 }
-@vertex fn vs_flat(@builtin(vertex_index) v: u32) -> Out {
-    return Out(quad(v % 6u, v / 6u));
+// The cell comes from a storage buffer: a wrong or stale read moves quads.
+@vertex fn vs_storage(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Out {
+    let cell = cells[4u + (i % 16u)];
+    if (cell == 0u) { return Out(vec4<f32>(2.0, 2.0, 0.0, 1.0)); }
+    return Out(quad(v % 6u, cell - 1u));
 }
 @fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(1.0, 1.0, 1.0, 1.0); }
 
-@group(0) @binding(0) var<storage, read_write> args: array<u32>;
+// Like the star pass: four groups, a uniform with a dynamic offset in group
+// 1, a texture in group 2, the cells in group 3.
+struct Heavy { scale: vec4<f32> };
+@group(1) @binding(0) var<uniform> heavy: Heavy;
+@group(2) @binding(0) var heavy_tex: texture_2d<f32>;
+@group(3) @binding(0) var<storage, read> heavy_cells: array<u32>;
+@vertex fn vs_heavy(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Out {
+    let cell = heavy_cells[4u + (i % 16u)] + cells[0] * 0u;
+    let t = textureLoad(heavy_tex, vec2<i32>(0, 0), 0).r;
+    if (cell == 0u || heavy.scale.x != 1.0 || t < 0.5) { return Out(vec4<f32>(2.0, 2.0, 0.0, 1.0)); }
+    return Out(quad(v % 6u, cell - 1u));
+}
+
+// args[0..4] = draw args, args[4..20] = cell + 1 per instance.
+@group(0) @binding(0) var<storage, read_write> out_words: array<u32>;
 @group(0) @binding(1) var<uniform> want: vec4<u32>;
 @compute @workgroup_size(1) fn write_args() {
-    args[0] = want.x; args[1] = want.y; args[2] = 0u; args[3] = 0u;
+    out_words[0] = want.x; out_words[1] = want.y; out_words[2] = 0u; out_words[3] = 0u;
+}
+@compute @workgroup_size(16) fn write_cells(@builtin(local_invocation_index) i: u32) {
+    out_words[4u + i] = i + 1u;
 }
 "#;
 
-#[derive(Clone, Copy, Debug)]
-enum Args {
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Draw {
     Direct,
+    Indirect,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Writer {
     Cpu,
-    Compute,
+    ComputeSameEncoder,
     ComputeEarlierSubmit,
 }
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Vs {
+    Plain,
+    /// Cells in a buffer of their own.
+    Storage,
+    /// Cells after the args, in the indirect buffer itself (map labels).
+    StorageInArgsBuffer,
+    /// Four bind groups, a dynamic-offset uniform and a texture.
+    Heavy,
+}
 
-fn run(device: &wgpu::Device, queue: &wgpu::Queue, args: Args, instanced: bool, n: u32) -> usize {
+#[derive(Clone, Copy, Debug)]
+struct Case {
+    draw: Draw,
+    args: Writer,
+    cells: Writer,
+    vs: Vs,
+    /// A direct draw with another pipeline before / after in the same pass.
+    other_before: bool,
+    other_after: bool,
+    instances: u32,
+}
+
+fn compute_pipeline(device: &wgpu::Device, module: &wgpu::ShaderModule, entry: &str) -> wgpu::ComputePipeline {
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: None,
+        layout: None,
+        module,
+        entry_point: Some(entry),
+        compilation_options: Default::default(),
+        cache: None,
+    })
+}
+
+fn run(device: &wgpu::Device, queue: &wgpu::Queue, case: Case) -> usize {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: None,
         source: wgpu::ShaderSource::Wgsl(SHADER.into()),
@@ -58,74 +116,93 @@ fn run(device: &wgpu::Device, queue: &wgpu::Queue, args: Args, instanced: bool, 
         view_formats: &[],
     });
     let view = target.create_view(&Default::default());
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: None,
-        layout: None,
-        vertex: wgpu::VertexState {
-            module: &module,
-            entry_point: Some(if instanced { "vs_instanced" } else { "vs_flat" }),
-            compilation_options: Default::default(),
-            buffers: &[],
-        },
-        primitive: Default::default(),
-        depth_stencil: None,
-        multisample: Default::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: &module,
-            entry_point: Some("fs"),
-            compilation_options: Default::default(),
-            targets: &[Some(wgpu::TextureFormat::Rgba8Unorm.into())],
-        }),
-        multiview_mask: None,
-        cache: None,
-    });
-    let (vertices, instances) = if instanced { (6, n) } else { (6 * n, 1) };
-    let indirect = device.create_buffer(&wgpu::BufferDescriptor {
-        label: None,
-        size: 16,
-        usage: wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
+    let render = |entry: &str| {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: None,
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::TextureFormat::Rgba8Unorm.into())],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    };
+    let main = if case.vs == Vs::Heavy {
+        heavy_pipeline(device, &module)
+    } else {
+        render(if case.vs == Vs::Plain { "vs_plain" } else { "vs_storage" })
+    };
+    let other = render("vs_storage");
+    let usage = wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
+    let make = || {
+        device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 80, usage, mapped_at_creation: false })
+    };
+    let args_buf = make();
+    let cells_own = make();
+    let cells_buf = if case.vs == Vs::StorageInArgsBuffer { &args_buf } else { &cells_own };
+    // A separate cells buffer for the "other" draw: one quad in cell 0.
+    let other_cells = make();
+    let mut one = vec![0u32; 20];
+    one[4] = 1;
+    queue.write_buffer(&other_cells, 0, bytemuck_words(&one).as_slice());
     let want = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
         size: 16,
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    let words = [vertices, instances, 0u32, 0u32];
-    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
-    queue.write_buffer(&want, 0, &bytes);
-    if matches!(args, Args::Cpu) {
-        queue.write_buffer(&indirect, 0, &bytes);
+    let args_words = [6u32, case.instances, 0, 0];
+    queue.write_buffer(&want, 0, bytemuck_words(&args_words).as_slice());
+    let cell_words: Vec<u32> = (0..16).map(|i| i + 1).collect();
+    if case.args == Writer::Cpu {
+        queue.write_buffer(&args_buf, 0, bytemuck_words(&args_words).as_slice());
     }
-    let compute = || {
-        let cp = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: None,
-            layout: None,
-            module: &module,
-            entry_point: Some("write_args"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
-        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &cp.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: indirect.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: want.as_entire_binding() },
-            ],
-        });
-        (cp, bg)
-    };
-    if matches!(args, Args::ComputeEarlierSubmit) {
-        let (cp, bg) = compute();
-        let mut e = device.create_command_encoder(&Default::default());
-        {
-            let mut pass = e.begin_compute_pass(&Default::default());
-            pass.set_pipeline(&cp);
-            pass.set_bind_group(0, &bg, &[]);
+    if case.cells == Writer::Cpu {
+        queue.write_buffer(cells_buf, 16, bytemuck_words(&cell_words).as_slice());
+    }
+    let args_cp = compute_pipeline(device, &module, "write_args");
+    let cells_cp = compute_pipeline(device, &module, "write_cells");
+    let args_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &args_cp.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: args_buf.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: want.as_entire_binding() },
+        ],
+    });
+    let cells_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &cells_cp.get_bind_group_layout(0),
+        entries: &[wgpu::BindGroupEntry { binding: 0, resource: cells_buf.as_entire_binding() }],
+    });
+    let encode_compute = |e: &mut wgpu::CommandEncoder, which: Writer| {
+        let mut pass = e.begin_compute_pass(&Default::default());
+        if case.args == which {
+            pass.set_pipeline(&args_cp);
+            pass.set_bind_group(0, &args_bg, &[]);
             pass.dispatch_workgroups(1, 1, 1);
         }
+        if case.cells == which && case.vs != Vs::Plain {
+            pass.set_pipeline(&cells_cp);
+            pass.set_bind_group(0, &cells_bg, &[]);
+            pass.dispatch_workgroups(1, 1, 1);
+        }
+    };
+    {
+        let mut e = device.create_command_encoder(&Default::default());
+        encode_compute(&mut e, Writer::ComputeEarlierSubmit);
         queue.submit([e.finish()]);
     }
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
@@ -135,13 +212,7 @@ fn run(device: &wgpu::Device, queue: &wgpu::Queue, args: Args, instanced: bool, 
         mapped_at_creation: false,
     });
     let mut e = device.create_command_encoder(&Default::default());
-    if matches!(args, Args::Compute) {
-        let (cp, bg) = compute();
-        let mut pass = e.begin_compute_pass(&Default::default());
-        pass.set_pipeline(&cp);
-        pass.set_bind_group(0, &bg, &[]);
-        pass.dispatch_workgroups(1, 1, 1);
-    }
+    encode_compute(&mut e, Writer::ComputeSameEncoder);
     {
         let mut pass = e.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: None,
@@ -156,21 +227,48 @@ fn run(device: &wgpu::Device, queue: &wgpu::Queue, args: Args, instanced: bool, 
             })],
             ..Default::default()
         });
-        pass.set_pipeline(&pipeline);
-        match args {
-            Args::Direct => pass.draw(0..vertices, 0..instances),
-            _ => pass.draw_indirect(&indirect, 0),
+        let other_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &other.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: other_cells.as_entire_binding() }],
+        });
+        let draw_other = |pass: &mut wgpu::RenderPass<'_>| {
+            pass.set_pipeline(&other);
+            pass.set_bind_group(0, &other_bg, &[]);
+            pass.draw(0..6, 0..1);
+        };
+        if case.other_before {
+            draw_other(&mut pass);
+        }
+        pass.set_pipeline(&main);
+        let heavy_groups;
+        if case.vs == Vs::Heavy {
+            heavy_groups = heavy_bind_groups(device, queue, &main, cells_buf, &other_cells);
+            pass.set_bind_group(0, &heavy_groups.0, &[]);
+            pass.set_bind_group(1, &heavy_groups.1, &[256]);
+            pass.set_bind_group(2, &heavy_groups.2, &[]);
+            pass.set_bind_group(3, &heavy_groups.3, &[]);
+        } else if case.vs != Vs::Plain {
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &main.get_bind_group_layout(0),
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: cells_buf.as_entire_binding() }],
+            });
+            pass.set_bind_group(0, &bg, &[]);
+        }
+        match case.draw {
+            Draw::Direct => pass.draw(0..6, 0..case.instances),
+            Draw::Indirect => pass.draw_indirect(&args_buf, 0),
+        }
+        if case.other_after {
+            draw_other(&mut pass);
         }
     }
     e.copy_texture_to_buffer(
         target.as_image_copy(),
         wgpu::TexelCopyBufferInfo {
             buffer: &readback,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(SIZE * 4),
-                rows_per_image: None,
-            },
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(SIZE * 4), rows_per_image: None },
         },
         wgpu::Extent3d { width: SIZE, height: SIZE, depth_or_array_layers: 1 },
     );
@@ -181,20 +279,166 @@ fn run(device: &wgpu::Device, queue: &wgpu::Queue, args: Args, instanced: bool, 
     data.chunks_exact(4).filter(|p| p[0] > 128).count()
 }
 
+fn heavy_pipeline(device: &wgpu::Device, module: &wgpu::ShaderModule) -> wgpu::RenderPipeline {
+    let entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry { binding, visibility, ty, count: None };
+    let v = wgpu::ShaderStages::VERTEX;
+    let storage = wgpu::BindingType::Buffer {
+        ty: wgpu::BufferBindingType::Storage { read_only: true },
+        has_dynamic_offset: false,
+        min_binding_size: None,
+    };
+    let layouts = [
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[entry(0, v, storage)] }),
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[entry(0, v, wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: true,
+                min_binding_size: None,
+            })],
+        }),
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[entry(0, v, wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            })],
+        }),
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[entry(0, v, storage)] }),
+    ];
+    let refs: Vec<Option<&wgpu::BindGroupLayout>> = layouts.iter().map(Some).collect();
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: None,
+        bind_group_layouts: &refs,
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: None,
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_heavy"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::TextureFormat::Rgba8Unorm.into())],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn heavy_bind_groups(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    pipeline: &wgpu::RenderPipeline,
+    cells: &wgpu::Buffer,
+    other: &wgpu::Buffer,
+) -> (wgpu::BindGroup, wgpu::BindGroup, wgpu::BindGroup, wgpu::BindGroup) {
+    let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 512,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    queue.write_buffer(&uniform, 256, bytemuck_words(&[1.0f32.to_bits(), 0, 0, 0]).as_slice());
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        texture.as_image_copy(),
+        &[255, 255, 255, 255],
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: None },
+        wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+    );
+    let tview = texture.create_view(&Default::default());
+    let bg = |group: u32, resource: wgpu::BindingResource<'_>| {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &pipeline.get_bind_group_layout(group),
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource }],
+        })
+    };
+    (
+        bg(0, other.as_entire_binding()),
+        bg(1, wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &uniform, offset: 0, size: wgpu::BufferSize::new(16) })),
+        bg(2, wgpu::BindingResource::TextureView(&tview)),
+        bg(3, cells.as_entire_binding()),
+    )
+}
+
+fn bytemuck_words(words: &[u32]) -> Vec<u8> {
+    words.iter().flat_map(|w| w.to_le_bytes()).collect()
+}
+
 #[test]
 fn indirect_probe() {
     let (device, queue) = test_gpu::device();
-    for n in [N, 100_000] {
-        for instanced in [true, false] {
-            for args in [Args::Direct, Args::Cpu, Args::Compute, Args::ComputeEarlierSubmit] {
-                let lit = run(&device, &queue, args, instanced, n);
-                eprintln!(
-                    "PROBE indirect n={n} {} {:?}: {lit} lit pixels (expect {})",
-                    if instanced { "instanced" } else { "flat" },
-                    args,
-                    N * 8 * 8
-                );
+    let base = Case {
+        draw: Draw::Indirect,
+        args: Writer::ComputeSameEncoder,
+        cells: Writer::ComputeSameEncoder,
+        vs: Vs::Storage,
+        other_before: false,
+        other_after: false,
+        instances: N,
+    };
+    let mut cases = Vec::new();
+    for draw in [Draw::Direct, Draw::Indirect] {
+        for vs in [Vs::Plain, Vs::Storage, Vs::StorageInArgsBuffer] {
+            for args in [Writer::Cpu, Writer::ComputeSameEncoder, Writer::ComputeEarlierSubmit] {
+                for cells in [Writer::Cpu, Writer::ComputeSameEncoder, Writer::ComputeEarlierSubmit] {
+                    if vs == Vs::Plain && cells != Writer::Cpu {
+                        continue;
+                    }
+                    if vs == Vs::StorageInArgsBuffer && cells != args {
+                        continue;
+                    }
+                    if draw == Draw::Direct && args != Writer::Cpu {
+                        continue;
+                    }
+                    cases.push(Case { draw, vs, args, cells, ..base });
+                }
             }
         }
+    }
+    for (before, after) in [(true, false), (false, true), (true, true)] {
+        cases.push(Case { other_before: before, other_after: after, ..base });
+        cases.push(Case { other_before: before, other_after: after, vs: Vs::Plain, cells: Writer::Cpu, ..base });
+    }
+    cases.push(Case { instances: 100_000, ..base });
+    for args in [Writer::Cpu, Writer::ComputeSameEncoder] {
+        for cells in [Writer::Cpu, Writer::ComputeSameEncoder] {
+            for draw in [Draw::Direct, Draw::Indirect] {
+                if draw == Draw::Direct && args != Writer::Cpu {
+                    continue;
+                }
+                cases.push(Case { draw, args, cells, vs: Vs::Heavy, ..base });
+            }
+        }
+    }
+    for case in cases {
+        let lit = run(&device, &queue, case);
+        let expect = 16 * 64 + if case.other_before || case.other_after { 0 } else { 0 };
+        let mark = if lit == expect { "ok" } else { "WRONG" };
+        eprintln!(
+            "PROBE {mark} {:?} vs={:?} args={:?} cells={:?} before={} after={} n={}: {lit} lit (expect {expect})",
+            case.draw, case.vs, case.args, case.cells, case.other_before, case.other_after, case.instances
+        );
     }
 }

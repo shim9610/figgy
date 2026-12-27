@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [none]
+        variant: [none, stars-direct]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,6 +57,7 @@ jobs:
               ("1.0.20", None),
               ("1.0.21", "ea44b77e"),
               ("1.0.22", "afc058f4d1066edc4231a38f3ab3592b1930f7287d4ac700e6a056e0874bb0be"),
+              ("1.0.23", "700769c2beeea43561f0a0e4337532fbd712be37db8a005ab72f17823f34f3f5"),
           ]:
               url = f"https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.warp/{v}/microsoft.direct3d.warp.{v}.nupkg"
               data = urllib.request.urlopen(url, timeout=120).read()
@@ -69,7 +70,11 @@ jobs:
               with zipfile.ZipFile(io.BytesIO(data)) as z:
                   (dest / "d3d10warp.dll").write_bytes(z.read("build/native/bin/x64/d3d10warp.dll"))
           PY
-      - name: Apply the shader variant
+      - name: Turn on Developer Mode (WARP 1.0.23 loads from the exe directory only then)
+        shell: pwsh
+        run: |
+          reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" /t REG_DWORD /f /v "AllowDevelopmentWithoutDevLicense" /d "1"
+      - name: Apply the variant
         run: python ci/warp_probe_patch.py ${{ matrix.variant }}
       - name: Build the probes
         shell: bash
@@ -86,12 +91,12 @@ jobs:
           mkdir -p probe-out
           out="$PWD/probe-out"
           cd crates/renderer
-          for w in 1.0.20 1.0.21 1.0.22 inbox; do
+          for w in 1.0.20 1.0.21 1.0.22 1.0.23 inbox; do
             rm -f "$deps/d3d10warp.dll"
             if [ "$w" != inbox ]; then cp "$dlls/$w/d3d10warp.dll" "$deps/"; fi
             echo "=== WARP $w"
             export PROBE_OUT="$out" PROBE_TAG="$w" FIGGY_TEST_DXC_DIR="$dlls/dxc"
-            "$ind" --nocapture --test-threads=1 2>&1 | grep -E "PROBE|driver|panicked|test result" || true
+            "$ind" --nocapture --test-threads=1 2>&1 | grep -E "PROBE|driver|panicked|test result" | sed -E 's/.*driver: "([^"]*)".*/DRIVER \1/' || true
             "$stars" --nocapture --test-threads=1 2>&1 | grep -E "PROBE|panicked|test result" || true
             "$lib" --test-threads=1 milkyway_arc_star_density_is_sampling_invariant parallel_fish_picks_answer_as_the_single_workgroup_kernel milkyway_stars_draw_past_two_million_arc_slots 2>&1 | grep -E "^test |panicked|test result|missing" || true
             "$labels" --test-threads=1 2>&1 | grep -E "^test |test result" || true
