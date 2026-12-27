@@ -1550,9 +1550,15 @@ pub(super) fn box_plot_params<'c>(
         .box_plot()
         .ok_or_else(|| invalid(crate::RuleKind::NotBoxPlot))?;
     let groups = config.effective_bar_groups();
-    let n = category_bar_categories(config)
-        .map(<[_]>::len)
-        .ok_or_else(|| invalid(crate::RuleKind::BoxPlotsAxis))?;
+    let (positions, record_id) = series.box_plot_columns();
+    // On a numeric position axis (#900) the boxes are the rows of the
+    // positions column; on a categorical one, the categories.
+    let positions = lookup(positions)?;
+    let n = match category_bar_categories(config) {
+        Some(categories) => categories.len(),
+        None if boxes.slot_width.is_some() || boxes.slot_decades.is_some() => positions.len_values,
+        None => return Err(invalid(crate::RuleKind::BoxPlotsAxis)),
+    };
     let lane = |handle: &ColumnHandle| -> Result<u32> {
         u32::try_from(handle.offset / 4).map_err(|_| FiggyError::GpuResourceLimit {
             resource: "box plot column lane",
@@ -1565,7 +1571,6 @@ pub(super) fn box_plot_params<'c>(
     fn set(lanes: &mut [u32; BOX_PLOT_LANES], k: u32, value: u32) {
         lanes[k as usize] = value;
     }
-    let (positions, record_id) = series.box_plot_columns();
     if record_id.is_empty() {
         // A violin without boxes: every record field is absent, so no box
         // draws or picks.
@@ -1663,7 +1668,6 @@ pub(super) fn box_plot_params<'c>(
         members += 1;
     }
     let member = member.ok_or_else(|| invalid(crate::RuleKind::NotInBoxGroup))?;
-    let positions = lookup(positions)?;
     if positions.len_values != n {
         return Err(invalid(crate::RuleKind::BoxPlotPositions {
             column: series.x_column.clone(),
@@ -1685,7 +1689,7 @@ pub(super) fn box_plot_params<'c>(
     params.emphasis = boxes.style.emphasis_brightness;
     params.scale = display_scale;
     params.seed = crate::sketch::fnv1a(&series.series_id);
-    params.slot_half = data_render::CATEGORY_SLOT_HALF;
+    set_position_slot(&mut params, boxes.slot_width, boxes.slot_decades);
     params.place(slots.of(&series.series_id))?;
     let vertices = max_group
         .checked_mul(BOX_PLOT_QUAD_VERTICES)
@@ -2102,18 +2106,34 @@ pub(super) fn range_bar_params<'c>(
     if let Some(segment) = segment {
         params.genomic_segment = lane(segment)?;
     }
-    params.slot_half = match bars.slot_width {
-        Some(width) => {
-            // Half the slot as a (hi, lo) pair, so a time axis keeps the
-            // slot's edges at the positions' precision.
+    set_position_slot(&mut params, bars.slot_width, bars.slot_decades);
+    params.place(slots.of(&series.series_id))?;
+    Ok((params, lanes))
+}
+
+/// Sets the slot of a range bar or box series (#900) in `params`: one
+/// category without a slot; half of `width` (data units, on a linear
+/// numeric axis) as a `(hi, lo)` pair, so a time axis keeps the slot's
+/// edges at the positions' precision; or, with `decades` (a logarithmic
+/// axis), half the slot in log2 units under `CATEGORY_FLAG_LOG_SLOT`.
+#[cfg(feature = "bar")]
+fn set_position_slot(
+    params: &mut data_render::CategoryBarParamsGpu,
+    width: Option<f64>,
+    decades: Option<f64>,
+) {
+    params.slot_half = match (width, decades) {
+        (_, Some(decades)) => {
+            params.flags |= data_render::CATEGORY_FLAG_LOG_SLOT;
+            [(decades * 0.5 * std::f64::consts::LOG2_10) as f32, 0.0]
+        }
+        (Some(width), None) => {
             let half = width * 0.5;
             let hi = half as f32;
             [hi, (half - f64::from(hi)) as f32]
         }
-        None => data_render::CATEGORY_SLOT_HALF,
+        (None, None) => data_render::CATEGORY_SLOT_HALF,
     };
-    params.place(slots.of(&series.series_id))?;
-    Ok((params, lanes))
 }
 
 /// The group 3 and style map a range bar series of the panel `config` is

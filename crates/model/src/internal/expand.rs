@@ -3241,6 +3241,8 @@ mod tests {
                 overrides: None,
                 violin: None,
                 points: None,
+                slot_width: None,
+                slot_decades: None,
             })),
             series(DataRenderType::RangeBars(RangeBarSeries {
                 color,
@@ -3251,6 +3253,7 @@ mod tests {
                 progress: None,
                 connector: None,
                 slot_width: None,
+                slot_decades: None,
                 labels: crate::defaults::category_bar_series_labels(),
                 overrides: None,
             })),

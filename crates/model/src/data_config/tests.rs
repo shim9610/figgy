@@ -873,6 +873,7 @@ mod serde_tests {
         super::category_bar_tests::log_ticks_are_additive_on_the_wire();
         super::box_plot_tests::box_plot_series_round_trip_and_omit_their_defaults();
         super::box_plot_tests::violins_and_points_round_trip_and_are_absent_by_default();
+        super::box_plot_tests::box_slots_round_trip_and_are_omitted_when_unset();
         super::radar_tests::radar_series_round_trip_and_omit_their_defaults();
         super::streamline_tests::streamlines_round_trip();
         super::range_bar_tests::range_bars_round_trip_and_omit_unset_options();
@@ -1813,7 +1814,7 @@ mod category_bar_tests {
             unreachable!()
         };
         l.offsets = vec![[0.0, 0.0]; 2];
-        assert!(validate_box_plot_series(&boxes, &cats).is_err());
+        assert!(validate_box_series(&boxes, Some(&cats)).is_err());
         let mut radar = radar_tests::radar("r");
         let DataRenderType::Radar(RadarPolygonSeries { labels: l, .. }) = &mut radar.render_type
         else {
@@ -2075,6 +2076,8 @@ mod box_plot_tests {
                 overrides: None,
                 violin: None,
                 points: None,
+                slot_width: None,
+                slot_decades: None,
             }),
         }
     }
@@ -2127,6 +2130,151 @@ mod box_plot_tests {
             Ok(())
         );
         assert_eq!(boxes("a").box_plot_columns(), ("positions", "a.record"));
+    }
+
+    fn slots(series: &mut SeriesConfig, width: Option<f64>, decades: Option<f64>) {
+        let DataRenderType::BoxPlot(b) = render(series) else {
+            unreachable!()
+        };
+        b.slot_width = width;
+        b.slot_decades = decades;
+    }
+
+    /// #900: boxes stand on a categorical axis with no slot, on a linear
+    /// numeric one with a `slot_width` and on a logarithmic one with a
+    /// `slot_decades`, in either direction; any other pairing, a scale no
+    /// box stands on and a slot that is not finite and positive are
+    /// refused.
+    #[test]
+    fn boxes_take_the_slot_their_position_axis_needs() {
+        let categorical = chart(3);
+        let linear = crate::defaults::config();
+        let mut log = crate::defaults::config();
+        log.bottom_x.scale = AxisScale::Logarithmic;
+        let none = (None, None);
+        let width = (Some(2.0), None);
+        let decades = (None, Some(0.25));
+        let both = (Some(2.0), Some(0.25));
+        for (config, ok) in [(&categorical, none), (&linear, width), (&log, decades)] {
+            for pair in [none, width, decades, both] {
+                let mut s = boxes("a");
+                slots(&mut s, pair.0, pair.1);
+                let expected = if pair == ok {
+                    Ok(())
+                } else {
+                    Err(crate::RuleKind::BoxPlotSlotAxis)
+                };
+                assert_eq!(config.validate_box_plots(&[s]), expected, "{pair:?}");
+            }
+        }
+        // Horizontal boxes read left_y.
+        let mut horizontal = crate::defaults::config();
+        horizontal.bar_groups = Some(BarGroups {
+            direction: CategoryBarDirection::Horizontal,
+            ..crate::defaults::bar_groups()
+        });
+        horizontal.left_y.scale = AxisScale::Logarithmic;
+        let mut s = boxes("a");
+        slots(&mut s, None, Some(0.5));
+        assert_eq!(
+            horizontal.validate_box_plots(std::slice::from_ref(&s)),
+            Ok(())
+        );
+        // Probability paper is no position axis.
+        let mut paper = crate::defaults::config();
+        paper.bottom_x.scale = AxisScale::Probability(crate::config::ProbabilityScale::Normal);
+        let mut s = boxes("a");
+        slots(&mut s, Some(1.0), None);
+        assert_eq!(
+            paper.validate_box_plots(&[s]),
+            Err(crate::RuleKind::BoxPlotsAxis)
+        );
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let mut s = boxes("a");
+            slots(&mut s, Some(bad), None);
+            assert_eq!(
+                linear.validate_box_plots(&[s]),
+                Err(crate::RuleKind::BoxPlotSlotWidth),
+                "{bad}"
+            );
+            let mut s = boxes("a");
+            slots(&mut s, None, Some(bad));
+            assert_eq!(
+                log.validate_box_plots(&[s]),
+                Err(crate::RuleKind::BoxPlotSlotWidth),
+                "{bad}"
+            );
+        }
+    }
+
+    /// #900: on a numeric axis the boxes are the rows of the positions
+    /// column: labels are one per row, of any count (no cap, rule 10), and
+    /// an override names its box by `row` with an empty category id, once.
+    #[test]
+    fn boxes_on_a_numeric_axis_are_rows() {
+        let linear = crate::defaults::config();
+        let mut s = boxes("a");
+        slots(&mut s, Some(1.0), None);
+        labels(&mut s).text = (0..5000).map(|i| format!("{i}")).collect();
+        labels(&mut s).offsets = vec![[1.0, 2.0]; 5000];
+        overrides(&mut s)
+            .push(BoxPlotOverride::new(BoxPlotTarget::new("", "a")).with_row(Some(4999)));
+        overrides(&mut s).push(BoxPlotOverride::new(BoxPlotTarget::new("", "a")).with_row(Some(7)));
+        assert_eq!(linear.validate_box_plots(std::slice::from_ref(&s)), Ok(()));
+        // Offsets still follow the text.
+        let mut wrong = s.clone();
+        labels(&mut wrong).offsets.pop();
+        assert!(linear.validate_box_plots(&[wrong]).is_err());
+        // A repeated row, a row with a category, or no row is refused.
+        for bad in [
+            BoxPlotOverride::new(BoxPlotTarget::new("", "a")).with_row(Some(7)),
+            BoxPlotOverride::new(BoxPlotTarget::new("c0", "a")).with_row(Some(8)),
+            BoxPlotOverride::new(BoxPlotTarget::new("", "a")),
+            BoxPlotOverride::new(BoxPlotTarget::new("", "other")).with_row(Some(9)),
+        ] {
+            let mut t = s.clone();
+            overrides(&mut t).push(bad.clone());
+            assert_eq!(
+                linear.validate_box_plots(&[t]),
+                Err(crate::RuleKind::BoxOverride),
+                "{bad:?}"
+            );
+        }
+        // On a categorical axis a row is refused.
+        let mut c = boxes("a");
+        overrides(&mut c)
+            .push(BoxPlotOverride::new(BoxPlotTarget::new("c0", "a")).with_row(Some(0)));
+        assert_eq!(
+            chart(3).validate_box_plots(&[c]),
+            Err(crate::RuleKind::BoxOverride)
+        );
+    }
+
+    /// Run by `serde_tests`' one test: the slots and an override's row are
+    /// omitted when unset and round-trip when set (#900).
+    #[cfg(feature = "serde")]
+    pub(super) fn box_slots_round_trip_and_are_omitted_when_unset() {
+        let bare = serde_json::to_value(boxes("a")).unwrap();
+        let fields = bare["render_type"]["BoxPlot"].as_object().unwrap();
+        assert!(!fields.contains_key("slot_width") && !fields.contains_key("slot_decades"));
+        let mut s = boxes("a");
+        slots(&mut s, Some(86_400.0), None);
+        overrides(&mut s).push(BoxPlotOverride::new(BoxPlotTarget::new("", "a")).with_row(Some(3)));
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(
+            json.contains("\"slot_width\":86400.0") && json.contains("\"row\":3"),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<SeriesConfig>(&json).unwrap(), s);
+        let mut d = boxes("a");
+        slots(&mut d, None, Some(0.5));
+        let json = serde_json::to_string(&d).unwrap();
+        assert_eq!(serde_json::from_str::<SeriesConfig>(&json).unwrap(), d);
+        let mut o = boxes("a");
+        overrides(&mut o).push(BoxPlotOverride::new(BoxPlotTarget::new("c0", "a")));
+        let json = serde_json::to_value(&o).unwrap();
+        let first = &json["render_type"]["BoxPlot"]["overrides"][0];
+        assert!(first.get("row").is_none(), "{first}");
     }
 
     #[test]
@@ -2259,7 +2407,7 @@ mod box_plot_tests {
         let mut s = boxes("a");
         style(&mut s).material = crate::Material::Toon;
         assert_eq!(
-            validate_box_plot_series(&s, &cats),
+            validate_box_series(&s, Some(&cats)),
             Err(crate::RuleKind::BoxMaterial)
         );
         for edit in [
@@ -2273,7 +2421,7 @@ mod box_plot_tests {
             let mut s = boxes("a");
             edit(style(&mut s));
             assert_eq!(
-                validate_box_plot_series(&s, &cats),
+                validate_box_series(&s, Some(&cats)),
                 Err(crate::RuleKind::BoxStyle)
             );
         }
@@ -2283,45 +2431,45 @@ mod box_plot_tests {
         };
         // A translucent fill is drawn (#823); a channel past 1 is not.
         color.a = 0.5;
-        assert_eq!(validate_box_plot_series(&s, &cats), Ok(()));
+        assert_eq!(validate_box_series(&s, Some(&cats)), Ok(()));
         let DataRenderType::BoxPlot(BoxSeries { color, .. }) = render(&mut s) else {
             unreachable!()
         };
         color.a = 1.5;
-        assert!(validate_box_plot_series(&s, &cats).is_err());
+        assert!(validate_box_series(&s, Some(&cats)).is_err());
         let mut s = boxes("a");
         labels(&mut s).decimals = 7;
-        assert!(validate_box_plot_series(&s, &cats).is_err());
+        assert!(validate_box_series(&s, Some(&cats)).is_err());
         let mut s = boxes("a");
         labels(&mut s).text = vec!["1".into(); 2];
         assert_eq!(
-            validate_box_plot_series(&s, &cats),
+            validate_box_series(&s, Some(&cats)),
             Err(crate::RuleKind::BoxLabelTextCount)
         );
         labels(&mut s).text = vec!["1".into(), "two\nlines".into(), "3".into()];
-        assert!(validate_box_plot_series(&s, &cats).is_err());
+        assert!(validate_box_series(&s, Some(&cats)).is_err());
         labels(&mut s).text = vec!["1".into(), "2".into(), String::new()];
-        assert_eq!(validate_box_plot_series(&s, &cats), Ok(()));
+        assert_eq!(validate_box_series(&s, Some(&cats)), Ok(()));
         let mut s = boxes("a");
         s.y_column.clear();
-        assert!(validate_box_plot_series(&s, &cats).is_err());
+        assert!(validate_box_series(&s, Some(&cats)).is_err());
         let mut s = boxes("a");
         let DataRenderType::BoxPlot(BoxSeries { outliers, .. }) = render(&mut s) else {
             unreachable!()
         };
         *outliers = Some(String::new());
-        assert!(validate_box_plot_series(&s, &cats).is_err());
+        assert!(validate_box_series(&s, Some(&cats)).is_err());
         let mut s = boxes("a");
         overrides(&mut s).push(BoxPlotOverride::new(BoxPlotTarget::new("c1", "a")));
-        assert_eq!(validate_box_plot_series(&s, &cats), Ok(()));
+        assert_eq!(validate_box_series(&s, Some(&cats)), Ok(()));
         overrides(&mut s).push(BoxPlotOverride::new(BoxPlotTarget::new("c1", "a")));
-        assert!(validate_box_plot_series(&s, &cats).is_err());
+        assert!(validate_box_series(&s, Some(&cats)).is_err());
         let mut s = boxes("a");
         overrides(&mut s).push(BoxPlotOverride::new(BoxPlotTarget::new("zz", "a")));
-        assert!(validate_box_plot_series(&s, &cats).is_err());
+        assert!(validate_box_series(&s, Some(&cats)).is_err());
         let mut s = boxes("a");
         overrides(&mut s).push(BoxPlotOverride::new(BoxPlotTarget::new("c0", "b")));
-        assert!(validate_box_plot_series(&s, &cats).is_err());
+        assert!(validate_box_series(&s, Some(&cats)).is_err());
         let mut s = boxes("a");
         let mut o = BoxPlotOverride::new(BoxPlotTarget::new("c0", "a"));
         o.style = Some(BoxPlotStyle {
@@ -2329,7 +2477,7 @@ mod box_plot_tests {
             ..crate::defaults::box_plot_style()
         });
         overrides(&mut s).push(o);
-        assert!(validate_box_plot_series(&s, &cats).is_err());
+        assert!(validate_box_series(&s, Some(&cats)).is_err());
         // The chart-level check runs every series' rules.
         assert!(config.validate_box_plots(&[s]).is_err());
     }
@@ -3072,6 +3220,8 @@ mod step_selection_tests {
             overrides: None,
             violin: None,
             points: None,
+            slot_width: None,
+            slot_decades: None,
         })
     }
 
@@ -3706,6 +3856,7 @@ mod range_bar_tests {
                 progress: None,
                 connector: None,
                 slot_width: None,
+                slot_decades: None,
                 labels: crate::defaults::category_bar_series_labels(),
                 overrides: None,
             }),
@@ -3802,12 +3953,62 @@ mod range_bar_tests {
                 .is_err()
         );
         // A logarithmic value axis is drawn (prices); a logarithmic
-        // position axis is not.
+        // position axis takes its slot in decades (#900), not in data
+        // units.
         let mut log = config.clone();
         log.left_y.scale = AxisScale::Logarithmic;
         assert_eq!(log.validate_range_bars(&[ranges("one")]), Ok(()));
         numeric.bottom_x.scale = AxisScale::Logarithmic;
-        assert!(numeric.validate_range_bars(&[timed]).is_err());
+        assert_eq!(
+            numeric.validate_range_bars(std::slice::from_ref(&timed)),
+            Err(crate::RuleKind::RangeBarSlotWidthAxis)
+        );
+        let mut doses = ranges("t");
+        let DataRenderType::RangeBars(RangeBarSeries { slot_decades, .. }) = edit(&mut doses)
+        else {
+            unreachable!()
+        };
+        *slot_decades = Some(0.5);
+        assert_eq!(
+            numeric.validate_range_bars(std::slice::from_ref(&doses)),
+            Ok(())
+        );
+        // Decades on a linear or categorical axis, or both slots, are
+        // refused; so is a slot that is not finite and positive.
+        let mut linear = numeric.clone();
+        linear.bottom_x.scale = AxisScale::Linear;
+        for chart in [&linear, &config] {
+            assert_eq!(
+                chart.validate_range_bars(std::slice::from_ref(&doses)),
+                Err(crate::RuleKind::RangeBarSlotWidthAxis)
+            );
+        }
+        let mut both = doses.clone();
+        if let DataRenderType::RangeBars(b) = edit(&mut both) {
+            b.slot_width = Some(1.0);
+        }
+        assert_eq!(
+            numeric.validate_range_bars(&[both]),
+            Err(crate::RuleKind::RangeBarSlotWidthAxis)
+        );
+        for bad in [0.0, -0.5, f64::NAN, f64::INFINITY] {
+            let mut b = doses.clone();
+            if let DataRenderType::RangeBars(r) = edit(&mut b) {
+                r.slot_decades = Some(bad);
+            }
+            assert_eq!(
+                numeric.validate_range_bars(&[b]),
+                Err(crate::RuleKind::RangeBarSlotWidth),
+                "{bad}"
+            );
+        }
+        // Probability paper is still no position axis.
+        let mut paper = numeric.clone();
+        paper.bottom_x.scale = AxisScale::Probability(crate::config::ProbabilityScale::Normal);
+        assert_eq!(
+            paper.validate_range_bars(&[timed]),
+            Err(crate::RuleKind::RangeBarsPositionAxis)
+        );
         // A categorical value axis is refused.
         let mut values = config.clone();
         values.left_y.categories = Some(vec![Category::new("x", "X")].into());
@@ -4444,6 +4645,7 @@ mod range_bar_tests {
             "progress",
             "connector",
             "slot_width",
+            "slot_decades",
         ] {
             assert!(!fields.contains_key(absent), "{absent}");
         }

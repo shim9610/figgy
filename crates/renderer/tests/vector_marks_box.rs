@@ -517,6 +517,81 @@ fn violins_and_raw_points_are_written_as_the_png_draws_them() {
     }
 }
 
+/// Boxes with violins and raw points at numeric positions (#900): days
+/// 1, 2 and 14 with a one-day slot, and doses 0.1, 1 and 10 on a
+/// logarithmic axis with a half-decade slot, written as the PNG draws them
+/// at 1x and 2x, plain and with a picked box.
+#[test]
+fn boxes_at_numeric_positions_are_written_as_the_png_draws_them() {
+    let mut r = violin_renderer();
+    let days = vec![1.0, 2.0, 14.0];
+    let doses = vec![0.1, 1.0, 10.0];
+    let day_points: Vec<f64> = (0..300).map(|i| days[i / 100]).collect();
+    let dose_points: Vec<f64> = (0..300).map(|i| doses[i / 100]).collect();
+    r.add_columns(&[
+        ("days", &days as &dyn ColumnSource),
+        ("doses", &doses as &dyn ColumnSource),
+        ("pt.day", &day_points as &dyn ColumnSource),
+        ("pt.dose", &dose_points as &dyn ColumnSource),
+    ])
+    .unwrap();
+    for direction in [
+        CategoryBarDirection::Vertical,
+        CategoryBarDirection::Horizontal,
+    ] {
+        for log in [false, true] {
+            let mut series = violin_series(
+                ViolinBody::Symmetric(half("sym", Color::from_rgb8(120, 170, 230), true)),
+                true,
+            );
+            let (positions, points, range) = if log {
+                ("doses", "pt.dose", (0.03, 30.0))
+            } else {
+                ("days", "pt.day", (0.0, 15.0))
+            };
+            series.x_column = positions.into();
+            let DataRenderType::BoxPlot(boxes) = &mut series.render_type else {
+                unreachable!()
+            };
+            if log {
+                boxes.slot_decades = Some(0.5);
+            } else {
+                boxes.slot_width = Some(1.0);
+            }
+            if let Some(violin) = &mut boxes.violin {
+                violin.box_width = 0.6;
+            }
+            if let Some(p) = &mut boxes.points {
+                p.positions = points.into();
+            }
+            let mut chart = chart(direction);
+            {
+                let config = chart.config_mut();
+                let axis = match direction {
+                    CategoryBarDirection::Vertical => &mut config.bottom_x,
+                    CategoryBarDirection::Horizontal => &mut config.left_y,
+                };
+                axis.categories = None;
+                if log {
+                    axis.scale = renderer::config::AxisScale::Logarithmic;
+                }
+            }
+            match direction {
+                CategoryBarDirection::Vertical => chart.set_x_range(range.0, range.1),
+                CategoryBarDirection::Horizontal => chart.set_y_range(range.0, range.1),
+            }
+            let series = vec![series];
+            let name = format!(
+                "numeric_{direction:?}_{}",
+                if log { "log" } else { "linear" }
+            );
+            assert_written_as_drawn(&mut r, &chart, &series, &name);
+            chart.config_mut().picked_data = Some(picked(vec![bin("v", 2, None)]));
+            assert_written_as_drawn(&mut r, &chart, &series, &format!("{name}_picked"));
+        }
+    }
+}
+
 #[test]
 fn violins_and_points_past_one_chunk_are_written_whole() {
     let mut r = renderer();
