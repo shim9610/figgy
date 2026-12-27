@@ -171,6 +171,18 @@ fn turned_labels_and_titles_sit_in_their_margins_at_1x_and_2x() {
     let da = RectF::from_rect(&config.data_area().unwrap().0);
     let labels = texts(&config, &AxisLabelElement { side: Side::Bottom });
     assert_eq!(labels.len(), NAMES.len());
+    // One row (#892): the level boxes would be staggered, the turned
+    // labels do not touch, so every label turns at the same depth (within
+    // its own ink height: a name without ascenders or descenders turns a
+    // few pixels off; a second row would be an em and more away).
+    let first_turn = labels[0].1.expect("turned").1.1;
+    for (i, (_, rotation)) in labels.iter().enumerate() {
+        let depth = rotation.expect("turned").1.1;
+        assert!(
+            (depth - first_turn).abs() < 6.0,
+            "label {i} turns at depth {depth}, label 0 at {first_turn}: staggered"
+        );
+    }
     for (i, (rect, rotation)) in labels.iter().enumerate() {
         let (angle, (cx, cy)) = rotation.expect("turned");
         assert_eq!(angle, -45.0);
@@ -465,4 +477,108 @@ fn angles_are_checked_and_round_trip() {
     assert_eq!(back.bottom_x.label_style.angle_degrees, Some(-45.0));
     assert_eq!(back.left_y.title_option.angle_degrees, Some(0.0));
     assert_eq!(back, base);
+}
+
+/// A y label turned a quarter turn runs along its axis and stands centred
+/// on its tick (#893), on the left and the right, at both quarter turns;
+/// its far edge stays where a level label's was, so the band is as wide as
+/// the label's height.
+#[test]
+fn quarter_turned_y_labels_centre_on_their_ticks() {
+    for side in [Side::Left, Side::Right] {
+        for angle in [-90.0f32, 90.0] {
+            let mut level = turned_chart();
+            level.left_y.label_style.angle_degrees = None;
+            level.right_y = level.left_y.clone();
+            level.right_y.title_option.text = text("", 20.0);
+            let mut turned = level.clone();
+            turned.left_y.label_style.angle_degrees = Some(angle);
+            turned.right_y.label_style.angle_degrees = Some(angle);
+            let flat = texts(&level, &AxisLabelElement { side: side.clone() });
+            let up = texts(&turned, &AxisLabelElement { side: side.clone() });
+            assert!(!flat.is_empty());
+            assert_eq!(flat.len(), up.len(), "{side:?} {angle}: same labels kept");
+            for ((a, _), (b, rotation)) in flat.iter().zip(&up) {
+                let (degrees, _) = rotation.expect("turned");
+                assert_eq!(degrees, angle);
+                let tick = a.center().1;
+                assert!(
+                    (b.center().1 - tick).abs() < 0.5,
+                    "{side:?} {angle}: {b:?} not centred on the tick at {tick}"
+                );
+                // Upright: as tall as the label is long.
+                assert!(
+                    (b.height - a.width).abs() < 0.5,
+                    "{side:?} {angle}: {a:?} {b:?}"
+                );
+                let (near, far) = match side {
+                    Side::Left => (b.x + b.width, a.x + a.width),
+                    _ => (b.x, a.x),
+                };
+                assert!((near - far).abs() < 0.5, "{side:?} {angle}: {a:?} {b:?}");
+            }
+        }
+    }
+}
+
+/// Turned labels on the other sides keep one row too (#892): an x axis on
+/// top and both turn directions under the bottom axis.
+#[test]
+fn turned_category_labels_keep_one_row_on_every_x_side() {
+    for side in [Side::Bottom, Side::Top] {
+        for angle in [-45.0f32, 45.0, -90.0, 60.0] {
+            let mut config = turned_chart();
+            config.bottom_x.label_style.angle_degrees = Some(angle);
+            if side == Side::Top {
+                config.top_x = config.bottom_x.clone();
+                config.top_x.title_option.text = text("", 20.0);
+            }
+            let labels = texts(&config, &AxisLabelElement { side: side.clone() });
+            assert_eq!(labels.len(), NAMES.len(), "{side:?} {angle}");
+            let depth = |k: usize| labels[k].1.expect("turned").1.1;
+            for k in 1..labels.len() {
+                assert!(
+                    (depth(k) - depth(0)).abs() < 6.0,
+                    "{side:?} {angle}: label {k} at {} against {}",
+                    depth(k),
+                    depth(0)
+                );
+            }
+        }
+    }
+}
+
+/// Turned labels that do crowd each other still stagger (#892), and a
+/// second row steps past the turned block's depth, so the rows' turned
+/// boxes do not overlap across the axis.
+#[test]
+fn crowded_turned_category_labels_step_by_their_turned_depth() {
+    let mut config = turned_chart();
+    let names: Vec<String> = (0..24)
+        .map(|i| format!("{} {i}", NAMES[i % NAMES.len()]))
+        .collect();
+    config.bottom_x.categories = Some(
+        names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| Category::new(format!("c{i}"), name.clone()))
+            .collect(),
+    );
+    config.bottom_x.label_style.angle_degrees = Some(-15.0);
+    let labels = texts(&config, &AxisLabelElement { side: Side::Bottom });
+    assert_eq!(labels.len(), names.len());
+    let depth = |k: usize| labels[k].1.expect("turned").1.1;
+    let near = depth(0);
+    let second = (1..labels.len())
+        .find(|&k| (depth(k) - near).abs() > 6.0)
+        .expect("crowded turned labels stagger");
+    let tallest = labels[..second]
+        .iter()
+        .map(|(rect, _)| rect.height)
+        .fold(0.0f32, f32::max);
+    assert!(
+        depth(second) - near >= tallest,
+        "row step {} under the turned depth {tallest}",
+        depth(second) - near
+    );
 }

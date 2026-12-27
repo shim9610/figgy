@@ -21,7 +21,7 @@ use harness::ShowForPick as _;
 use renderer::config::{DataSelectionsConfig, PickedDataRef, TickVisibility};
 use renderer::data_config::{DataLineStyleConfig, LineFill, PointSizeMap, XySeries};
 use renderer::genomic::{
-    GenomicAxis, GenomicCompression, GenomicInterval, GenomicRow, GenomicSegment,
+    GenomicAxis, GenomicCompression, GenomicInterval, GenomicRow, GenomicRowScale, GenomicSegment,
 };
 use renderer::layout::{ChartArea, Rect};
 use renderer::{
@@ -529,6 +529,144 @@ fn stacked_rows_place_each_block_end_in_its_row() {
             "B1 is not at its unstacked place at {scale}x"
         );
     }
+}
+
+/// Genome B half as long as genome A, its rows filled to one width
+/// (#668, `GenomicRowScale::Fill`).
+fn filled_genomes() -> GenomicAxis {
+    GenomicAxis::new(vec![
+        GenomicSegment::new("A1", 300.0),
+        GenomicSegment::new("A2", 200.0),
+        GenomicSegment::new("B1", 130.0),
+        GenomicSegment::new("B2", 120.0),
+    ])
+    .with_gap_fraction(0.2)
+    .with_rows(Some(
+        vec![
+            GenomicRow::new("genome B", vec![2u32, 3]),
+            GenomicRow::new("genome A", vec![0u32, 1]),
+        ]
+        .into(),
+    ))
+}
+
+/// #668: filled rows stretch the short genome to the long one's width.
+/// B's last base pair ends where A's does, a block end on B1 lies at its
+/// stretched place and not at its shared-scale place, at 1x and 2x; it
+/// picks as its row, the axis round trips, and filled rows refuse a
+/// compression.
+#[test]
+fn filled_rows_stretch_each_genome_to_the_axis() {
+    let mut r = renderer();
+    let shared = filled_genomes();
+    let genomic = shared.clone().with_row_scale(GenomicRowScale::Fill);
+    let ends = |axis: &GenomicAxis| {
+        axis.starts()
+            .map(|drawn| drawn.end())
+            .fold(0.0f64, f64::max)
+    };
+    assert!((ends(&genomic) - ends(&shared)).abs() < 1e-9);
+    let b2_end = genomic.locate(3, 120.0).unwrap();
+    let a2_end = genomic.locate(1, 200.0).unwrap();
+    assert!((b2_end - a2_end).abs() < 1e-9, "{b2_end} vs {a2_end}");
+    // B1 125 is as many times further along as genome A is longer.
+    let stretch = shared.locate(1, 200.0).unwrap() / shared.locate(3, 120.0).unwrap();
+    assert!(stretch > 1.8);
+    let filled = genomic.locate(2, 125.0).unwrap();
+    assert!((filled - stretch * shared.locate(2, 125.0).unwrap()).abs() < 1e-9);
+    // Row axes read the same stretch.
+    let row = genomic.row_axis(0).unwrap();
+    assert_eq!(row.locate(2, 125.0), Some(filled));
+    assert_eq!(
+        row.resolve(filled).map(|(s, p)| (s, p.round())),
+        Some((2, 125.0))
+    );
+
+    add(
+        &mut r,
+        &[
+            ("a0", &vec![50.0]),
+            ("a1", &vec![100.0]),
+            ("aseg", &vec![1u32]),
+            ("b0", &vec![100.0]),
+            ("b1", &vec![125.0]),
+            ("bseg", &vec![2u32]),
+        ],
+    );
+    let end = |from: &str, to: &str, seg: &str, lane: f64| {
+        RibbonEnd::new(from, Some(to.into()), RibbonLane::Fixed(lane))
+            .with_segment(Some(seg.into()))
+    };
+    let block = SeriesConfig::of_kind(
+        "block",
+        "",
+        "",
+        DataRenderType::Ribbon(RibbonSeries::new(
+            end("a0", "a1", "aseg", 0.9),
+            end("b0", "b1", "bseg", 0.1),
+            RibbonMode::Band,
+            RED,
+        )),
+    );
+    let config = stacked_config(&genomic);
+    let chart = Chart::new(config.clone());
+    let series = [block];
+    let b_mid = genomic.locate(2, 112.5).unwrap();
+    let shared_mid = shared.locate(2, 112.5).unwrap();
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &chart, &series, scale);
+        save(&format!("synteny-rows-filled-{scale}x"), &img);
+        let px = |x: f64, y: f64| pixel_at(&img, data_to_px(&chart, x, y, f64::from(scale)));
+        assert!(is_red(&px(b_mid, 0.13)[..]), "B1 end stretched at {scale}x");
+        assert!(
+            !is_red(&px(shared_mid, 0.13)[..]),
+            "B1 end not at its shared place at {scale}x"
+        );
+    }
+
+    r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+        .unwrap();
+    let id = r.register_chart(config.clone(), series.to_vec()).unwrap();
+    let at = data_to_px(&chart, b_mid, 0.13, 1.0);
+    let request = renderer::GpuPickRequest::new(
+        [at.0 as f32, at.1 as f32],
+        Rect {
+            x: 0,
+            y: 0,
+            width: WIDTH,
+            height: HEIGHT,
+        },
+        1.0,
+        2.0,
+    );
+    let hit = test_gpu::block_on(
+        r.shown(id, &request)
+            .chart_mut(id)
+            .unwrap()
+            .pick_data(request)
+            .unwrap()
+            .resolve(),
+    )
+    .unwrap();
+    assert!(
+        matches!(&hit, Some(renderer::PickedData::HistogramBin { series_id, bin_index: 0, .. }) if series_id == "block"),
+        "{hit:?}"
+    );
+
+    let json = serde_json::to_string(&config).unwrap();
+    assert!(json.contains("\"row_scale\":\"Fill\""), "{json}");
+    let back: Config = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, config);
+    assert!(
+        !serde_json::to_string(&stacked_config(&shared))
+            .unwrap()
+            .contains("row_scale")
+    );
+    let compressed =
+        genomic.with_compress(Some(GenomicCompression::new(vec![GenomicInterval::new(
+            0, 10.0, 20.0,
+        )])));
+    assert!(compressed.validate().is_err());
 }
 
 /// #668: a stacked axis survives a JSON round trip, a line on it is

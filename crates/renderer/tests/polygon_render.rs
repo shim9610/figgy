@@ -1666,3 +1666,28 @@ fn a_large_million_vertex_polygon_with_a_hole_draws_and_picks() {
     assert_eq!(expect_polygon(hit, "near the edge"), 0);
     renderer.chart_mut(id).unwrap().remove().unwrap();
 }
+
+/// A picked polygon's outline and a row set's outlines are as wide in
+/// logical pixels in a 2x export as at 1x: `picked_data` widths arrive
+/// scaled with the config and are not scaled again (the double scale of
+/// the first polygon selection, #650).
+#[test]
+fn polygon_highlights_keep_their_width_at_2x() {
+    let mut renderer = renderer();
+    let a = square(1.0, 1.0, 4.0, 4.0);
+    let b = square(6.0, 6.0, 9.0, 9.0);
+    upload(&mut renderer, &[&[&a], &[&b]]);
+    harness::check_highlight_scales(
+        "polygon",
+        &mut renderer,
+        chart(None).config(),
+        &series(PolygonSeries::new(BLUE)),
+        &[],
+        renderer::PickedDataRef::Polygon {
+            source_id: None,
+            series_id: "poly".into(),
+            polygon_index: 0,
+        },
+        Some(&[0, 1]),
+    );
+}

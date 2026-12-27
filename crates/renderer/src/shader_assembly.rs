@@ -627,6 +627,11 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "pick_select_region",
         crate::gpu_pick::REGION_SELECT_MODULE.1.full,
     ),
+    #[cfg(all(feature = "region_select", feature = "genomic"))]
+    (
+        "pick_select_region_genomic",
+        crate::gpu_pick::REGION_SELECT_GENOMIC_MODULE.1.full,
+    ),
 ];
 
 /// Every module assembled by variant ([`AssembledBySet`], #299), by
@@ -795,6 +800,11 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     (
         "pick_select_region",
         crate::gpu_pick::REGION_SELECT_MODULE.1,
+    ),
+    #[cfg(all(feature = "region_select", feature = "genomic"))]
+    (
+        "pick_select_region_genomic",
+        crate::gpu_pick::REGION_SELECT_GENOMIC_MODULE.1,
     ),
 ];
 

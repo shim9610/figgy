@@ -1252,3 +1252,27 @@ fn highlighted_rows_outline_as_picked_bins() {
         harness::RowRefs::Bins,
     );
 }
+
+/// A picked bin's outline is as wide in logical pixels in a 2x export as
+/// at 1x.
+#[test]
+fn the_bin_highlight_keeps_its_width_at_2x() {
+    let Some(mut renderer) = try_renderer() else {
+        return;
+    };
+    let (chart, series) = vertical_fixture(&mut renderer);
+    harness::check_highlight_scales(
+        "histogram",
+        &mut renderer,
+        chart.config(),
+        &series[0],
+        &series[1..],
+        PickedDataRef::HistogramBin {
+            source_id: None,
+            series_id: "hist".into(),
+            bin_index: 1,
+            half: None,
+        },
+        None,
+    );
+}

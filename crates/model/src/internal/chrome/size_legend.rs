@@ -11,7 +11,7 @@ use crate::config::{AxisScale, Config};
 use crate::data_config::{
     DataRenderType, DataScatterStyleConfig, PointSizeMap, ScatterShape, SeriesConfig,
 };
-use crate::layout::{LEGEND_BORDER_WIDTH, LEGEND_INSET, NudgeResult, RectF, legend_rect};
+use crate::layout::{LEGEND_INSET, NudgeResult, RectF, legend_rect};
 use crate::legend::LegendCorner;
 use crate::sink::{Border, PlacedText, Sink, Slot, StrokeStyle, TextRef};
 use crate::size_legend::{SizeLegend, SizeLegendDirection, SizeLegendPart, SizeLegendRef};
@@ -368,13 +368,15 @@ pub fn emit_size_legend(
     };
     let legend = source.legend;
     if part != Some(SizeLegendPart::Title) {
+        sink.rect(Slot::Above, placement.rect, Some(legend.bg_color), None);
+        let (stroked, width) = crate::layout::legend_border(placement.rect, scale);
         sink.rect(
             Slot::Above,
-            placement.rect,
-            Some(legend.bg_color),
+            stroked,
+            None,
             Some(Border {
                 color: legend.border_color,
-                width: LEGEND_BORDER_WIDTH * scale,
+                width,
                 tag: "size_legend_box",
             }),
         );

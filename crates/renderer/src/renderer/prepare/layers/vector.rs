@@ -147,8 +147,7 @@ impl PrepareContext<'_> {
         if end > scratch.count {
             return None;
         }
-        let scale = s.series.style.display_scale;
-        let style = PrimitiveStyle::from_color_with_width(visual.color, visual.width_px * scale);
+        let style = PrimitiveStyle::from_color_with_width(visual.color, visual.width_px);
         let buffer = data_render::create_style_uniform_buffer(&self.device, &style);
         let style_bg = data_render::create_style_bind_group(&self.device, self.style_bgl, &buffer);
         Some((pipeline, style_bg, start..end))
@@ -205,16 +204,12 @@ impl PrepareContext<'_> {
             .ok_or(FiggyError::internal(
                 "prepare ensured the edge selection pipeline",
             ))?;
-        let look = s
-            .chart_config
-            .picked_data
-            .clone()
-            .unwrap_or_else(crate::DataSelectionsConfig::new);
-        let scale = s.series.style.display_scale;
-        let mut style = PrimitiveStyle::from_color_with_width(
-            look.highlight_color,
-            look.outline_width_px * scale,
+        let look = crate::renderer::selection_prepare::selection_look(
+            s.chart_config,
+            s.series.style.display_scale,
         );
+        let mut style =
+            PrimitiveStyle::from_color_with_width(look.highlight_color, look.outline_width_px);
         style.shape_id = data_render::SELECTION_ROWS_SHAPE;
         style.cap_half_px = f32::from_bits(base);
         let buffer = data_render::create_style_uniform_buffer(&self.device, &style);

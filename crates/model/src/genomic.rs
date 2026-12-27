@@ -81,9 +81,10 @@ pub struct GenomicAxis {
     /// order, from the axis' start, one row above the next. A row's
     /// segments are indices into [`Self::segments`], each in at most one
     /// row; a segment in no row is hidden. The rows replace
-    /// [`Self::order`], which must then be `None`, and share one scale
-    /// and one gap (the gap fraction of every row's segments together),
-    /// so a base pair is as wide in every row. Row `r` is drawn at the
+    /// [`Self::order`], which must then be `None`, and share one gap (the
+    /// gap fraction of every row's segments together) and, unless
+    /// [`Self::row_scale`] fills them, one scale, so a base pair is as
+    /// wide in every row. Row `r` is drawn at the
     /// value `r` of the y axis: its axis runs at `y = r` with its
     /// segments' names or positions, and a row is named by the y axis'
     /// label there. Only `bottom_x` of a rectangular chart takes rows.
@@ -105,6 +106,43 @@ pub struct GenomicAxis {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub compress: Option<GenomicCompression>,
+    /// How the rows of a stacked axis share the width (#668):
+    /// [`GenomicRowScale::Shared`] (the default, omitted from JSON) draws a
+    /// base pair as wide in every row, [`GenomicRowScale::Fill`] stretches
+    /// each row to the widest row's extent. No effect without
+    /// [`Self::rows`]; a filled stacked axis takes no compression.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "GenomicRowScale::is_shared")
+    )]
+    pub row_scale: GenomicRowScale,
+    /// The stretch of a row axis ([`Self::row_axis`]) of a filled stacked
+    /// axis: every drawn length and gap times this. `None` elsewhere.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    stretch: Option<f64>,
+}
+
+/// How the rows of a stacked genomic axis share its width
+/// ([`GenomicAxis::row_scale`], #668).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum GenomicRowScale {
+    /// One scale for every row, each left aligned: a base pair is as wide
+    /// in every row, so a short genome draws short.
+    #[default]
+    Shared,
+    /// Each row stretched to the widest row's extent, gaps included, so
+    /// every genome spans the axis. A row's base pairs are then wider than
+    /// another's; picks, hover and tick labels still report base pairs.
+    Fill,
+}
+
+impl GenomicRowScale {
+    #[cfg(feature = "serde")]
+    fn is_shared(&self) -> bool {
+        *self == Self::Shared
+    }
 }
 
 /// One interval a compressed genomic axis keeps at full scale
@@ -344,8 +382,9 @@ pub enum GenomicAxisError {
     /// segment or empty, no kept interval, or a squeezed fraction not in
     /// `0..1`.
     Compress,
-    /// Rows with an order too, an empty row, or a row that names an
-    /// index past the table or a segment another row names.
+    /// Rows with an order too, an empty row, a row that names an index
+    /// past the table or a segment another row names, or filled rows
+    /// ([`GenomicRowScale::Fill`]) on a compressed axis.
     Rows,
 }
 
@@ -359,6 +398,8 @@ impl GenomicAxis {
             gap_fraction: 0.0,
             rows: None,
             compress: None,
+            row_scale: GenomicRowScale::Shared,
+            stretch: None,
         }
     }
 
@@ -374,6 +415,12 @@ impl GenomicAxis {
         self
     }
 
+    /// Sets [`Self::row_scale`], for chained construction.
+    pub fn with_row_scale(mut self, row_scale: GenomicRowScale) -> Self {
+        self.row_scale = row_scale;
+        self
+    }
+
     /// Sets [`Self::compress`], for chained construction.
     pub fn with_compress(mut self, compress: Option<GenomicCompression>) -> Self {
         self.compress = compress;
@@ -381,20 +428,131 @@ impl GenomicAxis {
     }
 
     /// Where `position` of segment `index` is drawn from the segment's
-    /// start: `position` itself unless the segment is compressed (#670).
+    /// start: `position` itself unless the segment is compressed (#670)
+    /// or its row stretched ([`GenomicRowScale::Fill`], #668).
     pub fn compress_position(&self, index: u32, position: f64) -> f64 {
-        match self.compressed(index) {
+        let drawn = match self.compressed(index) {
             Some((kept, width)) => compress_in(kept, self.raw_length(index), width, position),
             None => position,
-        }
+        };
+        drawn * self.stretch_of(index)
     }
 
     /// The position of segment `index` drawn at `drawn` from its start:
     /// the inverse of [`Self::compress_position`].
     pub fn expand_position(&self, index: u32, drawn: f64) -> f64 {
+        let drawn = drawn / self.stretch_of(index);
         match self.compressed(index) {
             Some((kept, width)) => expand_in(kept, self.raw_length(index), width, drawn),
             None => drawn,
+        }
+    }
+
+    /// The middle of every squeezed span of a compressed axis (#670), as
+    /// a drawn genome coordinate, in drawing order: where the axis line
+    /// draws its break marks. A span that holds no base pair (a kept
+    /// interval at a segment's end, or two that meet) has none. Walks the
+    /// configuration; nothing is stored.
+    pub fn each_squeezed_span(&self, mut each: impl FnMut(f64)) {
+        if self.compress.is_none() {
+            return;
+        }
+        for drawn in self.starts() {
+            let Some((kept, _)) = self.compressed(drawn.index) else {
+                continue;
+            };
+            let length = self.raw_length(drawn.index);
+            let mut at = 0.0f64;
+            let ends = kept
+                .iter()
+                .map(|k| (k.start, k.end))
+                .chain(std::iter::once((length, length)));
+            for (start, end) in ends {
+                if start > at {
+                    let mid = 0.5 * (at + start);
+                    each(drawn.start + self.compress_position(drawn.index, mid));
+                }
+                at = end;
+            }
+        }
+    }
+
+    /// Whether the rows of a stacked axis are stretched to one width
+    /// ([`GenomicRowScale::Fill`] with [`Self::rows`], #668): the renderer
+    /// then places their positions through per segment scales.
+    pub fn fills_rows(&self) -> bool {
+        self.rows.is_some() && self.row_scale == GenomicRowScale::Fill
+    }
+
+    /// The extent of a stacked axis' widest row, its gaps included.
+    fn widest_row(&self, gap: f64) -> f64 {
+        self.rows.as_deref().map_or(0.0, |rows| {
+            rows.iter()
+                .map(|row| self.row_extent(row, gap))
+                .fold(0.0f64, f64::max)
+        })
+    }
+
+    /// The extent of `row`, one gap after each of its segments.
+    fn row_extent(&self, row: &GenomicRow, gap: f64) -> f64 {
+        row.segments
+            .iter()
+            .map(|&index| self.length_of(index) + gap)
+            .sum()
+    }
+
+    /// The stretch of `row` on a filled stacked axis, 1 otherwise: its
+    /// segments and the gaps between them stretched so that its last
+    /// segment ends where the widest row's does.
+    fn row_stretch(&self, row: &GenomicRow, gap: f64, widest: f64) -> f64 {
+        let drawn = self.row_extent(row, gap) - gap;
+        if self.fills_rows() && drawn > 0.0 {
+            (widest - gap) / drawn
+        } else {
+            1.0
+        }
+    }
+
+    /// The stretch segment `index` is drawn with: its row's on a filled
+    /// stacked axis (one pass over the rows), the row axis' own, else 1.
+    fn stretch_of(&self, index: u32) -> f64 {
+        if let Some(stretch) = self.stretch {
+            return stretch;
+        }
+        if !self.fills_rows() {
+            return 1.0;
+        }
+        let gap = self.layout().gap;
+        let widest = self.widest_row(gap);
+        self.rows
+            .as_deref()
+            .and_then(|rows| rows.iter().find(|row| row.segments.contains(&index)))
+            .map_or(1.0, |row| self.row_stretch(row, gap, widest))
+    }
+
+    /// The stretch of each segment by index on a filled stacked axis
+    /// (#668), written through `emit(index, stretch)` in index order for
+    /// every drawn segment whose row is stretched; nothing otherwise.
+    /// `stretches` is scratch the caller lends, one entry per segment.
+    pub fn each_row_stretch(&self, stretches: &mut [f64], mut emit: impl FnMut(u32, f64)) {
+        if !self.fills_rows() || stretches.len() != self.segments.len() {
+            return;
+        }
+        stretches.fill(1.0);
+        let gap = self.layout().gap;
+        let widest = self.widest_row(gap);
+        for row in self.rows.as_deref().unwrap_or_default() {
+            let stretch = self.row_stretch(row, gap, widest);
+            for &index in row.segments.iter() {
+                if let Some(slot) = stretches.get_mut(index as usize) {
+                    *slot = stretch;
+                }
+            }
+        }
+        for (index, &stretch) in stretches.iter().enumerate() {
+            if stretch != 1.0 {
+                emit(index as u32, stretch);
+            }
         }
     }
 
@@ -448,12 +606,15 @@ impl GenomicAxis {
         } else {
             0.0
         };
+        let stretch = self.row_stretch(drawn, gap, self.widest_row(gap));
         Some(GenomicAxis {
             segments: self.segments.clone(),
             order: Some(drawn.segments.clone()),
             gap_fraction,
             rows: None,
             compress: self.compress.clone(),
+            row_scale: GenomicRowScale::Shared,
+            stretch: (stretch != 1.0).then_some(stretch),
         })
     }
 
@@ -520,7 +681,10 @@ impl GenomicAxis {
             }
         }
         if let Some(rows) = &self.rows {
-            if self.order.is_some() || rows.is_empty() {
+            if self.order.is_some()
+                || rows.is_empty()
+                || (self.row_scale == GenomicRowScale::Fill && self.compress.is_some())
+            {
                 return Err(GenomicAxisError::Rows);
             }
             // One bit per segment, freed when the check returns.
@@ -620,24 +784,35 @@ impl GenomicAxis {
     /// segment's start is its place in its own row.
     pub fn starts(&self) -> impl Iterator<Item = DrawnSegment> + '_ {
         let gap = self.layout().gap;
+        // A filled stacked axis stretches each row to the widest (#668);
+        // a row axis of one by its own stretch.
+        let widest = if self.fills_rows() {
+            self.widest_row(gap)
+        } else {
+            0.0
+        };
         let mut next = 0.0f64;
-        // The first index of the next row, on a stacked axis.
-        let mut rows = self
-            .rows
-            .as_deref()
-            .into_iter()
-            .flat_map(|rows| rows.iter().map(|row| row.segments.len()));
-        let mut row_end = rows.next().unwrap_or(usize::MAX);
+        // The next row and the first index after the current one, on a
+        // stacked axis.
+        let mut rows = self.rows.as_deref().into_iter().flatten();
+        let first = rows.next();
+        let mut stretch = match first {
+            Some(row) => self.row_stretch(row, gap, widest),
+            None => self.stretch.unwrap_or(1.0),
+        };
+        let mut row_end = first.map_or(usize::MAX, |row| row.segments.len());
         let mut at = 0usize;
         self.drawn_indices().map(move |index| {
             if at == row_end {
                 next = 0.0;
-                row_end = row_end.saturating_add(rows.next().unwrap_or(usize::MAX));
+                let row = rows.next();
+                stretch = row.map_or(1.0, |row| self.row_stretch(row, gap, widest));
+                row_end = row_end.saturating_add(row.map_or(usize::MAX, |row| row.segments.len()));
             }
             at += 1;
-            let length = self.length_of(index);
+            let length = self.length_of(index) * stretch;
             let start = next;
-            next = start + length + gap;
+            next = start + length + gap * stretch;
             DrawnSegment {
                 index,
                 start,
@@ -663,7 +838,9 @@ impl GenomicAxis {
                         .sum::<f64>()
                 })
                 .fold(0.0f64, f64::max),
-            None => layout.extent(),
+            // A row axis of a filled stacked axis: its stretched row and
+            // one gap after it.
+            None => (layout.extent() - layout.gap) * self.stretch.unwrap_or(1.0) + layout.gap,
         };
         (-half, extent - half)
     }
@@ -735,7 +912,7 @@ impl Iterator for GenomicBoundaries {
         };
         self.at += 1;
         let start = self.next_start;
-        let end = start + self.axis.length_of(index);
+        let end = start + self.axis.length_of(index) * self.axis.stretch.unwrap_or(1.0);
         self.next_start = end + self.gap;
         if self.gap > 0.0 || self.at == self.axis.drawn_count() {
             self.end = Some(end);
@@ -759,7 +936,7 @@ impl GenomicAxis {
             axis: self.clone(),
             at: 0,
             next_start: 0.0,
-            gap: self.layout().gap,
+            gap: self.layout().gap * self.stretch.unwrap_or(1.0),
             end: None,
         }
     }
@@ -1045,6 +1222,55 @@ mod tests {
         assert!(axis.is_kept(1, 12.0));
         assert!(!axis.is_kept(1, 25.0));
         assert!(axis.is_kept(0, 25.0), "chr1 is not compressed");
+    }
+
+    /// #670: a break mark in the middle of each squeezed span of chr2,
+    /// none in an uncompressed segment.
+    #[test]
+    fn squeezed_spans_are_marked_in_their_middle() {
+        let squeezed = compressed();
+        let start = squeezed.locate(1, 0.0).unwrap();
+        let mut mids = Vec::new();
+        squeezed.each_squeezed_span(|g| mids.push(g - start));
+        let w = 0.3;
+        let want = [w / 2.0, w + 10.0 + w / 2.0, 2.0 * w + 15.0 + w / 2.0];
+        assert_eq!(mids.len(), want.len(), "{mids:?}");
+        for (got, want) in mids.iter().zip(want) {
+            assert!((got - want).abs() < 1e-12, "{mids:?}");
+        }
+        let mut none = 0;
+        axis().each_squeezed_span(|_| none += 1);
+        assert_eq!(none, 0);
+    }
+
+    /// #668: filled rows stretch each row to the widest, the row axes
+    /// agree with the stacked axis, and a shared axis is unchanged.
+    #[test]
+    fn filled_rows_end_together() {
+        let rows: Arc<[GenomicRow]> = vec![
+            GenomicRow::new("long", vec![0u32]),
+            GenomicRow::new("short", vec![2u32]),
+        ]
+        .into();
+        let shared = axis().with_rows(Some(rows));
+        let filled = shared.clone().with_row_scale(GenomicRowScale::Fill);
+        assert_eq!(filled.validate(), Ok(()));
+        assert!(filled.fills_rows() && !shared.fills_rows());
+        let end = |a: &GenomicAxis, seg: u32| a.locate(seg, a.segment_length(seg)).unwrap();
+        assert!((end(&filled, 2) - end(&filled, 0)).abs() < 1e-9);
+        assert!(end(&shared, 2) < end(&shared, 0));
+        assert_eq!(filled.full_range(), shared.full_range());
+        let row = filled.row_axis(1).unwrap();
+        assert_eq!(row.locate(2, 25.0), filled.locate(2, 25.0));
+        let (segment, back) = row.resolve(filled.locate(2, 25.0).unwrap()).unwrap();
+        assert_eq!(segment, 2);
+        assert!((back - 25.0).abs() < 1e-9);
+        let mut stretches = vec![0.0; 3];
+        let mut seen = Vec::new();
+        filled.each_row_stretch(&mut stretches, |s, f| seen.push((s, f)));
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, 2);
+        assert!((seen[0].1 - 2.0).abs() < 1e-12, "{seen:?}");
     }
 
     #[test]

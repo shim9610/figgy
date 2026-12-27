@@ -222,8 +222,7 @@ impl PrepareContext<'_> {
         let selected = visual
             .zip(pipelines.precise(PrecisePipeline::TreeSelection))
             .map(|(visual, pipeline)| {
-                let style =
-                    PrimitiveStyle::from_color_with_width(visual.color, visual.width_px * scale);
+                let style = PrimitiveStyle::from_color_with_width(visual.color, visual.width_px);
                 let buffer = data_render::create_style_uniform_buffer(&self.device, &style);
                 data_render::TreeSelection {
                     pipeline,
@@ -252,13 +251,11 @@ impl PrepareContext<'_> {
                                 limit: u64::from(u32::MAX),
                             });
                         }
-                        let look = chart_config
-                            .picked_data
-                            .clone()
-                            .unwrap_or_else(crate::DataSelectionsConfig::new);
+                        let look =
+                            crate::renderer::selection_prepare::selection_look(chart_config, scale);
                         let mut style = PrimitiveStyle::from_color_with_width(
                             look.highlight_color,
-                            look.outline_width_px * scale,
+                            look.outline_width_px,
                         );
                         style.shape_id = data_render::SELECTION_ROWS_SHAPE;
                         style.cap_half_px = f32::from_bits(base);
@@ -382,10 +379,7 @@ impl PrepareContext<'_> {
             .zip(pipelines.precise(PrecisePipeline::LineParallelSelection))
             .and_then(|(visual, pipeline)| {
                 let row = u32::try_from(visual.point_index).ok()?;
-                let style = PrimitiveStyle::from_color_with_width(
-                    visual.color,
-                    visual.width_px * series.style.display_scale,
-                );
+                let style = PrimitiveStyle::from_color_with_width(visual.color, visual.width_px);
                 let buffer = data_render::create_style_uniform_buffer(&self.device, &style);
                 Some(data_render::ParallelSelection {
                     pipeline,
@@ -416,13 +410,13 @@ impl PrepareContext<'_> {
                                     limit: u64::from(u32::MAX),
                                 });
                             }
-                            let look = chart_config
-                                .picked_data
-                                .clone()
-                                .unwrap_or_else(crate::DataSelectionsConfig::new);
+                            let look = crate::renderer::selection_prepare::selection_look(
+                                chart_config,
+                                series.style.display_scale,
+                            );
                             let mut style = PrimitiveStyle::from_color_with_width(
                                 look.highlight_color,
-                                look.outline_width_px * series.style.display_scale,
+                                look.outline_width_px,
                             );
                             style.shape_id = data_render::SELECTION_ROWS_SHAPE;
                             style.cap_half_px = f32::from_bits(base);

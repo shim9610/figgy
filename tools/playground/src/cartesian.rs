@@ -1455,6 +1455,7 @@ impl CartesianHost {
                             text: RichText::plain("note", Color::BLACK, 15.0, ""),
                             box_style: Some(Default::default()),
                             align: Default::default(),
+                            angle_degrees: None,
                         });
                     }
                     if ui.button("+ Arrow").clicked() {

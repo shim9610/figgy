@@ -65,6 +65,12 @@ pub(crate) use nearest::{
 };
 #[cfg(all(
     feature = "region_select",
+    feature = "genomic",
+    any(test, feature = "test-internals", target_arch = "wasm32")
+))]
+pub(crate) use region::REGION_SELECT_GENOMIC_MODULE;
+#[cfg(all(
+    feature = "region_select",
     any(test, feature = "test-internals", target_arch = "wasm32")
 ))]
 pub(crate) use region::REGION_SELECT_MODULE;

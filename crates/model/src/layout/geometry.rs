@@ -22,8 +22,28 @@ pub use titles::*;
 /// Minimum gap between a tick end and its label, in pixels.
 pub const LABEL_GAP: f32 = 4.0;
 
-/// Width of the legend box border, stroked centred on the box edge.
+/// Width of the legend box border in logical pixels, stroked inside the box
+/// edge ([`legend_border`]).
 pub(crate) const LEGEND_BORDER_WIDTH: f32 = 1.0;
+
+/// A legend box's border at `scale` (#860): one logical pixel times the
+/// scale its rectangle's pixels carry, and the rectangle to stroke it on,
+/// inset by half the width so the stroke lies inside `rect` at every scale.
+/// A stroke centred on the edge would reach half a logical pixel past the
+/// box, a whole device pixel at 2x, into a neighbouring axis line's hit
+/// band, which the legend's hit region (`emit_element`, which has no
+/// display scale) does not cover.
+pub(crate) fn legend_border(rect: super::RectF, scale: f32) -> (super::RectF, f32) {
+    let width = LEGEND_BORDER_WIDTH * scale;
+    let inset = width * 0.5;
+    let stroked = super::RectF {
+        x: rect.x + inset,
+        y: rect.y + inset,
+        width: (rect.width - 2.0 * inset).max(0.0),
+        height: (rect.height - 2.0 * inset).max(0.0),
+    };
+    (stroked, width)
+}
 /// Inset between a legend box and its data-area corner, in pixels.
 pub(crate) const LEGEND_INSET: f32 = 6.0;
 

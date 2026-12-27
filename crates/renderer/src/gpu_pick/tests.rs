@@ -3580,10 +3580,49 @@ fn assembled_pick_shaders_start_with_the_core_and_use_every_fragment() {
         );
         used.extend(fragments.iter().copied());
     }
+    // The region selection module (#684) places points as the flat
+    // nearest-datum pick does and ends with its own kernel.
+    #[cfg(feature = "region_select")]
+    {
+        let (label, by_set) = super::REGION_SELECT_MODULE;
+        let fragments = by_set.full.fragments;
+        assert_eq!(fragments[0], "gpu_pick/core.wgsl", "{label}");
+        assert!(
+            fragments.contains(&"gpu_pick/nearest_project_2d.wgsl"),
+            "{label}"
+        );
+        assert_eq!(
+            *fragments.last().unwrap(),
+            "gpu_pick/region_entry.wgsl",
+            "{label}"
+        );
+        used.extend(fragments.iter().copied());
+    }
+    // A series on a genomic axis (#645) selects through the genomic
+    // nearest pick's placement with the same kernel.
+    #[cfg(all(feature = "region_select", feature = "genomic"))]
+    {
+        let (label, by_set) = super::REGION_SELECT_GENOMIC_MODULE;
+        let fragments = by_set.full.fragments;
+        assert_eq!(fragments[0], "gpu_pick/core.wgsl", "{label}");
+        assert!(
+            fragments.contains(&"gpu_pick/nearest_project_genomic.wgsl"),
+            "{label}"
+        );
+        assert_eq!(
+            *fragments.last().unwrap(),
+            "gpu_pick/region_entry.wgsl",
+            "{label}"
+        );
+    }
     for entry in std::fs::read_dir(&dir).unwrap() {
         let name = entry.unwrap().file_name().into_string().unwrap();
         // The pick modules' Rust files share this directory with the fragments.
         if !name.ends_with(".wgsl") {
+            continue;
+        }
+        // Without its feature the region kernel is built into no module.
+        if cfg!(not(feature = "region_select")) && name == "region_entry.wgsl" {
             continue;
         }
         assert!(
