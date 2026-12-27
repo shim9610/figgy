@@ -453,12 +453,13 @@ const AUTO_LAYOUT_PASSES: usize = 8;
 /// ([`crate::chrome`] for tick labels, which places the labels the
 /// renderer draws after its pruning), on the panels the renderer draws:
 ///
-/// - **Label format.** An axis whose labels are `Decimal` or `Plain` and not
-///   categorical switches to `LabelFormat::Power` when a drawn label prints
-///   more than five digits (`0.00300`) or is wider than five ems of its font
-///   size. Other formats are left alone (`Auto` already switches to an
-///   exponent form by its own limits, #357), and a format never switches
-///   back.
+/// - **Label format.** An axis whose labels are `Decimal` (the default) and
+///   not categorical switches to `LabelFormat::Power` when a drawn label
+///   prints more than five digits (`0.00300`) or is wider than five ems of
+///   its font size. Other formats are left alone: `Plain` is the host's own
+///   choice of decimals, separator and affixes, and its band grows to hold
+///   its labels (#891); `Auto` already switches to an exponent form by its
+///   own limits (#357). A format never switches back.
 /// - **`out_margin`.** The band of each side is set to exactly what it
 ///   holds, smaller or larger than it was: the reach of its labels past the
 ///   tick, the title gap, the title's thickness and an edge padding to the
@@ -714,10 +715,10 @@ fn auto_layout_pass(cfg: &mut Config, measure: &dyn MeasureText) -> bool {
 fn labels_too_long(axis: &AxisOptions, labels: &Probe) -> bool {
     axis.categories.is_none()
         && axis.genomic.is_none()
-        && matches!(
-            axis.label_style.format,
-            LabelFormat::Decimal | LabelFormat::Plain(_)
-        )
+        // `Decimal` is the default; `Plain` is the host's choice, with its
+        // decimals, separator and affixes (#820), and keeps its labels: the
+        // band grows to hold them (#891).
+        && axis.label_style.format == LabelFormat::Decimal
         && (labels.digits > AUTO_LAYOUT_MAX_DIGITS
             || labels.widest > AUTO_LAYOUT_MAX_LABEL_EMS * axis.label_style.font_size)
 }
@@ -2024,6 +2025,40 @@ pub(super) mod tests {
             kept.left_y.label_style.format
         );
         assert_eq!(out.bottom_x.label_style.format, LabelFormat::Decimal);
+    }
+
+    // A `Plain` format is the host's choice (#891): labels longer than five
+    // digits keep it, with its decimals, separator and prefix, and the band
+    // grows to hold them instead. `$80,000.0` on a 0..100 000 axis.
+    #[test]
+    fn auto_layout_keeps_a_plain_format_and_widens_its_band() {
+        use crate::format::{NumberAffix, PlainNumberFormat};
+        let plain = LabelFormat::Plain(
+            PlainNumberFormat::new()
+                .with_decimals(Some(1))
+                .with_thousands(Some(','))
+                .with_prefix(NumberAffix::new("$")),
+        );
+        let mut cfg = crate::defaults::config();
+        cfg.left_y.min = 0.0;
+        cfg.left_y.max = 100_000.0;
+        cfg.left_y.major_spacing = 20_000.0;
+        cfg.left_y.label_style.format = plain.clone();
+        let out = auto_layout(&cfg, &Labels);
+        assert_eq!(out.left_y.label_style.format, plain);
+        assert_eq!(auto_layout(&out, &Labels), out);
+        // The same labels in `Decimal` switch to `Power`, whose shorter
+        // labels need a narrower band.
+        let mut decimal = cfg.clone();
+        decimal.left_y.label_style.format = LabelFormat::Decimal;
+        let switched = auto_layout(&decimal, &Labels);
+        assert_eq!(switched.left_y.label_style.format, LabelFormat::Power);
+        assert!(
+            out.left_y.out_margin > switched.left_y.out_margin,
+            "the band holds `$100,000.0`: {} against {}",
+            out.left_y.out_margin,
+            switched.left_y.out_margin
+        );
     }
 
     // A band that would leave no data area is not set: the 85 px left band
