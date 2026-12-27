@@ -2708,5 +2708,6 @@ mod serde_tests {
         constellation_round_trips_with_inline_fields();
         milkyway_round_trips_with_inline_fields();
         super::category_axis_tests::categories_are_additive_on_the_wire();
+        super::category_axis_tests::a_cuts_minor_count_is_additive_on_the_wire();
     }
 }

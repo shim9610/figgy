@@ -1924,3 +1924,85 @@ fn a_stream_that_gains_a_break_is_refused() {
     assert_eq!(r.shader_set(), ShaderSet::Full);
     r.inspect_streaming_capability(id).unwrap();
 }
+
+/// The rows holding a pixel tinted by `MAGENTA`, at any coverage: a thin
+/// line half on each of two rows is light on both.
+fn magenta_rows(img: &RasterImage) -> Vec<u32> {
+    let tinted = |p: [u8; 4]| {
+        let (r, g, b) = (p[0] as i32, p[1] as i32, p[2] as i32);
+        r > g + 24 && b > g + 24
+    };
+    (0..img.height)
+        .filter(|&y| (0..img.width).any(|x| tinted(pixel(img, x, y))))
+        .collect()
+}
+
+/// The centres of the runs of consecutive rows: one per drawn line.
+fn lines(rows: &[u32]) -> Vec<f32> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for i in 1..=rows.len() {
+        if i == rows.len() || rows[i] != rows[i - 1] + 1 {
+            out.push((rows[start] + rows[i - 1]) as f32 / 2.0);
+            start = i;
+        }
+    }
+    out
+}
+
+// #938: a cut sets the minor ticks of the piece above it. The screen and
+// the exports at 1x and 2x draw the minor grid in the same piece only, and
+// an axis whose cuts set no count draws what it drew before.
+#[test]
+fn a_cut_draws_the_minor_count_of_the_piece_above_it_on_screen_and_in_exports() {
+    let mut r = renderer();
+    let mut config = config(0.0, 100.0, &[(10.0, 90.0)]);
+    config.grid.show_minor_y = true;
+    config.grid.minor_y_color = MAGENTA;
+    config.grid.minor_y_width = 1.0;
+    config.grid.minor_y_style = LineStylePreset::Solid;
+    config.left_y.major_spacing = 5.0;
+    config.left_y.minor_count = 0;
+    let none = export(&mut r, &config, &[], 1.0);
+    assert!(magenta_rows(&none).is_empty(), "no minors before #938");
+    config.left_y.breaks.as_mut().unwrap().ranges[0].minor_count_after = Some(4);
+    let cut = |c: &renderer::Config, scale| row_of(c, 90.0, scale);
+    for scale in [1.0, 2.0] {
+        let img = export(&mut r, &config, &[], scale);
+        let rows = magenta_rows(&img);
+        let edge = cut(&config, scale);
+        assert!(!rows.is_empty(), "{scale}x: no minors above the cut");
+        assert!(
+            rows.iter().all(|&y| (y as f32) < edge + 1.0),
+            "{scale}x: minors below the cut at {rows:?}, cut at {edge}"
+        );
+    }
+    let shown = screen(&mut r, &config, &[]);
+    let (on_screen, exported) = (
+        lines(&magenta_rows(&shown)),
+        lines(&magenta_rows(&export(&mut r, &config, &[], 1.0))),
+    );
+    assert_eq!(
+        on_screen.len(),
+        exported.len(),
+        "{on_screen:?} {exported:?}"
+    );
+    assert!(
+        on_screen
+            .iter()
+            .zip(&exported)
+            .all(|(a, b)| (a - b).abs() <= 1.0),
+        "the screen and the export draw the minors on other rows: {on_screen:?} {exported:?}"
+    );
+    // The other way round: the axis' count below the cut, none above.
+    config.left_y.minor_count = 4;
+    config.left_y.breaks.as_mut().unwrap().ranges[0].minor_count_after = Some(0);
+    let img = export(&mut r, &config, &[], 1.0);
+    let rows = magenta_rows(&img);
+    let edge = row_of(&config, 10.0, 1.0);
+    assert!(!rows.is_empty(), "no minors below the cut");
+    assert!(
+        rows.iter().all(|&y| (y as f32) > edge - 1.0),
+        "minors above the cut at {rows:?}, cut at {edge}"
+    );
+}

@@ -378,6 +378,17 @@ pub struct AxisBreak {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub interval_after: Option<f64>,
+    /// The minor ticks per major interval of the piece above this cut in
+    /// value, on a linear axis (#938): `Some(0)` draws none there. The
+    /// lowest piece, which has no cut below, draws the axis' `minor_count`,
+    /// and so does a piece whose cut leaves this `None` (the default,
+    /// omitted from JSON). Clamped as `minor_count` is; the grid lines
+    /// follow the ticks.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub minor_count_after: Option<usize>,
 }
 
 impl AxisBreak {
@@ -386,12 +397,19 @@ impl AxisBreak {
             from,
             to,
             interval_after: None,
+            minor_count_after: None,
         }
     }
 
     /// This cut with the tick interval of the piece above it (#831).
     pub fn with_interval_after(mut self, interval: f64) -> Self {
         self.interval_after = Some(interval);
+        self
+    }
+
+    /// This cut with the minor tick count of the piece above it (#938).
+    pub fn with_minor_count_after(mut self, count: usize) -> Self {
+        self.minor_count_after = Some(count);
         self
     }
 }
@@ -2133,6 +2151,23 @@ pub(super) mod category_axis_tests {
         cfg.bottom_x = categorical(5);
         let scaled = cfg.scaled(2.0);
         assert_eq!(scaled.bottom_x.categories, cfg.bottom_x.categories);
+    }
+
+    /// Run by `serde_tests`' one test (#938): a cut's minor count is
+    /// omitted when unset, so documents without one keep their JSON.
+    #[cfg(feature = "serde")]
+    pub(in crate::config) fn a_cuts_minor_count_is_additive_on_the_wire() {
+        let plain = super::AxisBreak::new(1.0, 10.0);
+        let json = serde_json::to_value(&plain).expect("serialize");
+        assert!(json.get("minor_count_after").is_none(), "{json}");
+        let old: super::AxisBreak =
+            serde_json::from_value(serde_json::json!({"from": 1.0, "to": 10.0})).expect("parse");
+        assert_eq!(old, plain);
+        let set = plain.with_minor_count_after(0);
+        let json = serde_json::to_value(&set).expect("serialize");
+        assert_eq!(json["minor_count_after"], serde_json::json!(0));
+        let back: super::AxisBreak = serde_json::from_value(json).expect("parse");
+        assert_eq!(back, set);
     }
 
     /// Run by `serde_tests`' one test.

@@ -2443,6 +2443,8 @@ export interface FiggyAxisBreak {
     to: number;
     /** Major tick interval of the piece above this cut, in shown units (#831). */
     interval_after?: number;
+    /** Minor ticks per major interval of the piece above this cut, 0 for none (#938). */
+    minor_count_after?: number;
 }
 
 export type FiggyAxisBreakStyle =
