@@ -270,15 +270,22 @@ fn a_transform_that_needs_the_full_shaders_is_refused_on_basic_shaders() {
     ] {
         let transform = data_render::scatter_transform_from_config(candidate);
         assert!(
-            !transform.needs_full_shaders() || super::config_needs_full_shaders(candidate),
+            transform.shader_set_needed() <= super::config_shader_set(candidate),
             "{name}: a transform with cuts comes from a config the admission sees"
         );
     }
-    assert!(!data_render::scatter_transform_from_config(&config).needs_full_shaders());
-    assert!(!data_render::scatter_transform_from_config(&empty).needs_full_shaders());
-    assert!(!super::config_needs_full_shaders(&config));
-    assert!(!super::config_needs_full_shaders(&empty));
-    assert!(super::config_needs_full_shaders(&cut));
+    let basic = AssemblySet::Basic;
+    assert_eq!(
+        data_render::scatter_transform_from_config(&config).shader_set_needed(),
+        basic
+    );
+    assert_eq!(
+        data_render::scatter_transform_from_config(&empty).shader_set_needed(),
+        basic
+    );
+    assert_eq!(super::config_shader_set(&config), basic);
+    assert_eq!(super::config_shader_set(&empty), basic);
+    assert_eq!(super::config_shader_set(&cut), AssemblySet::Full);
 
     // A probability axis and polar coordinates, each on its own.
     let mut probability = config.clone();
@@ -289,9 +296,14 @@ fn a_transform_that_needs_the_full_shaders_is_refused_on_basic_shaders() {
     let mut polar = config.clone();
     polar.set_polar(Some(crate::PolarOptions::default()));
     for (name, candidate) in [("probability", &probability), ("polar", &polar)] {
-        assert!(super::config_needs_full_shaders(candidate), "{name}");
-        assert!(
-            data_render::scatter_transform_from_config(candidate).needs_full_shaders(),
+        assert_eq!(
+            super::config_shader_set(candidate),
+            AssemblySet::Full,
+            "{name}"
+        );
+        assert_eq!(
+            data_render::scatter_transform_from_config(candidate).shader_set_needed(),
+            AssemblySet::Full,
             "{name}"
         );
     }
@@ -302,8 +314,8 @@ fn a_transform_that_needs_the_full_shaders_is_refused_on_basic_shaders() {
         ("polar", &polar),
     ] {
         let transform = data_render::scatter_transform_from_config(candidate);
-        assert!(transform.needs_full_shaders(), "{name}");
-        assert_eq!(r.shader_set(), ShaderSet::Basic);
+        assert_eq!(transform.shader_set_needed(), AssemblySet::Full, "{name}");
+        assert_eq!(r.pipelines.shaders.set, AssemblySet::Basic);
         let refused = r.preparation_parts().1.ensure_arc_prefix(
             "refused",
             "arc_x",
@@ -314,16 +326,108 @@ fn a_transform_that_needs_the_full_shaders_is_refused_on_basic_shaders() {
             LineInterpolation::Linear,
         );
         assert!(
-            matches!(&refused, Err(error) if error.to_string().contains("full shaders")),
+            matches!(&refused, Err(error) if error.to_string().contains("shader set that holds them")),
             "{name}: {:?}",
             refused.map(|_| ())
         );
-        assert_eq!(r.shader_set(), ShaderSet::Basic, "{name}");
+        assert_eq!(r.pipelines.shaders.set, AssemblySet::Basic, "{name}");
     }
     // The unbroken chart still scans on the basic shaders, and the cut
     // one once it has been admitted.
     assert!(arc(&mut r, "plain", &config).is_some());
-    assert_eq!(r.shader_set(), ShaderSet::Basic);
+    assert_eq!(r.pipelines.shaders.set, AssemblySet::Basic);
     assert!(arc(&mut r, "cut", &cut).is_some());
-    assert_eq!(r.shader_set(), ShaderSet::Full);
+    assert_eq!(r.pipelines.shaders.set, AssemblySet::Full);
+
+    // A Web Mercator axis (#699) needs the Mercator set, a step past the
+    // full one: the full set compiles the placement's basic twin, so the
+    // scan refuses the transform there too, and admitting the chart moves
+    // the renderer on. It scans the same path as a renderer that started
+    // on the Mercator set, and never goes back.
+    let mut mercator = config.clone();
+    mercator.left_y.scale = crate::config::AxisScale::WebMercator;
+    mercator.left_y.min = 0.05;
+    mercator.left_y.max = 0.95;
+    assert_eq!(super::config_shader_set(&mercator), AssemblySet::Mercator);
+    let transform = data_render::scatter_transform_from_config(&mercator);
+    assert_eq!(transform.shader_set_needed(), AssemblySet::Mercator);
+    let refused = r.preparation_parts().1.ensure_arc_prefix(
+        "refused",
+        "arc_x",
+        "arc_y",
+        None,
+        &transform,
+        None,
+        LineInterpolation::Linear,
+    );
+    assert!(
+        matches!(&refused, Err(error) if error.to_string().contains("shader set that holds them")),
+        "{:?}",
+        refused.map(|_| ())
+    );
+    assert_eq!(r.pipelines.shaders.set, AssemblySet::Full);
+    let (moved, len) = arc(&mut r, "mercator", &mercator).unwrap();
+    assert_eq!(r.pipelines.shaders.set, AssemblySet::Mercator);
+    let Some(mut fresh) = state_test_renderer() else {
+        return;
+    };
+    fresh
+        .add_column("arc_x", &col_f64(vec![0.1, 0.5, 0.9]))
+        .unwrap();
+    fresh
+        .add_column("arc_y", &col_f64(vec![0.1, 0.9, 0.2]))
+        .unwrap();
+    fresh.require_shader_set(crate::ShaderSet::Full);
+    assert_eq!(fresh.pipelines.shaders.set, AssemblySet::Mercator);
+    let (direct, direct_len) = arc(&mut fresh, "mercator", &mercator).unwrap();
+    assert_eq!(len, direct_len);
+    assert_eq!(
+        read_buffer(&r, &moved, len),
+        read_buffer(&fresh, &direct, direct_len)
+    );
+    assert!(arc(&mut r, "cut again", &cut).is_some());
+    assert_eq!(r.pipelines.shaders.set, AssemblySet::Mercator);
+    assert_eq!(r.shader_set(), crate::ShaderSet::Full);
+}
+
+/// The shader set a config needs (#299, #699): the highest any of its
+/// layers needs, a Web Mercator axis on the chart, an overlay or a subplot
+/// needing the Mercator set and the other full features the full set.
+#[test]
+fn a_config_needs_the_highest_set_of_its_layers() {
+    use crate::config::AxisScale;
+    let config = baseline(DrawStyle::Precise);
+    assert_eq!(super::config_shader_set(&config), AssemblySet::Basic);
+    let mut polar = config.clone();
+    polar.set_polar(Some(crate::PolarOptions::default()));
+    assert_eq!(super::config_shader_set(&polar), AssemblySet::Full);
+    for axis in 0..4 {
+        let mut mercator = polar.clone();
+        let options = match axis {
+            0 => &mut mercator.bottom_x,
+            1 => &mut mercator.left_y,
+            2 => &mut mercator.top_x,
+            _ => &mut mercator.right_y,
+        };
+        options.scale = AxisScale::WebMercator;
+        assert_eq!(
+            super::config_shader_set(&mercator),
+            AssemblySet::Mercator,
+            "{axis}"
+        );
+    }
+    let mut overlay = config.clone();
+    overlay.overlays.push(crate::OverlayLayer::new());
+    assert_eq!(super::config_shader_set(&overlay), AssemblySet::Basic);
+    overlay.overlays[0].y_axis.scale = AxisScale::WebMercator;
+    assert_eq!(super::config_shader_set(&overlay), AssemblySet::Mercator);
+    let mut subplot = config.clone();
+    let mut inner = polar.clone();
+    subplot
+        .subplots
+        .push(crate::Subplot::new(inner.clone(), &[]));
+    assert_eq!(super::config_shader_set(&subplot), AssemblySet::Full);
+    inner.right_y.scale = AxisScale::WebMercator;
+    subplot.subplots[0].config = inner;
+    assert_eq!(super::config_shader_set(&subplot), AssemblySet::Mercator);
 }

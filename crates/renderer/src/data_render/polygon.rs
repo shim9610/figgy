@@ -42,7 +42,7 @@ pub(crate) const POLYGON_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
 /// The full assembly of [`POLYGON_SHADER_BY_SET`]: the module a chart with
 /// an axis break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
-pub(crate) const POLYGON_SHADER: crate::shader_assembly::Assembled = POLYGON_SHADER_BY_SET.full;
+pub(crate) const POLYGON_SHADER: crate::shader_assembly::Assembled = POLYGON_SHADER_BY_SET.mercator;
 
 /// The assembled fish module (#674, SHADER_COMMON.md §5.36): a fish
 /// series' bands over the polygon group 2, a module of its own so a chart
@@ -245,7 +245,7 @@ impl PolygonPass {
 /// The polygon module, assembled for `set` (#299).
 pub(crate) fn shader_module(
     device: &wgpu::Device,
-    set: crate::shader_assembly::ShaderSet,
+    set: crate::shader_assembly::AssemblySet,
 ) -> wgpu::ShaderModule {
     crate::gpu_compile::shader_module(
         device,
@@ -260,7 +260,7 @@ pub(crate) fn shader_module(
 #[cfg(feature = "hierarchy")]
 pub(crate) fn fish_shader_module(
     device: &wgpu::Device,
-    set: crate::shader_assembly::ShaderSet,
+    set: crate::shader_assembly::AssemblySet,
 ) -> wgpu::ShaderModule {
     crate::gpu_compile::shader_module(
         device,

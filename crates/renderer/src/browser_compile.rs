@@ -594,7 +594,7 @@ impl CompileQueue {
     /// under its last stage, as the prewarm always did.
     pub(crate) fn schedule(
         &self,
-        shader_set: crate::shader_assembly::ShaderSet,
+        shader_set: crate::shader_assembly::AssemblySet,
         sources: &[RenderSource<'_>],
     ) -> Result<(), String> {
         self.schedule_filtered(shader_set, sources, |_| true)
@@ -604,7 +604,7 @@ impl CompileQueue {
     /// accepts.
     pub(crate) fn schedule_filtered(
         &self,
-        shader_set: crate::shader_assembly::ShaderSet,
+        shader_set: crate::shader_assembly::AssemblySet,
         sources: &[RenderSource<'_>],
         include: impl Fn(&str) -> bool,
     ) -> Result<(), String> {
@@ -674,7 +674,7 @@ impl CompileQueue {
     /// screen's queue compiles them for every target.
     pub(crate) fn schedule_compute(
         &self,
-        shader_set: crate::shader_assembly::ShaderSet,
+        shader_set: crate::shader_assembly::AssemblySet,
         sources: &[RenderSource<'_>],
     ) -> Result<(), String> {
         {
@@ -709,7 +709,7 @@ impl CompileQueue {
     /// it out.
     pub(crate) fn schedule_pick_entry(
         &self,
-        shader_set: crate::shader_assembly::ShaderSet,
+        shader_set: crate::shader_assembly::AssemblySet,
         label: &str,
         source: &str,
         entry: &str,
@@ -755,7 +755,7 @@ impl CompileQueue {
     /// waits and failures leave them out.
     pub(crate) fn schedule_pick_compute(
         &self,
-        shader_set: crate::shader_assembly::ShaderSet,
+        shader_set: crate::shader_assembly::AssemblySet,
         source: &str,
         labels: &[&str],
     ) -> Result<(), String> {
@@ -794,7 +794,7 @@ impl CompileQueue {
     /// change, never by polling, and ends: every compile does.
     pub(crate) async fn wait_pick(
         &self,
-        set: crate::shader_assembly::ShaderSet,
+        set: crate::shader_assembly::AssemblySet,
         label: &str,
     ) -> bool {
         let Some(index) = self.0.borrow().schedule.wait_index(set, label) else {
@@ -859,7 +859,7 @@ impl CompileQueue {
 
     /// Issue the waiting compiles of `set` labelled `label` before every
     /// other waiting one.
-    pub(crate) fn prioritize(&self, set: crate::shader_assembly::ShaderSet, label: &str) {
+    pub(crate) fn prioritize(&self, set: crate::shader_assembly::AssemblySet, label: &str) {
         let moved = self.0.borrow_mut().schedule.prioritize(set, label);
         if moved {
             self.pump();
@@ -877,7 +877,7 @@ impl CompileQueue {
     /// pipeline no queue tracks.
     pub(crate) fn schedule_on_demand(
         &self,
-        set: crate::shader_assembly::ShaderSet,
+        set: crate::shader_assembly::AssemblySet,
         label: &str,
     ) -> Result<bool, String> {
         use crate::compile_schedule::LabelReadiness;
@@ -909,7 +909,7 @@ impl CompileQueue {
     /// What a frame may do with the pipelines of `set` labelled `label`.
     pub(crate) fn readiness(
         &self,
-        set: crate::shader_assembly::ShaderSet,
+        set: crate::shader_assembly::AssemblySet,
         label: &str,
     ) -> crate::compile_schedule::LabelReadiness {
         self.0.borrow().schedule.readiness(set, label)
@@ -918,7 +918,7 @@ impl CompileQueue {
     /// The compiles of `set` in `scope`.
     pub(crate) fn counts(
         &self,
-        set: crate::shader_assembly::ShaderSet,
+        set: crate::shader_assembly::AssemblySet,
         scope: crate::compile_schedule::Scope,
     ) -> crate::compile_schedule::Counts {
         self.0.borrow().schedule.counts(set, scope)
@@ -931,7 +931,7 @@ impl CompileQueue {
     }
 
     /// The current frame needs the pipelines of `set` labelled `label`.
-    pub(crate) fn mark_wanted(&self, set: crate::shader_assembly::ShaderSet, label: &str) {
+    pub(crate) fn mark_wanted(&self, set: crate::shader_assembly::AssemblySet, label: &str) {
         self.0.borrow_mut().schedule.mark_wanted(set, label);
     }
 
@@ -939,7 +939,7 @@ impl CompileQueue {
     /// must not use this queue (it is borrowed meanwhile); another is fine.
     pub(crate) fn for_each_wanted(
         &self,
-        set: crate::shader_assembly::ShaderSet,
+        set: crate::shader_assembly::AssemblySet,
         each: impl FnMut(&str),
     ) {
         self.0.borrow().schedule.for_each_wanted(set, each);
@@ -948,7 +948,7 @@ impl CompileQueue {
     /// Each compile of `set` that failed, as `(label, outcome)`.
     pub(crate) fn for_each_failure(
         &self,
-        set: crate::shader_assembly::ShaderSet,
+        set: crate::shader_assembly::AssemblySet,
         mut each: impl FnMut(&str, &CompileOutcome),
     ) {
         self.0
@@ -963,7 +963,7 @@ impl CompileQueue {
     /// does.
     pub(crate) async fn wait_scope(
         &self,
-        set: crate::shader_assembly::ShaderSet,
+        set: crate::shader_assembly::AssemblySet,
         scope: crate::compile_schedule::Scope,
     ) -> Result<(), (String, CompileOutcome)> {
         loop {
@@ -989,7 +989,7 @@ impl CompileQueue {
     /// is not pending; the wait would end at once with it.
     pub(crate) fn scope_pending(
         &self,
-        set: crate::shader_assembly::ShaderSet,
+        set: crate::shader_assembly::AssemblySet,
         scope: crate::compile_schedule::Scope,
     ) -> bool {
         matches!(self.0.borrow().schedule.scope_state(set, scope), Ok(true))
@@ -1000,7 +1000,7 @@ impl CompileQueue {
     /// [`Self::wait_for`] would wait for.
     pub(crate) fn pending_where(
         &self,
-        set: crate::shader_assembly::ShaderSet,
+        set: crate::shader_assembly::AssemblySet,
         include: impl Fn(&str) -> bool,
     ) -> bool {
         let state = self.0.borrow();
@@ -1034,8 +1034,8 @@ impl CompileQueue {
     /// superseded by their twins in `set`.
     pub(crate) fn switch_to(
         &self,
-        from: crate::shader_assembly::ShaderSet,
-        set: crate::shader_assembly::ShaderSet,
+        from: crate::shader_assembly::AssemblySet,
+        set: crate::shader_assembly::AssemblySet,
         sources: &[RenderSource<'_>],
     ) -> Result<(), String> {
         self.schedule(set, sources)?;
@@ -1053,7 +1053,7 @@ impl CompileQueue {
     /// any way but ready fails the wait with how it ended.
     pub(crate) async fn wait_for(
         &self,
-        set: crate::shader_assembly::ShaderSet,
+        set: crate::shader_assembly::AssemblySet,
         include: impl Fn(&str) -> bool,
         observer: &mut dyn FnMut(crate::InitEvent),
     ) -> Result<(), String> {

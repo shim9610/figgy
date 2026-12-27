@@ -576,7 +576,7 @@ pub(crate) struct DataPickShaders<'a> {
     pub(crate) line: &'a wgpu::ShaderModule,
     /// Which shader set the four modules were assembled as (#299):
     /// the bundle's own mesh module follows it.
-    pub(crate) set: crate::shader_assembly::ShaderSet,
+    pub(crate) set: crate::shader_assembly::AssemblySet,
 }
 
 /// The query of a category bar or box plot pick: the cursor, the pick
@@ -924,7 +924,7 @@ impl DataPickKernel {
 
     /// The WGSL source its pipeline compiles, for the shader set `set`.
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn source(self, set: crate::shader_assembly::ShaderSet) -> String {
+    pub(crate) fn source(self, set: crate::shader_assembly::AssemblySet) -> String {
         match self {
             Self::Histogram
             | Self::CategoryBar
@@ -1049,7 +1049,7 @@ const STREAM_REDUCE_SHADER: &str = include_str!("gpu_stream_data_pick.wgsl");
 /// tree and no tree pick is dispatched; the empty module is never used.
 fn tree_pick_module(
     device: &wgpu::Device,
-    set: crate::shader_assembly::ShaderSet,
+    set: crate::shader_assembly::AssemblySet,
 ) -> wgpu::ShaderModule {
     #[cfg(feature = "hierarchy")]
     let source = crate::data_render::TREE_SHADER_BY_SET.of(set).source();
@@ -1075,11 +1075,11 @@ fn tree_pick_module(
 #[cfg(test)]
 mod single_workgroup_oracle {
     use super::DataPickKernel;
-    use crate::shader_assembly::ShaderSet;
+    use crate::shader_assembly::AssemblySet;
 
     /// The module source with the oracle of `kernel` appended, and the
     /// oracle's entry point.
-    pub(super) fn source(kernel: DataPickKernel, set: ShaderSet) -> (String, String) {
+    pub(super) fn source(kernel: DataPickKernel, set: AssemblySet) -> (String, String) {
         let bar = |count: &str, candidate: &str| {
             format!(
                 r#"
@@ -1887,7 +1887,7 @@ impl DataPickKernels {
 pub(crate) struct DataPickPipelineBundle {
     /// Which shader set every module of the bundle was assembled as
     /// (#299).
-    pub(crate) set: crate::shader_assembly::ShaderSet,
+    pub(crate) set: crate::shader_assembly::AssemblySet,
     device: wgpu::Device,
     queue: wgpu::Queue,
     ledger: Arc<GpuLedger>,
@@ -4281,7 +4281,7 @@ mod stream_tests {
         let vector_grid = data_render::vector::shader_module(
             &device,
             data_render::vector::VectorInput::Grid,
-            crate::shader_assembly::ShaderSet::Full,
+            crate::shader_assembly::AssemblySet::Full,
         );
         let transform = data_render::create_scatter_transform_bind_group_layout(&device);
         let field_bgl = data_render::create_field_data_bind_group_layout(&device);
@@ -4308,7 +4308,7 @@ mod stream_tests {
                 field: &field,
                 vector_grid: &vector_grid,
                 line: &line,
-                set: crate::shader_assembly::ShaderSet::Full,
+                set: crate::shader_assembly::AssemblySet::Full,
             },
             &transform,
             &field_bgl,

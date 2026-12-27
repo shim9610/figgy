@@ -42,7 +42,8 @@ pub(crate) const ERRORBAR_EMIT_SHADER_BY_SET: crate::shader_assembly::AssembledB
 /// The full assembly of [`ERRORBAR_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
-pub(crate) const ERRORBAR_SHADER: crate::shader_assembly::Assembled = ERRORBAR_SHADER_BY_SET.full;
+pub(crate) const ERRORBAR_SHADER: crate::shader_assembly::Assembled =
+    ERRORBAR_SHADER_BY_SET.mercator;
 
 /// The attribute of each per-instance vertex slot the error-bar entries
 /// read, in slot order: x, y, err_y_lo, err_y_hi, err_x_lo, err_x_hi, then

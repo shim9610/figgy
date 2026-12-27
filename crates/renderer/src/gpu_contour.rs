@@ -50,7 +50,7 @@ pub(crate) const CONTOUR_ANCHOR_SHADER_BY_SET: crate::shader_assembly::Assembled
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
 pub(crate) const CONTOUR_ANCHOR_SHADER: crate::shader_assembly::Assembled =
-    CONTOUR_ANCHOR_SHADER_BY_SET.full;
+    CONTOUR_ANCHOR_SHADER_BY_SET.mercator;
 /// The assembled contour label draw module.
 pub(crate) const CONTOUR_LABEL_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
     "data_render/common/transform.wgsl",
@@ -64,7 +64,7 @@ pub(crate) const CONTOUR_LABEL_SHADER_BY_SET: crate::shader_assembly::AssembledB
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
 pub(crate) const CONTOUR_LABEL_SHADER: crate::shader_assembly::Assembled =
-    CONTOUR_LABEL_SHADER_BY_SET.full;
+    CONTOUR_LABEL_SHADER_BY_SET.mercator;
 
 #[cfg(not(target_arch = "wasm32"))]
 type GpuRef<T> = Arc<T>;
@@ -358,7 +358,7 @@ impl ContourLabelPipelines {
             device,
             None,
             field_bgl,
-            crate::shader_assembly::ShaderSet::Full,
+            crate::shader_assembly::AssemblySet::Mercator,
         )
     }
 
@@ -368,7 +368,7 @@ impl ContourLabelPipelines {
         device: &wgpu::Device,
         cache: Option<&wgpu::PipelineCache>,
         field_bgl: &wgpu::BindGroupLayout,
-        set: crate::shader_assembly::ShaderSet,
+        set: crate::shader_assembly::AssemblySet,
     ) -> Self {
         Self::with_anchor_source(
             device,
@@ -529,6 +529,7 @@ impl ContourLabelPipelines {
             "data_render/common/transform.wgsl",
             "data_render/common/axis_cuts.wgsl",
             "data_render/common/probability.wgsl",
+            "data_render/common/mercator.wgsl",
             "data_render/common/axis_scale.wgsl",
             "data_render/common/polar.wgsl",
             "data_render/common/projection.wgsl",

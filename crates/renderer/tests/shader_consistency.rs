@@ -945,13 +945,18 @@ const ASSEMBLED_ALTERNATIVES: &[(&[&str], &[&str])] = &[
             "data_render/common/probability_basic.wgsl",
         ],
         &[
-            "merc_data_t",
-            "merc_inverse",
             "prob_forward",
             "prob_in_domain",
             "prob_inverse",
             "prob_slope",
         ],
+    ),
+    (
+        &[
+            "data_render/common/mercator.wgsl",
+            "data_render/common/mercator_basic.wgsl",
+        ],
+        &["merc_data_t", "merc_inverse"],
     ),
     (
         &[

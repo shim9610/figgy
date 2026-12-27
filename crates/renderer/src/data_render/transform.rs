@@ -138,16 +138,29 @@ pub(crate) fn probability_code(scale: &crate::config::AxisScale) -> f32 {
 }
 
 impl ScatterTransform {
-    /// Whether a pipeline that reads this transform must be a full module
-    /// (`shader_assembly::ShaderSet::Full`, #299): either axis holds
-    /// cuts or has a probability scale, or the chart is polar. The basic
-    /// modules compile none of the three.
-    pub(crate) fn needs_full_shaders(&self) -> bool {
-        self.break_info[0] > 0.0
+    /// The lowest shader set a pipeline that reads this transform can be
+    /// (`shader_assembly::AssemblySet`, #299): [`AssemblySet::Mercator`]
+    /// when either axis has a Web Mercator scale, [`AssemblySet::Full`]
+    /// when either holds cuts or has a probability scale or the chart is
+    /// polar, [`AssemblySet::Basic`] otherwise.
+    ///
+    /// [`AssemblySet::Mercator`]: crate::shader_assembly::AssemblySet::Mercator
+    /// [`AssemblySet::Full`]: crate::shader_assembly::AssemblySet::Full
+    /// [`AssemblySet::Basic`]: crate::shader_assembly::AssemblySet::Basic
+    pub(crate) fn shader_set_needed(&self) -> crate::shader_assembly::AssemblySet {
+        use crate::shader_assembly::AssemblySet;
+        if self.scale_prob[0] == MERCATOR_CODE || self.scale_prob[1] == MERCATOR_CODE {
+            AssemblySet::Mercator
+        } else if self.break_info[0] > 0.0
             || self.break_info[1] > 0.0
             || self.scale_prob[0] > 0.5
             || self.scale_prob[1] > 0.5
             || self.polar_angle[0] > 0.5
+        {
+            AssemblySet::Full
+        } else {
+            AssemblySet::Basic
+        }
     }
 }
 

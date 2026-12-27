@@ -162,7 +162,7 @@ pub(in crate::renderer) struct TypedPickKey {
     pub(in crate::renderer) pool_layout: u64,
     /// The text renderer's font generation: the value label atlases.
     pub(in crate::renderer) font: u64,
-    pub(in crate::renderer) set: ShaderSet,
+    pub(in crate::renderer) set: AssemblySet,
     /// The display the pick places the document in.
     pub(in crate::renderer) display_scale: f32,
     pub(in crate::renderer) display_panel_px: Rect,

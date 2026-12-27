@@ -23,7 +23,7 @@ use super::engine::{
     gate_dispatch_layout, lane_base, query_params,
 };
 use super::*;
-use crate::shader_assembly::{AssembledBySet, ShaderSet, assembled_by_set};
+use crate::shader_assembly::{AssembledBySet, AssemblySet, assembled_by_set};
 
 /// The region selection module: the nearest-datum pick's flat placement
 /// and the region entry.
@@ -440,7 +440,7 @@ impl RegionSelectTicket {
 /// The region selection pipeline of one shader set, created on the first
 /// selection.
 pub(crate) struct RegionSelectPipeline {
-    set: ShaderSet,
+    set: AssemblySet,
     pipeline: Option<wgpu::ComputePipeline>,
     /// The genomic kernel and its group 2 layout, on the first selection
     /// of a genomic series.
@@ -449,7 +449,7 @@ pub(crate) struct RegionSelectPipeline {
 }
 
 impl RegionSelectPipeline {
-    pub(crate) fn new(set: ShaderSet) -> Self {
+    pub(crate) fn new(set: AssemblySet) -> Self {
         Self {
             set,
             pipeline: None,
@@ -459,7 +459,7 @@ impl RegionSelectPipeline {
     }
 
     /// The shader set the pipeline is built from.
-    pub(crate) fn set(&self) -> ShaderSet {
+    pub(crate) fn set(&self) -> AssemblySet {
         self.set
     }
 
@@ -525,7 +525,7 @@ impl RegionSelectPipeline {
     /// The kernel of `module` for `set` on `layout`, named `label`.
     fn create(
         bundle: &PickPipelineBundle,
-        set: ShaderSet,
+        set: AssemblySet,
         module: (&str, AssembledBySet),
         label: &str,
         layout: &wgpu::PipelineLayout,
