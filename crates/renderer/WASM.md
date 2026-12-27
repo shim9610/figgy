@@ -1501,7 +1501,10 @@ with an error naming the `FiggyChart` method that opens those documents
 uses the same native renderer, decoration hit map, slice picking,
 and drag/resize policies. The host owns pointer events, animation scheduling,
 and synchronization.
-`width` and `height` are the document's logical size: at least 160 by 160.
+`width` and `height` are the document's logical size: at least 1 by 1.
+Below 160 in either dimension the layout's margins shrink with the canvas
+(#904), and labels that have no room fail with `RadialLabelsNoRoom` rather
+than being cut.
 The chart is drawn
 at the scale that fits this size into the canvas's pixel size (the smaller of
 the two ratios, clamped to 0.5 to 4). After the canvas size changes, pass its

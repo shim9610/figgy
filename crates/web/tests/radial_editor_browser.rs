@@ -236,12 +236,12 @@ async fn radial_charts_on_a_chart_page_share_its_renderer_and_ledger() {
             canvas(1),
             "radial",
             support::js_text(&document()),
-            100,
+            0,
             100,
         )
         .err()
         .unwrap();
-    assert!(message(&error).contains("160x160"), "{error:?}");
+    assert!(message(&error).contains("1x1"), "{error:?}");
     assert_eq!(parent.page.chart_ids(), vec![parent.id.clone()]);
     assert_eq!(devices_requested(), 1);
 }

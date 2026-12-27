@@ -721,7 +721,8 @@ rule_kinds! {
         RadialLabelCanvas => "could not allocate label canvas",
         RadialTargetFormat => "radial target must be RGBA8 or BGRA8",
         RadialLabelWithoutText => "a shown radial label has no text; call RadialChart::format_labels after editing slices, or normalize_labels on a loaded document",
-        RadialCanvasSize => "radial canvas must be at least 160x160; scale must be at least 0.5",
+        RadialCanvasSize => "radial canvas must be at least 1x1; scale must be at least 0.5",
+        RadialLabelsNoRoom => "radial labels have no room on this canvas: make it larger, shorten the labels or hide them",
         RadialTextureLimit => "radial output exceeds the device texture limit",
         RadialVisibleWindow => "a radial chart's visible window must be a non-empty part of the chart",
         RadialReadbackLimit => "radial readback exceeds the device buffer limit",
@@ -3678,7 +3679,11 @@ mod tests {
             ),
             (
                 RuleKind::RadialCanvasSize,
-                "radial canvas must be at least 160x160; scale must be at least 0.5",
+                "radial canvas must be at least 1x1; scale must be at least 0.5",
+            ),
+            (
+                RuleKind::RadialLabelsNoRoom,
+                "radial labels have no room on this canvas: make it larger, shorten the labels or hide them",
             ),
             (
                 RuleKind::RadialTextureLimit,

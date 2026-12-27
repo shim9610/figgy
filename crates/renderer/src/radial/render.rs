@@ -416,7 +416,7 @@ impl RadialCache {
         let mut out = crate::vector_export::VectorFileOut::new(
             pdf,
             physical,
-            crate::vector_export::page_points(size),
+            crate::vector_export::Page::on_paper(size, options.paper)?,
             options.text,
         )?;
         let frame = self.vector_frame(chart, size, options.scale, options.vector_data)?;

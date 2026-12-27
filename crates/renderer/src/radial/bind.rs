@@ -5,7 +5,8 @@ use super::*;
 impl RadialCache {
     /// The physical size of `chart`'s frame at logical `size` and `scale`,
     /// after the checks every frame passes: a valid chart whose shown
-    /// labels have text, a canvas of at least 160x160 at a scale of at least 0.5,
+    /// labels have text, a canvas of at least 1x1 at a scale of at least 0.5
+    /// (#904: a canvas below 160x160 is laid out with smaller reserves),
     /// inside the device's texture limit. An export draws the whole chart,
     /// so it takes this size.
     pub(super) fn frame_size(
@@ -34,7 +35,7 @@ impl RadialCache {
         if !chart.labels_have_text() {
             return Err(RadialError::Invalid(crate::RuleKind::RadialLabelWithoutText).into());
         }
-        if size.0 < 160 || size.1 < 160 || !scale.is_finite() || scale < 0.5 {
+        if size.0 == 0 || size.1 == 0 || !scale.is_finite() || scale < 0.5 {
             return Err(RadialError::Invalid(crate::RuleKind::RadialCanvasSize).into());
         }
         let width = (size.0 as f64 * f64::from(scale)).round();

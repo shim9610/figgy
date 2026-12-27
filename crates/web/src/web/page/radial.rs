@@ -58,10 +58,10 @@ fn parse_chart(family: &str, value: &str) -> Result<RadialChart, JsValue> {
 }
 /// Validate a radial document for a logical canvas of `size`.
 fn validate(chart: &RadialChart, size: (u32, u32)) -> Result<(), JsValue> {
-    if size.0 < 160 || size.1 < 160 {
+    if size.0 == 0 || size.1 == 0 {
         return Err(web_error(
             "invalid_chart_area",
-            "radial chart canvas must be at least 160x160 pixels",
+            "radial chart canvas must be at least 1x1 pixels",
         ));
     }
     chart.validate().map_err(|error| js_err(error.into_kind()))
@@ -496,6 +496,7 @@ impl FiggyPage {
             background,
             renderer::VectorData::Image,
             renderer::VectorText::Outlines,
+            None,
         )
     }
 }
@@ -586,7 +587,7 @@ impl RadialCtx<'_> {
 
     /// Begin the chart's export as `format` at `scale ×` its logical size,
     /// its slices written as `vector_data` (#792) and its text as `text`
-    /// (#793) in SVG and PDF.
+    /// (#793) in SVG and PDF, on `paper` (#904).
     fn begin_export(
         &mut self,
         format: ExportFormat,
@@ -594,10 +595,12 @@ impl RadialCtx<'_> {
         background: RadialExportBackground,
         vector_data: renderer::VectorData,
         text: renderer::VectorText,
+        paper: Option<renderer::PaperSize>,
     ) -> Result<FiggyExportStep, JsValue> {
-        let options = renderer::ExportOptions::document(scale)
+        let mut options = renderer::ExportOptions::document(scale)
             .with_vector_data(vector_data)
             .with_text(text);
+        options.paper = paper;
         let size = self.s.size;
         let mut chart = self.renderer.radial_chart(self.s.radial).map_err(js_err)?;
         let state = match format {
@@ -624,6 +627,7 @@ impl RadialCtx<'_> {
         scale: f32,
         vector_data: renderer::VectorData,
         text: renderer::VectorText,
+        paper: Option<renderer::PaperSize>,
     ) -> Result<FiggyExportStep, JsValue> {
         self.begin_export(
             format,
@@ -631,6 +635,7 @@ impl RadialCtx<'_> {
             RadialExportBackground::Document,
             vector_data,
             text,
+            paper,
         )
     }
 }

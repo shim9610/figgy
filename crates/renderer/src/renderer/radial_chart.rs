@@ -318,7 +318,9 @@ impl RadialChartMut<'_> {
     /// increases actual geometry AND glyph resolution without changing the
     /// layout. A document whose layout does not fit is refused and the
     /// last valid snapshot stays cached. All document fields participate in
-    /// reuse. Each logical dimension must be at least 160; physical output
+    /// reuse. Each logical dimension must be at least 1 (below 160 the
+    /// layout's reserves shrink with the canvas, and labels without room
+    /// fail with `RuleKind::RadialLabelsNoRoom`, #904); physical output
     /// must fit the device texture limit. Document edits need no manual
     /// cache invalidation.
     ///

@@ -270,6 +270,7 @@ impl FiggyPage {
                 scale,
                 renderer::VectorData::Image,
                 renderer::VectorText::Outlines,
+                None,
             );
         }
         let state = self.chart(chart)?.begin_export(
@@ -277,6 +278,7 @@ impl FiggyPage {
             scale,
             renderer::VectorData::Image,
             renderer::VectorText::Outlines,
+            None,
         )?;
         Ok(FiggyExportStep::new(state))
     }
@@ -292,7 +294,16 @@ impl FiggyPage {
         format: &str,
         scale: f32,
     ) -> Result<FiggyExportStep, JsValue> {
-        self.begin_export_vector(chart, format, scale, true, "outlines")
+        self.begin_export_vector(
+            chart,
+            format,
+            scale,
+            true,
+            "outlines",
+            f64::NAN,
+            f64::NAN,
+            "",
+        )
     }
 
     /// Begin chart `chart`'s export as `format` (`"svg"` or `"pdf"`) at
@@ -304,9 +315,14 @@ impl FiggyPage {
     /// whose slices are not flat, map charts and a monotonic chart with
     /// sources to lend. `text` (#793) is `"outlines"` (glyph paths),
     /// `"text"` (text naming its faces; a PDF embeds them anyway) or
-    /// `"embedded"` (text with its faces embedded as subsets). `"png"`
-    /// fails with `invalid_argument`.
+    /// `"embedded"` (text with its faces embedded as subsets). The page
+    /// has the size on paper (#904) `paper_width` by `paper_height` in
+    /// `paper_unit` (`"pt"` or `"mm"`), its height following the chart's
+    /// aspect when `paper_height` is NaN; `paper_unit` `""` keeps the
+    /// logical size at 1 px = 0.75 pt. `"png"` fails with
+    /// `invalid_argument`.
     #[wasm_bindgen(js_name = _beginExportVector)]
+    #[allow(clippy::too_many_arguments)]
     pub fn begin_export_vector(
         &mut self,
         chart: &str,
@@ -314,7 +330,11 @@ impl FiggyPage {
         scale: f32,
         marks: bool,
         #[wasm_bindgen(unchecked_param_type = "\"outlines\" | \"text\" | \"embedded\"")] text: &str,
+        paper_width: f64,
+        paper_height: f64,
+        #[wasm_bindgen(unchecked_param_type = "\"\" | \"pt\" | \"mm\"")] paper_unit: &str,
     ) -> Result<FiggyExportStep, JsValue> {
+        let paper = paper_size(paper_width, paper_height, paper_unit)?;
         let format = ExportFormat::parse(format)?;
         if matches!(format, ExportFormat::Png) {
             return Err(web_error(
@@ -344,9 +364,13 @@ impl FiggyPage {
             .iter()
             .any(|entry| entry.id == chart && matches!(entry.kind, PageKind::Radial(_)))
         {
-            return self
-                .radial(chart)?
-                .begin_document_export(format, scale, vector_data, text);
+            return self.radial(chart)?.begin_document_export(
+                format,
+                scale,
+                vector_data,
+                text,
+                paper,
+            );
         }
         if self
             .charts
@@ -368,7 +392,7 @@ impl FiggyPage {
         }
         let state = self
             .chart(chart)?
-            .begin_export(format, scale, vector_data, text)?;
+            .begin_export(format, scale, vector_data, text, paper)?;
         Ok(FiggyExportStep::new(state))
     }
 
@@ -1309,4 +1333,26 @@ impl FiggyPage {
         }
         self.region_steps(step)
     }
+}
+
+/// The size on paper (#904) of an SVG or PDF export: `width` by `height`
+/// in `unit` (`"pt"` or `"mm"`), the height following the chart's aspect
+/// when `height` is NaN, or none for unit `""`. Any other unit is
+/// `invalid_argument`; a side that is not finite or not above zero fails
+/// the export with `invalid_paper_size`.
+fn paper_size(width: f64, height: f64, unit: &str) -> Result<Option<renderer::PaperSize>, JsValue> {
+    let (width, height) = (width as f32, (!height.is_nan()).then_some(height as f32));
+    Ok(Some(match (unit, height) {
+        ("", _) => return Ok(None),
+        ("pt", Some(height)) => renderer::PaperSize::points(width, height),
+        ("pt", None) => renderer::PaperSize::width_points(width),
+        ("mm", Some(height)) => renderer::PaperSize::millimetres(width, height),
+        ("mm", None) => renderer::PaperSize::width_millimetres(width),
+        (other, _) => {
+            return Err(web_error(
+                "invalid_argument",
+                format!("unknown paper unit '{other}': expected pt or mm"),
+            ));
+        }
+    }))
 }

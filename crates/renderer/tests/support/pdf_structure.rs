@@ -415,6 +415,13 @@ enum State {
 /// balanced saves, every `gs` naming one of the page's ExtGStates and every
 /// `Do` one of its images, drawn at its pixel size.
 pub fn content_parts(file: &PdfFile, size: (u32, u32)) -> Vec<ReadPart> {
+    content_parts_on(file, size, [0.0, 0.0, file.page[0], file.page[1]])
+}
+
+/// [`content_parts`] of a page whose pixels fill `content`, `[x, y, width,
+/// height]` in points with `y` from the top (#904: a size on paper of
+/// another aspect centres the drawing).
+pub fn content_parts_on(file: &PdfFile, size: (u32, u32), content: [f32; 4]) -> Vec<ReadPart> {
     let text = std::str::from_utf8(&file.content).expect("an ASCII content stream");
     let tokens: Vec<&str> = text.split_whitespace().collect();
     let mut operands: Vec<f32> = Vec::new();
@@ -445,12 +452,12 @@ pub fn content_parts(file: &PdfFile, size: (u32, u32)) -> Vec<ReadPart> {
                     // Pixels, y down, onto the page.
                     first_cm = false;
                     let want = [
-                        file.page[0] / size.0 as f32,
+                        content[2] / size.0 as f32,
                         0.0,
                         0.0,
-                        -file.page[1] / size.1 as f32,
-                        0.0,
-                        file.page[1],
+                        -content[3] / size.1 as f32,
+                        content[0],
+                        file.page[1] - content[1],
                     ];
                     for (a, b) in m.iter().zip(want) {
                         assert!((a - b).abs() < 1e-3, "page transform {m:?}");

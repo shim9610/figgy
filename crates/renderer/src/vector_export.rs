@@ -83,9 +83,74 @@ fn segment_is_finite(segment: &PathSegment) -> bool {
     }
 }
 
-/// The page size in points of a `logical` pixel size: 1 px = 0.75 pt.
-pub(crate) fn page_points(logical: (u32, u32)) -> [f32; 2] {
-    [logical.0 as f32 * 0.75, logical.1 as f32 * 0.75]
+/// A vector export's page in points (#904): its size and the rectangle
+/// the export's pixels fill on it, `[x, y, width, height]` with `y` from
+/// the top.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Page {
+    pub(crate) size: [f32; 2],
+    pub(crate) content: [f32; 4],
+}
+
+impl Page {
+    /// The page of an export of `logical` pixels on `paper`: the logical
+    /// size at 1 px = 0.75 pt without one, else the paper with the chart
+    /// scaled uniformly to fit and centred ([`crate::PaperSize`]).
+    pub(crate) fn on_paper(logical: (u32, u32), paper: Option<crate::PaperSize>) -> Result<Self> {
+        let Some(paper) = paper else {
+            return Ok(page_points(logical));
+        };
+        let (width, height) = (paper.width(), paper.height());
+        let valid = |side: f32| side.is_finite() && side > 0.0;
+        if !valid(width) || !height.is_none_or(valid) {
+            return Err(FiggyError::InvalidPaperSize { width, height });
+        }
+        let natural = page_points((logical.0.max(1), logical.1.max(1))).size;
+        let Some(height) = height else {
+            // As tall as the chart's aspect makes it: the chart fills it.
+            let size = [width, width * natural[1] / natural[0]];
+            if !valid(size[1]) {
+                return Err(FiggyError::InvalidPaperSize {
+                    width,
+                    height: Some(size[1]),
+                });
+            }
+            return Ok(Self {
+                size,
+                content: [0.0, 0.0, size[0], size[1]],
+            });
+        };
+        let fit = (width / natural[0]).min(height / natural[1]);
+        let drawn = [natural[0] * fit, natural[1] * fit];
+        Ok(Self {
+            size: [width, height],
+            content: [
+                (width - drawn[0]) * 0.5,
+                (height - drawn[1]) * 0.5,
+                drawn[0],
+                drawn[1],
+            ],
+        })
+    }
+
+    /// Points per physical pixel of an export of `size` pixels, along x
+    /// and y.
+    pub(crate) fn pixel_scale(&self, size: (u32, u32)) -> [f32; 2] {
+        [
+            self.content[2] / size.0.max(1) as f32,
+            self.content[3] / size.1.max(1) as f32,
+        ]
+    }
+}
+
+/// The page in points of a `logical` pixel size: 1 px = 0.75 pt, the
+/// drawing filling it.
+pub(crate) fn page_points(logical: (u32, u32)) -> Page {
+    let size = [logical.0 as f32 * 0.75, logical.1 as f32 * 0.75];
+    Page {
+        size,
+        content: [0.0, 0.0, size[0], size[1]],
+    }
 }
 
 /// How a path is painted. Strokes have butt caps, miter joins with limit 4
@@ -2126,18 +2191,18 @@ pub(crate) fn write_background(out: &mut dyn VectorOut, size: (u32, u32), clear:
 }
 
 /// A vector file format: its writer, made for a page of `size` physical
-/// pixels shown at `page` points, and the file it finishes into.
+/// pixels shown on a [`Page`], and the file it finishes into.
 pub(crate) trait VectorFile: VectorOut + Sized {
     type Output;
     /// The writer, writing text as `text` says (#793), or the error that
     /// refuses that text mode for this format or build.
-    fn create(size: (u32, u32), page: [f32; 2], text: VectorText) -> Result<Self>;
+    fn create(size: (u32, u32), page: Page, text: VectorText) -> Result<Self>;
     fn finish_file(self) -> Result<Self::Output>;
 }
 
 impl VectorFile for SvgOut {
     type Output = String;
-    fn create(size: (u32, u32), page: [f32; 2], text: VectorText) -> Result<Self> {
+    fn create(size: (u32, u32), page: Page, text: VectorText) -> Result<Self> {
         match text {
             VectorText::Outlines => Ok(SvgOut::new(size, page)),
             #[cfg(feature = "vector-text")]
@@ -2156,7 +2221,7 @@ impl VectorFile for SvgOut {
 
 impl VectorFile for PdfOut {
     type Output = Vec<u8>;
-    fn create(size: (u32, u32), page: [f32; 2], text: VectorText) -> Result<Self> {
+    fn create(size: (u32, u32), page: Page, text: VectorText) -> Result<Self> {
         match text {
             VectorText::Outlines => Ok(PdfOut::new(size, page)),
             #[cfg(feature = "vector-text")]
@@ -2179,26 +2244,24 @@ pub(crate) enum VectorFileOut {
 }
 
 impl VectorFileOut {
-    /// A writer for `frame`'s page, with `clear` under everything.
+    /// A writer for `frame`'s page on `paper` (#904), with `clear` under
+    /// everything.
     pub(crate) fn create(
         pdf: bool,
         frame: &ExportFrame,
         clear: Color,
         text: VectorText,
+        paper: Option<crate::PaperSize>,
     ) -> Result<Self> {
-        let mut out = Self::new(pdf, frame.size, page_points(frame.logical), text)?;
+        let page = Page::on_paper(frame.logical, paper)?;
+        let mut out = Self::new(pdf, frame.size, page, text)?;
         write_background(out.out(), frame.size, clear);
         Ok(out)
     }
 
-    /// A writer for a page of `size` physical pixels shown at `page`
-    /// points, with nothing written yet.
-    pub(crate) fn new(
-        pdf: bool,
-        size: (u32, u32),
-        page: [f32; 2],
-        text: VectorText,
-    ) -> Result<Self> {
+    /// A writer for a page of `size` physical pixels shown on `page`, with
+    /// nothing written yet.
+    pub(crate) fn new(pdf: bool, size: (u32, u32), page: Page, text: VectorText) -> Result<Self> {
         Ok(if pdf {
             Self::Pdf(PdfOut::create(size, page, text)?)
         } else {
@@ -2221,7 +2284,8 @@ impl VectorFileOut {
     }
 }
 
-/// The file of `frame`'s document over `clear`, in format `F`.
+/// The file of `frame`'s document over `clear`, in format `F`, on `paper`
+/// (#904).
 pub(crate) async fn document_file<F: VectorFile>(
     renderer: &Renderer,
     frame: &mut ExportFrame,
@@ -2229,8 +2293,9 @@ pub(crate) async fn document_file<F: VectorFile>(
     clear: Color,
     marks: bool,
     text: VectorText,
+    paper: Option<crate::PaperSize>,
 ) -> Result<F::Output> {
-    let mut out = F::create(frame.size, page_points(frame.logical), text)?;
+    let mut out = F::create(frame.size, Page::on_paper(frame.logical, paper)?, text)?;
     write_background(&mut out, frame.size, clear);
     write_document(renderer, frame, series, marks, &mut out).await?;
     out.finish_file()
@@ -2245,8 +2310,9 @@ pub(crate) fn document_file_blocking<F: VectorFile>(
     clear: Color,
     marks: bool,
     text: VectorText,
+    paper: Option<crate::PaperSize>,
 ) -> Result<F::Output> {
-    let mut out = F::create(frame.size, page_points(frame.logical), text)?;
+    let mut out = F::create(frame.size, Page::on_paper(frame.logical, paper)?, text)?;
     write_background(&mut out, frame.size, clear);
     write_document_blocking(renderer, frame, series, marks, &mut out)?;
     out.finish_file()
@@ -3183,6 +3249,7 @@ mod tests {
                     clear,
                     false,
                     VectorText::Outlines,
+                    None,
                 ));
                 assert!(svg.unwrap().ends_with("</svg>\n"));
                 assert_eq!(frame.panels().len(), n);
@@ -3193,6 +3260,7 @@ mod tests {
                     clear,
                     false,
                     VectorText::Outlines,
+                    None,
                 ));
                 assert!(pdf.unwrap().ends_with(b"%%EOF\n"));
                 assert_eq!(frame.panels().len(), n);

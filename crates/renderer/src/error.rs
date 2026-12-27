@@ -302,6 +302,14 @@ pub enum FiggyError {
         family: String,
     },
 
+    /// An SVG or PDF export whose paper size (`ExportOptions::paper`,
+    /// #904) has a width or height that is not finite or not above zero,
+    /// in points. Nothing is written.
+    InvalidPaperSize {
+        width: f32,
+        height: Option<f32>,
+    },
+
     /// A vector export with text written as text (`VectorText::Text`,
     /// #793) in a build without the `vector-text` feature: `reason` says
     /// so. Nothing is written.
@@ -461,6 +469,10 @@ impl std::fmt::Display for FiggyError {
                 f,
                 "the font {family:?} may not be embedded (its OS/2 fsType restricts it): \
                  export its text as outlines"
+            ),
+            Self::InvalidPaperSize { width, height } => write!(
+                f,
+                "paper size {width} x {height:?} pt: each side must be finite and above zero"
             ),
             Self::VectorTextUnsupported { reason } => {
                 write!(f, "text cannot be written as text: {reason}")

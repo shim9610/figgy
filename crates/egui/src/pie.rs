@@ -157,8 +157,9 @@ impl Slice {
 /// drag, with snap guides, and annotations (positions as fractions of the
 /// chart) select and drag.
 ///
-/// The widget needs at least 160 × 160 points: a smaller one draws nothing
-/// and reports the renderer's "radial canvas must be at least 160x160" in
+/// Below 160 × 160 points the layout's margins shrink with the widget
+/// (#904); when its labels have no room it draws nothing and reports the
+/// renderer's "radial labels have no room on this canvas" in
 /// `PlotResponse::error`. Labels outside the slices take room around the
 /// ring, so about 300 × 300 points reads well.
 #[derive(Clone, Debug)]

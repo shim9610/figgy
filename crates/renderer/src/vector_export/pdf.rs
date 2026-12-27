@@ -119,7 +119,7 @@ pub(crate) struct PdfOut {
     /// still valid, whether it is a fill and whether it is a round stroke
     /// (in a graphics state of its own).
     path: Option<(usize, bool, bool, bool)>,
-    page: [f32; 2],
+    page: super::Page,
     /// The emphasis paths are written under (#752).
     emphasis: Option<Emphasis>,
     /// Every emphasis region by its clip's content bytes, the last clip
@@ -137,23 +137,16 @@ pub(crate) struct PdfOut {
 }
 
 impl PdfOut {
-    /// A page of `size` physical pixels shown at `page` points.
-    pub(crate) fn new(size: (u32, u32), page: [f32; 2]) -> Self {
+    /// A page of `size` physical pixels shown on `page`, in points.
+    pub(crate) fn new(size: (u32, u32), page: super::Page) -> Self {
         let mut out = Vec::with_capacity(64 * 1024);
         out.extend_from_slice(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
         let mut content = Vec::with_capacity(64 * 1024);
-        // Pixels, y down, onto the page, y up; tiny-skia's miter limit.
-        push_nums(
-            &mut content,
-            &[
-                page[0] / size.0.max(1) as f32,
-                0.0,
-                0.0,
-                -page[1] / size.1.max(1) as f32,
-                0.0,
-                page[1],
-            ],
-        );
+        // Pixels, y down, onto the page's drawing rectangle, y up;
+        // tiny-skia's miter limit.
+        let [sx, sy] = page.pixel_scale(size);
+        let [cx, cy, _, _] = page.content;
+        push_nums(&mut content, &[sx, 0.0, 0.0, -sy, cx, page.size[1] - cy]);
         content.extend_from_slice(b"cm\n4 M\n");
         Self {
             out,
@@ -412,7 +405,7 @@ impl PdfOut {
             &mut self.out,
             format_args!("<< /Type /Page /Parent {pages} 0 R /MediaBox [0 0 "),
         );
-        let page_size = self.page;
+        let page_size = self.page.size;
         push_nums(&mut self.out, &page_size);
         self.out.extend_from_slice(b"] ");
         let alphas = self.alphas;
@@ -697,9 +690,16 @@ impl PdfOut {
         let matrix = if key.1 {
             [1.0, 0.0, 0.0, 1.0, ox, oy]
         } else {
-            let sx = self.page[0] / self.size.0.max(1) as f32;
-            let sy = self.page[1] / self.size.1.max(1) as f32;
-            [sx, 0.0, 0.0, -sy, ox * sx, self.page[1] - oy * sy]
+            let [sx, sy] = self.page.pixel_scale(self.size);
+            let [cx, cy, _, _] = self.page.content;
+            [
+                sx,
+                0.0,
+                0.0,
+                -sy,
+                cx + ox * sx,
+                self.page.size[1] - cy - oy * sy,
+            ]
         };
         let byte = channel(tile.color.a);
         let mut cell = Vec::with_capacity(512);
@@ -1090,9 +1090,15 @@ mod tests {
     /// shallowest state; the file then finishes.
     #[test]
     fn the_saved_state_depth_stays_within_the_alpha_table() {
-        let mut out =
-            <PdfOut as VectorFile>::create((5, 3), [5.0, 3.0], crate::VectorText::Outlines)
-                .unwrap();
+        let mut out = <PdfOut as VectorFile>::create(
+            (5, 3),
+            crate::vector_export::Page {
+                size: [5.0, 3.0],
+                content: [0.0, 0.0, 5.0, 3.0],
+            },
+            crate::VectorText::Outlines,
+        )
+        .unwrap();
         assert!(out.depth < MAX_DEPTH);
         let fill = |out: &mut PdfOut, a: f32| {
             out.begin_path(PathPaint::Fill(Color::new(0.2, 0.4, 0.6, a)));
@@ -1147,9 +1153,15 @@ mod tests {
     /// images, and the file finishes with both named on the page.
     #[test]
     fn an_image_after_an_emphasis_form_takes_the_next_object() {
-        let mut out =
-            <PdfOut as VectorFile>::create((5, 3), [5.0, 3.0], crate::VectorText::Outlines)
-                .unwrap();
+        let mut out = <PdfOut as VectorFile>::create(
+            (5, 3),
+            crate::vector_export::Page {
+                size: [5.0, 3.0],
+                content: [0.0, 0.0, 5.0, 3.0],
+            },
+            crate::VectorText::Outlines,
+        )
+        .unwrap();
         out.push_clip_path(false, &mut |segment| {
             for s in [
                 PathSegment::Move((0.0, 0.0)),

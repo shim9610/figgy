@@ -129,8 +129,18 @@ the device's texture size limit, `prepare` and every export return
 `RadialError::TextureLimit`, which names the asked size and the limit. The
 host decides the
 clear/load policy of its render pass. Transparent backgrounds are supported.
-The logical size is at least 160 pixels in each of width and height. The
-actual size is `round(logical size × scale)`.
+The logical size is at least 1 pixel in each of width and height. From
+160 pixels in each dimension the layout is the one every release drew;
+below that (#904) its fixed reserves (the 24 px edges, the title band's
+floor, the 40 px the outside labels leave the circle and the 32 px
+smallest radius) shrink in proportion to the smaller dimension over 160, so
+a small inset pie keeps its proportions. Below that size an outside label is
+never cut: outside labels that need more room beside the circle than the
+canvas gives fail with `RuleKind::RadialLabelsNoRoom`; hide them
+(`RadialLabels::None`) or place them inside for a small pie. An inside
+label that does not fit its slice stays inside when moving it outside
+would cut it, drawn smaller or left out when too small to read, as on
+every canvas. The actual size is `round(logical size × scale)`.
 
 A chart larger than the device's texture limit can still be shown in part
 (#615): `renderer.radial_chart(id)?.prepare_visible(size, scale, visible,

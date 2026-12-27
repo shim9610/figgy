@@ -269,8 +269,12 @@ fn push_escaped(out: &mut String, text: &str) {
 }
 
 impl SvgOut {
-    /// A document of `size` physical pixels shown at `page` points.
-    pub(crate) fn new(size: (u32, u32), page: [f32; 2]) -> Self {
+    /// A document of `size` physical pixels shown on `page`, in points: the
+    /// `viewBox` is the pixels and `width` / `height` the page, so a page
+    /// of another aspect centres the drawing as [`super::Page`] places it
+    /// (`preserveAspectRatio`'s default, `xMidYMid meet`).
+    pub(crate) fn new(size: (u32, u32), page: super::Page) -> Self {
+        let page = page.size;
         let mut svg = String::with_capacity(64 * 1024);
         svg.push_str(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" \
