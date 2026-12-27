@@ -2012,7 +2012,7 @@ pub(super) mod tests {
                 axis.label_style.label_visible = true;
                 axis.label_style.font_size = font;
             }
-            let mut bar = crate::helpers::default::default_colorbar_options();
+            let mut bar = crate::defaults::color_bar_options();
             bar.axis.title_option.text.segments = crate::text::rich_segments_from_text("z");
             bar.axis.title_option.visible = true;
             bar.axis.label_style.font_size = font;
