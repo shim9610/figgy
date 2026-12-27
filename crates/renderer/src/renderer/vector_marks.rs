@@ -1357,8 +1357,10 @@ pub(crate) struct MarksCursor {
     /// chunk holds (`Window`).
     next: u32,
     skip: u32,
-    /// Whether the writer has a clip open for the current piece.
-    clipped: bool,
+    /// The clip the writer has open for the current piece: the piece, or
+    /// the panel while markers drawn whole past the plot edge are written
+    /// (#895).
+    clipped: Option<crate::layout::Rect>,
     /// Where the current picked bar's highlight is, and the instances its
     /// region was written for, which its ring is written for too.
     emphasis: EmphasisStep,
@@ -1377,7 +1379,7 @@ impl MarksCursor {
             ring: 0,
             next: 0,
             skip: 0,
-            clipped: false,
+            clipped: None,
             emphasis: EmphasisStep::Region,
             span: (0, 0),
         }
@@ -1425,7 +1427,7 @@ impl MarksCursor {
 
     /// Close the current piece's clip and move to the next piece.
     fn next_piece(&mut self, out: &mut dyn VectorOut) {
-        if std::mem::take(&mut self.clipped) {
+        if self.clipped.take().is_some() {
             out.pop_clip();
         }
         self.piece += 1;
@@ -1669,8 +1671,23 @@ impl Renderer {
                 continue;
             }
             let per = source.per.max(1);
-            if !std::mem::replace(&mut cursor.clipped, true) {
-                out.push_clip(rect);
+            // Markers drawn whole past the plot edge (#895) are clipped to
+            // the panel within the target, as the draw scissors them; their
+            // transform's marker window hides the ones centred outside the
+            // piece. Every other mark keeps the piece's clip.
+            let whole = item.data_pieces.whole_markers() && source.entry == EmitEntry::Markers;
+            let clip = if whole {
+                crate::data_render::clamp_rect_to_target(item.view.panel_rect, frame.size)
+                    .unwrap_or(rect)
+            } else {
+                rect
+            };
+            if cursor.clipped != Some(clip) {
+                if cursor.clipped.is_some() {
+                    out.pop_clip();
+                }
+                out.push_clip(clip);
+                cursor.clipped = Some(clip);
             }
             let viewport = item.view.panel_rect;
             let ring = HighlightPart::Ring;

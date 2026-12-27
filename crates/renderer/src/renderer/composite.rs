@@ -66,22 +66,31 @@ const NO_RECT: Rect = Rect {
 pub(crate) struct DataPieces {
     rects: [Rect; MAX_DATA_PIECES],
     shifts: [[f64; 2]; MAX_DATA_PIECES],
+    /// Each piece's exact band before rounding, as fractions of the data
+    /// area in the shader's `t` (`[x0, x1, y0, y1]`, left to right and
+    /// bottom to top): where its markers' centres lie (#895).
+    bands: [[f64; 4]; MAX_DATA_PIECES],
     count: usize,
+    /// Whether the panel draws its markers whole past each piece's edge
+    /// (`Config::clip_markers`, #895).
+    whole_markers: bool,
 }
+
+/// One piece of an axis: its pixel band, its `Panels` shift and its exact
+/// band as fractions of the axis' length.
+type AxisBand = ((u32, u32), f64, (f64, f64));
 
 /// One axis' pieces in the drawn direction (left to right, bottom to top,
 /// which is the shader's `t`: an inverted axis is mirrored), each as its
-/// pixel band of the area's `len` pixels and its `Panels` shift.
+/// pixel band of the area's `len` pixels, its `Panels` shift and its
+/// exact band.
 fn axis_bands(
     axis: &crate::config::AxisOptions,
     len: u32,
-) -> (
-    [((u32, u32), f64); crate::config::MAX_AXIS_BREAKS + 1],
-    usize,
-) {
+) -> ([AxisBand; crate::config::MAX_AXIS_BREAKS + 1], usize) {
     let map = crate::layout::BreakMap::of(axis, len as f32);
     let panels = crate::data_render::panels_scale(axis, len as f32);
-    let mut out = [((0u32, len), 0.0); crate::config::MAX_AXIS_BREAKS + 1];
+    let mut out = [((0u32, len), 0.0, (0.0, 1.0)); crate::config::MAX_AXIS_BREAKS + 1];
     let mut count = 0;
     let px = |t: f64| (t.clamp(0.0, 1.0) * f64::from(len)).round() as u32;
     for (drawn, raw) in map.pieces().zip(map.raw_pieces()) {
@@ -92,12 +101,12 @@ fn axis_bands(
         };
         let shift = panels.map_or(0.0, |scale| a - raw_start * scale);
         if px(b) > px(a) {
-            out[count] = ((px(a), px(b)), shift);
+            out[count] = ((px(a), px(b)), shift, (a, b));
             count += 1;
         }
     }
     // The drawn order of a mirrored axis runs the other way.
-    out[..count].sort_by_key(|((a, _), _)| *a);
+    out[..count].sort_by_key(|((a, _), _, _)| *a);
     (out, count)
 }
 
@@ -109,7 +118,9 @@ impl DataPieces {
         Self {
             rects,
             shifts: [[0.0; 2]; MAX_DATA_PIECES],
+            bands: [[0.0, 1.0, 0.0, 1.0]; MAX_DATA_PIECES],
             count: 1,
+            whole_markers: false,
         }
     }
 
@@ -119,17 +130,23 @@ impl DataPieces {
     pub(crate) fn of(config: &crate::config::Config, area: Rect) -> Self {
         let (xs, nx) = axis_bands(&config.bottom_x, area.width);
         let (ys, ny) = axis_bands(&config.left_y, area.height);
+        let whole_markers = !config.clips_markers();
         if nx <= 1 && ny <= 1 {
-            return Self::whole(area);
+            return Self {
+                whole_markers,
+                ..Self::whole(area)
+            };
         }
         let mut pieces = Self {
             rects: [NO_RECT; MAX_DATA_PIECES],
             shifts: [[0.0; 2]; MAX_DATA_PIECES],
+            bands: [[0.0; 4]; MAX_DATA_PIECES],
             count: 0,
+            whole_markers,
         };
-        for &((x0, x1), sx) in &xs[..nx] {
+        for &((x0, x1), sx, (fx0, fx1)) in &xs[..nx] {
             // A y band is measured up from the bottom of the area.
-            for &((y0, y1), sy) in &ys[..ny] {
+            for &((y0, y1), sy, (fy0, fy1)) in &ys[..ny] {
                 pieces.rects[pieces.count] = Rect {
                     x: area.x + x0,
                     y: area.y + (area.height - y1),
@@ -137,10 +154,24 @@ impl DataPieces {
                     height: y1 - y0,
                 };
                 pieces.shifts[pieces.count] = [sx, sy];
+                pieces.bands[pieces.count] = [fx0, fx1, fy0, fy1];
                 pieces.count += 1;
             }
         }
         pieces
+    }
+
+    /// Each piece's exact band, as fractions of the data area in the
+    /// shader's `t` (`[x0, x1, y0, y1]`).
+    pub(crate) fn bands(&self) -> &[[f64; 4]] {
+        &self.bands[..self.count]
+    }
+
+    /// Whether the panel draws its markers whole past each piece's edge
+    /// (#895): every piece then draws its markers at a transform of its own
+    /// whose marker window is its band, under the panel's scissor.
+    pub(crate) fn whole_markers(&self) -> bool {
+        self.whole_markers
     }
 
     pub(crate) fn rects(&self) -> &[Rect] {
@@ -332,6 +363,21 @@ pub(crate) fn draw_chart_panel(
             .enumerate()
             .filter_map(|(k, &piece)| target.clamp(piece).map(|rect| (rect, series.piece(k))))
     };
+    // Markers drawn whole past the plot edge (#895): each piece's markers
+    // under the panel's scissor, within the target, their transform's
+    // marker window hiding the ones centred outside the piece.
+    let markers = |piece: Rect| {
+        data.whole_markers()
+            .then_some(crate::data_render::MarkerScissor {
+                piece: [piece.x, piece.y, piece.width, piece.height],
+                markers: [
+                    panel_clamped.x,
+                    panel_clamped.y,
+                    panel_clamped.width,
+                    panel_clamped.height,
+                ],
+            })
+    };
     let blit = |pass: &mut wgpu::RenderPass<'_>, layer: &AxisLayer<'_>| {
         pass.set_pipeline(layer.pipeline);
         pass.set_bind_group(0, layer.bind_group, &[]);
@@ -369,7 +415,11 @@ pub(crate) fn draw_chart_panel(
                     None => {
                         for (piece, series_list) in pieces() {
                             data_scissor(pass, piece);
-                            crate::data_render::issue_series_bodies(pass, series_list);
+                            crate::data_render::issue_series_bodies(
+                                pass,
+                                series_list,
+                                markers(piece),
+                            );
                         }
                     }
                 }
@@ -378,7 +428,7 @@ pub(crate) fn draw_chart_panel(
                 data_scissor(pass, piece);
                 if steps.gpu {
                     for s in series_list {
-                        crate::data_render::issue_series_picked(pass, s);
+                        crate::data_render::issue_series_picked_with(pass, s, markers(piece));
                     }
                 }
                 // The CPU rasters of energy-level series (#203), over the

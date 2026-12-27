@@ -391,6 +391,15 @@ impl Config {
                 return Err(ConfigError::chart(field, crate::RuleKind::TextAngleChart));
             }
         }
+        // Markers drawn whole past the plot edge (#895) are placed by a
+        // rectangular chart's data area and its pieces; the other
+        // coordinate systems clip by their own geometry.
+        if !self.clips_markers() && !cartesian {
+            return Err(ConfigError::chart(
+                "clip_markers",
+                crate::RuleKind::WholeMarkersChart,
+            ));
+        }
         let broken = self.bottom_x.breaks.is_some()
             || self.left_y.breaks.is_some()
             || self

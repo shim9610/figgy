@@ -619,6 +619,7 @@ rule_kinds! {
         AnnotationBox => "annotation box border width and padding must be 0..64",
         TextAngle => "a text angle is finite and within -90..=90 degrees",
         TextAngleChart => "tick label angles are drawn on a rectangular chart and its colourbar, axis title angles on a rectangular chart's own axes",
+        WholeMarkersChart => "markers are drawn whole past the plot edge (clip_markers false) on a rectangular chart only",
         AnnotationArrowHead => "annotation arrow head must be 0..256 logical pixels",
         AnnotationPolygon => "annotation polygon needs at least three vertices",
         AnnotationImage => "an annotation image must be a PNG file",
@@ -671,6 +672,7 @@ rule_kinds! {
         Streamed3d => "3D chart series require GPU-resident columns; streamed sources are not supported",
         StreamedPointMaps => "point colour and size maps require GPU-resident columns; streamed sources are not supported",
         StreamedMarkerPaint => "marker outlines, grounds and ticks are not drawn from streamed sources",
+        StreamedWholeMarkers => "markers drawn whole past the plot edge (clip_markers false) are not drawn from streamed sources",
         StreamedFieldExecutor => "streamed field requires the bounded tile executor",
         StreamedLineArcPrefix => "streamed line requires a prepared canonical arc prefix",
         StreamedPrimitiveColumns => "streamed primitive has no supplied columns",
@@ -3302,6 +3304,10 @@ mod tests {
                 "tick label angles are drawn on a rectangular chart and its colourbar, axis title angles on a rectangular chart's own axes",
             ),
             (
+                RuleKind::WholeMarkersChart,
+                "markers are drawn whole past the plot edge (clip_markers false) on a rectangular chart only",
+            ),
+            (
                 RuleKind::AnnotationArrowHead,
                 "annotation arrow head must be 0..256 logical pixels",
             ),
@@ -3490,6 +3496,10 @@ mod tests {
             (
                 RuleKind::StreamedMarkerPaint,
                 "marker outlines, grounds and ticks are not drawn from streamed sources",
+            ),
+            (
+                RuleKind::StreamedWholeMarkers,
+                "markers drawn whole past the plot edge (clip_markers false) are not drawn from streamed sources",
             ),
             (
                 RuleKind::StreamedFieldExecutor,

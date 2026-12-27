@@ -572,6 +572,8 @@ export interface FiggyConfig {
     bar_groups?: FiggyBarGroups | null;
     line_offsets?: FiggyLineOffsets | null;
     plot_background?: FiggyColor | null;
+    /** `false` draws a marker whose centre is inside the axis ranges whole past the data area's edge (#895); omitted (clipped) by default. */
+    clip_markers?: boolean | null;
     background?: FiggyColor | null;
     layout_state?: FiggyLayoutState;
     snap_to_guides?: boolean | null;

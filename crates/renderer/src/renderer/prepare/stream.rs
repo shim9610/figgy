@@ -22,6 +22,13 @@ impl PrepareContext<'_> {
                 kind: streaming_runtime::STREAMED_IMAGE_REASON.into(),
             });
         }
+        // Nor to markers drawn whole past the plot edge (#895, rule 8).
+        if !config.clips_markers() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedWholeMarkers,
+            });
+        }
         // Nor to highlighted rows (rule 8, #651): a row set names rows
         // anywhere in the series, which only the resident pool holds.
         if series.highlight_rows.is_some() {

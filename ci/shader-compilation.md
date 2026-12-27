@@ -5204,3 +5204,56 @@ Cost with the data (`a_million_rows_with_large_lassos`, lavapipe): one
 million rows take 40–46 ms with a 64-vertex lasso and 0.51–0.68 s with a
 1024-vertex one (rows times vertices; nothing is capped, rule 10). Chromium
 with SwiftShader is measured in the 0.20 final run.
+
+## Markers drawn whole at the plot edge (#895)
+
+The transform uniform gains one `vec4` (`marker_window`, 304 → 320 bytes)
+in every module that splices `common/transform.wgsl`; the scatter fragment
+(`scatter_columnar.wgsl`) gains `marker_kept`, which the marker, mapped
+marker, ring, sketch, constellation, planet and emit entries call, and the
+pick core gains `pick_marker_kept` for the marker candidate. A chart that
+keeps the default (`clip_markers` unset) has an empty window, so every
+marker passes. No binding, bind group layout, entry point or pipeline is
+added or removed; the prewarm contract is regenerated (source keys only).
+Module sizes (WGSL bytes, basic and full sets):
+
+| Module | Basic set | Full set |
+|---|---:|---:|
+| `scatter` | 89,974 → 91,082 | 107,365 → 108,473 |
+| `scatter_emit` | 92,835 → 93,912 | 110,226 → 111,303 |
+| `scatter_genomic`, `scatter_highlight`, `scatter_genomic_highlight` | +961 | +961 |
+| `pick_marker`, `pick_marker_line` | +776 | +776 |
+| other `pick_*` | +601 | +601 |
+| every other module (the uniform field only) | +134 | +134 |
+
+Scenes `points-linear` (1,000 markers, with the SVG and PDF exports with
+data marks) and `box-plots` of `crates/renderer/tests/value_label_measure.rs`
+and `crates/web/tests/value_label_timing.rs`. Before is integration/0.20 at
+9ecf4b75; after is this change. Measured on 2026-12-27: lavapipe (Mesa
+25.2.8, `MESA_SHADER_CACHE_DISABLE=true`, release, each run in a fresh
+process, sides interleaved); headed Chromium with SwiftShader under Xvfb
+(release wasm, each run in a fresh browser, sides interleaved). Medians
+(min–max).
+
+lavapipe, 3 runs a side:
+
+| Scene | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| Points, before | 0.340 s (0.320–0.479) | 0.028 s (0.028–0.030) | 0.388 s (0.308–0.461) | 127 MiB (127–128) |
+| Points, after | 0.366 s (0.357–0.426) | 0.025 s (0.024–0.028) | 0.404 s (0.336–0.672) | 127 MiB (127–129) |
+| Box plots, before | 1.257 s (1.140–1.280) | 0.035 s (0.031–0.035) | 0.714 s (0.633–0.735) | 148 MiB |
+| Box plots, after | 1.123 s (0.870–1.217) | 0.036 s (0.030–0.037) | 0.641 s (0.573–0.738) | 149 MiB |
+
+The points scene's first SVG export with marks: 0.473 s (0.423–0.517)
+before, 0.519 s (0.417–0.521) after; the PDF export 0.044 s (0.038–0.048)
+and 0.043 s (0.041–0.048). The files are the same size (SVG 81,168 B, PDF
+66,696 B).
+
+Chromium + SwiftShader, `points-linear`, 5 runs a side:
+
+| Side | First frame | Later frame | First pick |
+|---|---:|---:|---:|
+| Before | 754 ms (582–1027) | 166 ms (94–260) | 290 ms (147–376) |
+| After | 756 ms (545–878) | 138 ms (99–241) | 304 ms (161–446) |
+
+Every difference is inside the spread of the other side.

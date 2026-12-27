@@ -2007,6 +2007,7 @@ mod tests {
                     breaks,
                     break_info,
                     scale_prob,
+                    marker_window,
                 }
             )
             .with(module, wgsl)

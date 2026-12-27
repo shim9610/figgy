@@ -147,7 +147,7 @@ fn fs_pick_ring(in: VsPickRingOut) -> @location(0) vec4<f32> {
 @vertex
 fn vs_sketch(in: VsIn, @builtin(instance_index) inst: u32) -> VsSketchOut {
     let tf = transform;
-    if (!sample_valid(tf, in.x, in.y)) {
+    if (!sample_valid(tf, in.x, in.y) || !marker_kept(tf, data_to_ndc(tf, in.x, in.y))) {
         var masked: VsSketchOut;
         masked.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
         return masked;
@@ -197,7 +197,7 @@ fn fs_sketch(in: VsSketchOut) -> @location(0) vec4<f32> {
 @vertex
 fn vs_constellation_star(in: VsIn, @builtin(instance_index) inst: u32) -> VsConstellationStarOut {
     let tf = transform;
-    if (!sample_valid(tf, in.x, in.y)) {
+    if (!sample_valid(tf, in.x, in.y) || !marker_kept(tf, data_to_ndc(tf, in.x, in.y))) {
         var masked: VsConstellationStarOut;
         masked.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
         return masked;
@@ -252,7 +252,7 @@ fn fs_constellation_star(in: VsConstellationStarOut) -> @location(0) vec4<f32> {
 @vertex
 fn vs_planet(in: VsIn, @builtin(instance_index) inst: u32) -> VsPlanetOut {
     let tf = transform;
-    if (!sample_valid(tf, in.x, in.y)) {
+    if (!sample_valid(tf, in.x, in.y) || !marker_kept(tf, data_to_ndc(tf, in.x, in.y))) {
         var masked: VsPlanetOut;
         masked.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
         return masked;
