@@ -5864,3 +5864,33 @@ the same four shaders measure within each other's run-to-run spread (about
 axis); there the export's other work hides the shader. WARP 1.0.20 draws
 `heatmap_cell_style_render` (8), `heatmap_gap_widths_render` (4) and passes
 `shader_consistency` (11) with this change, with no device loss.
+
+**WARP pin.** #922's `while` search draws on WARP 1.0.21, 1.0.22 and 1.0.23
+(`heatmap_cell_style_render` 8 of 8 each, checked on the same PC, the loaded
+driver string confirming each DLL) and loses the device only on 1.0.20, so
+the loss was a WARP defect fixed in 1.0.21. `ci/setup_windows.py` now pins
+1.0.22 (nupkg SHA-256 checked there). Not 1.0.23: it is the first
+redistributable build, and its README says that with Developer Mode off it
+refuses to load from the executable's directory, which is where the tests
+copy it; 1.0.22 keeps 1.0.20's loading rules. The fixed-bound search stays: it is as
+fast as the `while` on lavapipe and draws on every WARP version tried.
+
+## Chromium SwiftShader check after the 0.20 fix batch (bee6e081 → f3d3b00c)
+
+Every captured pipeline (`ci/shader_compile.cjs`, the descriptors exported by
+`all_shader_compilation_times_and_entry_coverage` at each commit), headless
+Chromium 159.0.8154.112 on SwiftShader, 4-core container, three runs a side.
+The span covers the heat map gap widths and their WARP-safe search (#922,
+#941, #944), the Web Mercator shader set step (#933) and the pattern fill
+alpha (#936). Both sides create 1,029 pipelines with no error.
+
+| Measure | bee6e081, median (runs) | f3d3b00c, median (runs) |
+|---|---:|---:|
+| All pipeline creations | 409.1 s (438.6, 409.1, 360.1) | 404.5 s (408.1, 355.2, 404.5) |
+| All module creations | 2.08 s (2.52, 2.08, 1.84) | 1.95 s (2.02, 1.93, 1.95) |
+| Slowest single pipeline | 9.30 s (10.14, 9.30, 8.14) | 8.38 s (8.38, 8.03, 8.38) |
+
+Every difference lies inside the other side's range. Per entry, the largest
+moves are the field cell style data pick (11.8 → 10.4 s) and the selected
+labelled field data pipeline (7.7 → 8.2 s), each within its own run-to-run
+spread. No pipeline approaches the 30 s budget.
