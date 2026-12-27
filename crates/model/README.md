@@ -23,7 +23,8 @@ The Cargo package is **`figgy-model`**; its Rust import is **`model`**.
 model = { package = "figgy-model", version = "0.13" }
 ```
 
-This README describes 0.13.4. To build against the repository's default
+This README describes 0.14.0-beta.1, which is not on crates.io: the latest
+release there is 0.13.4. To build against the repository's default
 branch, `master`, replace `version` with `git = "https://github.com/shim9610/figgy"`,
 or, for a local checkout, with `path = "../figgy/crates/model"`. Code written for 0.12, the release that
 shipped with figgy-renderer 0.18, needs the changes listed in the 0.19 entry

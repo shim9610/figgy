@@ -11,7 +11,10 @@ at the time. The first crates.io publication is recorded below.
 
 [Usage and gallery](README.md) · [Backend verification](ci/STATUS.md)
 
-## Unreleased — renderer 0.20.0
+## 0.20.0-beta.1 — renderer 0.20.0-beta.1 / model 0.14.0-beta.1 / figgy 0.17.0-beta.1
+
+The first beta of 0.20 on `master` for feedback, not published to crates.io
+or npm. The entries below are the whole 0.20 cycle so far.
 
 - **A fill pattern over a translucent fill looks the same on screen, in PNG and in SVG and PDF** ([#936](https://github.com/shim9610/figgy/issues/936)). The draw mixed the pattern's ink into the fill's colour and kept the fill's alpha, so on a pattern line the ink replaced the fill and stayed pale; the vector exports laid the ink at the fill's alpha over the fill (`#D65414` at 0.35 with a `#762E0B` pattern on white: `#CFB6A9` on screen, `#C58D72` in PDF). `fill_pattern_apply` now lays the ink, at the fill's alpha, over the fill and returns the grown alpha, as the exports do, for bars, range bars, boxes, violins and line area fills; the automatic contrast ink is the fill's colour darkened or lightened at full alpha, scaled by the fill's alpha in every output, and a legend swatch's pattern takes the fill's alpha too. Patterned translucent category and range bars were also written fully opaque in SVG and PDF (their emit record still said opaque after #823); they keep their alpha now. Present since fill patterns (#790) met translucent fills (#823); opaque fills draw as before (radial slices are opaque and unchanged).
   - *Shaders.* `fill_pattern_apply` gains the fill's alpha and returns a `vec4` (straight colour, alpha); its six callers pass it through. `bar_emit.wgsl` marks a patterned bar's body as keeping its alpha. No binding, layout, entry point or pipeline changes; the prewarm contract is regenerated (source keys only).
