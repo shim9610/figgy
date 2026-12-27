@@ -5637,6 +5637,9 @@ mod pixel_offset_tests {
                 filled([2.0, 0.0])
             ]),
             Ok(())
+        );
+    }
+}
 
 /// Fill patterns on violins and line fills, and the median's dash (#901).
 #[cfg(test)]
