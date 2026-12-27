@@ -849,6 +849,11 @@ fn run_suite(name: &str, config: Config, series: Vec<SeriesConfig>, size: (u32, 
     });
     eprintln!("{}", tally.summary(&format!("resident/{name} config")));
     for index in 0..series.len() {
+        // A fresh renderer per series: one renderer that has built every
+        // family's pipelines for the leaves before (each render type
+        // variant builds its own) lost WARP's device when the heat map
+        // series built its cell style pipeline. Every leaf still runs.
+        panel = Panel::new(&config, &series, size);
         let part = run(
             &format!("{name} series[{index}] ({}): ", series[index].series_id),
             &series[index],
