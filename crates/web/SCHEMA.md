@@ -147,6 +147,7 @@ GPU 컬럼 풀에 올리지 않는 비상주(스트리밍) 컬럼 등록, 원본
 | `breaks.style` (AxisBreakStyle) | `"Continuous"` `"Panels"` |
 | `breaks.mark` (BreakMark) | `"None"` `{ "Slash": { "size": 6.0, "width": 1.0 } }` `{ "Slash": { "size": 6.0, "color": { ... }, "width": 1.0 } }` |
 | `breaks.ranges[].interval_after` (number) | 자른 구간 위쪽 조각의 주 눈금 간격, 표시 단위 (생략 = 축의 눈금 계획, #831) |
+| `breaks.ranges[].minor_count_after` (number) | 자른 구간 위쪽 조각의 주 눈금 사이 보조 눈금 수, 0이면 없음 (생략 = 축의 `minor_count`, 선형 축, #938) |
 | `breaks.sizing` (PieceSizing) | `"by_value"` `"equal"` `{ "weights": [1.0, 9.0] }` (#205) |
 | `tick` (TickVisibility) | `"None"` `"Outside"` `"Inside"` `"Both"` |
 | `format` (LabelFormat) | `"Decimal"` `"Scientific"` `"Power"` `{ "Timestamp": { ... } }` `"Degrees"` `"Radians"` `"Percent"` `{ "Plain": {} }` `{ "Plain": { "decimals": 1, "trim_zeros": true } }` `{ "Auto": {} }` `{ "Auto": { "uniform_decimals": false, "notation": "Scientific", "exponent_low": -5, "exponent_high": 6 } }` |

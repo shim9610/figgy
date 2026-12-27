@@ -1243,6 +1243,9 @@ pub struct PieceTicks {
     pub low: f64,
     pub high: f64,
     pub spacing: f64,
+    /// The piece's lower edge in data units, before a unit (#938): the
+    /// value the cut below it ends at, which pairs the piece with that cut.
+    pub data_low: f64,
 }
 
 /// The pieces of a broken linear axis whose pieces have scales of their
@@ -1269,15 +1272,12 @@ pub fn piece_ticks(
         return None;
     }
     let span = axis.max - axis.min;
-    let mut out = [PieceTicks {
-        low: 0.0,
-        high: 0.0,
-        spacing: 1.0,
-    }; crate::config::MAX_AXIS_BREAKS + 1];
+    let mut out = [EMPTY_PIECE; crate::config::MAX_AXIS_BREAKS + 1];
     let mut count = 0;
     for (drawn, raw) in map.pieces().zip(map.raw_pieces()) {
         let (a, b) = (axis.min + raw.0 * span, axis.min + raw.1 * span);
-        let given = interval_after_cut_below(cuts, a.min(b), span.abs());
+        let data_low = a.min(b);
+        let given = cut_below(cuts, data_low, span.abs()).map(|cut| cut.interval_after);
         let (a, b) = axis.shown_interval(a, b);
         let (low, high) = (a.min(b), a.max(b));
         if !(high > low) {
@@ -1301,6 +1301,7 @@ pub fn piece_ticks(
         out[count] = PieceTicks {
             low,
             high,
+            data_low,
             spacing: match given {
                 Some(Some(step)) if walks(step) => step,
                 // With intervals set on the cuts, the axis' own interval is
@@ -1315,21 +1316,79 @@ pub fn piece_ticks(
     (count > 0).then_some((out, count))
 }
 
-/// The interval the cut below a piece sets for it (#831): `Some` with the
-/// interval of the highest cut whose upper edge is at or below `low`, the
-/// piece's lower edge in data units, or `None` for the lowest piece, which
-/// has no cut below. Matching by value keeps the pairing on a reversed axis
-/// and when a cut outside the range is dropped from the map.
-fn interval_after_cut_below(
+const EMPTY_PIECE: PieceTicks = PieceTicks {
+    low: 0.0,
+    high: 0.0,
+    spacing: 1.0,
+    data_low: 0.0,
+};
+
+/// The cut below a piece, whose settings are the piece's (#831, #938): the
+/// highest cut whose upper edge is at or below `low`, the piece's lower
+/// edge in data units, or `None` for the lowest piece, which has no cut
+/// below. Matching by value keeps the pairing on a reversed axis and when
+/// a cut outside the range is dropped from the map.
+fn cut_below(
     cuts: &[crate::config::AxisBreak],
     low: f64,
     span: f64,
-) -> Option<Option<f64>> {
+) -> Option<&crate::config::AxisBreak> {
     let tolerance = 1e-9 * span.max(f64::MIN_POSITIVE);
     cuts.iter()
         .filter(|cut| cut.from.max(cut.to) <= low + tolerance)
         .max_by(|x, y| x.from.max(x.to).total_cmp(&y.from.max(y.to)))
-        .map(|cut| cut.interval_after)
+}
+
+/// The minor ticks per major interval the piece whose lower edge is
+/// `data_low` draws (#938): the `minor_count_after` of the cut below it,
+/// else the axis' `minor_count`, clamped as [`drawn_minor_count`] clamps
+/// the axis' own.
+fn piece_minor_count(
+    axis: &AxisOptions,
+    cuts: &[crate::config::AxisBreak],
+    data_low: f64,
+) -> usize {
+    cut_below(cuts, data_low, (axis.max - axis.min).abs())
+        .and_then(|cut| cut.minor_count_after)
+        .unwrap_or(axis.minor_count)
+        .min(MAX_MINOR_SUBDIVISIONS - 1)
+}
+
+/// The pieces of a broken walkable linear axis that walk the axis' one
+/// grid ([`piece_ticks`] is `None`), each with that grid's spacing: the
+/// pieces minor counts of their own split (#938). `None` on an axis that
+/// is not broken, linear and walkable.
+fn shared_pieces(
+    axis: &AxisOptions,
+) -> Option<([PieceTicks; crate::config::MAX_AXIS_BREAKS + 1], usize)> {
+    if axis.scale != AxisScale::Linear || axis.categories.is_some() || !walkable_range(axis) {
+        return None;
+    }
+    let map = crate::layout::BreakMap::cuts(axis);
+    if !map.is_broken() {
+        return None;
+    }
+    let span = axis.max - axis.min;
+    let spacing = effective_major_spacing(axis);
+    let mut out = [EMPTY_PIECE; crate::config::MAX_AXIS_BREAKS + 1];
+    let mut count = 0;
+    for raw in map.raw_pieces() {
+        let (a, b) = (axis.min + raw.0 * span, axis.min + raw.1 * span);
+        let data_low = a.min(b);
+        let (a, b) = axis.shown_interval(a, b);
+        let (low, high) = (a.min(b), a.max(b));
+        if !(high > low) || count == out.len() {
+            continue;
+        }
+        out[count] = PieceTicks {
+            low,
+            high,
+            spacing,
+            data_low,
+        };
+        count += 1;
+    }
+    (count > 0).then_some((out, count))
 }
 
 /// The majors of `ladder` over the guarded log range `min..max`: whole
@@ -1710,11 +1769,12 @@ enum MinorWalk {
         grid: LinearGridIter,
         subdivisions: f64,
     },
-    /// One minor grid per piece (#205), as [`MajorWalk::Pieces`].
+    /// One minor grid per piece (#205), as [`MajorWalk::Pieces`], each
+    /// with the subdivisions of its own major interval (#938).
     Pieces {
         grids: [Option<LinearGridIter>; crate::config::MAX_AXIS_BREAKS + 1],
         at: usize,
-        subdivisions: f64,
+        subdivisions: [f64; crate::config::MAX_AXIS_BREAKS + 1],
     },
     Log(LogMinors),
     LogMultiples(LogMultiples),
@@ -1766,7 +1826,7 @@ impl MinorWalk {
                 let grid = grids.get_mut(*at)?;
                 match grid.as_mut().and_then(|g| g.next()) {
                     Some((index, value)) => {
-                        if index.rem_euclid(*subdivisions) != 0.0 {
+                        if index.rem_euclid(subdivisions[*at]) != 0.0 {
                             return Some(value);
                         }
                     }
@@ -1792,35 +1852,50 @@ impl MinorWalk {
 /// [`LogLadder::Decades`], 3, 4, 6, 7, 8 and 9 × 10^k for
 /// [`LogLadder::OneTwoFive`], none for [`LogLadder::AllMantissas`].
 pub(crate) fn minor_ticks(axis: &AxisOptions) -> MinorTicks {
-    if axis.minor_count == 0 || axis.categories.is_some() || axis.genomic.is_some() {
+    let cuts = axis.breaks.as_ref().map_or(&[][..], |b| &b.ranges[..]);
+    let piece_counts = cuts.iter().any(|cut| cut.minor_count_after.is_some());
+    let any = axis.minor_count > 0 || cuts.iter().any(|cut| cut.minor_count_after > Some(0));
+    if !any || axis.categories.is_some() || axis.genomic.is_some() {
         return MinorTicks(MinorWalk::Empty, None);
     }
     let unit = axis.effective_unit();
     let descending = unit.is_some_and(|unit| unit.scale < 0.0);
-    if let Some((pieces, count)) = piece_ticks(axis) {
-        let subdivisions = drawn_minor_count(axis) + 1;
-        let max_intervals = MAX_MAJOR_INTERVALS
-            .saturating_mul(subdivisions)
-            .saturating_add(1);
+    // A broken linear axis whose pieces walk majors of their own (#205,
+    // #831), or whose cuts set minor counts (#938), walks one minor grid
+    // per piece, each with its own count.
+    let pieces = piece_ticks(axis).or_else(|| piece_counts.then(|| shared_pieces(axis)).flatten());
+    if let Some((pieces, count)) = pieces {
         let mut grids: [Option<LinearGridIter>; crate::config::MAX_AXIS_BREAKS + 1] =
             [None, None, None, None];
+        let mut subdivisions = [1.0; crate::config::MAX_AXIS_BREAKS + 1];
         for (k, piece) in pieces[..count].iter().enumerate() {
-            grids[piece_slot(k, count, descending)] = LinearGrid::new(
-                piece.low,
-                piece.high,
-                piece.spacing / subdivisions as f64,
-                max_intervals,
-            )
-            .map(|grid| grid.walk(descending));
+            let slot = piece_slot(k, count, descending);
+            let n = piece_minor_count(axis, cuts, piece.data_low) + 1;
+            subdivisions[slot] = n as f64;
+            let max_intervals = MAX_MAJOR_INTERVALS.saturating_mul(n).saturating_add(1);
+            grids[slot] = (n > 1)
+                .then(|| {
+                    LinearGrid::new(
+                        piece.low,
+                        piece.high,
+                        piece.spacing / n as f64,
+                        max_intervals,
+                    )
+                })
+                .flatten()
+                .map(|grid| grid.walk(descending));
         }
         return MinorTicks(
             MinorWalk::Pieces {
                 grids,
                 at: 0,
-                subdivisions: subdivisions as f64,
+                subdivisions,
             },
             unit,
         );
+    }
+    if axis.minor_count == 0 {
+        return MinorTicks(MinorWalk::Empty, None);
     }
     let walk = match axis.scale {
         AxisScale::Linear | AxisScale::WebMercator => {

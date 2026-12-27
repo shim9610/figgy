@@ -609,6 +609,60 @@ mod break_map_tests {
         assert!(!majors.contains(&502.0), "{majors:?}");
     }
 
+    // #938: a cut sets the minor count of the piece above it; the lowest
+    // piece keeps the axis' count, and an axis whose cuts set none draws
+    // the minors it drew before, also with pieces of their own.
+    #[test]
+    fn a_cut_sets_the_minor_count_of_the_piece_above_it() {
+        let minors =
+            |a: &crate::config::AxisOptions| crate::internal::chrome::minor_tick_values_of(a, None);
+        // A control at 0 alone below the cut, doses from 10 up.
+        let mut a = axis(-1.0, 100.0, &[(1.0, 10.0)], 0.04);
+        a.major_spacing = 10.0;
+        a.minor_count = 4;
+        let before = minors(&a);
+        assert!(before.iter().any(|v| *v < 1.0) && before.iter().any(|v| *v > 10.0));
+        // Unset counts change nothing, nor does a count equal to the axis'.
+        a.breaks.as_mut().unwrap().ranges[0].minor_count_after = Some(4);
+        assert_eq!(minors(&a), before);
+        // No minors below the cut; four per major above it.
+        a.minor_count = 0;
+        let after = minors(&a);
+        assert!(!after.iter().any(|v| *v < 1.0), "{after:?}");
+        assert_eq!(
+            after,
+            before
+                .iter()
+                .copied()
+                .filter(|v| *v > 10.0)
+                .collect::<Vec<_>>()
+        );
+        assert!(!after.is_empty());
+        // The other way round: minors below the cut only, and a cut whose
+        // count is 0 on an axis that draws them.
+        a.minor_count = 4;
+        a.breaks.as_mut().unwrap().ranges[0].minor_count_after = Some(0);
+        let below = minors(&a);
+        assert_eq!(
+            below,
+            before
+                .iter()
+                .copied()
+                .filter(|v| *v < 1.0)
+                .collect::<Vec<_>>()
+        );
+        // Pieces with intervals of their own (#831) take the counts too.
+        a.breaks.as_mut().unwrap().ranges[0].interval_after = Some(20.0);
+        a.breaks.as_mut().unwrap().ranges[0].minor_count_after = Some(1);
+        let own = minors(&a);
+        assert!(own.contains(&30.0) && !own.contains(&20.0), "{own:?}");
+        assert!(!own.contains(&25.0), "{own:?}");
+        // The pairing follows the value on an inverted axis.
+        let mut r = a.clone();
+        r.inverted = true;
+        assert_eq!(minors(&r), own);
+    }
+
     #[test]
     fn piece_sizing_is_validated() {
         use crate::config::{AxisBreakStyle, PieceSizing};
