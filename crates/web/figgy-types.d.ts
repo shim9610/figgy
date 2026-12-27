@@ -1065,8 +1065,12 @@ export interface FiggyRichSegment {
     math_parent?: FiggyMathSlot | null;
     series_id?: string | null;
     swatch_pattern?: FiggyFillPattern | null;
-    /** Outline of a legend swatch, its width in em of the segment's font size (#825). */
+    /** Outline of a legend mark, its width in em of the segment's font size (#825): inside the square of a swatch, a ring around any other glyph (#921). */
     swatch_outline?: FiggySwatchOutline | null;
+    /** The inside of an open marker glyph, drawn under it (#921). */
+    swatch_ground?: FiggyColor | null;
+    /** A swatch drawn this many em wide instead of square, 0.1 to 8 (#924). */
+    swatch_width_em?: number | null;
 }
 
 export interface FiggySwatchOutline {

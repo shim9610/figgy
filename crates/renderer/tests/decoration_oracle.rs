@@ -1904,6 +1904,10 @@ impl Painter {
             if let Some(outline) = segment.swatch_outline.as_mut() {
                 outline.color = c;
             }
+            // So is an open marker's ground (#921).
+            if segment.swatch_ground.is_some() {
+                segment.swatch_ground = Some(c);
+            }
         }
     }
 

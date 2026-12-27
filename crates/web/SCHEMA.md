@@ -1387,7 +1387,13 @@ stroke in SVG and PDF.
 A legend symbol segment of an outlined bar, range bar or box carries
 `"swatch_outline": { "color": …, "width_em": 0.07 }` (#825, omitted when
 unset): the outline drawn inside the swatch, its width in em of the
-segment's font size (0.01 to 1). Any rich text (a legend, a title, an
+segment's font size (0.01 to 1). On a marker glyph (#921) the same key is a
+ring outside the glyph's edge: the mark of a marker with an outline, or of
+a histogram, polygon, fish, ribbon band or tile glyph with one. An open
+marker's glyph carries `"swatch_ground": color` (#921, omitted when
+unset), its inside drawn under it. `"swatch_width_em"` (#924, 0.1 to 8,
+omitted when unset) draws a swatch as a rectangle that many em wide,
+with its pattern and outline across it; a legend refresh keeps it. Any rich text (a legend, a title, an
 annotation) takes `"line_height_em"` (0.8 to 4, omitted when unset), the
 least baseline-to-baseline distance between its lines in font sizes;
 without it the spacing is the one every text had before. A radial chart

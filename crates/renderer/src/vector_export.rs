@@ -1317,6 +1317,34 @@ impl GlyphSink for VectorSink<'_> {
         self.source = Some(ch);
     }
 
+    /// The glyph filled and stroked `2 * reach` wide in `color`, the stroke
+    /// under the fill: the raster's stroked mask as a path (#921). It
+    /// carries no text, so the mark's character is written once.
+    fn glyph_ring(
+        &mut self,
+        font: FontRef<'static>,
+        glyph: u16,
+        size: f32,
+        script: bool,
+        pen: (f32, f32),
+        color: &Color,
+        reach: f32,
+    ) {
+        let pen = [pen.0 - self.text_origin[0], pen.1 - self.text_origin[1]];
+        let pixel_scale = self.scale * self.carried;
+        let hint = crate::text_render::glyph_hinting(font, size, pixel_scale, script);
+        self.out.glyph(
+            font,
+            glyph,
+            None,
+            size,
+            hint,
+            pen,
+            *color,
+            Some((*color, 2.0 * reach)),
+        );
+    }
+
     fn rect(&mut self, r: RectF, color: &Color) {
         let r = RectF {
             x: r.x - self.text_origin[0],
@@ -2559,6 +2587,19 @@ impl GlyphSink for PartsTwin<'_> {
         if pen[0].is_finite() && pen[1].is_finite() && size.is_finite() && size > 0.0 {
             (self.out)(WrittenPart::Glyph(pen));
         }
+    }
+
+    fn glyph_ring(
+        &mut self,
+        font: FontRef<'static>,
+        glyph: u16,
+        size: f32,
+        script: bool,
+        pen: (f32, f32),
+        color: &Color,
+        _: f32,
+    ) {
+        self.glyph(font, glyph, size, script, pen, color);
     }
 
     fn rect(&mut self, r: RectF, _: &Color) {

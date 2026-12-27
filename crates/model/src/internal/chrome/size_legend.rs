@@ -164,7 +164,7 @@ impl<'a> Source<'a> {
             outline_color: scatter
                 .outline_color
                 .unwrap_or(legend.color.unwrap_or(scatter.point_color)),
-            outline_width: scatter.outline_width.unwrap_or(2.0 * MARKER_STROKE_HALF_PX),
+            outline_width: scatter.outline_width.unwrap_or(MARKER_OUTLINE_WIDTH_PX),
             ground: scatter.ground,
             outlined: scatter.outline_color.is_some() || scatter.outline_width.is_some(),
             values,
@@ -630,12 +630,16 @@ pub const MARKER_STAR_SCALE: f32 = 1.462_850_3;
 /// Half the default width of a marker's outline in logical pixels, as the
 /// marker shaders draw it, before the display or export scale (#822).
 const MARKER_STROKE_HALF_PX: f32 = 0.75;
+
+/// A marker outline's width when its series sets none (#821), in logical
+/// pixels.
+pub(crate) const MARKER_OUTLINE_WIDTH_PX: f32 = 2.0 * MARKER_STROKE_HALF_PX;
 /// The points of a circle marker's outline.
 const CIRCLE_POINTS: usize = 64;
 
 /// The base shape the marker shaders draw `shape` with, and whether it is
 /// filled.
-fn base_shape(shape: &ScatterShape) -> (u8, bool) {
+pub(crate) fn base_shape(shape: &ScatterShape) -> (u8, bool) {
     match shape {
         ScatterShape::Circle => (0, false),
         ScatterShape::CircleFilled => (0, true),

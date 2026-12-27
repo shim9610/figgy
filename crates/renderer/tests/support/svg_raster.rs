@@ -21,8 +21,8 @@
 
 use std::collections::HashMap;
 use tiny_skia::{
-    FillRule, Mask, Paint, PathBuilder, Pixmap, PixmapPaint, Rect as SkRect, Stroke, StrokeDash,
-    Transform,
+    FillRule, LineJoin, Mask, Paint, PathBuilder, Pixmap, PixmapPaint, Rect as SkRect, Stroke,
+    StrokeDash, Transform,
 };
 
 /// One tag: its name and attributes, and whether it closes or is
@@ -582,24 +582,19 @@ pub fn rasterize(svg: &str) -> renderer::RasterImage {
                 let Some(p) = tag.get("d").and_then(path) else {
                     continue;
                 };
+                // A path inside a text group (a legend swatch's outline,
+                // pattern or ground) is placed by the group's transform.
+                let at = text.unwrap_or_default();
                 if let Some(id) = tag
                     .get("fill")
                     .and_then(|f| f.strip_prefix("url(#"))
                     .map(|f| f.trim_end_matches(')'))
                 {
                     let (cell, corner) = &patterns[id];
-                    fill_tiled(
-                        target!(),
-                        &p,
-                        Transform::identity(),
-                        mask,
-                        cell,
-                        *corner,
-                        1.0,
-                    );
+                    fill_tiled(target!(), &p, at, mask, cell, *corner, 1.0);
                     continue;
                 }
-                paint_shape(target!(), tag, &p, Transform::identity(), mask);
+                paint_shape(target!(), tag, &p, at, mask);
             }
             ("circle", false) => {
                 let Some(p) = PathBuilder::from_circle(tag.num("cx"), tag.num("cy"), tag.num("r"))
@@ -633,14 +628,32 @@ pub fn rasterize(svg: &str) -> renderer::RasterImage {
                 else {
                     continue;
                 };
+                let at = text
+                    .unwrap_or_default()
+                    .pre_translate(tag.num("x"), tag.num("y"));
+                // A stroke painted under the fill (`paint-order="stroke"`):
+                // a text outline (#357) or a legend mark's ring (#921).
+                if let Some(s) = tag
+                    .get("stroke")
+                    .and_then(|s| color(s, tag.get("stroke-opacity")))
+                {
+                    let mut paint = Paint {
+                        anti_alias: true,
+                        ..Paint::default()
+                    };
+                    paint.set_color_rgba8(s[0], s[1], s[2], s[3]);
+                    let stroke = Stroke {
+                        width: tag.num("stroke-width"),
+                        line_join: LineJoin::Round,
+                        ..Stroke::default()
+                    };
+                    target!().stroke_path(glyph, &paint, &stroke, at, mask);
+                }
                 let mut paint = Paint {
                     anti_alias: true,
                     ..Paint::default()
                 };
                 paint.set_color_rgba8(c[0], c[1], c[2], c[3]);
-                let at = text
-                    .unwrap_or_default()
-                    .pre_translate(tag.num("x"), tag.num("y"));
                 target!().fill_path(glyph, &paint, FillRule::Winding, at, mask);
             }
             ("image", false) => {

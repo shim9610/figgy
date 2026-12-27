@@ -36,6 +36,7 @@ pub use tick_format::*;
 mod side_tag;
 pub(crate) use side_tag::*;
 mod size_legend;
+pub(crate) use size_legend::{MARKER_OUTLINE_WIDTH_PX, base_shape as marker_base_shape};
 pub use size_legend::{
     MARKER_SHAPE_SCALE, MARKER_STAR_SCALE, emit_size_legend, size_legend_bounds, size_legend_hit,
     size_legend_markers, size_legend_selection_box,
