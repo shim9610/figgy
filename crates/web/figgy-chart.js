@@ -87,14 +87,33 @@ function vectorText(options) {
   return options?.embedFonts === false ? "text" : "embedded";
 }
 
+// The size on paper of an SVG or PDF export's `options` (#904):
+// `{ width, height?, unit }` with unit "pt" or "mm", the height following
+// the chart's aspect when left out; `[NaN, NaN, ""]` without one.
+function vectorPaper(options) {
+  const paper = options?.paper;
+  if (paper === undefined || paper === null) return [NaN, NaN, ""];
+  const unit = paper.unit ?? "pt";
+  if (unit !== "pt" && unit !== "mm") {
+    throw figgyError("invalid_argument", `unknown paper unit '${unit}': expected pt or mm`);
+  }
+  const height = paper.height ?? NaN;
+  if (typeof paper.width !== "number" || typeof height !== "number") {
+    throw figgyError("invalid_argument", "paper width and height must be numbers");
+  }
+  return [paper.width, height, unit];
+}
+
 // An SVG or PDF export of `chart` on the wasm page `raw`, with the data
-// marks as vector content (#752) and the text as text (#793) when
-// `options` asks for them.
+// marks as vector content (#752), the text as text (#793) and a size on
+// paper (#904) when `options` asks for them.
 function exportVector(raw, chart, format, scale, options) {
   const marks = vectorMarks(options);
   const text = vectorText(options);
-  return runExport(raw, marks || text !== "outlines"
-    ? () => raw._beginExportVector(chart, format, scale, marks, text)
+  const [paperWidth, paperHeight, paperUnit] = vectorPaper(options);
+  return runExport(raw, marks || text !== "outlines" || paperUnit !== ""
+    ? () => raw._beginExportVector(chart, format, scale, marks, text,
+      paperWidth, paperHeight, paperUnit)
     : () => raw._beginExport(chart, format, scale));
 }
 
@@ -291,7 +310,8 @@ export class FiggyPage {
   // as an image; "marks" writes the data marks as vector content (#752).
   // `options.text`: "outlines" (the default) writes glyph paths; "text"
   // writes text, its faces embedded unless `options.embedFonts` is false
-  // (#793).
+  // (#793). `options.paper`: `{ width, height?, unit: "pt" | "mm" }`, the
+  // page's size on paper (#904).
   exportSvg(chart, scale, options) {
     return exportVector(this.raw, chart, "svg", scale, options);
   }

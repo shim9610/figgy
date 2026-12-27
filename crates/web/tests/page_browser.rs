@@ -9,7 +9,8 @@ use wasm_bindgen_test::*;
 
 mod support;
 use support::{
-    canvas_320x240, prepare_export, run_export, run_export_marks, run_export_vector, value,
+    canvas_320x240, prepare_export, run_export, run_export_marks, run_export_paper,
+    run_export_vector, value,
 };
 
 wasm_bindgen_test_configure!(run_in_browser);
@@ -305,6 +306,44 @@ async fn a_vector_export_writes_text_as_text_on_request() {
         .await
         .unwrap_err();
     assert_eq!(support::code(&error).as_deref(), Some("invalid_argument"));
+}
+
+/// An SVG or PDF export on paper (#904) sets the SVG's size and the PDF's
+/// MediaBox in points, millimetres converted; an unknown unit and a side
+/// at zero are refused.
+#[wasm_bindgen_test(async)]
+async fn a_vector_export_takes_a_size_on_paper() {
+    let mut page = page_with(&["a"]).await;
+    page.register_column_f64("x", f64_column(64)).unwrap();
+    page.register_column_f64("y", f64_column(64)).unwrap();
+    page.set_series_json("a", &line_series("s", "x", "y"))
+        .unwrap();
+    let svg = run_export_paper(&mut page, "a", "svg", 1.0, (200.0, 100.0, "pt"))
+        .await
+        .unwrap()
+        .as_string()
+        .expect("an SVG document");
+    assert!(
+        svg.contains("width=\"200pt\" height=\"100pt\""),
+        "{}",
+        &svg[..300]
+    );
+    let pdf = js_sys::Uint8Array::new(
+        &run_export_paper(&mut page, "a", "pdf", 1.0, (85.0, f64::NAN, "mm"))
+            .await
+            .unwrap(),
+    )
+    .to_vec();
+    let has = |bytes: &[u8], needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+    assert!(has(&pdf, b"/MediaBox [0 0 240.945 "), "85 mm wide");
+    let error = run_export_paper(&mut page, "a", "svg", 1.0, (85.0, 40.0, "cm"))
+        .await
+        .unwrap_err();
+    assert_eq!(support::code(&error).as_deref(), Some("invalid_argument"));
+    let error = run_export_paper(&mut page, "a", "pdf", 1.0, (0.0, 40.0, "pt"))
+        .await
+        .unwrap_err();
+    assert_eq!(support::code(&error).as_deref(), Some("invalid_paper_size"));
 }
 
 /// A radial chart's flat slices are written as paths with vector data

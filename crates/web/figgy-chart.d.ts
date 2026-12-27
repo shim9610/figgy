@@ -86,6 +86,23 @@ export interface FiggyExportVectorOptions {
    * embeds its faces).
    */
   embedFonts?: boolean;
+  /**
+   * The page's size on paper (#904): a PDF's `MediaBox`, an SVG's `width`
+   * and `height` (its `viewBox` stays the pixels). Without it the page is
+   * the logical size at 1 px = 0.75 pt. The chart is scaled uniformly to
+   * fit and centred, never stretched or cut. A side that is not finite or
+   * not above zero rejects with `invalid_paper_size`.
+   */
+  paper?: FiggyPaperSize;
+}
+
+/** A size on paper of an SVG or PDF export (#904). */
+export interface FiggyPaperSize {
+  width: number;
+  /** Left out: as tall as the chart's aspect makes it. */
+  height?: number;
+  /** `"pt"` (the default, 1/72 in) or `"mm"`. */
+  unit?: "pt" | "mm";
 }
 
 export interface FiggyMapLink {

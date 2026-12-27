@@ -79,6 +79,7 @@ pub(crate) fn figgy_error_code(error: &renderer::FiggyError) -> std::borrow::Cow
         E::VectorDataUnsupported { .. } => "vector_data_unsupported",
         E::FontEmbeddingRestricted { .. } => "font_embedding_restricted",
         E::VectorTextUnsupported { .. } => "vector_text_unsupported",
+        E::InvalidPaperSize { .. } => "invalid_paper_size",
         E::Monotonic { .. } => "monotonic",
         E::UnknownMonotonicGroup { .. } => "unknown_monotonic_group",
         E::AsyncWaitUnavailable => "async_wait_unavailable",

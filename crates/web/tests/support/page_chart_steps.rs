@@ -181,7 +181,24 @@ pub async fn run_export_vector(
     text: &str,
 ) -> Result<JsValue, JsValue> {
     run_export_steps(page, |page: &mut FiggyPage| {
-        page.begin_export_vector(chart, format, scale, marks, text)
+        page.begin_export_vector(chart, format, scale, marks, text, f64::NAN, f64::NAN, "")
+    })
+    .await
+}
+
+/// [`run_export_vector`] on paper (#904): `paper` is `(width, height,
+/// unit)` as `_beginExportVector` takes them.
+pub async fn run_export_paper(
+    page: &mut FiggyPage,
+    chart: &str,
+    format: &str,
+    scale: f32,
+    paper: (f64, f64, &str),
+) -> Result<JsValue, JsValue> {
+    run_export_steps(page, |page: &mut FiggyPage| {
+        page.begin_export_vector(
+            chart, format, scale, false, "outlines", paper.0, paper.1, paper.2,
+        )
     })
     .await
 }

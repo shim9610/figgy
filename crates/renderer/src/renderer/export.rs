@@ -188,6 +188,9 @@ pub enum ExportScope {
 ///   ([`VectorData`]); the raster exports do not read it.
 /// - `text` is how an SVG or PDF export writes text ([`VectorText`]); the
 ///   raster exports do not read it.
+/// - `paper` is the size an SVG or PDF page has on paper ([`PaperSize`],
+///   #904); `None`, the default, is the logical size at 1 px = 0.75 pt.
+///   The raster exports do not read it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ExportOptions {
@@ -196,6 +199,65 @@ pub struct ExportOptions {
     pub clear: crate::color::Color,
     pub vector_data: VectorData,
     pub text: VectorText,
+    pub paper: Option<PaperSize>,
+}
+
+/// The size of an SVG or PDF export on paper (#904), in points (1/72 in).
+///
+/// A PDF's `MediaBox` is this size; an SVG's `width` and `height` are, in
+/// `pt`, and its `viewBox` stays the export's physical pixels. The chart
+/// is scaled uniformly to fit the paper and centred on it: a paper of
+/// another aspect than the chart leaves the rest of the page empty, and
+/// the chart is never stretched or cut (an SVG viewer places a `viewBox`
+/// the same way, `preserveAspectRatio="xMidYMid meet"`). A width or height
+/// that is not finite or not above zero fails the export with
+/// [`FiggyError::InvalidPaperSize`] before anything is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaperSize {
+    width: f32,
+    height: Option<f32>,
+}
+
+impl PaperSize {
+    /// Points in a millimetre: 72 / 25.4.
+    const POINTS_PER_MM: f32 = 72.0 / 25.4;
+
+    /// `width` by `height` points.
+    pub fn points(width: f32, height: f32) -> Self {
+        Self {
+            width,
+            height: Some(height),
+        }
+    }
+
+    /// `width` by `height` millimetres.
+    pub fn millimetres(width: f32, height: f32) -> Self {
+        Self::points(width * Self::POINTS_PER_MM, height * Self::POINTS_PER_MM)
+    }
+
+    /// `width` points wide, as tall as the chart's aspect makes it: a
+    /// journal's column width.
+    pub fn width_points(width: f32) -> Self {
+        Self {
+            width,
+            height: None,
+        }
+    }
+
+    /// `width` millimetres wide, as tall as the chart's aspect makes it.
+    pub fn width_millimetres(width: f32) -> Self {
+        Self::width_points(width * Self::POINTS_PER_MM)
+    }
+
+    /// The width in points.
+    pub fn width(&self) -> f32 {
+        self.width
+    }
+
+    /// The height in points, or `None` when it follows the chart's aspect.
+    pub fn height(&self) -> Option<f32> {
+        self.height
+    }
 }
 
 /// How a vector export writes text (#793).
@@ -252,6 +314,7 @@ impl ExportOptions {
             clear: Self::TRANSPARENT,
             vector_data: VectorData::Image,
             text: VectorText::Outlines,
+            paper: None,
         }
     }
 
@@ -263,6 +326,7 @@ impl ExportOptions {
             clear: Self::TRANSPARENT,
             vector_data: VectorData::Image,
             text: VectorText::Outlines,
+            paper: None,
         }
     }
 
@@ -293,6 +357,14 @@ impl ExportOptions {
     /// These options with text written as `text` says (#793).
     pub fn with_text(self, text: VectorText) -> Self {
         Self { text, ..self }
+    }
+
+    /// These options with an SVG or PDF page of `paper`'s size (#904).
+    pub fn with_paper(self, paper: PaperSize) -> Self {
+        Self {
+            paper: Some(paper),
+            ..self
+        }
     }
 }
 
@@ -1136,6 +1208,7 @@ impl Renderer {
                 &frame,
                 options.clear,
                 options.text,
+                options.paper,
             )?;
             Ok((frame, out, buffers))
         };
@@ -1471,6 +1544,7 @@ impl Renderer {
                     options.clear,
                     marks,
                     options.text,
+                    options.paper,
                 )
             },
             std::convert::identity,
@@ -1624,6 +1698,7 @@ impl Renderer {
             options.clear,
             marks,
             options.text,
+            options.paper,
         )
         .await
     }

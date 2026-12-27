@@ -96,8 +96,8 @@ impl RadialCache {
     /// `size` is logical pixels. `scale` (at least 0.5) increases actual geometry AND
     /// glyph resolution without changing the layout. Invalid edits do not evict
     /// the last valid snapshot. All chart/model fields participate in reuse.
-    /// Each logical dimension must be at least 160; physical output must fit the
-    /// device texture limit. Model edits need no manual cache invalidation.
+    /// Each logical dimension must be at least 1 (#904); physical output must
+    /// fit the device texture limit. Model edits need no manual cache invalidation.
     pub(crate) fn prepare(
         &mut self,
         chart: &RadialChart,

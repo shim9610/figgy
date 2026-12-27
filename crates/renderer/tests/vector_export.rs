@@ -1496,3 +1496,199 @@ fn a_scaled_subplot_exports_the_text_sizes_it_draws() {
         );
     }
 }
+
+/// Where the export's pixels go on a page of `paper` for a chart of
+/// `natural` points (#904): uniformly scaled to fit and centred, or the
+/// whole page when the height follows the chart.
+fn paper_content(natural: [f32; 2], paper: renderer::PaperSize) -> ([f32; 2], [f32; 4]) {
+    let width = paper.width();
+    let Some(height) = paper.height() else {
+        let page = [width, width * natural[1] / natural[0]];
+        return (page, [0.0, 0.0, page[0], page[1]]);
+    };
+    let fit = (width / natural[0]).min(height / natural[1]);
+    let drawn = [natural[0] * fit, natural[1] * fit];
+    (
+        [width, height],
+        [
+            (width - drawn[0]) * 0.5,
+            (height - drawn[1]) * 0.5,
+            drawn[0],
+            drawn[1],
+        ],
+    )
+}
+
+fn near_page(a: [f32; 2], b: [f32; 2]) -> bool {
+    (a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3
+}
+
+/// The SVG after its `<svg>` element's start tag.
+fn svg_body(svg: &str) -> &str {
+    let start = svg.find("<svg ").unwrap();
+    &svg[start + svg[start..].find(">\n").unwrap()..]
+}
+
+// #904: a size on paper sets the PDF's MediaBox and the SVG's width and
+// height; the viewBox, the body and every part stay as they are. A paper of
+// another aspect centres the chart, scaled uniformly; the width alone
+// takes the chart's aspect. Millimetres are 72 / 25.4 points.
+#[test]
+fn a_paper_size_sets_the_page_and_keeps_the_drawing() {
+    let gpu = gpu();
+    let mut r = renderer(&gpu);
+    let scene = scenes::build(&mut r, SceneKind::Annotations, BIG_DATA_POINTS).unwrap();
+    let chart = Chart::new(scene.config.clone());
+    let logical = chart.config().document_area();
+    let natural = [logical.width as f32 * 0.75, logical.height as f32 * 0.75];
+    let mm = 72.0 / 25.4;
+    let papers = [
+        renderer::PaperSize::width_millimetres(85.0),
+        renderer::PaperSize::points(natural[0] * 2.0, natural[1] * 2.0),
+        renderer::PaperSize::millimetres(85.0, 200.0),
+        renderer::PaperSize::points(1000.0, 100.0),
+    ];
+    assert!((papers[0].width() - 85.0 * mm).abs() < 1e-3);
+    for scale in SCALES {
+        let options = renderer::ExportOptions::document(scale);
+        let source = renderer::ExportSource::chart(&chart, &scene.series);
+        let plain_svg = r.export_svg(source, options).block_on().unwrap();
+        let plain = svg_parts::read(&plain_svg);
+        let plain_pdf = pdf_structure::read(&r.export_pdf(source, options).block_on().unwrap());
+        let plain_parts = pdf_structure::content_parts(&plain_pdf, plain.size);
+        for paper in papers {
+            let context = format!("{paper:?} at {scale}x");
+            let (page, content) = paper_content(natural, paper);
+            let options = options.with_paper(paper);
+            let svg = r.export_svg(source, options).block_on().unwrap();
+            let file = svg_parts::read(&svg);
+            assert_eq!(file.size, plain.size, "{context}: viewBox");
+            assert!(near_page(file.page, page), "{context}: {:?}", file.page);
+            assert_eq!(svg_body(&svg), svg_body(&plain_svg), "{context}: SVG body");
+            assert_eq!(file.parts, plain.parts, "{context}");
+
+            let pdf = pdf_structure::read(&r.export_pdf(source, options).block_on().unwrap());
+            assert!(
+                near_page(pdf.page, page),
+                "{context}: MediaBox {:?}",
+                pdf.page
+            );
+            assert_eq!(
+                pdf_structure::content_parts_on(&pdf, plain.size, content),
+                plain_parts,
+                "{context}: PDF parts"
+            );
+        }
+    }
+    // A paper of the chart's own size in points writes the bytes of no
+    // paper at all.
+    let source = renderer::ExportSource::chart(&chart, &scene.series);
+    let options = renderer::ExportOptions::document(1.0);
+    let same = options.with_paper(renderer::PaperSize::points(natural[0], natural[1]));
+    assert_eq!(
+        r.export_svg(source, same).block_on().unwrap(),
+        r.export_svg(source, options).block_on().unwrap()
+    );
+    assert!(
+        r.export_pdf(source, same).block_on().unwrap()
+            == r.export_pdf(source, options).block_on().unwrap()
+    );
+    r.end_gpu_frame();
+}
+
+// #904: a paper side that is not finite or not above zero fails the
+// vector exports before anything is drawn; the raster exports do not read
+// the paper.
+#[test]
+fn an_invalid_paper_size_is_refused() {
+    let gpu = gpu();
+    let mut r = renderer(&gpu);
+    let scene = scenes::build(&mut r, SceneKind::Annotations, BIG_DATA_POINTS).unwrap();
+    let chart = Chart::new(scene.config.clone());
+    let source = renderer::ExportSource::chart(&chart, &scene.series);
+    for paper in [
+        renderer::PaperSize::points(0.0, 100.0),
+        renderer::PaperSize::points(100.0, -1.0),
+        renderer::PaperSize::millimetres(f32::NAN, 10.0),
+        renderer::PaperSize::width_points(f32::INFINITY),
+    ] {
+        let options = renderer::ExportOptions::document(1.0).with_paper(paper);
+        assert!(
+            matches!(
+                r.export_svg(source, options).block_on(),
+                Err(FiggyError::InvalidPaperSize { .. })
+            ),
+            "{paper:?}"
+        );
+        assert!(
+            matches!(
+                r.export_pdf(source, options).block_on(),
+                Err(FiggyError::InvalidPaperSize { .. })
+            ),
+            "{paper:?}"
+        );
+        assert!(r.export_rgba(source, options).block_on().is_ok());
+    }
+    r.end_gpu_frame();
+}
+
+// #904: a radial chart's SVG and PDF take the paper the same way.
+#[test]
+fn a_radial_chart_exports_on_paper() {
+    let gpu = gpu();
+    let mut rr =
+        harness::RadialHost::with_format(gpu.clone(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
+    let size = (800, 520);
+    let natural = [600.0, 390.0];
+    let chart = scenes::radial::radial_chart();
+    for scale in SCALES {
+        let options = renderer::ExportOptions::document(scale);
+        let plain_svg = rr
+            .radial_with(&chart)
+            .export_svg(size, options)
+            .block_on()
+            .unwrap();
+        let plain = svg_parts::read(&plain_svg);
+        let plain_pdf = pdf_structure::read(
+            &rr.radial_with(&chart)
+                .export_pdf(size, options)
+                .block_on()
+                .unwrap(),
+        );
+        let plain_parts = pdf_structure::content_parts(&plain_pdf, plain.size);
+        for paper in [
+            renderer::PaperSize::width_millimetres(40.0),
+            renderer::PaperSize::millimetres(60.0, 60.0),
+        ] {
+            let context = format!("{paper:?} at {scale}x");
+            let (page, content) = paper_content(natural, paper);
+            let options = options.with_paper(paper);
+            let svg = rr
+                .radial_with(&chart)
+                .export_svg(size, options)
+                .block_on()
+                .unwrap();
+            let file = svg_parts::read(&svg);
+            assert_eq!(file.size, plain.size, "{context}: viewBox");
+            assert!(near_page(file.page, page), "{context}: {:?}", file.page);
+            assert_eq!(svg_body(&svg), svg_body(&plain_svg), "{context}: SVG body");
+            let pdf = pdf_structure::read(
+                &rr.radial_with(&chart)
+                    .export_pdf(size, options)
+                    .block_on()
+                    .unwrap(),
+            );
+            assert!(
+                near_page(pdf.page, page),
+                "{context}: MediaBox {:?}",
+                pdf.page
+            );
+            assert_eq!(
+                pdf_structure::content_parts_on(&pdf, plain.size, content),
+                plain_parts,
+                "{context}: PDF parts"
+            );
+        }
+        rr.end_gpu_frame();
+    }
+}

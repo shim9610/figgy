@@ -286,7 +286,7 @@ impl RadialCache {
         let physical = self.frame_size(chart, size, options.scale)?;
         let mut out = F::create(
             physical,
-            crate::vector_export::page_points(size),
+            crate::vector_export::Page::on_paper(size, options.paper)?,
             options.text,
         )?;
         self.write_vector_blocking(
@@ -309,7 +309,7 @@ impl RadialCache {
         let physical = self.frame_size(chart, size, options.scale)?;
         let mut out = F::create(
             physical,
-            crate::vector_export::page_points(size),
+            crate::vector_export::Page::on_paper(size, options.paper)?,
             options.text,
         )?;
         self.write_vector(

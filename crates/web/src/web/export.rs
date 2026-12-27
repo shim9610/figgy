@@ -12,12 +12,14 @@ impl ChartCtx<'_> {
         scale: f32,
         vector_data: renderer::VectorData,
         text: renderer::VectorText,
+        paper: Option<renderer::PaperSize>,
     ) -> Result<ExportState, JsValue> {
         let source = self.export_source();
-        let options = renderer::ExportOptions::document(scale)
+        let mut options = renderer::ExportOptions::document(scale)
             .with_clear(self.c.clear_color)
             .with_vector_data(vector_data)
             .with_text(text);
+        options.paper = paper;
         ExportState::begin(self.renderer, format, source, options)
     }
 
