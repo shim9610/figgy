@@ -1630,11 +1630,16 @@ impl Renderer {
                 }
                 // A box plot fits its value axis to its record's, outliers'
                 // and points' statistics, as `Chart::auto_fit_layer_union`
-                // fits it (#570); its positions sit on a categorical axis.
+                // fits it (#570), and a numeric position axis to its slots
+                // (#900).
                 for item in &state.series {
-                    if !cfg!(feature = "bar") || item.render_type.box_plot().is_none() {
+                    let Some(boxes) = item
+                        .render_type
+                        .box_plot()
+                        .filter(|_| cfg!(feature = "bar"))
+                    else {
                         continue;
-                    }
+                    };
                     let (x, y) = state.config.series_fit_roles(layer, &item.series_id);
                     if !(x || y) {
                         continue;
@@ -1646,14 +1651,21 @@ impl Renderer {
                         own,
                         std::slice::from_ref(item),
                     )?;
-                    match direction {
-                        crate::data_config::CategoryBarDirection::Vertical if y => {
-                            y_extent.union(&extent)
-                        }
-                        crate::data_config::CategoryBarDirection::Horizontal if x => {
-                            x_extent.union(&extent)
-                        }
-                        _ => {}
+                    let position = crate::chart::slot_position_extent(
+                        &self.pool,
+                        item.box_plot_columns().0,
+                        boxes.slot_width,
+                        boxes.slot_decades,
+                    )?;
+                    let (along_x, along_y) = match direction {
+                        crate::data_config::CategoryBarDirection::Vertical => (position, extent),
+                        crate::data_config::CategoryBarDirection::Horizontal => (extent, position),
+                    };
+                    if x {
+                        x_extent.union(&along_x);
+                    }
+                    if y {
+                        y_extent.union(&along_y);
                     }
                 }
                 // A Feynman diagram fits its vertices' positions, committed

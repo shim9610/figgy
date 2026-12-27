@@ -5334,3 +5334,33 @@ Chromium + SwiftShader, `points-linear`, 5 runs a side:
 | After | 756 ms (545–878) | 138 ms (99–241) | 304 ms (161–446) |
 
 Every difference is inside the spread of the other side.
+
+## Boxes at numeric positions, log slots (#900)
+
+`category_slot_edge` (`common/category_bars.wgsl`) multiplies the position
+by `exp2(±slot_half.x)` when `CategoryBarParams::flags` has the new
+`CATEGORY_FLAG_LOG_SLOT` (a range bar or box series with `slot_decades`),
+and adds half the slot as before otherwise. No binding, bind group layout,
+params field or pipeline is added; the prewarm contract is regenerated.
+
+WGSL bytes of the assembled modules that change (the others are
+byte-identical), basic and full sets alike: +552 bytes each in `bar`,
+`bar_emit`, `bar_letter`, `bar_range_genomic`, `bar_range_polar`,
+`bar_range_polar_genomic`, `ribbon`, `ribbon_flow` and `ribbon_genomic`
+(for example `bar` full 337,979 → 338,531).
+
+lavapipe (Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`, release), scene
+`bars` of `crates/renderer/tests/column_lanes_measure.rs` (f64 columns),
+before = integration/0.20 at c40e6903, 5 runs a side, alternating, each in
+a fresh process. Medians (min–max):
+
+| | First frame | Later frame | First pick | Peak RSS after the first frame |
+|---|---:|---:|---:|---:|
+| before | 0.465 s (0.455–0.471) | 0.013 s (0.013–0.014) | 0.304 s (0.301–0.588) | 150 MiB (150–151) |
+| after | 0.475 s (0.464–0.481) | 0.013 s (0.013–0.014) | 0.311 s (0.308–0.328) | 152 MiB (152–153) |
+
+The first frame's medians are 2% apart with overlapping ranges; the 2 MiB
+peak is the larger bar module. Chromium with SwiftShader was not measured
+for this change: a first run used a stale prewarm contract (so the bar
+module compiled at the first pick, not in the prewarm) and is not valid.
+The final 0.20 run compares the whole shader set with 0.19.8 there.

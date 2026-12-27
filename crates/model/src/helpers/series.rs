@@ -398,6 +398,8 @@ impl SeriesConfig {
                 overrides: None,
                 violin: None,
                 points: None,
+                slot_width: None,
+                slot_decades: None,
             }),
         )
     }
@@ -426,6 +428,7 @@ impl SeriesConfig {
                 progress: None,
                 connector: None,
                 slot_width: None,
+                slot_decades: None,
                 labels: crate::defaults::category_bar_series_labels(),
                 overrides: None,
             }),

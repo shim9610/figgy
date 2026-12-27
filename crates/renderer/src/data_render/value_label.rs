@@ -290,7 +290,11 @@ pub(crate) fn value_label_kind(
 /// The placement of a label of a series [`value_label_kind`] accepted (of
 /// category `category_id`, which a range bar series' row labels have
 /// none of), or `None` when the label is hidden.
-fn label_placement(render_type: &DataRenderType, category_id: Option<&str>) -> Option<u32> {
+fn label_placement(
+    render_type: &DataRenderType,
+    category_id: Option<&str>,
+    index: usize,
+) -> Option<u32> {
     let category_id = category_id.unwrap_or_default();
     let bar_placement = |placement: CategoryBarLabels| match placement {
         CategoryBarLabels::None => None,
@@ -319,11 +323,16 @@ fn label_placement(render_type: &DataRenderType, category_id: Option<&str>) -> O
         DataRenderType::BoxPlot(BoxSeries {
             labels, overrides, ..
         }) => {
+            // On a numeric position axis an override names its box by row
+            // (#900).
             let placement = overrides
                 .as_deref()
                 .unwrap_or(&[])
                 .iter()
-                .find(|o| o.target.category_id == category_id)
+                .find(|o| match o.row {
+                    Some(row) => usize::try_from(row).is_ok_and(|row| row == index),
+                    None => o.target.category_id == category_id,
+                })
                 .and_then(|o| o.labels)
                 .unwrap_or(labels.placement);
             (placement != BoxPlotLabels::None).then_some(VALUE_LABEL_OUTSIDE)
@@ -349,14 +358,18 @@ fn selection_policy(scale: f32) -> ([f32; 4], f32, f32) {
 
 /// How many labels a series of `kind` with the strings `text` draws over
 /// `categories` (the series' axis in order): one per category that has a
-/// string, or for range bars one per string (a label per row, whatever
-/// the position axis), any number (#107 R11).
+/// string, or for range bars, and boxes on a numeric position axis (no
+/// categories, #900), one per string (a label per row), any number
+/// (#107 R11).
 pub(crate) fn value_label_count(
     kind: u32,
     text: &[String],
     categories: &[crate::config::Category],
 ) -> usize {
-    if kind == VALUE_LABEL_KIND_RANGE || kind == VALUE_LABEL_KIND_FLOW {
+    if kind == VALUE_LABEL_KIND_RANGE
+        || kind == VALUE_LABEL_KIND_FLOW
+        || (kind == VALUE_LABEL_KIND_BOXES && categories.is_empty())
+    {
         text.len()
     } else {
         categories.len().min(text.len())
@@ -470,7 +483,7 @@ pub(crate) fn value_label_cells(
         .map(|radar| radar_marker_reach(&radar) * scale);
     for (index, text) in text.iter().take(count).enumerate() {
         let category = categories.get(index).map(|c| c.id.as_str());
-        let placement = label_placement(render_type, category);
+        let placement = label_placement(render_type, category, index);
         let width = atlas.cells.get(index).map_or(0.0, |cell| cell.width);
         let cell = match placement {
             Some(placement) if !text.is_empty() => {

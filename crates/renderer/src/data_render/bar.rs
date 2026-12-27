@@ -636,6 +636,11 @@ pub(crate) const CATEGORY_BAR_MODE_SUPERIMPOSED: u32 = 3;
 /// slot (#826).
 #[cfg(any(test, feature = "bar"))]
 pub(crate) const CATEGORY_FLAG_GAP_FRACTION: u32 = 1;
+/// `CategoryBarParamsGpu::flags`: the slot is logarithmic (#900):
+/// `slot_half.x` is half the slot in log2 units, and its edges are the
+/// position multiplied by `2^(±slot_half.x)`.
+#[cfg(any(test, feature = "bar"))]
+pub(crate) const CATEGORY_FLAG_LOG_SLOT: u32 = 2;
 
 /// The group one category bar series belongs to and its layout: what the
 /// category bar fragment reads beside `Transform`, `Style`, the override

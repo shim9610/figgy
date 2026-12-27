@@ -73,8 +73,9 @@ impl ChartCtx<'_> {
             PickedDataRef::Point { point_index, .. } => {
                 self.point_details(known, series, point_index, &mut result)?;
             }
-            // A box reports its category and its statistics, read back from
-            // the record's GPU columns the draw used.
+            // A box reports its category (on a numeric axis, its position)
+            // and its statistics, read back from the record's GPU columns
+            // the draw used.
             PickedDataRef::HistogramBin {
                 bin_index, half, ..
             } if series.render_type.box_plot().is_some() => {
@@ -547,13 +548,24 @@ impl ChartCtx<'_> {
             renderer::CategoryBarDirection::Vertical => &x_axis.categories,
             renderer::CategoryBarDirection::Horizontal => &y_axis.categories,
         };
-        let category = categories
-            .as_deref()
-            .and_then(|categories| categories.get(*bin_index))
-            .ok_or_else(|| web_error("stale", "selected category no longer exists"))?;
-        result["category_id"] = serde_json::json!(category.id);
-        result["category_label"] = serde_json::json!(category.label);
-        let (_, record_id) = series.box_plot_columns();
+        let (positions, record_id) = series.box_plot_columns();
+        match categories.as_deref() {
+            Some(categories) => {
+                let category = categories
+                    .get(*bin_index)
+                    .ok_or_else(|| web_error("stale", "selected category no longer exists"))?;
+                result["category_id"] = serde_json::json!(category.id);
+                result["category_label"] = serde_json::json!(category.label);
+            }
+            // On a numeric position axis (#900) a box is a row: it reports
+            // its position, read back from the GPU column the draw used.
+            None => {
+                let samples = [(positions.to_string(), *bin_index)];
+                let values = self.renderer.web_read_selection_samples(known, &samples)?;
+                result["position"] =
+                    serde_json::json!(values.first().copied().filter(|v| v.is_finite()));
+            }
+        }
         // The record's present fields, as (name, member column); a
         // violin without boxes has none.
         let mut names = [""; renderer::MAX_RECORD_FIELDS];

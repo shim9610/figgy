@@ -503,12 +503,14 @@ rule_kinds! {
         ViolinOutline => "a violin outline is 0..=8 px wide with channels in 0..=1, its fill opaque",
         BoxPointsColumns => "box points name distinct position and value columns",
         BoxPointsStyle => "box points are 1..=24 px, jittered by 0..=1 and offset by -1..=1 of the half slot, with colour channels in 0..=1",
-        BoxOverride => "a box override names a category of the axis and its own series, once",
+        BoxOverride => "a box override names its own series and, once, a category of the axis or, on a numeric axis, a row",
         BarsAndBoxesInLayer => "a layer draws either category bars or box plots, not both",
         BoxPlotsStacked => "box plots stand side by side: their bar_groups mode must be Grouped, not Stacked or PercentStacked",
         HorizontalBoxPlotsOnOverlay => "horizontal box plots cannot sit on an overlay layer: its own axis is a value axis on y",
-        BoxPlotsAxis => "box plots need a categorical axis: bottom_x for vertical boxes, left_y for horizontal ones",
+        BoxPlotsAxis => "box plots need a categorical, linear or logarithmic position axis: bottom_x for vertical boxes, left_y for horizontal ones",
         BoxPlotsValueAxis => "box plots need a linear numeric value axis",
+        BoxPlotSlotAxis => "a box plot series on a categorical position axis has no slot; on a linear one it needs slot_width, on a logarithmic one slot_decades",
+        BoxPlotSlotWidth => "a box plot slot_width or slot_decades is finite and greater than 0",
         RangeBarColor => "a range bar colour needs channels in 0..=1",
         RangeBarColumns => "a range bar series names its positions (x_column), its end values (y_column), its start values and every optional column",
         RangeBarColumnsDistinct => "the columns of a range bar series are distinct",
@@ -516,7 +518,7 @@ rule_kinds! {
         RangeBarConnector => "a range bar connector is 0..=24 px wide, its colour channels in 0..=1",
         RangeBarStateColors => "range bar direction, state and row colours need channels in 0..=1",
         RangeBarRemainingOpacity => "a range bar's remaining opacity is in 0..=1",
-        RangeBarSlotWidth => "a range bar slot width is finite and greater than 0",
+        RangeBarSlotWidth => "a range bar slot_width or slot_decades is finite and greater than 0",
         RangeBarLabelFormat => "range bar labels need 0..=6 decimals and a one-line suffix of at most 24 characters",
         RangeBarLabel => "a range bar label is one line of at most 160 characters",
         RangeBarContrastInk => "a range bar's contrast ink colours must be opaque",
@@ -535,9 +537,9 @@ rule_kinds! {
         RangeBarsStacked => "range bars stand side by side: their bar_groups mode must be Grouped, not Stacked or PercentStacked",
         HorizontalRangeBarsOnOverlay => "horizontal range bars cannot sit on an overlay layer: its own axis is a value axis on y",
         RangeBarsValueAxis => "range bars need a numeric value axis",
-        RangeBarsPositionAxis => "range bars need a categorical or linear numeric position axis: bottom_x for vertical bars, left_y for horizontal ones",
+        RangeBarsPositionAxis => "range bars need a categorical, linear or logarithmic position axis: bottom_x for vertical bars, left_y for horizontal ones",
         RangeBarConnectorLayer => "a range bar connector needs its series alone in its layer",
-        RangeBarSlotWidthAxis => "a range bar series on a categorical position axis has no slot_width; on a numeric one it needs one",
+        RangeBarSlotWidthAxis => "a range bar series on a categorical position axis has no slot; on a linear one it needs slot_width, on a logarithmic one slot_decades",
         RadarSeriesStyle => "invalid radar series style",
         RadarColor => "a radar colour needs channels in 0..=1",
         RadarLabelFormat => "radar labels need 0..=6 decimals and a one-line suffix of at most 24 characters",
@@ -2862,7 +2864,7 @@ mod tests {
             ),
             (
                 RuleKind::BoxOverride,
-                "a box override names a category of the axis and its own series, once",
+                "a box override names its own series and, once, a category of the axis or, on a numeric axis, a row",
             ),
             (
                 RuleKind::BarsAndBoxesInLayer,
@@ -2878,11 +2880,19 @@ mod tests {
             ),
             (
                 RuleKind::BoxPlotsAxis,
-                "box plots need a categorical axis: bottom_x for vertical boxes, left_y for horizontal ones",
+                "box plots need a categorical, linear or logarithmic position axis: bottom_x for vertical boxes, left_y for horizontal ones",
             ),
             (
                 RuleKind::BoxPlotsValueAxis,
                 "box plots need a linear numeric value axis",
+            ),
+            (
+                RuleKind::BoxPlotSlotAxis,
+                "a box plot series on a categorical position axis has no slot; on a linear one it needs slot_width, on a logarithmic one slot_decades",
+            ),
+            (
+                RuleKind::BoxPlotSlotWidth,
+                "a box plot slot_width or slot_decades is finite and greater than 0",
             ),
             (
                 RuleKind::RangeBarColor,
@@ -2914,7 +2924,7 @@ mod tests {
             ),
             (
                 RuleKind::RangeBarSlotWidth,
-                "a range bar slot width is finite and greater than 0",
+                "a range bar slot_width or slot_decades is finite and greater than 0",
             ),
             (
                 RuleKind::RangeBarLabelFormat,
@@ -2990,7 +3000,7 @@ mod tests {
             ),
             (
                 RuleKind::RangeBarsPositionAxis,
-                "range bars need a categorical or linear numeric position axis: bottom_x for vertical bars, left_y for horizontal ones",
+                "range bars need a categorical, linear or logarithmic position axis: bottom_x for vertical bars, left_y for horizontal ones",
             ),
             (
                 RuleKind::RangeBarConnectorLayer,
@@ -2998,7 +3008,7 @@ mod tests {
             ),
             (
                 RuleKind::RangeBarSlotWidthAxis,
-                "a range bar series on a categorical position axis has no slot_width; on a numeric one it needs one",
+                "a range bar series on a categorical position axis has no slot; on a linear one it needs slot_width, on a logarithmic one slot_decades",
             ),
             (RuleKind::RadarSeriesStyle, "invalid radar series style"),
             (

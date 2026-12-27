@@ -594,13 +594,23 @@ pub struct RangeBarSeries {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub connector: Option<RangeConnector>,
-    /// The slot of one row along a numeric position axis, in data units;
-    /// `None` on a categorical axis, where the slot is one category.
+    /// The slot of one row along a linear numeric position axis, in data
+    /// units; `None` on a categorical axis, where the slot is one category,
+    /// and on a logarithmic one, which takes [`Self::slot_decades`].
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub slot_width: Option<f64>,
+    /// The slot of one row along a logarithmic position axis, in decades
+    /// (#900): a bar at `x` spans `x·10^(−d/2)..x·10^(d/2)`, so every slot
+    /// is equally wide on screen. A slot given as a ratio `r` of its edges
+    /// is `log10(r)` decades. `None` on any other axis.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub slot_decades: Option<f64>,
     /// Where the value labels go and the drawn text of each bar. The
     /// renderer never writes the text; `decimals` and `value_suffix` are
     /// not read.
@@ -687,6 +697,7 @@ impl RangeBarSeries {
             progress: None,
             connector: None,
             slot_width: None,
+            slot_decades: None,
             labels: crate::defaults::category_bar_series_labels(),
             overrides: None,
         }
@@ -737,6 +748,12 @@ impl RangeBarSeries {
     /// Sets [`Self::slot_width`], for chained construction.
     pub fn with_slot_width(mut self, slot_width: Option<f64>) -> Self {
         self.slot_width = slot_width;
+        self
+    }
+
+    /// Sets [`Self::slot_decades`], for chained construction.
+    pub fn with_slot_decades(mut self, slot_decades: Option<f64>) -> Self {
+        self.slot_decades = slot_decades;
         self
     }
 
@@ -911,7 +928,11 @@ pub(crate) fn validate_range_bar_series(series: &SeriesConfig) -> Result<(), cra
     {
         return Err(crate::RuleKind::RangeBarRemainingOpacity);
     }
-    if bars.slot_width.is_some_and(|w| !(w.is_finite() && w > 0.0)) {
+    if [bars.slot_width, bars.slot_decades]
+        .into_iter()
+        .flatten()
+        .any(|w| !(w.is_finite() && w > 0.0))
+    {
         return Err(crate::RuleKind::RangeBarSlotWidth);
     }
     let labels = &bars.labels;
@@ -959,8 +980,9 @@ impl crate::config::Config {
     /// whose mode must be [`CategoryBarMode::Grouped`]. A layer draws
     /// either category bars, box plots or range bars. The position axis
     /// (`bottom_x` for vertical bars, `left_y` for horizontal ones) is
-    /// categorical, with no `slot_width`, or linear numeric, with a
-    /// `slot_width`; the value axis is numeric, linear or logarithmic. A
+    /// categorical, with no slot, linear numeric, with a `slot_width`, or
+    /// logarithmic, with a `slot_decades` (#900); the value axis is
+    /// numeric, linear or logarithmic. A
     /// connector needs its series to be the only range bar series of its
     /// layer (it would cross its neighbours). Each series passes
     /// [`validate_range_bar_series`]. Horizontal range bars cannot sit on an
@@ -1023,10 +1045,8 @@ impl crate::config::Config {
             if value_axis.categories.is_some() {
                 return Err(crate::RuleKind::RangeBarsValueAxis);
             }
-            let categorical = position_axis.categories.is_some();
-            if !categorical && position_axis.scale != AxisScale::Linear {
-                return Err(crate::RuleKind::RangeBarsPositionAxis);
-            }
+            let slot =
+                PositionSlot::of(position_axis).ok_or(crate::RuleKind::RangeBarsPositionAxis)?;
             let connectors = members().any(|s| {
                 s.render_type
                     .range_bars()
@@ -1037,8 +1057,11 @@ impl crate::config::Config {
             }
             for item in members() {
                 validate_range_bar_series(item)?;
-                let slot = item.render_type.range_bars().and_then(|b| b.slot_width);
-                if categorical == slot.is_some() {
+                let bars = item.render_type.range_bars();
+                if !slot.fits(
+                    bars.and_then(|b| b.slot_width),
+                    bars.and_then(|b| b.slot_decades),
+                ) {
                     return Err(crate::RuleKind::RangeBarSlotWidthAxis);
                 }
             }
@@ -1063,5 +1086,40 @@ impl crate::config::Config {
             validate_range_link_series(self, series, item)?;
         }
         Ok(())
+    }
+}
+
+/// The slot a box or range bar position axis takes (#900): one category,
+/// a `slot_width` on a linear numeric axis, or a `slot_decades` on a
+/// logarithmic one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PositionSlot {
+    Category,
+    Width,
+    Decades,
+}
+
+impl PositionSlot {
+    /// The slot `axis` takes as a position axis, or `None` for a scale no
+    /// box or range bar stands on (probability, Web Mercator).
+    pub(crate) fn of(axis: &crate::config::AxisOptions) -> Option<Self> {
+        if axis.categories.is_some() {
+            return Some(Self::Category);
+        }
+        match axis.scale {
+            AxisScale::Linear => Some(Self::Width),
+            AxisScale::Logarithmic => Some(Self::Decades),
+            _ => None,
+        }
+    }
+
+    /// Whether a series with `width` and `decades` set names exactly the
+    /// slot this axis takes.
+    pub(crate) fn fits(self, width: Option<f64>, decades: Option<f64>) -> bool {
+        match self {
+            Self::Category => width.is_none() && decades.is_none(),
+            Self::Width => width.is_some() && decades.is_none(),
+            Self::Decades => width.is_none() && decades.is_some(),
+        }
     }
 }

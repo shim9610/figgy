@@ -1401,6 +1401,8 @@ impl Config {
                     overrides: (!overrides.is_empty()).then_some(overrides),
                     violin: None,
                     points: None,
+                    slot_width: None,
+                    slot_decades: None,
                 }),
             });
             uploads.push(SeriesUpload {

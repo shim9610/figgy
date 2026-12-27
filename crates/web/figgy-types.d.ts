@@ -1340,6 +1340,8 @@ export interface FiggyBoxPlotOverride {
     labels?: FiggyBoxPlotLabels | null;
     /** This category's violin, both halves (#796): outline and fill. */
     violin?: FiggyViolinStyle | null;
+    /** On a numeric position axis, the box's row; `target.category_id` is then empty (#900). */
+    row?: number | null;
 }
 
 export interface FiggyBoxPlotSeries {
@@ -1644,6 +1646,10 @@ export interface FiggyBoxSeries {
     overrides?: FiggyBoxPlotOverride[] | null;
     violin?: FiggyViolin | null;
     points?: FiggyBoxPoints | null;
+    /** The slot of one box on a linear numeric position axis, in data units (#900). */
+    slot_width?: number | null;
+    /** The slot of one box on a logarithmic position axis, in decades (#900). */
+    slot_decades?: number | null;
 }
 
 export interface FiggyCategoryBarSeries {
@@ -1788,6 +1794,8 @@ export interface FiggyRangeBarSeries {
     progress?: FiggyRangeProgress | null;
     connector?: FiggyRangeConnector | null;
     slot_width?: number | null;
+    /** The slot of one row on a logarithmic position axis, in decades (#900). */
+    slot_decades?: number | null;
     labels?: FiggyCategoryBarSeriesLabels;
     /** Per-bar overrides by row (#796); later ones layer over earlier ones. */
     overrides?: FiggyRangeBarOverride[] | null;
