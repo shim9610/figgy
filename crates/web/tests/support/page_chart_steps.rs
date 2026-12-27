@@ -289,3 +289,31 @@ pub async fn auto_fit_all(page: &mut FiggyPage, chart: &str, padding: f64) -> Re
     }
     Ok(())
 }
+
+impl PageChart {
+    /// `selectRegion` (#684) the way `figgy-chart.js` runs it: begin, then
+    /// await each step and continue until the rows are known.
+    pub async fn select_region(
+        &mut self,
+        series: &str,
+        points: &[f32],
+        mode: &str,
+        base: Option<&[u32]>,
+        row_set: Option<&str>,
+    ) -> Result<Vec<u32>, JsValue> {
+        let base = base.map(js_sys::Uint32Array::from);
+        let mut step = self.page.begin_select_region(
+            self.id.clone(),
+            series.into(),
+            points,
+            mode,
+            base,
+            row_set.map(str::to_owned),
+        )?;
+        while !step.is_done() {
+            step.wait().await?;
+            self.page.continue_select_region(&mut step)?;
+        }
+        Ok(js_sys::Uint32Array::from(step.result()).to_vec())
+    }
+}

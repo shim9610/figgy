@@ -1726,6 +1726,24 @@ The shared arcs of a stack have one owner as the shared edges do
 of a wedge (`value_label_wedge`, §5.17) sits past the exposed arc along the
 wedge's middle direction or at its middle radius.
 
+A wedge's coverage (`category_wedge_coverage`, which `category_coverage`
+hands a wedge to) tests each of the four samples half-open against the
+wedge's exact polar ends, `[start, end)` brought into [0, 2π), which
+`category_wedge` sets in the bar's `radii.xy` (a wedge has no corner
+radii; a polar chart emits no vector marks). Each end comes from the value
+the neighbour takes the same end from: a wedge ends at the next grouped
+wedge's start less the gap (exact when there is none), and the last wedge
+of a full slot at the slot's edge, the next category's start. So wedges
+that meet claim each sample once however narrow they are; the sector's
+edge lines, built from each wedge's own sines and cosines, disagreed at a
+shared end by the sine's error, which DX12 allows up to 0.0008 and WARP
+reaches (#666). Across, the sector's radii decide; the distance still
+draws the outline band and any rounded corner wider than half a pixel.
+The samples are placed from the pixel's exact centre (`floor(p) + 0.5`),
+not from the interpolated `local`, which each wedge's quad interpolates a
+little differently: on lavapipe that alone left about one pixel in a
+hundred of a quarter-million-wedge rose a sample short.
+
 `category_bar(row, resolved)` builds the bar on every draw, and the draw,
 the selection and the pick all call it:
 
@@ -2201,6 +2219,23 @@ use (`range_polar_shape` rebuilds the sector for the draw and the
 selection); the shading is the rectangular body's (`range_surface`) with
 no progress fade. Only the body draws: whiskers, connectors, progress and
 labels are refused on a polar chart (`RuleKind::PolarRangeBars`).
+
+A polar body's coverage (`range_polar_coverage`) takes the four samples of
+`category_coverage`, but along the value axis it tests each sample
+half-open against the bar's exact ends: the polar angles of its start and
+end brought into [0, 2π) (horizontal bars), or their radii in render
+pixels (vertical bars), set by `range_polar_bar` in the shape's `radii`
+and carried in `radii.w` and `metrics.w`. One bar's end and the next
+bar's start come from the same value, so they are the same bits, and bars
+that meet claim each sample once however narrow they are. The sector's
+edge lines, built from each bar's own sines and cosines of its own angles,
+disagree where two bars meet by the trigonometric error: on WARP, whose
+sines are coarse, a million intervals round a ring left most pixels empty
+(#666, Windows CI). Across the value axis the lane's radii or the slot's
+angular edges decide, and the distance still draws the outline band and
+any rounded corner wider than half a pixel. Its samples are placed from the
+pixel's exact centre as a rose wedge's are, and the selection ring takes
+the same coverage.
 
 #### Dependency links
 
@@ -3206,6 +3241,13 @@ on lavapipe by about a tenth).
 The same placement serves every genomic module, so lines, fills, markers,
 range bars, ribbons, picks and the dash arc scan follow the compression.
 CPU twins: `GenomicAxis::compress_position` and `expand_position`.
+
+**Filled rows (#668).** A stacked axis with `GenomicRowScale::Fill`
+(which takes no compression) writes the same records instead: per
+segment of a stretched row, by segment index, one zero-length record at
+0 whose `scale` is the row's stretch, so every position of the segment is
+placed past it at that scale. It goes through the compressed pipeline
+kinds (`genomic_compressed` is true for it): no code of its own.
 The NaN and the 1.0 live in the table
 because a browser refuses a NaN constant in WGSL and because the 1.0 must
 not be known to the compiler (below).

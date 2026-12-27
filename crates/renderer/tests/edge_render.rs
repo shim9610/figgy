@@ -1102,3 +1102,25 @@ fn a_streamed_column_is_refused() {
         other => panic!("expected the streamed refusal, got {:?}", other.map(|_| ())),
     }
 }
+
+/// A picked edge's outline and a row set's outlines are as wide in
+/// logical pixels in a 2x export as at 1x: `picked_data` widths arrive
+/// scaled with the config and are not scaled again.
+#[test]
+fn edge_highlights_keep_their_width_at_2x() {
+    let mut renderer = renderer();
+    upload(&mut renderer, &[(0, 1), (2, 3)]);
+    harness::check_highlight_scales(
+        "edges",
+        &mut renderer,
+        chart(None).config(),
+        &edges(EdgeSeries::new("nodes", BLUE, 2.0)),
+        &[nodes(CLEAR)],
+        renderer::PickedDataRef::Edge {
+            source_id: None,
+            series_id: "edges".into(),
+            edge_index: 0,
+        },
+        Some(&[0, 1]),
+    );
+}

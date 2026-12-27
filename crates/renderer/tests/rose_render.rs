@@ -987,3 +987,46 @@ fn a_four_thousand_category_rose_of_four_stacked_series_draws_and_picks() {
         drawn, picked
     );
 }
+
+/// Wedges that meet tile the circle at any width (#666): a rose of a
+/// quarter million full-slot categories, no gap, leaves no pixel of its
+/// disc empty. Each wedge's coverage tests a sample's angle half-open
+/// against the wedge's exact ends, the same bits as its neighbour's; the
+/// sector's edge lines, from each wedge's own sines and cosines, disagreed
+/// at the shared end by the sine's error, which DX12 allows up to 0.0008
+/// and WARP reaches: there such a rose drew speckled, though lavapipe's
+/// exact sines hid it.
+#[test]
+fn meeting_wedges_tile_the_disc_at_any_width() {
+    const N: usize = 1 << 18;
+    let values = vec![10.0; N];
+    let mut r = renderer(&[("one", &values)]);
+    let mut chart = chart(CategoryBarMode::Grouped, N, (0.0, 10.0));
+    {
+        let config = chart.config_mut();
+        config.bottom_x.label_style.visible = false;
+        let groups = config.bar_groups_mut();
+        groups.group_width = 1.0;
+        groups.bar_gap = 0.0;
+    }
+    let img = export(&mut r, &chart, &[bars("one", RED)], 1.0);
+    save("rose-meeting-wedges", &img);
+    let (centre, ring, _) = geometry(&chart, 1.0);
+    // Every sample of a pixel belongs to one wedge, but several wedges
+    // share a pixel there and blend their coverage over one another: four
+    // wedges of one sample each leave 1 − 0.75⁴ of the pixel, alpha 174.
+    // An empty sample (the old speckle) leaves less, an empty pixel none.
+    let covered = |p: [u8; 4]| p[0] > 200 && p[1] < 60 && p[2] < 60 && p[3] >= 170;
+    for k in 0..720 {
+        let a = (k as f64 * 0.5 + 0.25).to_radians();
+        for f in [0.3, 0.5, 0.7, 0.9] {
+            let p = at(centre, a, ring * f);
+            assert!(
+                covered(pixel(&img, p)),
+                "{:?} at {p:?}, {} degrees, {f} of the ring",
+                pixel(&img, p),
+                k as f64 * 0.5 + 0.25
+            );
+        }
+    }
+}

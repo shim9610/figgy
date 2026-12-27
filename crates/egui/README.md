@@ -841,7 +841,7 @@ box while you drag, and on release the GPU selects the rows of the plot's
 point and line series drawn inside it and highlights them. Shift adds to
 the selection, Alt subtracts from it, Shift + Alt keeps the rows in both,
 and Escape clears it. Series the selection does not take (bars, heat maps,
-a genomic axis, a live plot) keep none. `PlotResponse::interaction.region_selected`
+3D, a live plot) keep none. `PlotResponse::interaction.region_selected`
 says the selection changed; read the rows of one series, without a copy,
 with `FiggyContext::region_selection(id, "item0", |rows| ..)`. New data
 uploaded for the plot drops the selection, as it drops a pick.

@@ -44,7 +44,7 @@ fn vs_range_bar_selection_polar(@builtin(vertex_index) vi: u32, @builtin(instanc
 
 @fragment
 fn fs_range_bar_selection_polar(in: RangeVsOut) -> @location(0) vec4<f32> {
-    let cover = category_coverage(in.local, range_polar_shape(in), in.metrics.x);
+    let cover = range_polar_coverage(in);
     if (cover.x <= 0.0) {
         discard;
     }

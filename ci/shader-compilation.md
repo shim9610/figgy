@@ -4815,6 +4815,55 @@ after; min–max over the variants): polar range bar draw 94–119 ms
 typed pick 52–61 ms (rectangular 77–440); the genomic polar draw
 100–176 ms, its picked bar 59–129 ms, its pick 57–62 ms; each new module
 16–34 ms.
+### Exact ends for meeting polar intervals (#666 fix)
+
+`range_polar_coverage` tests a sample's angle (or radius) half-open
+against each polar range bar's exact ends instead of the sector's edge
+lines, so a million intervals round a ring leave no gap on WARP. Only
+`range_bars_polar.wgsl` changes: 3,450 bytes more source in each of the
+two polar range bar modules; no other module, pipeline, binding or
+contract entry changes. lavapipe (Mesa 25.2.8, release, 480 × 360,
+`MESA_SHADER_CACHE_DISABLE=true`), three runs a side, medians (min–max),
+measured on 2026-12-26:
+
+| Scene | First frame | Later frame | First pick | Peak RSS at the end |
+|---|---:|---:|---:|---:|
+| Genes polar, before | 0.658 s (0.53–0.75) | 0.023 s (0.022–0.027) | 0.357 s (0.29–0.42) | 176 MiB (176–177) |
+| Genes polar, after | 0.579 s (0.55–0.66) | 0.023 s (0.023–0.026) | 0.402 s (0.29–0.45) | 177 MiB (177–178) |
+| Genes linear, before | 0.837 s (0.69–0.87) | 0.023 s (0.021–0.029) | 0.357 s (0.35–0.45) | 170 MiB |
+| Genes linear, after | 0.662 s (0.65–0.85) | 0.023 s (0.021–0.025) | 0.349 s (0.34–0.44) | 170 MiB (169–170) |
+
+Every median lies inside the other side's range; the polar scene's peak
+grows by about 1 MiB. The rectangular scene does not compile the changed
+modules. SwiftShader was not measured for this fix; it runs with the
+final measurement of the release.
+
+### Exact ends for meeting rose wedges (#666 fix, second part)
+
+`category_wedge_coverage` gives rose wedges the same half-open test of
+exact ends, and both it and `range_polar_coverage` place their samples from
+the pixel's exact centre. `category_bars.wgsl` grows by 3,214 bytes (about
+half of it comments), spliced into the six bar modules and the three ribbon
+modules; `range_bars_polar.wgsl` and its entry change by under 50 bytes.
+No pipeline, binding or contract entry changes. lavapipe (Mesa 25.2.8,
+release, 480 × 360, `MESA_SHADER_CACHE_DISABLE=true`), before = 913e8888
+(the first part), nine runs a side in alternating order, medians
+(min–max), measured on 2026-12-26:
+
+| Scene | First frame | Later frame | First pick | Peak RSS at the end |
+|---|---:|---:|---:|---:|
+| Bars flat, before | 0.721 s (0.64–0.95) | 0.024 s (0.022–0.029) | 0.475 s (0.42–0.78) | 171 MiB |
+| Bars flat, after | 0.805 s (0.66–0.99) | 0.025 s (0.022–0.028) | 0.444 s (0.38–0.65) | 171 MiB |
+| Rose with labels, before | 1.629 s (1.28–2.68) | 0.030 s (0.025–0.035) | 1.245 s (1.15–1.65) | 208 MiB (208–209) |
+| Rose with labels, after | 1.456 s (1.33–1.99) | 0.030 s (0.025–0.034) | 1.262 s (1.11–1.73) | 208 MiB (208–209) |
+| Genes polar, before | 0.687 s (0.65–0.75) | 0.026 s (0.024–0.032) | 0.394 s (0.31–0.49) | 177 MiB |
+| Genes polar, after | 0.820 s (0.49–1.01) | 0.028 s (0.023–0.034) | 0.324 s (0.28–0.46) | 178 MiB |
+
+Every median lies inside the other side's range, and the first frame moves
+both ways (bars and genes up, the rose down), so the change is within the
+spread on lavapipe; peak memory moves by at most 1 MiB. SwiftShader was not
+measured for this fix; it runs with the final measurement of the release.
+
 ## Flow layout, stacked rows and compressed introns (#678, #668, #670)
 
 Before = integration/0.20 at 4848167a (ribbons, #649), after = this
@@ -5204,3 +5253,31 @@ Cost with the data (`a_million_rows_with_large_lassos`, lavapipe): one
 million rows take 40–46 ms with a 64-vertex lasso and 0.51–0.68 s with a
 1024-vertex one (rows times vertices; nothing is capped, rule 10). Chromium
 with SwiftShader is measured in the 0.20 final run.
+
+### Genomic axes (#684, #645)
+
+A series on a genomic axis selects through `pick_select_region_genomic`:
+the genomic nearest pick's fragments (`common/genomic.wgsl`,
+`nearest_project_genomic.wgsl`) and the same `region_entry.wgsl`, with
+one compute pipeline per shader set and one bind group layout (group 2:
+the region, the start table and the segment columns), created by the
+first selection of a genomic series and never prewarmed. No fragment
+changed; a chart that selects no genomic series compiles nothing new.
+
+| Module | Basic | Full |
+|---|---:|---:|
+| Genomic region selection, WGSL bytes | 51,033 | 68,424 |
+
+`crates/renderer/tests/genomic_render.rs`,
+`measure_genomic_region_selection` (ignored; run alone with
+`--ignored --nocapture`): 100,000 rows on 23 segments, a 64-vertex lasso,
+three fresh processes on lavapipe (Mesa 25.2.8,
+`MESA_SHADER_CACHE_DISABLE=true`), 2026-12-26. The peak RSS is the test
+process's, which also draws the chart for its pick ink, so it is not
+comparable with the flat measurement above.
+
+| | Median (min–max) |
+|---|---:|
+| First genomic selection | 0.148 s (0.140–0.150) |
+| Later selection | 0.009 s (0.007–0.009) |
+| Peak RSS of the process | 282.8 MiB (282.8–283.1) |

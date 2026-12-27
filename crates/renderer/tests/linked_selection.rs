@@ -405,3 +405,25 @@ fn a_large_row_set_draws_every_row() {
         "half the rows ring part of the plot, every row more of it: {drawn:?}"
     );
 }
+
+/// A picked point's ring and a row set's rings, on markers and on a line,
+/// are as wide in logical pixels in a 2x export as at 1x.
+#[test]
+fn point_highlights_keep_their_width_at_2x() {
+    let mut r = renderer();
+    points(&mut r, 12);
+    for (name, series) in [
+        ("markers", markers("a", "x", "y", RED)),
+        ("line", line("a")),
+    ] {
+        harness::check_highlight_scales(
+            name,
+            &mut r,
+            &fitted(12),
+            &series,
+            &[],
+            point_ref("a", 2),
+            Some(&[2, 9]),
+        );
+    }
+}

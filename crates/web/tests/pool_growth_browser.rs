@@ -192,3 +192,74 @@ async fn a_growth_the_device_cannot_hold_keeps_the_resident_columns() {
     chart.frame().unwrap();
     picks_point_one(&mut chart, point).await;
 }
+
+/// Register the flow column `id`: three links between four nodes.
+fn register_links(chart: &mut PageChart, id: &str) {
+    chart
+        .page
+        .register_flow(
+            id,
+            js_sys::Uint32Array::from(&[0u32, 1, 2][..]),
+            js_sys::Uint32Array::from(&[1u32, 2, 3][..]),
+            js_sys::Float64Array::from(&[1.0, 2.0, 3.0][..]),
+        )
+        .unwrap();
+}
+
+/// Flow columns (#854) take part in the rollback: a flow confirmed before
+/// the failed growth stays resident, and one registered into the refused
+/// buffer is named with the columns to register again.
+#[wasm_bindgen_test(async)]
+async fn a_failed_growth_keeps_confirmed_flows_and_names_the_new_one() {
+    let (mut chart, point) = scatter().await;
+    register_links(&mut chart, "kept");
+    pause(200).await;
+    chart.frame().unwrap();
+
+    let big = vec![0.5f32; 64 << 20];
+    let mut before = pool_capacity(&mut chart);
+    let mut reported = None;
+    let mut last = None;
+    for i in 0..8 {
+        let id = format!("big{i}");
+        let capacity = pool_capacity(&mut chart);
+        if let Err(error) = chart.register_column_f32(&id, &big) {
+            let error = format!("{error:?}");
+            if error.contains("column pool growth") {
+                reported = Some(error);
+            }
+            break;
+        }
+        // A flow registered in the same synchronous run as the growth lands
+        // in the new buffer: it is lost with it when the growth fails.
+        let links = format!("links{i}");
+        register_links(&mut chart, &links);
+        last = Some((id, links));
+        before = capacity;
+        pause(200).await;
+        if let Err(error) = chart.frame() {
+            reported = Some(format!("{error:?}"));
+            break;
+        }
+    }
+    if reported.is_none() {
+        pause(200).await;
+        if let Err(error) = chart.frame() {
+            reported = Some(format!("{error:?}"));
+        }
+    }
+    let reported = reported.expect("the failed growth is reported");
+    console_log!("{reported}");
+    let (lost_column, lost_flow) = last.expect("one growth was accepted");
+    assert!(reported.contains("column pool growth"), "{reported}");
+    assert!(reported.contains(&lost_column), "{reported}");
+    assert!(reported.contains(&lost_flow), "{reported}");
+    assert!(!reported.contains("kept"), "{reported}");
+    assert_eq!(pool_capacity(&mut chart), before);
+
+    // The confirmed flow is still resident; the lost one is gone.
+    chart.frame().unwrap();
+    picks_point_one(&mut chart, point).await;
+    assert!(!chart.page.remove_flow(&lost_flow).unwrap());
+    assert!(chart.page.remove_flow("kept").unwrap());
+}

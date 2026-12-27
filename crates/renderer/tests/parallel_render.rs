@@ -1319,3 +1319,25 @@ fn highlighted_rows_redraw_as_the_picked_row() {
         "the set's order changes nothing"
     );
 }
+
+/// A picked row's outline and a row set's outlines are as wide in logical
+/// pixels in a 2x export as at 1x: `picked_data` widths arrive scaled with
+/// the config and are not scaled again.
+#[test]
+fn row_highlights_keep_their_width_at_2x() {
+    let mut r = renderer();
+    let columns = upload(&mut r, "rows", &ROWS);
+    harness::check_highlight_scales(
+        "parallel",
+        &mut r,
+        &bare_config(),
+        &series("rows", &columns, RED, None),
+        &[],
+        PickedDataRef::Point {
+            source_id: None,
+            series_id: "rows".into(),
+            point_index: 0,
+        },
+        Some(&[0, 1]),
+    );
+}
