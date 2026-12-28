@@ -12,7 +12,11 @@ palette order.
 Most biology charts here also have a one-call builder in
 `figgy_renderer::bio` (#946): volcano, MA, Manhattan, QQ, PAE, pLDDT,
 Kaplan-Meier, forest, swimmer, spider, embedding, ridgeline, biplot,
-mutation lollipop, MS/MS, SBS96 and sequence logo.
+mutation lollipop, MS/MS, SBS96, sequence logo, oncoprint, UpSet, dot plot,
+clustered heatmap, sequence alignment, genome tracks and sashimi, karyotype,
+linear synteny, genome dot plot, Circos, Hi-C, fluorescence image, spatial
+omics, trajectory, pseudotime trends, phylogeny and pathway network (34 in
+all; see the [biology guide](../BIO.md#one-call-per-chart-figgy_rendererbio)).
 
 ## Energy levels
 

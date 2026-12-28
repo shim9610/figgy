@@ -157,21 +157,70 @@ fn document_series() -> Vec<Value> {
         ))
         .unwrap()
     };
-    vec![json!({
-        "series_id": "levels",
-        "label": null,
-        "x_column": "",
-        "y_column": "",
-        "render_type": {"EnergyLevels": {
-            "levels": [
-                {"id": "a", "column": "S", "energy": 0, "label": label("ground")},
-                {"id": "b", "column": "P", "energy": 3, "label_offset": [4.0, -2.0]}
-            ],
-            "transitions": [{"id": "t", "lower": "a", "upper": "b", "label": label("589 nm"), "width_px": 2.5}],
-            "limits": [{"id": "ion", "energy": 5, "label": label("limit")}],
-            "bands": [{"id": "pb", "column": "P", "first": "b", "last": "b"}]
-        }}
-    })]
+    vec![
+        json!({
+            "series_id": "levels",
+            "label": null,
+            "x_column": "",
+            "y_column": "",
+            "render_type": {"EnergyLevels": {
+                "levels": [
+                    {"id": "a", "column": "S", "energy": 0, "label": label("ground")},
+                    {"id": "b", "column": "P", "energy": 3, "label_offset": [4.0, -2.0]}
+                ],
+                "transitions": [{"id": "t", "lower": "a", "upper": "b", "label": label("589 nm"), "width_px": 2.5}],
+                "limits": [{"id": "ion", "energy": 5, "label": label("limit")}],
+                "bands": [{"id": "pb", "column": "P", "first": "b", "last": "b"}]
+            }}
+        }),
+        // A tree with every option (#646, #664).
+        json!({
+            "series_id": "tree",
+            "x_column": "distance",
+            "y_column": "nodes",
+            "render_type": {"Tree": {
+                "line": {"line_style": "Solid", "line_color": {"r": 0.1, "g": 0.1, "b": 0.1, "a": 1.0}, "line_width": 1.5},
+                "shape": "Slanted",
+                "depth": "Topology",
+                "depth_axis": "Y",
+                "align_tips": true,
+                "nodes": {"on": "Internal", "radius_px": 3.0, "color": {"r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0}},
+                "collapsed": [4],
+                "wedge_color": {"r": 0.2, "g": 0.4, "b": 0.8, "a": 0.4},
+                "node_colors": {"table": [{"r": 1.0, "g": 0.0, "b": 0.0, "a": 1.0}], "column": "clade"},
+                "tip_leaders": {"line_style": "Dash", "line_color": {"r": 0.5, "g": 0.5, "b": 0.5, "a": 1.0}, "line_width": 0.5}
+            }}
+        }),
+        // A tile matrix with every glyph shape (#648).
+        json!({
+            "series_id": "tiles",
+            "x_column": "sample",
+            "y_column": "gene",
+            "render_type": {"TileMatrix": {
+                "glyphs": [
+                    {"name": "Amplification", "shape": "Rect", "bounds": [0.0, 0.0, 1.0, 1.0], "color": {"r": 0.78, "g": 0.12, "b": 0.12, "a": 1.0},
+                     "outline": {"color": {"r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0}, "width": 1.0}},
+                    {"name": "Dot", "shape": {"Marker": "Circle"}, "bounds": [0.25, 0.25, 0.75, 0.75], "color": {"r": 0.1, "g": 0.4, "b": 0.1, "a": 1.0}},
+                    {"name": "A", "shape": {"Letter": "A"}, "bounds": [0.0, 0.0, 1.0, 1.0], "color": {"r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0}}
+                ],
+                "glyph_column": "glyph",
+                "color_map": {"column": "score"},
+                "size_map": {"column": "frac", "domain_min": 0.0, "domain_max": 1.0, "min_fraction": 0.2, "max_fraction": 1.0},
+                "background": {"r": 0.87, "g": 0.87, "b": 0.87, "a": 1.0},
+                "cell_gap": [1.5, 3.0],
+                "letter_min_px": 6.0
+            }}
+        }),
+        // A scatter on a genomic x axis with linked-selection rows (#645, #651).
+        json!({
+            "series_id": "genomic_snps",
+            "x_column": "pos",
+            "y_column": "logp",
+            "x_segment_column": "chr",
+            "highlight_rows": "picked",
+            "render_type": {"Scatter": {"scatter": {"point_color": {"r": 0.1, "g": 0.1, "b": 0.1, "a": 1.0}, "point_shape": "Circle", "point_size": 4.0}}}
+        }),
+    ]
 }
 
 /// An annotation of every kind.
@@ -242,6 +291,23 @@ fn samples() -> Vec<(String, &'static str, Value)> {
             "config_3d_lighting".into(),
             "FiggyConfig",
             serde_json::to_value(&lit).unwrap(),
+        );
+    }
+    // A genomic x axis with every option (#645, #668, #670).
+    {
+        let mut genomic = text(&crate::default_config_json().unwrap());
+        genomic["bottom_x"]["genomic"] = json!({
+            "segments": [{"name": "chr1", "length": 248956422.0}, {"name": "chr2", "length": 242193529.0}],
+            "order": [1, 0],
+            "gap_fraction": 0.004,
+            "rows": [{"name": "A", "segments": [0]}, {"name": "B", "segments": [1]}],
+            "compress": {"keep": [{"segment": 0, "start": 1000.0, "end": 5000.0}], "squeezed_fraction": 0.1},
+            "row_scale": "Fill"
+        });
+        push(
+            "config_genomic_axis".into(),
+            "FiggyConfig",
+            saved::<Config>(genomic),
         );
     }
     let mut series = every_series();
