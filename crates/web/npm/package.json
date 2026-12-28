@@ -39,6 +39,7 @@
     "figgy-types.d.ts",
     "pkg/",
     "full/",
+    "LICENSE",
     "LICENSE-MIT",
     "LICENSE-APACHE"
   ],

@@ -39,7 +39,9 @@ WASM_PACK = "wasm-pack@0.15.0"
 FULL_FEATURES = "map,bio"
 # The files `figgy-chart.js` needs beside it.
 CHART_FILES = ("figgy-chart.js", "figgy-chart.d.ts", "figgy-types.d.ts")
-LICENSES = ("LICENSE-MIT", "LICENSE-APACHE")
+# `LICENSE` carries the code licences and the notices of the fonts the wasm
+# embeds; the two others are the code licences on their own.
+LICENSES = ("LICENSE", "LICENSE-MIT", "LICENSE-APACHE")
 # wasm-pack writes a manifest, a README and licences of its own into its
 # output directory; the package has one of each at its root instead.
 PKG_SKIP = {"package.json", "README.md", "LICENSE", "LICENSE-MIT", "LICENSE-APACHE", ".gitignore"}
@@ -128,15 +130,30 @@ def assemble(out, default_pkg, full_pkg):
     return manifest
 
 
+def tool(name):
+    """The path of an npm command: on Windows `npx` and `npm` are `.cmd`
+    files, which a process without a shell finds only by their full path."""
+    path = shutil.which(name)
+    if path is None:
+        raise RuntimeError(f"{name} not found; install Node.js")
+    return path
+
+
 def build(target, features):
     """Run wasm-pack for crates/web into `target`. Options go before the
     crate path; what follows it goes to `cargo build`."""
-    command = ["npx", "--yes", WASM_PACK, "build", "--release", "--target", "web",
+    command = [tool("npx"), "--yes", WASM_PACK, "build", "--release", "--target", "web",
                "--out-dir", str(target), str(WEB), "--locked"]
     if features:
         command += ["--features", features]
     subprocess.run(command, check=True, cwd=ROOT)
     return target
+
+
+def headline(manifest, package):
+    """The first line of the report; a release may leave publishConfig out."""
+    tag = manifest.get("publishConfig", {}).get("tag", "latest")
+    return f"{manifest['name']}@{manifest['version']} (dist-tag {tag}) in {package}"
 
 
 def sizes(out):
@@ -168,12 +185,11 @@ def main(argv=None):
         full_pkg = args.full_pkg or build(out / "build" / "full", FULL_FEATURES)
     package = out / "figgyplot"
     manifest = assemble(package, default_pkg, full_pkg)
-    print(f"{manifest['name']}@{manifest['version']} (dist-tag "
-          f"{manifest['publishConfig']['tag']}) in {package}")
+    print(headline(manifest, package))
     for name, raw, packed in sizes(package):
         print(f"  {name}: {raw:,} bytes, {packed:,} gzip -9")
     if args.pack:
-        result = subprocess.run(["npm", "pack", "--json", "--pack-destination", str(out)],
+        result = subprocess.run([tool("npm"), "pack", "--json", "--pack-destination", str(out)],
                                 cwd=package, check=True, capture_output=True, text=True)
         info = json.loads(result.stdout)[0]
         print(f"  {info['filename']}: {info['size']:,} bytes packed, "
