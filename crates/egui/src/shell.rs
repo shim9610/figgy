@@ -743,7 +743,7 @@ pub(crate) fn show<R, K: PlotKind>(
             .and_then(
                 |((at, area), bounds)| match config.and_then(Config::polar) {
                     Some(_) => config.and_then(|config| polar_to_data(config, at)),
-                    None => Some(px_to_data(at, area.0, bounds)),
+                    None => config.and_then(|config| px_to_data(config, at, area.0, bounds, false)),
                 },
             );
         let hovered = slot
@@ -1276,11 +1276,12 @@ fn update<K: PlotKind>(
                 }
             }
         } else {
+            let config = target.config(renderer)?;
             if pan != [0.0, 0.0] {
-                next = panned(next, area, pan);
+                next = panned(config, next, area, pan);
             }
             if let Some((factor, at)) = nav.zoom {
-                next = zoomed(next, area, factor, at);
+                next = zoomed(config, next, area, factor, at);
             }
         }
         if let Some([x0, y0, x1, y1]) = nav.boxed {
@@ -1293,8 +1294,15 @@ fn update<K: PlotKind>(
             } else {
                 (x0, x1)
             };
-            let a = px_to_data([x0, y0], area, current);
-            let b = px_to_data([x1, y1], area, current);
+            let config = target.config(renderer)?;
+            let corner = |at| px_to_data(config, at, area, current, true);
+            let (a, b) = match (corner([x0, y0]), corner([x1, y1])) {
+                (Some(a), Some(b)) => (a, b),
+                _ => (
+                    [current.min[0], current.min[1]],
+                    [current.max[0], current.max[1]],
+                ),
+            };
             // A box zooms the axes its tool names; the others keep theirs.
             let [x, y] = nav.boxed_axes;
             next = PlotBounds::from_ranges(
@@ -2091,36 +2099,162 @@ fn polar_to_data(config: &Config, at: [f32; 2]) -> Option<[f64; 2]> {
     Some([degrees / 360.0 * turn, r0 + fraction * (r1 - r0)])
 }
 
-/// A physical pixel in data coordinates.
-fn px_to_data(at: [f32; 2], area: Rect, bounds: PlotBounds) -> [f64; 2] {
+/// A physical pixel in data coordinates, through the document's axes: their
+/// scale (linear, logarithmic, probability) and their cuts (#200).
+/// `across_gaps` reads a pixel inside a broken axis' gap as the cut it stands
+/// for, mapped linearly across the gap (navigation); without it such a pixel
+/// has no value (the pointer's readout). An axis without values (a polar or
+/// 3D document) reads linearly between `bounds`.
+fn px_to_data(
+    config: &Config,
+    at: [f32; 2],
+    area: Rect,
+    bounds: PlotBounds,
+    across_gaps: bool,
+) -> Option<[f64; 2]> {
+    let [fx, fy] = px_fraction(at, area);
+    let space = renderer::pixel_space_for_config(config);
+    let x = match axis_value(&space.x, fx, across_gaps) {
+        Value::At(x) => x,
+        Value::InGap => return None,
+        Value::NoAxis => bounds.min[0] + fx * (bounds.max[0] - bounds.min[0]),
+    };
+    let y = match axis_value(&space.y, fy, across_gaps) {
+        Value::At(y) => y,
+        Value::InGap => return None,
+        Value::NoAxis => bounds.min[1] + fy * (bounds.max[1] - bounds.min[1]),
+    };
+    Some([x, y])
+}
+
+/// A physical pixel as fractions of the data area, from its left and its
+/// bottom edge. Not clamped.
+fn px_fraction(at: [f32; 2], area: Rect) -> [f64; 2] {
     let tx = f64::from(at[0] - area.x as f32) / f64::from(area.width.max(1));
     let ty = f64::from(at[1] - area.y as f32) / f64::from(area.height.max(1));
-    [
-        bounds.min[0] + tx * (bounds.max[0] - bounds.min[0]),
-        bounds.max[1] - ty * (bounds.max[1] - bounds.min[1]),
-    ]
+    [tx, 1.0 - ty]
 }
 
-fn panned(bounds: PlotBounds, area: Rect, pan: [f32; 2]) -> PlotBounds {
-    let dx = f64::from(pan[0]) / f64::from(area.width.max(1)) * (bounds.max[0] - bounds.min[0]);
-    let dy = f64::from(pan[1]) / f64::from(area.height.max(1)) * (bounds.max[1] - bounds.min[1]);
-    PlotBounds {
-        min: [bounds.min[0] - dx, bounds.min[1] + dy],
-        max: [bounds.max[0] - dx, bounds.max[1] + dy],
+/// What [`axis_value`] found.
+enum Value {
+    At(f64),
+    /// Inside a broken axis' gap, read without `across_gaps`.
+    InGap,
+    /// The axis has no values, or no value there (beyond a probability
+    /// scale's ends).
+    NoAxis,
+}
+
+/// The value at visual `fraction` of `axis` (from its left or bottom
+/// edge, not clamped), through its scale and cuts (#200).
+fn axis_value(axis: &renderer::AxisSpace, fraction: f64, across_gaps: bool) -> Value {
+    if !axis.has_values() || !fraction.is_finite() {
+        return Value::NoAxis;
     }
+    if let Some(value) = axis.value(fraction) {
+        return Value::At(value);
+    }
+    if !across_gaps {
+        // `value` refuses only a gap's fraction on a scale that holds the
+        // fraction; a scale that holds none has no value there at all.
+        return match unbroken_value(axis, fraction) {
+            Some(_) => Value::InGap,
+            None => Value::NoAxis,
+        };
+    }
+    unbroken_value(axis, fraction).map_or(Value::NoAxis, Value::At)
 }
 
-fn zoomed(bounds: PlotBounds, area: Rect, factor: [f32; 2], at: [f32; 2]) -> PlotBounds {
-    let center = px_to_data(at, area, bounds);
-    let mut next = bounds;
-    for axis in 0..2 {
-        let f = f64::from(factor[axis]);
-        if f > 0.0 && f.is_finite() {
-            next.min[axis] = center[axis] - (center[axis] - bounds.min[axis]) / f;
-            next.max[axis] = center[axis] + (bounds.max[axis] - center[axis]) / f;
+/// The value at visual `fraction` of `axis` with its gaps read as the cuts
+/// they stand for: the raw position whose drawn place is `fraction`,
+/// found on the break map's remap (monotonic and continuous; outside `0..1`
+/// its end pieces extend), then read on the unbroken scale.
+fn unbroken_value(axis: &renderer::AxisSpace, fraction: f64) -> Option<f64> {
+    let drawn = if axis.inverted {
+        1.0 - fraction
+    } else {
+        fraction
+    };
+    let raw = axis.breaks.unmap(drawn).unwrap_or_else(|| {
+        // Inside a gap, which lies inside 0..1: halve the raw span until
+        // its drawn place is the fraction's to within f64.
+        let (mut low, mut high) = (0.0_f64, 1.0_f64);
+        for _ in 0..64 {
+            let mid = 0.5 * (low + high);
+            if axis.breaks.remap(mid) < drawn {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        0.5 * (low + high)
+    });
+    let unbroken = renderer::AxisSpace {
+        breaks: renderer::AxisSpace::NONE.breaks,
+        ..*axis
+    };
+    unbroken.value(if axis.inverted { 1.0 - raw } else { raw })
+}
+
+/// The bounds shown between visual fractions `x` and `y` of the data area
+/// (from its left and bottom edges): `current` moved or scaled through the
+/// document's axes, so a pan and a zoom keep the data under the pointer on
+/// a logarithmic or broken axis as on a linear one. An axis that reads no
+/// value at an end keeps its current range.
+fn bounds_between(config: &Config, current: PlotBounds, x: [f64; 2], y: [f64; 2]) -> PlotBounds {
+    let space = renderer::pixel_space_for_config(config);
+    let mut next = current;
+    for (axis, (space, [from, to])) in [(space.x, x), (space.y, y)].into_iter().enumerate() {
+        // An axis the move leaves alone keeps its range to the bit: read
+        // back through the map, its far end could round.
+        if from == 0.0 && to == 1.0 {
+            continue;
+        }
+        let linear = |f: f64| current.min[axis] + f * (current.max[axis] - current.min[axis]);
+        let read = |f: f64| match axis_value(&space, f, true) {
+            Value::At(value) => Some(value),
+            Value::InGap => None,
+            Value::NoAxis if space.has_values() => None,
+            Value::NoAxis => Some(linear(f)),
+        };
+        if let (Some(a), Some(b)) = (read(from), read(to)) {
+            next.min[axis] = a.min(b);
+            next.max[axis] = a.max(b);
         }
     }
     next
+}
+
+/// `bounds` panned by `pan` physical pixels: the content follows the drag.
+fn panned(config: &Config, bounds: PlotBounds, area: Rect, pan: [f32; 2]) -> PlotBounds {
+    let dx = f64::from(pan[0]) / f64::from(area.width.max(1));
+    let dy = f64::from(pan[1]) / f64::from(area.height.max(1));
+    bounds_between(config, bounds, [-dx, 1.0 - dx], [dy, 1.0 + dy])
+}
+
+/// `bounds` zoomed by `factor` about the physical pixel `at`, which keeps
+/// its data.
+fn zoomed(
+    config: &Config,
+    bounds: PlotBounds,
+    area: Rect,
+    factor: [f32; 2],
+    at: [f32; 2],
+) -> PlotBounds {
+    let anchor = px_fraction(at, area);
+    let span = |axis: usize| {
+        let f = f64::from(factor[axis]);
+        // A factor of 1 leaves the axis alone (`bounds_between`).
+        if f > 0.0 && f.is_finite() && f != 1.0 {
+            [
+                anchor[axis] - anchor[axis] / f,
+                anchor[axis] + (1.0 - anchor[axis]) / f,
+            ]
+        } else {
+            [0.0, 1.0]
+        }
+    };
+    bounds_between(config, bounds, span(0), span(1))
 }
 
 fn px_to_points(rect: Rect, pixels_per_point: f32) -> egui::Rect {

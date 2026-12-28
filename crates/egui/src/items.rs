@@ -407,6 +407,8 @@ fn palette(index: usize) -> Color {
 
 /// A line through `(x[i], y[i])`.
 pub struct Line<'a> {
+    /// The host's edit of the item's series (`configure`).
+    pub(crate) edit: Option<crate::options::Edit<'a, renderer::SeriesConfig>>,
     pub(crate) name: String,
     pub(crate) id: Option<egui::Id>,
     x: Column<'a>,
@@ -429,6 +431,7 @@ impl<'a> Line<'a> {
         Y: Into<PlotColumn<'a>>,
     {
         Self {
+            edit: None,
             name: name.into(),
             id: None,
             x: lend(x),
@@ -491,6 +494,8 @@ impl<'a> Line<'a> {
 
 /// Markers at `(x[i], y[i])`.
 pub struct Points<'a> {
+    /// The host's edit of the item's series (`configure`).
+    pub(crate) edit: Option<crate::options::Edit<'a, renderer::SeriesConfig>>,
     pub(crate) name: String,
     pub(crate) id: Option<egui::Id>,
     x: Column<'a>,
@@ -512,6 +517,7 @@ impl<'a> Points<'a> {
         Y: Into<PlotColumn<'a>>,
     {
         Self {
+            edit: None,
             name: name.into(),
             id: None,
             x: lend(x),
@@ -587,6 +593,8 @@ impl<'a> Points<'a> {
 
 /// One bar per category, `values[i]` high.
 pub struct BarChart<'a> {
+    /// The host's edit of the item's series (`configure`).
+    pub(crate) edit: Option<crate::options::Edit<'a, renderer::SeriesConfig>>,
     pub(crate) name: String,
     pub(crate) id: Option<egui::Id>,
     pub(crate) values: Column<'a>,
@@ -600,6 +608,7 @@ impl<'a> BarChart<'a> {
     /// Bars named `name` of the host's `values` column, one per category.
     pub fn new<V: Into<PlotColumn<'a>>>(name: impl Into<String>, values: V) -> Self {
         Self {
+            edit: None,
             name: name.into(),
             id: None,
             values: lend(values),
@@ -660,6 +669,8 @@ impl<'a> BarChart<'a> {
 /// and is `counts[i]` high. The host bins the data; the plot draws
 /// the bins.
 pub struct Histogram<'a> {
+    /// The host's edit of the item's series (`configure`).
+    pub(crate) edit: Option<crate::options::Edit<'a, renderer::SeriesConfig>>,
     pub(crate) name: String,
     pub(crate) id: Option<egui::Id>,
     edges: Column<'a>,
@@ -677,6 +688,7 @@ impl<'a> Histogram<'a> {
         C: Into<PlotColumn<'a>>,
     {
         Self {
+            edit: None,
             name: name.into(),
             id: None,
             edges: lend(edges),
@@ -717,6 +729,8 @@ impl<'a> Histogram<'a> {
 /// A heatmap: cell `(i, j)` at `(x[i], y[j])`, coloured by `columns[i][j]`
 /// through a colour map.
 pub struct Heatmap<'a> {
+    /// The host's edit of the item's series (`configure`).
+    pub(crate) edit: Option<crate::options::Edit<'a, renderer::SeriesConfig>>,
     pub(crate) name: String,
     pub(crate) id: Option<egui::Id>,
     x: Column<'a>,
@@ -748,6 +762,7 @@ impl<'a> Heatmap<'a> {
         C: Into<PlotColumn<'a>>,
     {
         Self {
+            edit: None,
             name: name.into(),
             id: None,
             x: lend(x),
@@ -790,6 +805,8 @@ impl<'a> Heatmap<'a> {
 /// in egui_plot's `BoxSpread` order. The host computes the summaries;
 /// the plot draws them.
 pub struct BoxPlot<'a> {
+    /// The host's edit of the item's series (`configure`).
+    pub(crate) edit: Option<crate::options::Edit<'a, renderer::SeriesConfig>>,
     pub(crate) name: String,
     pub(crate) id: Option<egui::Id>,
     lower_whisker: Column<'a>,
@@ -823,6 +840,7 @@ impl<'a> BoxPlot<'a> {
         U: Into<PlotColumn<'a>>,
     {
         Self {
+            edit: None,
             name: name.into(),
             id: None,
             lower_whisker: lend(lower_whisker),
@@ -900,6 +918,8 @@ impl<'a> BoxPlot<'a> {
 ///
 /// [`DataIndex::Range`]: crate::DataIndex::Range
 pub struct Candles<'a> {
+    /// The host's edit of the item's series (`configure`).
+    pub(crate) edit: Option<crate::options::Edit<'a, renderer::SeriesConfig>>,
     pub(crate) name: String,
     pub(crate) id: Option<egui::Id>,
     pub(crate) x: &'a [f64],
@@ -930,6 +950,7 @@ impl<'a> Candles<'a> {
         close: &'a [f64],
     ) -> Self {
         Self {
+            edit: None,
             name: name.into(),
             id: None,
             x,
@@ -1022,6 +1043,8 @@ impl<'a> Candles<'a> {
 /// The area between two lines over the same `x`: egui_plot's
 /// `FilledArea`, as a band.
 pub struct Band<'a> {
+    /// The host's edit of the item's series (`configure`).
+    pub(crate) edit: Option<crate::options::Edit<'a, renderer::SeriesConfig>>,
     pub(crate) name: String,
     pub(crate) id: Option<egui::Id>,
     x: Column<'a>,
@@ -1041,6 +1064,7 @@ impl<'a> Band<'a> {
         U: Into<PlotColumn<'a>>,
     {
         Self {
+            edit: None,
             name: name.into(),
             id: None,
             x: lend(x),
@@ -1090,6 +1114,8 @@ impl<'a> Band<'a> {
 /// A radar polygon: `values[i]` on the radius at category `i` of its
 /// [`RadarChart`](crate::RadarChart).
 pub struct RadarPolygon<'a> {
+    /// The host's edit of the item's series (`configure`).
+    pub(crate) edit: Option<crate::options::Edit<'a, renderer::SeriesConfig>>,
     pub(crate) name: String,
     pub(crate) id: Option<egui::Id>,
     pub(crate) values: Column<'a>,
@@ -1106,6 +1132,7 @@ impl<'a> RadarPolygon<'a> {
     /// A polygon named `name` over the host's `values`, one per category.
     pub fn new<V: Into<PlotColumn<'a>>>(name: impl Into<String>, values: V) -> Self {
         Self {
+            edit: None,
             name: name.into(),
             id: None,
             values: lend(values),
@@ -1828,5 +1855,90 @@ pub(crate) fn hash_colormap(map: Option<&ColorMap>, hasher: &mut impl Hasher) {
         // Writing into a hasher cannot fail; the result is hashed too.
         let written = std::fmt::Write::write_fmt(&mut Feed(hasher), format_args!("{map:?}"));
         written.is_ok().hash(hasher);
+    }
+}
+
+/// Each item's `configure`: the door to its series in the renderer's
+/// document (`SeriesConfig`), for what the item's builders do not set.
+macro_rules! item_configure {
+    ($($item:ty),* $(,)?) => {$(
+        impl<'a> $item {
+            /// Edits the item's series in the document the plot builds, after
+            /// the plot has written it: a setting of the renderer's
+            /// [`SeriesConfig`](renderer::SeriesConfig) the item's builders do
+            /// not offer (a fill pattern, a heat map's cell borders and gaps,
+            /// a marker outline, a pixel offset). `edit` runs on the frame the
+            /// plot writes its document (the first show, a change of the
+            /// plot's builders or items, or of `revision`) and not otherwise:
+            /// change `revision` when what it writes changes. Nothing of it is
+            /// kept: it writes into the one document the renderer holds.
+            ///
+            /// The plot owns the series' id (an edit of it is undone), and the
+            /// readout and the fit read the item's own columns: keep the
+            /// series' kind and columns. An edit the renderer refuses is
+            /// the plot's error ([`Error::Renderer`](crate::Error::Renderer)),
+            /// and the plot draws without it.
+            pub fn configure(
+                mut self,
+                revision: u64,
+                edit: impl FnOnce(&mut renderer::SeriesConfig) + 'a,
+            ) -> Self {
+                self.edit = Some(crate::options::Edit::new(revision, edit));
+                self
+            }
+        }
+    )*};
+}
+
+item_configure!(
+    Line<'a>,
+    Points<'a>,
+    BarChart<'a>,
+    Histogram<'a>,
+    Heatmap<'a>,
+    BoxPlot<'a>,
+    Candles<'a>,
+    Band<'a>,
+    RadarPolygon<'a>,
+    crate::plot3d::Surface<'a>,
+    crate::plot3d::Line3D<'a>,
+    crate::plot3d::Points3D<'a>,
+);
+
+impl<'a> Item<'a> {
+    /// The host's edit of the item's series.
+    pub(crate) fn edit(&self) -> Option<&crate::options::Edit<'a, renderer::SeriesConfig>> {
+        match self {
+            Self::Line(item) => item.edit.as_ref(),
+            Self::Points(item) => item.edit.as_ref(),
+            Self::Bars(item) => item.edit.as_ref(),
+            Self::Histogram(item) => item.edit.as_ref(),
+            Self::Heatmap(item) => item.edit.as_ref(),
+            Self::BoxPlot(item) => item.edit.as_ref(),
+            Self::Candles(item) => item.edit.as_ref(),
+            Self::Band(item) => item.edit.as_ref(),
+            Self::Radar(item) => item.edit.as_ref(),
+            Self::Surface(item) => item.edit.as_ref(),
+            Self::Line3D(item) => item.edit.as_ref(),
+            Self::Points3D(item) => item.edit.as_ref(),
+        }
+    }
+
+    /// Takes the host's edit of the item's series, to run it.
+    pub(crate) fn take_edit(&mut self) -> Option<crate::options::Edit<'a, renderer::SeriesConfig>> {
+        match self {
+            Self::Line(item) => item.edit.take(),
+            Self::Points(item) => item.edit.take(),
+            Self::Bars(item) => item.edit.take(),
+            Self::Histogram(item) => item.edit.take(),
+            Self::Heatmap(item) => item.edit.take(),
+            Self::BoxPlot(item) => item.edit.take(),
+            Self::Candles(item) => item.edit.take(),
+            Self::Band(item) => item.edit.take(),
+            Self::Radar(item) => item.edit.take(),
+            Self::Surface(item) => item.edit.take(),
+            Self::Line3D(item) => item.edit.take(),
+            Self::Points3D(item) => item.edit.take(),
+        }
     }
 }
