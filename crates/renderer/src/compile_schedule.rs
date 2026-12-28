@@ -27,6 +27,13 @@ use std::collections::VecDeque;
 
 use crate::shader_assembly::AssemblySet;
 
+/// How long after the start of the last screen frame the background
+/// compiles stay held (#299): a compile no frame asked for is issued only
+/// once the page has drawn nothing for this long, so the browser's GPU
+/// process does not compile the rest of the shader set between the frames
+/// of a pan or zoom. What a frame needs is issued at once, as before.
+pub(crate) const BACKGROUND_IDLE_MS: f64 = 250.0;
+
 /// Compiles in flight when the platform does not report its core count.
 pub(crate) const FALLBACK_COMPILE_LIMIT: usize = 4;
 
@@ -135,6 +142,11 @@ pub(crate) struct ScheduledCompile {
     /// counts, waits and failures leave it out; its pick waits for it by
     /// its label.
     pub(crate) pick: bool,
+    /// Something waits for it: a frame, a pick or a prewarm moved it
+    /// ahead ([`CompileSchedule::prioritize`],
+    /// [`CompileSchedule::push_pick`]). Only the others are held while
+    /// frames are drawn ([`CompileSchedule::hold_background`]).
+    urgent: bool,
 }
 
 /// Counts of compiles, by how they stand.
@@ -186,6 +198,9 @@ pub(crate) struct CompileSchedule {
     lost: bool,
     /// The current frame, for [`ScheduledCompile::wanted`]; 0 before any.
     frame: u64,
+    /// Until when, in the clock [`Self::hold_background`] was given, a
+    /// compile nothing waits for is not issued; `None` once released.
+    held_until: Option<f64>,
 }
 
 impl CompileSchedule {
@@ -199,6 +214,7 @@ impl CompileSchedule {
             settled: 0,
             lost: false,
             frame: 0,
+            held_until: None,
         }
     }
 
@@ -206,6 +222,35 @@ impl CompileSchedule {
     /// [`Self::mark_wanted`], and only those count as the screen's.
     pub(crate) fn begin_frame(&mut self) {
         self.frame += 1;
+    }
+
+    /// A screen frame was drawn at `now_ms`: hold the compiles nothing
+    /// waits for until [`BACKGROUND_IDLE_MS`] after it. Urgent ones are
+    /// issued as before.
+    pub(crate) fn hold_background(&mut self, now_ms: f64) {
+        self.held_until = Some(now_ms + BACKGROUND_IDLE_MS);
+    }
+
+    /// At `now_ms`: `None` when the background compiles may be issued (the
+    /// hold has passed, which releases it), or how many milliseconds they
+    /// are still held.
+    pub(crate) fn background_held_for(&mut self, now_ms: f64) -> Option<f64> {
+        let until = self.held_until?;
+        if now_ms >= until {
+            self.held_until = None;
+            return None;
+        }
+        Some(until - now_ms)
+    }
+
+    /// Whether the next waiting compile is held: nothing waits for it and
+    /// a frame was drawn less than [`BACKGROUND_IDLE_MS`] ago.
+    pub(crate) fn next_is_held(&self) -> bool {
+        self.held_until.is_some()
+            && self
+                .waiting
+                .front()
+                .is_some_and(|&index| !self.compiles[index].urgent)
     }
 
     /// The current frame needs the pipelines of `set` labelled `label`.
@@ -354,6 +399,7 @@ impl CompileSchedule {
             self.waiting.remove(position);
             self.waiting.push_front(index);
         }
+        self.compiles[index].urgent = true;
         index
     }
 
@@ -386,15 +432,17 @@ impl CompileSchedule {
             state,
             wanted: 0,
             pick,
+            urgent: false,
         });
         index
     }
 
     /// The next compile to issue, marked compiling, while fewer than the
-    /// limit are in flight; `None` when the limit is reached or nothing
-    /// waits.
+    /// limit are in flight; `None` when the limit is reached, nothing
+    /// waits, or the next is a background compile held by a recent frame
+    /// ([`Self::next_is_held`]).
     pub(crate) fn issue_next(&mut self) -> Option<usize> {
-        if self.in_flight >= self.limit {
+        if self.in_flight >= self.limit || self.next_is_held() {
             return None;
         }
         let index = self.waiting.pop_front()?;
@@ -457,6 +505,7 @@ impl CompileSchedule {
             if compile.set == set && compile.label == label && i >= moved {
                 self.waiting.remove(i);
                 self.waiting.insert(moved, index);
+                self.compiles[index].urgent = true;
                 moved += 1;
             }
             i += 1;
@@ -879,6 +928,42 @@ mod tests {
             );
         }
         assert_eq!(s.settled(), 3);
+    }
+
+    /// #299: after a screen frame, a compile nothing waits for is held for
+    /// [`BACKGROUND_IDLE_MS`], while one a frame, a pick or a prewarm moved
+    /// ahead is issued at once; the hold is released by idle time, and a
+    /// later frame holds again.
+    #[test]
+    fn background_compiles_wait_for_the_page_to_be_idle() {
+        const PICK: &str = "figgy GPU pick nearest-datum pipeline";
+        let mut s = schedule(8, &[LINE, FIELD, "a", "b"]);
+        // Before any frame nothing is held: the start-up compiles go out.
+        assert_eq!(s.background_held_for(0.0), None);
+        assert_eq!(s.issue_next(), Some(0));
+        s.begin_frame();
+        s.hold_background(1_000.0);
+        assert_eq!(s.background_held_for(1_100.0), Some(150.0));
+        assert!(s.next_is_held());
+        assert_eq!(s.issue_next(), None, "the field compile is held");
+        // A frame that needs the field moves it ahead: it goes out at once.
+        assert!(s.prioritize(AssemblySet::Basic, FIELD));
+        assert_eq!(s.issue_next(), Some(1));
+        assert_eq!(s.issue_next(), None, "\"a\" is still held");
+        // A pick is urgent too.
+        let pick = s.push_pick(AssemblySet::Basic, PICK.to_owned());
+        assert_eq!(s.issue_next(), Some(pick));
+        assert_eq!(s.issue_next(), None);
+        // Idle long enough: released, the rest goes out.
+        assert_eq!(s.background_held_for(1_250.0), None);
+        assert!(!s.next_is_held());
+        assert_eq!(s.issue_next(), Some(2));
+        // A new frame holds the rest again.
+        s.hold_background(2_000.0);
+        assert_eq!(s.issue_next(), None);
+        assert_eq!(s.background_held_for(2_300.0), None);
+        assert_eq!(s.issue_next(), Some(3));
+        assert!(!s.busy() || s.in_flight() == 5);
     }
 
     /// The screen's compiles are the ones the last frame marked: they are
