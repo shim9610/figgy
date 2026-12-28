@@ -1317,6 +1317,11 @@ mod tests {
 
     #[test]
     fn contour_label_vertex_contract_matches_anchor_record_and_shader() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         assert_eq!(std::mem::size_of::<LabelAnchorGpu>(), 32);
         assert_eq!(CONTOUR_LABEL_VERTEX_ATTRIBUTES.len(), 5);
 
@@ -1366,6 +1371,11 @@ mod tests {
 
     #[test]
     fn label_shader_maps_levels_to_grid_cells_and_clamps_texel_centres() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         let shader = CONTOUR_LABEL_SHADER.source();
         for contract in [
             "let column = a_level % lp.columns;",
