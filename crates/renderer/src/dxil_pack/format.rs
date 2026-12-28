@@ -1,12 +1,10 @@
 //! The DX12 shader source file (#975); `crates/renderer/DXIL_PACK.md`
 //! describes it and the pack `figgy-dxil build` makes from it.
 
-use super::Stage;
-
 /// The source file's first eight bytes.
 pub(crate) const SOURCES_MAGIC: &[u8; 8] = b"FGDXSRC\0";
 /// The source file's layout; raised when it changes.
-pub(crate) const SOURCES_FORMAT: u32 = 1;
+pub(crate) const SOURCES_FORMAT: u32 = 2;
 /// The copy of wgpu-hal's register assignment (`mapping`); raised whenever
 /// the HLSL it writes changes, so packs made before are not used.
 pub(crate) const MAPPING_REVISION: u32 = 1;
@@ -53,50 +51,92 @@ impl Key {
     }
 }
 
-/// The key a stage is stored under: its WGSL, entry point, kind, pipeline
-/// constants (sorted by name), workgroup zeroing, the fragment stage paired
-/// with a vertex stage, and its layout's bind group entries and immediates
-/// size. The register mapping depends on nothing else.
-pub(crate) fn stage_key(source: &str, stage: &Stage, fragment: Option<(&str, &str)>) -> [u8; 16] {
+/// A 128-bit hash of a module's WGSL.
+pub(crate) fn wgsl_hash(source: &str) -> [u8; 16] {
     let mut key = Key::new();
-    key.field(&MAPPING_REVISION.to_le_bytes());
     key.field(source.as_bytes());
-    key.field(stage.entry.as_bytes());
-    key.field(&[
-        stage.kind as u8,
-        u8::from(stage.zero_initialize_workgroup_memory),
-    ]);
-    let mut constants: Vec<_> = stage.constants.iter().collect();
-    constants.sort_by(|a, b| a.0.cmp(&b.0));
-    key.field(&(constants.len() as u64).to_le_bytes());
-    for (name, value) in constants {
-        key.field(name.as_bytes());
-        key.field(&value.to_bits().to_le_bytes());
+    key.finish()
+}
+
+/// A 128-bit hash of a bind group layout's entries, in their order.
+pub(crate) fn group_hash(entries: &[wgpu::BindGroupLayoutEntry]) -> [u8; 16] {
+    let mut key = Key::new();
+    key.field(&(entries.len() as u64).to_le_bytes());
+    for entry in entries {
+        // wgpu's entry types are pinned with the feature, so their `Debug`
+        // form is a stable description of each entry.
+        key.field(format!("{entry:?}").as_bytes());
     }
-    match fragment {
-        Some((source, entry)) => {
-            key.field(&[1]);
-            key.field(source.as_bytes());
-            key.field(entry.as_bytes());
-        }
-        None => key.field(&[0]),
-    }
-    key.field(&stage.layout.immediate_size.to_le_bytes());
-    key.field(&(stage.layout.groups.len() as u64).to_le_bytes());
-    for group in &stage.layout.groups {
+    key.finish()
+}
+
+/// A 128-bit hash of a pipeline layout: its groups' hashes (`None` for an
+/// empty slot) and its immediates size.
+pub(crate) fn layout_hash(groups: &[Option<[u8; 16]>], immediate_size: u32) -> [u8; 16] {
+    let mut key = Key::new();
+    key.field(&immediate_size.to_le_bytes());
+    key.field(&(groups.len() as u64).to_le_bytes());
+    for group in groups {
         match group {
-            // wgpu's entry types are pinned with the feature, so their
-            // `Debug` form is a stable description of each entry.
-            Some(entries) => {
+            Some(hash) => {
                 key.field(&[1]);
-                key.field(&(entries.len() as u64).to_le_bytes());
-                for entry in entries {
-                    key.field(format!("{entry:?}").as_bytes());
-                }
+                key.field(hash);
             }
             None => key.field(&[0]),
         }
     }
+    key.finish()
+}
+
+/// What a stage is stored under, as the recorder and the renderer both see
+/// it at pipeline creation.
+pub(crate) struct StageId<'a> {
+    pub(crate) wgsl: [u8; 16],
+    pub(crate) entry: &'a str,
+    pub(crate) kind: StageKind,
+    pub(crate) constants: &'a [(&'a str, f64)],
+    pub(crate) zero_initialize_workgroup_memory: bool,
+    /// A vertex stage's fragment partner: its WGSL hash and entry point.
+    pub(crate) fragment: Option<([u8; 16], &'a str)>,
+    pub(crate) layout: [u8; 16],
+}
+
+/// The key a stage is stored under: the mapping revision, its WGSL, entry
+/// point, kind, pipeline constants (sorted by name), workgroup zeroing, the
+/// fragment stage paired with a vertex stage, and its layout. The register
+/// mapping depends on nothing else.
+pub(crate) fn stage_key(id: &StageId<'_>) -> [u8; 16] {
+    let mut key = Key::new();
+    key.field(&MAPPING_REVISION.to_le_bytes());
+    key.field(&id.wgsl);
+    key.field(id.entry.as_bytes());
+    key.field(&[id.kind as u8, u8::from(id.zero_initialize_workgroup_memory)]);
+    // In name order without a sorted copy: a pipeline has a handful of
+    // constants at most, so picking the next one each time is cheap.
+    key.field(&(id.constants.len() as u64).to_le_bytes());
+    let mut last: Option<(&str, usize)> = None;
+    for _ in 0..id.constants.len() {
+        let next = id
+            .constants
+            .iter()
+            .enumerate()
+            .map(|(i, &(name, _))| (name, i))
+            .filter(|&at| last.is_none_or(|last| at > last))
+            .min();
+        let Some((name, i)) = next else { break };
+        key.field(name.as_bytes());
+        key.field(&id.constants[i].1.to_bits().to_le_bytes());
+        last = Some((name, i));
+    }
+    match id.fragment {
+        Some((wgsl, entry)) => {
+            key.field(&[1]);
+            key.field(&wgsl);
+            key.field(entry.as_bytes());
+        }
+        None => key.field(&[0]),
+    }
+    key.field(&id.layout);
     key.finish()
 }
 
@@ -134,11 +174,19 @@ impl SourcesWriter {
     }
 
     /// Add a stage unless one with the same key is already written.
-    pub(crate) fn push(&mut self, key: [u8; 16], kind: super::StageKind, entry: &str, hlsl: &str) {
+    pub(crate) fn push(
+        &mut self,
+        key: [u8; 16],
+        wgsl: [u8; 16],
+        kind: StageKind,
+        entry: &str,
+        hlsl: &str,
+    ) {
         if !self.keys.insert(key) {
             return;
         }
         self.out.extend_from_slice(&key);
+        self.out.extend_from_slice(&wgsl);
         self.out.push(kind as u8);
         put_str(&mut self.out, entry);
         put_str(&mut self.out, hlsl);

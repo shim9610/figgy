@@ -25,7 +25,7 @@ def main():
         "https://github.com/microsoft/DirectXShaderCompiler/releases/download/"
         "v1.9.2602.24/dxc_2026_05_27.zip",
         "cf658aacf070d3045e31b8f1f8a696c2945f37c1095019481ef7c513368db3b4",
-        ["bin/x64/dxcompiler.dll", "bin/x64/dxil.dll"], destination,
+        ["bin/x64/dxc.exe", "bin/x64/dxcompiler.dll", "bin/x64/dxil.dll"], destination,
     )
     # WARP stays at 1.0.20: 1.0.22 draws no ink for a line under the
     # milkyway theme on log and broken axes (theme_matrix, run 52166629588).

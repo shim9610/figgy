@@ -96,18 +96,47 @@ fn adapter_now(
 /// ([`crate::RendererDevice::with_pipeline_cache`], #478). A host that wants
 /// no cache calls [`crate::RendererDevice::without_pipeline_cache`], or
 /// opens its device with its own descriptor (`request_device_with_blocking`).
+/// With the `dxil-pack` feature it asks for `Features::PASSTHROUGH_SHADERS`
+/// on a DX12 adapter that has it (`RendererDevice::with_dxil_pack`,
+/// #975).
 pub async fn request_device_async(
     adapter: &wgpu::Adapter,
 ) -> Result<(wgpu::Device, wgpu::Queue), wgpu::RequestDeviceError> {
+    let (passthrough, experimental) = dxil_pack_features(adapter);
     let descriptor = wgpu::DeviceDescriptor {
         label: Some("figgy main device"),
-        required_features: adapter.features() & wgpu::Features::PIPELINE_CACHE,
+        required_features: adapter.features() & wgpu::Features::PIPELINE_CACHE | passthrough,
         required_limits: adapter.limits(),
-        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        experimental_features: experimental,
         memory_hints: wgpu::MemoryHints::Performance,
         trace: wgpu::Trace::Off,
     };
     adapter.request_device(&descriptor).await
+}
+
+/// With the `dxil-pack` feature, on a DX12 adapter that has it,
+/// `Features::PASSTHROUGH_SHADERS`, which a DX12 shader pack needs (#975),
+/// and the experimental-feature opt-in wgpu requires for it. Nothing
+/// otherwise.
+fn dxil_pack_features(adapter: &wgpu::Adapter) -> (wgpu::Features, wgpu::ExperimentalFeatures) {
+    let wanted = cfg!(all(feature = "dxil-pack", not(target_arch = "wasm32")))
+        && adapter.get_info().backend == wgpu::Backend::Dx12
+        && adapter
+            .features()
+            .contains(wgpu::Features::PASSTHROUGH_SHADERS);
+    if wanted {
+        // SAFETY: the feature is used only by `dxil_pack::runtime`, for
+        // modules wgpu-hal would build from the same HLSL; a pipeline it
+        // cannot create falls back to WGSL.
+        (wgpu::Features::PASSTHROUGH_SHADERS, unsafe {
+            wgpu::ExperimentalFeatures::enabled()
+        })
+    } else {
+        (
+            wgpu::Features::empty(),
+            wgpu::ExperimentalFeatures::disabled(),
+        )
+    }
 }
 
 /// [`request_device_async`] without an executor (native): wgpu opens the
