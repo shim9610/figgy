@@ -63,6 +63,8 @@ serde = { version = "1", features = ["derive"], optional = true }
 # keep a build with the feature on that release.
 naga = { version = "=30.0.1", default-features = false, features = ["wgsl-in", "hlsl-out"], optional = true }
 wgpu-hal = { version = "=30.0.1", default-features = false, optional = true }
+# Says why a loaded pack is not used (#975); in the graph through wgpu.
+log = { version = "0.4", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3"
@@ -93,7 +95,7 @@ serde = { version = "1", features = ["derive"] }
 # DX12 shader packs (#975), off by default: `dxil_sources` records the
 # shader stages an app creates as HLSL for `figgy-dxil build`. Pins
 # wgpu-hal and naga to 30.0.1 exactly.
-dxil-pack = ["dep:naga", "dep:wgpu-hal"]
+dxil-pack = ["dep:naga", "dep:wgpu-hal", "dep:log"]
 default = ["helpers", "bundled-fonts", "feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "hierarchy", "tile_matrix", "tracks", "annotation-image", "polygon", "ribbon", "network", "sequence", "vector-text", "region_select", "bio"]
 # Series kinds (#620), on by default. A build without one compiles none
 # of its drawing, picking or shaders and refuses its series by name

@@ -403,6 +403,9 @@ pub struct Renderer {
     /// The bundle's pipeline cache (#478), which every pipeline this
     /// renderer creates goes through, streaming's excepted.
     pipeline_cache: Option<wgpu::PipelineCache>,
+    /// The bundle's DX12 shader pack (#975), held so it stays loaded while
+    /// this renderer creates pipelines.
+    dxil_pack: device::DxilPackHold,
     /// Lost-device and uncaptured-error record shared with the
     /// [`RendererDevice`] this renderer was built from (#152).
     health: DeviceHealth,

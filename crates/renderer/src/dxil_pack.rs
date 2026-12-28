@@ -16,6 +16,7 @@ use std::collections::HashMap;
 
 mod format;
 mod mapping;
+pub(crate) mod runtime;
 
 #[cfg(test)]
 use format::SOURCES_MAGIC;
@@ -30,6 +31,18 @@ type Group = Option<Vec<wgpu::BindGroupLayoutEntry>>;
 struct Layout {
     groups: Vec<Group>,
     immediate_size: u32,
+}
+
+impl Layout {
+    /// The layout's key part, as the renderer computes it from its tables.
+    fn hash(&self) -> [u8; 16] {
+        let groups: Vec<Option<[u8; 16]>> = self
+            .groups
+            .iter()
+            .map(|g| g.as_deref().map(format::group_hash))
+            .collect();
+        format::layout_hash(&groups, self.immediate_size)
+    }
 }
 
 /// One pipeline stage, before HLSL is generated.
@@ -111,7 +124,12 @@ pub fn dxil_sources(f: impl FnOnce()) -> Vec<u8> {
     session.write()
 }
 
-pub(crate) fn shader(module: &wgpu::ShaderModule, desc: &wgpu::ShaderModuleDescriptor<'_>) {
+pub(crate) fn shader(
+    device: &wgpu::Device,
+    module: &wgpu::ShaderModule,
+    desc: &wgpu::ShaderModuleDescriptor<'_>,
+) {
+    runtime::shader(device, module, desc);
     let wgpu::ShaderSource::Wgsl(code) = &desc.source else {
         return;
     };
@@ -127,13 +145,23 @@ pub(crate) fn shader(module: &wgpu::ShaderModule, desc: &wgpu::ShaderModuleDescr
     });
 }
 
-pub(crate) fn bindings(layout: &wgpu::BindGroupLayout, desc: &wgpu::BindGroupLayoutDescriptor<'_>) {
+pub(crate) fn bindings(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    desc: &wgpu::BindGroupLayoutDescriptor<'_>,
+) {
+    runtime::bindings(device, layout, desc);
     record(|s| {
         s.groups.insert(layout.clone(), desc.entries.to_vec());
     });
 }
 
-pub(crate) fn layout(layout: &wgpu::PipelineLayout, desc: &wgpu::PipelineLayoutDescriptor<'_>) {
+pub(crate) fn layout(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    desc: &wgpu::PipelineLayoutDescriptor<'_>,
+) {
+    runtime::layout(device, layout, desc);
     record(|s| {
         // A group layout created before the session began is unknown, not
         // empty: leave the whole pipeline layout out so its stages are not
@@ -272,15 +300,25 @@ impl Session {
                 skip("hlsl");
                 continue;
             };
-            let key = format::stage_key(
-                &self.sources[stage.source],
-                stage,
-                stage
+            let constants: Vec<(&str, f64)> = stage
+                .constants
+                .iter()
+                .map(|(name, value)| (name.as_str(), *value))
+                .collect();
+            let wgsl = format::wgsl_hash(&self.sources[stage.source]);
+            let key = format::stage_key(&format::StageId {
+                wgsl,
+                entry: &stage.entry,
+                kind: stage.kind,
+                constants: &constants,
+                zero_initialize_workgroup_memory: stage.zero_initialize_workgroup_memory,
+                fragment: stage
                     .fragment
                     .as_ref()
-                    .map(|(i, e)| (self.sources[*i].as_str(), e.as_str())),
-            );
-            file.push(key, stage.kind, &hlsl.entry_point, &hlsl.source);
+                    .map(|(i, e)| (format::wgsl_hash(&self.sources[*i]), e.as_str())),
+                layout: stage.layout.hash(),
+            });
+            file.push(key, wgsl, stage.kind, &hlsl.entry_point, &hlsl.source);
         }
         file.finish()
     }

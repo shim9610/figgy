@@ -145,6 +145,7 @@ impl Renderer {
             ledger: Arc::clone(&self.gpu_ledger),
             shader_set: self.pipelines.shaders.set,
             pipeline_cache: self.pipeline_cache.clone(),
+            dxil_pack: self.dxil_pack.clone(),
         }
     }
 

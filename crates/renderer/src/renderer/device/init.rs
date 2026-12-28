@@ -91,6 +91,7 @@ impl Renderer {
             ledger: gpu_ledger,
             shader_set,
             pipeline_cache,
+            dxil_pack,
         } = gpu;
         started(observer, "renderer", "capabilities");
         let caps = RendererDeviceCaps::from_device(&device);
@@ -195,6 +196,7 @@ impl Renderer {
             device,
             queue,
             pipeline_cache,
+            dxil_pack,
             health,
             caps,
             pool,
@@ -307,6 +309,7 @@ impl Renderer {
             ledger: gpu_ledger,
             shader_set,
             pipeline_cache,
+            dxil_pack,
         } = gpu;
         started(observer, "renderer", "capabilities");
         let caps = RendererDeviceCaps::from_device(&device);
@@ -406,6 +409,7 @@ impl Renderer {
             device,
             queue,
             pipeline_cache,
+            dxil_pack,
             health,
             caps,
             pool,
