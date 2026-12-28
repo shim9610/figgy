@@ -10,10 +10,11 @@
 // timed until the promise resolves and a one-pixel readPixels has waited
 // for the GPU, with no animation frame in between, as the other pages
 // wait for their submitted work only.
-import { params, makeData, viewAt, stats, jsHeapMiB, run } from "./common.js";
+import { sizeChart, params, makeData, viewAt, stats, jsHeapMiB, run } from "./common.js";
 
 const { n, dtype, frames, draw } = params();
 run(async () => {
+  sizeChart(document.getElementById("chart"));
   const data = makeData(n, dtype);
   const el = document.getElementById("chart");
   const layout = {

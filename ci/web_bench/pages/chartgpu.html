@@ -8,13 +8,14 @@
 // and LOD, one shared device. Frames are drawn in external render mode
 // so each one is timed to the GPU's completion, as the README describes
 // (`renderFrame(); await Promise.resolve(); await onSubmittedWorkDone()`).
-import { params, makeData, viewAt, stats, jsHeapMiB, run } from "./common.js";
+import { sizeChart, params, makeData, viewAt, stats, jsHeapMiB, run } from "./common.js";
 
 const { n, dtype, frames, draw, variant } = params();
 // "full": every point drawn at the configured width, as figgy and Plotly
 // draw them; "default": the library's own sampling and LOD.
 const full = variant === "full";
 run(async () => {
+  sizeChart(document.getElementById("chart"));
   const { ChartGPU, createPipelineCache } = await import("../lib/chartgpu/dist/index.js");
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
   const device = await adapter.requestDevice({ requiredLimits: {
@@ -32,6 +33,7 @@ run(async () => {
     ...(full ? { performance: { lod: "strict" } } : {}),
   };
   const empty = { type: "line", data: { x: new Float64Array([0]), y: new Float64Array([0]) } };
+  const c0 = performance.now();
   const chart = await ChartGPU.create(el, { ...base, series: [empty] }, ctx);
   chart.setRenderMode("external");
   const finish = async () => {
@@ -40,6 +42,7 @@ run(async () => {
     await device.queue.onSubmittedWorkDone();
   };
   await finish();
+  const startupMs = performance.now() - c0;
   const heapBefore = jsHeapMiB();
 
   // Upload: the data handoff, then the first frame that draws it.
@@ -53,6 +56,7 @@ run(async () => {
   const t5 = performance.now();
   const upload = {
     library: "chartgpu", variant, n, dtype,
+    startup_ms: startupMs,
     upload_cpu_ms: t2 - t0,
     handoff_to_frame_ms: t5 - t0,
     js_heap_mib_before: heapBefore,

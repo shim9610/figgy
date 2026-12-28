@@ -38,6 +38,19 @@ host leaves unchanged, so a page that edits only `min` and `max` keeps the
 default 0.2 and draws up to 1,000 major and 4,000 minor grid lines at some
 zoom levels: those were the fixed-step CPU spikes of the first comparison.
 
+Start-up is outside every timer: the figgy page waits for the compiles
+its renderer queues at create and draws a two-point line once, as the
+ChartGPU page draws an empty line series, and both report it as
+`startup_ms`. Before this, the figgy upload and first frame carried about
+200 ms of start-up compiles whatever the data size. `--settle <ms>`
+(figgy page) idles before each pan frame, outside its timer, to tell CPU
+cost from waits on the browser's GPU process.
+`--quiet 1` (figgy page) waits, outside every timer, for the background
+compiles of the rest of the renderer's shader set (#299) before the pans;
+without it those compiles run during the first pans.
+`--canvas WxH` sizes every page's chart (default 1200x700 CSS px at device
+pixel ratio 1): a frame whose GPU time follows the area is fragment-bound.
+
 A case is `pages/<page>.html?n=&dtype=&variant=&frames=&draw=`. The data
 (`makeData`), the pan/zoom path (`viewAt`) and the result keys come from
 `pages/common.js`, so a page for another library (Plotly.js, ChartGPU)
