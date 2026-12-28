@@ -18,7 +18,8 @@ run(async () => {
   const data = makeData(n, dtype);
   const el = document.getElementById("chart");
   const layout = {
-    width: 1200, height: 700, showlegend: false,
+    // The size `sizeChart` gave the element (`--canvas`), 1200x700 by default.
+    width: parseInt(el.style.width, 10) || 1200, height: parseInt(el.style.height, 10) || 700, showlegend: false,
     xaxis: { range: [data.xMin, data.xMax] },
     yaxis: { range: [data.yMin, data.yMax] },
   };

@@ -29,9 +29,11 @@ use crate::shader_assembly::AssemblySet;
 
 /// How long after the start of the last screen frame the background
 /// compiles stay held (#299): a compile no frame asked for is issued only
-/// once the page has drawn nothing for this long, so the browser's GPU
-/// process does not compile the rest of the shader set between the frames
-/// of a pan or zoom. What a frame needs is issued at once, as before.
+/// once the page has drawn nothing for this long and the GPU has finished
+/// the work submitted so far, so the browser's GPU process does not compile
+/// the rest of the shader set between the frames of a pan or zoom, nor
+/// while a long frame is still on the GPU. What a frame needs is issued at
+/// once, as before.
 pub(crate) const BACKGROUND_IDLE_MS: f64 = 250.0;
 
 /// Compiles in flight when the platform does not report its core count.
@@ -231,16 +233,18 @@ impl CompileSchedule {
         self.held_until = Some(now_ms + BACKGROUND_IDLE_MS);
     }
 
-    /// At `now_ms`: `None` when the background compiles may be issued (the
-    /// hold has passed, which releases it), or how many milliseconds they
-    /// are still held.
-    pub(crate) fn background_held_for(&mut self, now_ms: f64) -> Option<f64> {
-        let until = self.held_until?;
-        if now_ms >= until {
-            self.held_until = None;
-            return None;
-        }
-        Some(until - now_ms)
+    /// At `now_ms`: `None` when nothing is held, or how many milliseconds
+    /// of the hold are left, 0 once it has passed. A passed hold stays until
+    /// [`Self::release_background`]: the queue releases it only once the GPU
+    /// has finished the frames' work, so a frame longer than the hold does
+    /// not let the compiles in behind it.
+    pub(crate) fn background_held_for(&self, now_ms: f64) -> Option<f64> {
+        self.held_until.map(|until| (until - now_ms).max(0.0))
+    }
+
+    /// Issue the held background compiles again.
+    pub(crate) fn release_background(&mut self) {
+        self.held_until = None;
     }
 
     /// Whether the next waiting compile is held: nothing waits for it and
@@ -940,6 +944,7 @@ mod tests {
         let mut s = schedule(8, &[LINE, FIELD, "a", "b"]);
         // Before any frame nothing is held: the start-up compiles go out.
         assert_eq!(s.background_held_for(0.0), None);
+        assert!(!s.next_is_held());
         assert_eq!(s.issue_next(), Some(0));
         s.begin_frame();
         s.hold_background(1_000.0);
@@ -954,14 +959,17 @@ mod tests {
         let pick = s.push_pick(AssemblySet::Basic, PICK.to_owned());
         assert_eq!(s.issue_next(), Some(pick));
         assert_eq!(s.issue_next(), None);
-        // Idle long enough: released, the rest goes out.
-        assert_eq!(s.background_held_for(1_250.0), None);
+        // The hold has passed but stays until the queue, having seen the
+        // GPU idle, releases it; then the rest goes out.
+        assert_eq!(s.background_held_for(1_300.0), Some(0.0));
+        assert_eq!(s.issue_next(), None);
+        s.release_background();
         assert!(!s.next_is_held());
         assert_eq!(s.issue_next(), Some(2));
         // A new frame holds the rest again.
         s.hold_background(2_000.0);
         assert_eq!(s.issue_next(), None);
-        assert_eq!(s.background_held_for(2_300.0), None);
+        s.release_background();
         assert_eq!(s.issue_next(), Some(3));
         assert!(!s.busy() || s.in_flight() == 5);
     }

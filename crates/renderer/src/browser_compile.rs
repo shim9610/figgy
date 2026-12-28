@@ -869,8 +869,10 @@ impl CompileQueue {
         }
     }
 
-    /// Pump again in `delay_ms`, once: the held background compiles are
-    /// issued then if no frame was drawn meanwhile, or the timer is set
+    /// Look again in `delay_ms`, once: when the hold has passed, wait for
+    /// the GPU to finish the work submitted so far
+    /// (`queue.onSubmittedWorkDone`), and release the held background
+    /// compiles if no frame was drawn meanwhile; otherwise set the timer
     /// again. The timer holds the queue weakly, like the compile futures.
     fn arm_idle_timer(&self, delay_ms: f64) {
         if std::mem::replace(&mut self.0.borrow_mut().idle_timer, true) {
@@ -878,9 +880,58 @@ impl CompileQueue {
         }
         let queue = std::rc::Rc::downgrade(&self.0);
         let fire = wasm_bindgen::closure::Closure::once_into_js(move || {
-            if let Some(state) = queue.upgrade() {
-                state.borrow_mut().idle_timer = false;
-                CompileQueue(state).pump();
+            let Some(state) = queue.upgrade() else {
+                return;
+            };
+            state.borrow_mut().idle_timer = false;
+            let left = state
+                .borrow()
+                .schedule
+                .background_held_for(js_sys::Date::now());
+            match left {
+                Some(left) if left > 0.0 => CompileQueue(state).arm_idle_timer(left),
+                Some(_) => {
+                    let done = {
+                        let state = state.borrow();
+                        get(&state.device, "queue").and_then(|q| {
+                            get(&q, "onSubmittedWorkDone")?
+                                .dyn_into::<Function>()
+                                .map_err(error)?
+                                .call0(&q)
+                                .map_err(error)
+                        })
+                    };
+                    state.borrow_mut().idle_timer = true;
+                    let queue = std::rc::Rc::downgrade(&state);
+                    wasm_bindgen_futures::spawn_local(async move {
+                        if let Ok(done) = done {
+                            // Rejected only on device loss, which ends the
+                            // compiles anyway: release either way.
+                            match wasm_bindgen_futures::JsFuture::from(Promise::from(done)).await {
+                                Ok(_) | Err(_) => {}
+                            }
+                        }
+                        let Some(state) = queue.upgrade() else {
+                            return;
+                        };
+                        state.borrow_mut().idle_timer = false;
+                        let left = state
+                            .borrow()
+                            .schedule
+                            .background_held_for(js_sys::Date::now());
+                        match left {
+                            // A frame was drawn while the GPU finished.
+                            Some(left) if left > 0.0 => {
+                                CompileQueue(state).arm_idle_timer(left);
+                            }
+                            _ => {
+                                state.borrow_mut().schedule.release_background();
+                                CompileQueue(state).pump();
+                            }
+                        }
+                    });
+                }
+                None => CompileQueue(state).pump(),
             }
         });
         let set = Reflect::get(&js_sys::global(), &"setTimeout".into())
@@ -896,7 +947,7 @@ impl CompileQueue {
             {
                 let mut state = self.0.borrow_mut();
                 state.idle_timer = false;
-                state.schedule.background_held_for(f64::INFINITY);
+                state.schedule.release_background();
             }
             self.pump();
         }
