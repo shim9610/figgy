@@ -971,6 +971,13 @@ impl View3dPipeline {
         Self::VectorPick,
     ];
 
+    /// Whether this build has the kind's module (#620): every kind needs
+    /// `three_d`, the arrows `vector` too.
+    pub(in crate::renderer) fn compiled(self) -> bool {
+        cfg!(feature = "three_d")
+            && (cfg!(feature = "vector") || !matches!(self, Self::Vector | Self::VectorPick))
+    }
+
     pub(super) fn stage(self) -> &'static str {
         match self {
             Self::Scatter => "3D scatter",

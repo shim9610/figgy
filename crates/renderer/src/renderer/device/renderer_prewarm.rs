@@ -319,6 +319,16 @@ pub(in crate::renderer) fn prewarm_mesh_stage_into(
     stage: PrewarmMeshStage,
     observer: &mut dyn FnMut(InitEvent),
 ) {
+    // A build without `three_d` draws no 3D chart and leaves its modules
+    // out (#620).
+    if !cfg!(feature = "three_d")
+        && matches!(
+            stage,
+            PrewarmMeshStage::Surface | PrewarmMeshStage::TriSurface | PrewarmMeshStage::View3d
+        )
+    {
+        return;
+    }
     match stage {
         PrewarmMeshStage::Surface => {
             // The 3D surface and its floor contours (`Config.view_3d`).
@@ -357,7 +367,7 @@ pub(in crate::renderer) fn prewarm_mesh_stage_into(
         PrewarmMeshStage::View3d => {
             // The 3D scatter and line entries (#132).
             for kind in View3dPipeline::ALL {
-                if pipelines.view3d[kind as usize].is_none() {
+                if kind.compiled() && pipelines.view3d[kind as usize].is_none() {
                     started(observer, "renderer.prewarm", kind.stage());
                     pipelines.ensure_view3d_pass(
                         l.device,

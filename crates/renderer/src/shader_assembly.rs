@@ -683,17 +683,23 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "tile_matrix",
         crate::data_render::tile_matrix::TILE_MATRIX_SHADER,
     ),
+    #[cfg(feature = "three_d")]
     ("surface", crate::data_render::surface_mesh::SURFACE_SHADER),
+    #[cfg(feature = "three_d")]
     (
         "tri_surface",
         crate::data_render::surface_mesh::TRI_SURFACE_SHADER,
     ),
+    #[cfg(feature = "molecule")]
     ("molecule", crate::data_render::molecule::MOLECULE_SHADER),
+    #[cfg(feature = "molecule")]
     ("cartoon", crate::data_render::cartoon::CARTOON_SHADER),
+    #[cfg(feature = "three_d")]
     (
         "lighting",
         crate::data_render::lighting::LIGHTING_SHADER_SINGLE,
     ),
+    #[cfg(feature = "three_d")]
     (
         "lighting_msaa",
         crate::data_render::lighting::LIGHTING_SHADER_MULTI,
@@ -866,10 +872,12 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         "tile_matrix",
         crate::data_render::tile_matrix::TILE_MATRIX_SHADER_BY_SET,
     ),
+    #[cfg(feature = "three_d")]
     (
         "surface",
         crate::data_render::surface_mesh::SURFACE_SHADER_BY_SET,
     ),
+    #[cfg(feature = "three_d")]
     (
         "tri_surface",
         crate::data_render::surface_mesh::TRI_SURFACE_SHADER_BY_SET,
@@ -884,10 +892,12 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     ),
     #[cfg(feature = "hierarchy")]
     ("fish", crate::data_render::polygon::FISH_SHADER_BY_SET),
+    #[cfg(feature = "molecule")]
     (
         "molecule",
         crate::data_render::molecule::MOLECULE_SHADER_BY_SET,
     ),
+    #[cfg(feature = "molecule")]
     (
         "cartoon",
         crate::data_render::cartoon::CARTOON_SHADER_BY_SET,
@@ -918,6 +928,7 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         "vector_path",
         crate::data_render::vector::VECTOR_PATH_SHADER_BY_SET,
     ),
+    #[cfg(all(feature = "vector", feature = "three_d"))]
     (
         "vector_points_3d",
         crate::data_render::vector::VECTOR_POINTS_3D_SHADER_BY_SET,
