@@ -393,4 +393,88 @@ impl FiggyPage {
         self.chart(chart)?
             .set_bio_chart(&options, renderer::bio::HicMap::build)
     }
+
+    /// A multichannel fluorescence image: each channel's photon counts added in its own colour.
+    ///
+    /// JS: `page.setFluorescenceImage("a", options);`
+    #[cfg(feature = "field")]
+    #[wasm_bindgen(js_name = setFluorescenceImage)]
+    pub fn set_fluorescence_image(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioFluorescenceImage")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::FluorescenceImage::build)
+    }
+
+    /// A spatial omics section: a tissue image, cell outlines coloured by cluster and transcripts as points.
+    ///
+    /// JS: `page.setSpatialOmics("a", options);`
+    #[cfg(all(feature = "field", feature = "polygon"))]
+    #[wasm_bindgen(js_name = setSpatialOmics)]
+    pub fn set_spatial_omics(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioSpatialOmics")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::SpatialOmics::build)
+    }
+
+    /// A single-cell trajectory: cells coloured by pseudotime, the host's curves, arrows and named nodes.
+    ///
+    /// JS: `page.setTrajectory("a", options);`
+    #[cfg(feature = "field")]
+    #[wasm_bindgen(js_name = setTrajectory)]
+    pub fn set_trajectory(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioTrajectory")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::Trajectory::build)
+    }
+
+    /// Gene trends along pseudotime: each gene's smoothed curve over its cells, branch points marked.
+    ///
+    /// JS: `page.setPseudotimeTrends("a", options);`
+    #[cfg(feature = "field")]
+    #[wasm_bindgen(js_name = setPseudotimeTrends)]
+    pub fn set_pseudotime_trends(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioPseudotimeTrends")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::PseudotimeTrends::build)
+    }
+
+    /// A phylogeny, rectangular or circular, with a class strip and bars beside the tips.
+    ///
+    /// JS: `page.setPhylogeny("a", options);`
+    #[cfg(all(feature = "hierarchy", feature = "tile_matrix", feature = "tracks"))]
+    #[wasm_bindgen(js_name = setPhylogeny)]
+    pub fn set_phylogeny(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioPhylogeny")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::Phylogeny::build)
+    }
+
+    /// A pathway or interaction network: nodes coloured by fold change, edges grouped by kind.
+    ///
+    /// JS: `page.setPathwayNetwork("a", options);`
+    #[cfg(feature = "network")]
+    #[wasm_bindgen(js_name = setPathwayNetwork)]
+    pub fn set_pathway_network(
+        &mut self,
+        chart: &str,
+        #[wasm_bindgen(unchecked_param_type = "FiggyBioPathwayNetwork")] options: JsValue,
+    ) -> Result<(), JsValue> {
+        self.chart(chart)?
+            .set_bio_chart(&options, renderer::bio::PathwayNetwork::build)
+    }
 }

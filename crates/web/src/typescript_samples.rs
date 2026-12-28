@@ -869,6 +869,113 @@ fn samples() -> Vec<(String, &'static str, Value)> {
                 .with_distance(Some(1.0)),
             ),
         );
+        let channel = |column: &str, color| {
+            renderer::data_config::ImageChannel::new(
+                renderer::data_config::MatrixRef::columns_are_x(vec![column.to_string()]),
+                color,
+                [0.0, 4000.0],
+            )
+        };
+        bio_sample(
+            "fluorescence_image",
+            "FiggyBioFluorescenceImage",
+            to_value(
+                &bio::FluorescenceImage::new(
+                    "px",
+                    "py",
+                    vec![
+                        channel("dapi", c(40, 90, 255)),
+                        channel("gfp", c(40, 220, 60)),
+                    ],
+                )
+                .with_title("Cells"),
+            ),
+        );
+        bio_sample(
+            "spatial_omics",
+            "FiggyBioSpatialOmics",
+            to_value(
+                &bio::SpatialOmics::new()
+                    .with_cells(
+                        Some(bio::ClassPolygons::new(
+                            "cell.x",
+                            "cell.y",
+                            "cell.class",
+                            classes(),
+                        )),
+                        Some(0.4),
+                    )
+                    .with_transcripts(Some(bio::ClassPoints {
+                        x: "tx.x".into(),
+                        y: "tx.y".into(),
+                        class: "tx.gene".into(),
+                        classes: classes(),
+                    }))
+                    .with_window(Some(((0.0, 100.0), (0.0, 80.0)))),
+            ),
+        );
+        bio_sample(
+            "trajectory",
+            "FiggyBioTrajectory",
+            to_value(
+                &bio::Trajectory::new("ux", "uy", "time")
+                    .with_curves(
+                        Some(("path.x".into(), "path.y".into())),
+                        vec![bio::Arrowhead {
+                            from: (0.0, 0.0),
+                            to: (1.0, 1.0),
+                        }],
+                    )
+                    .with_nodes(name()),
+            ),
+        );
+        bio_sample(
+            "pseudotime_trends",
+            "FiggyBioPseudotimeTrends",
+            to_value(
+                &bio::PseudotimeTrends::new(vec![
+                    bio::GeneTrend::new("SOX2", c(200, 60, 45), "grid", "sox2.fit")
+                        .with_cells("time", "sox2"),
+                ])
+                .with_branches(name()),
+            ),
+        );
+        bio_sample(
+            "phylogeny",
+            "FiggyBioPhylogeny",
+            to_value(
+                &bio::Phylogeny::new("tree", "depth", vec!["a".into(), "b".into()])
+                    .with_classes(
+                        Some("node.class".into()),
+                        Some("tip.class".into()),
+                        classes(),
+                    )
+                    .with_bars(Some(bio::TipBars {
+                        slot: "tip.slot".into(),
+                        value: "tip.count".into(),
+                        title: "Mutations".into(),
+                    }))
+                    .with_circular(true),
+            ),
+        );
+        bio_sample(
+            "pathway_network",
+            "FiggyBioPathwayNetwork",
+            to_value(
+                &bio::PathwayNetwork::new(
+                    "node.x",
+                    "node.y",
+                    vec![bio::EdgeGroup::new(
+                        "activates",
+                        "edge.from",
+                        "edge.to",
+                        renderer::EdgeHead::Arrow,
+                    )],
+                )
+                .with_color(Some("node.lfc".into()), "log2 fold change")
+                .with_names(name()),
+            ),
+        );
     }
     out
 }

@@ -1055,6 +1055,12 @@ const BIO_CALLS = new Map([
   ["setGenomeDotPlot", ["genomic", "ribbon"]],
   ["setCircos", ["genomic", "ribbon", "tracks"]],
   ["setHicMap", ["field"]],
+  ["setFluorescenceImage", ["field"]],
+  ["setSpatialOmics", ["field", "polygon"]],
+  ["setTrajectory", ["field"]],
+  ["setPseudotimeTrends", ["field"]],
+  ["setPhylogeny", ["hierarchy", "tile_matrix", "tracks"]],
+  ["setPathwayNetwork", ["network"]],
 ]);
 
 function requireBio(raw, name) {
@@ -3986,6 +3992,12 @@ export class FiggyChartElement extends HTMLElement {
   setGenomeDotPlot(options) { return this.#mutateChart("setGenomeDotPlot", objectArg(options, "options")); }
   setCircos(options) { return this.#mutateChart("setCircos", objectArg(options, "options")); }
   setHicMap(options) { return this.#mutateChart("setHicMap", objectArg(options, "options")); }
+  setFluorescenceImage(options) { return this.#mutateChart("setFluorescenceImage", objectArg(options, "options")); }
+  setSpatialOmics(options) { return this.#mutateChart("setSpatialOmics", objectArg(options, "options")); }
+  setTrajectory(options) { return this.#mutateChart("setTrajectory", objectArg(options, "options")); }
+  setPseudotimeTrends(options) { return this.#mutateChart("setPseudotimeTrends", objectArg(options, "options")); }
+  setPhylogeny(options) { return this.#mutateChart("setPhylogeny", objectArg(options, "options")); }
+  setPathwayNetwork(options) { return this.#mutateChart("setPathwayNetwork", objectArg(options, "options")); }
 
   // Columns of other shapes: a box plot record (`fields`: an object of
   // typed arrays keyed by field name), a ragged column (`values` and

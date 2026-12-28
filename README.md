@@ -360,7 +360,9 @@ spider plots, embeddings, ridgelines, PCA biplots, mutation lollipops, MS/MS
 mirror spectra, SBS96 and sequence logos, oncoprints, UpSet plots, single-cell
 dot plots, clustered heat maps, sequence alignments, genome browser tracks
 and sashimi plots, karyotypes, linear and circular synteny, genome dot plots,
-Circos plots and Hi-C contact maps. You compute the values (p values,
+Circos plots, Hi-C contact maps, multichannel fluorescence images, spatial
+omics sections, single-cell trajectories and pseudotime trends, phylogenies
+with tip tracks and pathway networks. You compute the values (p values,
 densities, survival steps); the builder only lays them out.
 
 ```rust,ignore

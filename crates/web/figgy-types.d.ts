@@ -3673,3 +3673,121 @@ export interface FiggyBioHicMap {
     position_title?: string;
     title?: string;
 }
+
+/** Channels add in their own colour over black; pixel centres are `x` and `y`. */
+export interface FiggyBioFluorescenceImage {
+    x: string;
+    y: string;
+    channels: FiggyImageChannel[];
+    interpolated?: boolean;
+    unit?: string;
+    title?: string;
+}
+
+export interface FiggyBioRgbImage {
+    x: string;
+    y: string;
+    red: FiggyMatrixRef;
+    green: FiggyMatrixRef;
+    blue: FiggyMatrixRef;
+}
+
+/** Points coloured by a class code. */
+export interface FiggyBioClassPoints {
+    x: string;
+    y: string;
+    class: string;
+    classes: FiggyBioClass[];
+}
+
+/** `window` is `[[x0, x1], [y0, y1]]`, a zoom into the section. */
+export interface FiggyBioSpatialOmics {
+    image?: FiggyBioRgbImage | null;
+    cells?: FiggyBioClassPolygons | null;
+    cell_fill?: number | null;
+    transcripts?: FiggyBioClassPoints | null;
+    window?: [[number, number], [number, number]] | null;
+    unit?: string;
+    title?: string;
+}
+
+/** An arrowhead on a curve, from one data point towards another. */
+export interface FiggyBioArrowhead {
+    from: [number, number];
+    to: [number, number];
+}
+
+/** `curves` are [x, y] columns, NaN rows between curves. */
+export interface FiggyBioTrajectory {
+    x: string;
+    y: string;
+    time: string;
+    curves?: [string, string] | null;
+    arrows?: FiggyBioArrowhead[];
+    nodes?: FiggyBioNamedPoint[];
+    x_title?: string;
+    y_title?: string;
+    title?: string;
+}
+
+/** A gene's smoothed trend, and its cells when `time` and `expression` are given. */
+export interface FiggyBioGeneTrend {
+    label: string;
+    color: FiggyColor;
+    time?: string | null;
+    expression?: string | null;
+    trend_time: string;
+    trend: string;
+}
+
+export interface FiggyBioPseudotimeTrends {
+    genes: FiggyBioGeneTrend[];
+    branches?: FiggyBioNamedPoint[];
+    y_title?: string;
+    title?: string;
+}
+
+/** Bars beside the tips: each bar's tip slot and its value. */
+export interface FiggyBioTipBars {
+    slot: string;
+    value: string;
+    title?: string;
+}
+
+/** `tree` is a registered tree; tip names are drawn where each gets 5 px. */
+export interface FiggyBioPhylogeny {
+    tree: string;
+    depth: string;
+    tips: string[];
+    node_class?: string | null;
+    tip_class?: string | null;
+    classes?: FiggyBioClass[];
+    bars?: FiggyBioTipBars | null;
+    collapsed?: number[];
+    dates?: boolean;
+    circular?: boolean;
+    depth_title?: string;
+    title?: string;
+}
+
+/** Edges of one kind: source and target rows of the nodes. */
+export interface FiggyBioEdgeGroup {
+    label: string;
+    source: string;
+    target: string;
+    head?: "None" | "Arrow" | "Bar";
+    color?: FiggyColor;
+    width?: number;
+}
+
+/** Nodes at the host's layout, coloured by `color` (such as a log2 fold change) on a symmetric scale. */
+export interface FiggyBioPathwayNetwork {
+    x: string;
+    y: string;
+    color?: string | null;
+    color_title?: string;
+    size?: string | null;
+    edges?: FiggyBioEdgeGroup[];
+    names?: FiggyBioNamedPoint[];
+    title?: string;
+}

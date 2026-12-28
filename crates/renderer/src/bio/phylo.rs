@@ -310,9 +310,11 @@ impl Phylogeny {
     }
 }
 
-/// A track thickness no thinner than a track may be.
+/// A track thickness of at least 16 px, as the matrix builders keep: twice
+/// `TrackDock::MIN_THICKNESS`, so a document drawn at half its size (a
+/// display scale down to 0.5) still holds a valid track.
 fn thick(px: f32) -> f32 {
-    px.max(crate::TrackDock::MIN_THICKNESS)
+    px.max(2.0 * crate::TrackDock::MIN_THICKNESS)
 }
 
 /// Calendar labels on `axis`.

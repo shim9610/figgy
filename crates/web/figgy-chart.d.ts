@@ -33,6 +33,12 @@ import type {
   FiggyBioGenomeDotPlot,
   FiggyBioCircos,
   FiggyBioHicMap,
+  FiggyBioFluorescenceImage,
+  FiggyBioSpatialOmics,
+  FiggyBioTrajectory,
+  FiggyBioPseudotimeTrends,
+  FiggyBioPhylogeny,
+  FiggyBioPathwayNetwork,
   FiggyBioMutationLollipop,
   FiggyBioOncoprint,
   FiggyBioPaeMatrix,
@@ -386,6 +392,12 @@ export declare class FiggyChartElement extends HTMLElement {
   setGenomeDotPlot(options: FiggyBioGenomeDotPlot): void;
   setCircos(options: FiggyBioCircos): void;
   setHicMap(options: FiggyBioHicMap): void;
+  setFluorescenceImage(options: FiggyBioFluorescenceImage): void;
+  setSpatialOmics(options: FiggyBioSpatialOmics): void;
+  setTrajectory(options: FiggyBioTrajectory): void;
+  setPseudotimeTrends(options: FiggyBioPseudotimeTrends): void;
+  setPhylogeny(options: FiggyBioPhylogeny): void;
+  setPathwayNetwork(options: FiggyBioPathwayNetwork): void;
 
   // Fits.
   autoFitX(column: string, padding: number): void;

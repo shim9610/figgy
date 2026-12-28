@@ -665,3 +665,120 @@ async fn the_genome_bio_calls_build_their_charts() {
         shows(&mut page, "c").await;
     }
 }
+
+/// The cell and tree calls build their charts: a fluorescence image,
+/// spatial omics, a trajectory, pseudotime trends, a phylogeny and a
+/// pathway network.
+#[wasm_bindgen_test(async)]
+async fn the_cell_and_tree_bio_calls_build_their_charts() {
+    let mut page = FiggyPage::create(JsValue::UNDEFINED).await.expect("page");
+    page.add_chart("c".into(), canvas_320x240()).unwrap();
+    let blue = color(0.2, 0.4, 1.0);
+    let red = color(0.8, 0.2, 0.2);
+    let classes = json!([{ "label": "A", "color": blue }, { "label": "B", "color": red }]);
+
+    // A 6 by 5 image: one column per x, its values along y.
+    column(&mut page, "img.x", (0..6).map(f64::from));
+    column(&mut page, "img.y", (0..5).map(f64::from));
+    let mut image = vec![];
+    for i in 0..6 {
+        let id = format!("img.{i}");
+        column(&mut page, &id, (0..5).map(|j| f64::from((i + j) % 4)));
+        image.push(id);
+    }
+    let matrix =
+        json!({ "columns": image, "orientation": "ColumnsAreX", "grid_layout": "Centers" });
+    // Two square cells and three transcripts.
+    page.register_ragged(
+        "cell.x",
+        js_sys::Float64Array::from(&[0.0, 2.0, 2.0, 0.0, 3.0, 5.0, 5.0, 3.0][..]),
+        js_sys::Float64Array::from(&[0.0, 4.0, 8.0][..]),
+    )
+    .unwrap();
+    column(
+        &mut page,
+        "cell.y",
+        [0.0, 0.0, 2.0, 2.0, 1.0, 1.0, 3.0, 3.0],
+    );
+    column(&mut page, "cell.class", [0.0, 1.0]);
+    column(&mut page, "tx.x", [1.0, 4.0, 4.5]);
+    column(&mut page, "tx.y", [1.0, 2.0, 1.5]);
+    column(&mut page, "tx.class", [0.0, 1.0, 1.0]);
+    // Twenty cells along a line, a curve through them and a fitted trend.
+    column(&mut page, "cell.t", (0..20).map(|k| f64::from(k) / 19.0));
+    column(&mut page, "cell.ux", (0..20).map(|k| f64::from(k) * 0.5));
+    column(&mut page, "cell.uy", (0..20).map(|k| f64::from(k % 3)));
+    column(&mut page, "path.x", [0.0, 9.5]);
+    column(&mut page, "path.y", [1.0, 1.0]);
+    column(&mut page, "fit.t", [0.0, 0.5, 1.0]);
+    column(&mut page, "fit.v", [2.0, 1.0, 0.5]);
+    // A root with two tips, in pre-order.
+    page.register_tree("tree", js_sys::Uint32Array::from(&[u32::MAX, 0, 0][..]))
+        .unwrap();
+    column(&mut page, "tree.d", [0.0, 1.0, 2.0]);
+    column(&mut page, "tip.class", [0.0, 1.0]);
+    column(&mut page, "tip.slot", [0.0, 1.0]);
+    column(&mut page, "tip.n", [3.0, 5.0]);
+    // Four nodes, three edges.
+    column(&mut page, "node.x", [0.0, 1.0, 1.0, 0.0]);
+    column(&mut page, "node.y", [0.0, 0.0, 1.0, 1.0]);
+    column(&mut page, "node.lfc", [-1.5, 0.2, 1.0, 2.0]);
+    column(&mut page, "edge.a", [0.0, 1.0, 2.0]);
+    column(&mut page, "edge.b", [1.0, 2.0, 3.0]);
+    type Call = fn(&mut FiggyPage, &str, JsValue) -> Result<(), JsValue>;
+    let calls: [(&str, Call, serde_json::Value, &str); 6] = [
+        (
+            "fluorescence",
+            FiggyPage::set_fluorescence_image,
+            json!({ "x": "img.x", "y": "img.y",
+                    "channels": [{ "name": "DNA", "matrix": matrix, "color": blue, "window": [0.0, 3.0] }] }),
+            "channels",
+        ),
+        (
+            "spatial omics",
+            FiggyPage::set_spatial_omics,
+            json!({ "cells": { "x": "cell.x", "y": "cell.y", "class": "cell.class", "classes": classes },
+                    "transcripts": { "x": "tx.x", "y": "tx.y", "class": "tx.class", "classes": classes } }),
+            "cells",
+        ),
+        (
+            "trajectory",
+            FiggyPage::set_trajectory,
+            json!({ "x": "cell.ux", "y": "cell.uy", "time": "cell.t",
+                    "curves": ["path.x", "path.y"],
+                    "nodes": [{ "name": "Root", "x": 0.0, "y": 1.0 }] }),
+            "cells",
+        ),
+        (
+            "pseudotime trends",
+            FiggyPage::set_pseudotime_trends,
+            json!({ "genes": [{ "label": "SOX2", "color": red, "time": "cell.t", "expression": "cell.uy",
+                                "trend_time": "fit.t", "trend": "fit.v" }] }),
+            "cells 0",
+        ),
+        (
+            "phylogeny",
+            FiggyPage::set_phylogeny,
+            json!({ "tree": "tree", "depth": "tree.d", "tips": ["a", "b"],
+                    "tip_class": "tip.class", "classes": classes,
+                    "bars": { "slot": "tip.slot", "value": "tip.n", "title": "Count" } }),
+            "tree",
+        ),
+        (
+            "pathway network",
+            FiggyPage::set_pathway_network,
+            json!({ "x": "node.x", "y": "node.y", "color": "node.lfc",
+                    "edges": [{ "label": "activates", "source": "edge.a", "target": "edge.b", "head": "Arrow" }] }),
+            "edges 0",
+        ),
+    ];
+    for (name, call, value, first) in calls {
+        call(&mut page, "c", options(value)).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(
+            series_ids(&mut page, "c").first().map(String::as_str),
+            Some(first),
+            "{name}"
+        );
+        shows(&mut page, "c").await;
+    }
+}

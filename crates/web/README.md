@@ -45,10 +45,12 @@ call: `page.setVolcano(id, { fold, log_p, class })`, and `setMaPlot`,
 `setMirrorSpectrum`, `setSbs96`, `setSequenceLogo`, `setOncoprint`,
 `setUpSet`, `setDotPlot`, `setClusteredHeatmap`, `setMsa`,
 `setGenomeTracks`, `setKaryotype`, `setLinearSynteny`, `setGenomeDotPlot`,
-`setCircos` and `setHicMap`, each taking the
+`setCircos`, `setHicMap`, `setFluorescenceImage`, `setSpatialOmics`,
+`setTrajectory`, `setPseudotimeTrends`, `setPhylogeny` and
+`setPathwayNetwork`, each taking the
 `FiggyBio*` options of `figgy-types.d.ts`. They compute no data: the host
 registers the values drawn. They are the `bio` Cargo feature, off by
-default (`wasm-pack build -- --features bio`, about 351 KB of wasm);
+default (`wasm-pack build -- --features bio`, about 690 KB of wasm);
 without it the calls are refused with `feature_disabled`.
 
 The JS module [figgy-chart.js](figgy-chart.js) exports a `FiggyPage` that wraps
@@ -458,7 +460,7 @@ on the renderer, with its own deployment and UI.
 원형 차트를 더한다. `page.addMapArchive(id, { url })`는 범위 요청으로 읽는 PMTiles 지도 아카이브를,
 `page.addMapChart(id, canvas, archive, document, width, height)`는 그 아카이브의 지도 차트를 더한다.
 한 아카이브의 차트들은 GPU의 타일을 함께 쓰고, 타일마다 한 번만 받는다. 지도 차트는 기본으로 꺼진 Cargo 기능
-`map`이다(`wasm-pack build -- --features map`). 끄고 빌드하면 지도 호출은 `feature_disabled`로 거부된다. 바이오 차트 호출(`page.setVolcano(id, { fold, log_p, class })` 등 28종, #946)은 페이지 컬럼으로 차트를 한 번에 만들며, 값은 계산하지 않는다. 기본으로 꺼진 Cargo 기능 `bio`이다(`wasm-pack build -- --features bio`, wasm 약 351 KB). 끄고 빌드하면 `feature_disabled`로 거부된다. JS 모듈 `figgy-chart.js`의 `FiggyPage`는 wasm 페이지를 감싸며, `page.chart(id)`가
+`map`이다(`wasm-pack build -- --features map`). 끄고 빌드하면 지도 호출은 `feature_disabled`로 거부된다. 바이오 차트 호출(`page.setVolcano(id, { fold, log_p, class })` 등 34종, #946)은 페이지 컬럼으로 차트를 한 번에 만들며, 값은 계산하지 않는다. 기본으로 꺼진 Cargo 기능 `bio`이다(`wasm-pack build -- --features bio`, wasm 약 690 KB). 끄고 빌드하면 `feature_disabled`로 거부된다. JS 모듈 `figgy-chart.js`의 `FiggyPage`는 wasm 페이지를 감싸며, `page.chart(id)`가
 돌려주는 차트 객체(이 안내서에서 `FiggyChart`라 부른다)는 id 없이 차트 메서드를 그대로 받고 `free()`로
 페이지에서 빠진다. `page.radial(id)`가 돌려주는 원형 차트 객체는 `FiggyBoundedChart`라 부른다.
 wasm 페이지에서는 차트 메서드가 차트 id를 첫 인자로 받고(`page.setConfig(id, config)`), 원형 차트 메서드는
