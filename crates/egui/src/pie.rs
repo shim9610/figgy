@@ -366,9 +366,10 @@ impl PieChart {
         let mut pie = PieUi {
             slices: Vec::new(),
             marks: Vec::new(),
+            edit: None,
         };
         let inner = build(&mut pie);
-        show(ui, &self, &pie, inner)
+        show(ui, &self, &mut pie, inner)
     }
 
     /// The fingerprint of the document the builders and slices write.
@@ -389,6 +390,10 @@ impl PieChart {
         for slice in &pie.slices {
             slice.hash(&mut hasher);
         }
+        pie.edit
+            .as_ref()
+            .map(|edit| edit.revision)
+            .hash(&mut hasher);
         hasher.finish()
     }
 
@@ -473,7 +478,11 @@ fn theme(style: &FiggyStyle) -> RadialTheme {
 pub struct PieUi<'a> {
     slices: Vec<Slice>,
     marks: Vec<Mark<'a>>,
+    /// The host's edit of the document (`configure`).
+    edit: Option<crate::options::Edit<'a, RadialChart>>,
 }
+
+crate::options::ui_configure!(PieUi, RadialChart, "radial document");
 
 impl<'a> PieUi<'a> {
     /// Adds a slice.
@@ -814,7 +823,7 @@ fn index(target: RadialTarget) -> DataIndex {
     }
 }
 
-fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &PieUi<'_>, inner: R) -> PlotResponse<R> {
+fn show<R>(ui: &mut egui::Ui, pie: &PieChart, items: &mut PieUi<'_>, inner: R) -> PlotResponse<R> {
     let id = pie.id.resolve(ui);
     let ppp = ui.ctx().pixels_per_point();
     let available = ui.available_size();
@@ -967,7 +976,7 @@ fn update(
     id: egui::Id,
     shown_at: crate::context::ShownAt,
     pie: &PieChart,
-    items: &PieUi<'_>,
+    items: &mut PieUi<'_>,
     style: &FiggyStyle,
     input: &Input,
     logical: (u32, u32),
@@ -981,6 +990,11 @@ fn update(
     // The document: registered on the first show, rewritten when the
     // builders, slices or style changed.
     let spec = pie.spec(items, style);
+    let edit = items.edit.take();
+    let items = &*items;
+    // Whether this frame wrote the document: the host's edit runs after
+    // the last write.
+    let mut wrote = false;
     let kept = state.evicted.remove(&id);
     let slot = match state.pies.entry(id) {
         std::collections::hash_map::Entry::Occupied(entry) => {
@@ -998,6 +1012,7 @@ fn update(
                 chart.interaction.selected = selected;
             }
             let id = renderer.register_radial_chart(chart)?;
+            wrote = true;
             entry.insert(PieSlot {
                 chart: id,
                 spec: Some(spec),
@@ -1024,6 +1039,7 @@ fn update(
     slot.keep_alive = pie.keep_alive;
     slot.pixels_per_point = ppp;
     let restyled = slot.spec != Some(spec);
+    wrote |= restyled;
     if restyled {
         renderer
             .radial_chart(slot.chart)?
@@ -1057,6 +1073,19 @@ fn update(
             slot.selected_annotation = None;
         }
         slot.marks = Some(marks);
+        wrote = true;
+    }
+    // The host's edit, validated as every edit of the document is: a
+    // refused one leaves the document as the widget wrote it, and the next
+    // frame writes it again and retries.
+    if wrote && let Some(edit) = edit {
+        let edited = renderer
+            .radial_chart(slot.chart)?
+            .edit_chart(|chart| edit.apply(chart));
+        if let Err(error) = edited {
+            slot.spec = None;
+            return Err(error.into());
+        }
     }
     // The size the chart is drawn and exported at: the renderer decides
     // whether it can lay one out there (B10).
@@ -1340,6 +1369,29 @@ pub(crate) fn export_png(
     id: egui::Id,
     scale: ExportScale,
 ) -> Option<Result<Vec<u8>, Error>> {
+    export(
+        ctx,
+        id,
+        scale,
+        |_| {},
+        |chart, size, options| chart.export_png_blocking(size, options),
+    )
+}
+
+/// Exports the pie chart `id` through `write` (PNG, SVG or PDF), at its
+/// size in points (`X1`) or twice that (`X2`), without the hover, with the
+/// export options `edit` set. `None` when `id` names no pie chart.
+pub(crate) fn export<T>(
+    ctx: &egui::Context,
+    id: egui::Id,
+    scale: ExportScale,
+    edit: impl FnOnce(&mut renderer::ExportOptions),
+    write: impl FnOnce(
+        &mut renderer::RadialChartMut<'_>,
+        (u32, u32),
+        renderer::ExportOptions,
+    ) -> renderer::Result<T>,
+) -> Option<Result<T, Error>> {
     let figgy = FiggyContext::get(ctx)?;
     let result = figgy.with_state(|state| {
         let slot = state.pies.get(&id)?;
@@ -1350,13 +1402,14 @@ pub(crate) fn export_png(
             ExportScale::X1 => 1.0,
             _ => 2.0,
         };
-        let mut export = || -> Result<Vec<u8>, Error> {
+        let mut options = crate::shell::export_options(factor, slot.backdrop);
+        edit(&mut options);
+        let export = || -> Result<T, Error> {
             let mut chart = state.renderer.radial_chart(slot.chart)?;
             let hovered = chart.edit_chart(|chart| chart.interaction.hovered.take())?;
-            let png = chart
-                .export_png_blocking(size, crate::shell::export_options(factor, slot.backdrop));
+            let written = write(&mut chart, size, options);
             chart.edit_chart(|chart| chart.interaction.hovered = hovered)?;
-            Ok(png?)
+            Ok(written?)
         };
         Some(export())
     });

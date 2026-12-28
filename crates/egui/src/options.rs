@@ -611,3 +611,59 @@ macro_rules! rectangular_builders {
 
 pub(crate) use plot_builders;
 pub(crate) use rectangular_builders;
+
+/// A host's edit of a document the widget built ([`PlotUi::configure`](crate::PlotUi::configure)
+/// and the items' `configure`): run once, on the frame the widget writes
+/// the document, after the widget's own writes. Held for the frame only;
+/// the widget keeps its `revision`, in the document's fingerprint, and
+/// nothing of what it writes.
+pub(crate) struct Edit<'a, T: ?Sized> {
+    pub(crate) revision: u64,
+    pub(crate) edit: Box<dyn FnOnce(&mut T) + 'a>,
+}
+
+impl<'a, T: ?Sized> Edit<'a, T> {
+    pub(crate) fn new(revision: u64, edit: impl FnOnce(&mut T) + 'a) -> Self {
+        Self {
+            revision,
+            edit: Box::new(edit),
+        }
+    }
+
+    /// Runs the edit on `target`.
+    pub(crate) fn apply(self, target: &mut T) {
+        (self.edit)(target);
+    }
+}
+
+/// A widget's `configure`: the door to its whole document in the renderer
+/// (`$doc`), for what the widget's builders do not set.
+macro_rules! ui_configure {
+    ($ui:ident, $doc:ty, $what:literal) => {
+        impl<'a> $ui<'a> {
+            #[doc = concat!("Edits the ", $what, " the widget builds, after the widget has")]
+            /// written it: a setting of the renderer's document the builders
+            /// do not offer (a broken axis, a fill pattern, whole markers at
+            /// the plot's edge). `edit` runs on the frame the widget writes
+            /// its document (the first show, a change of its builders, items
+            /// or style, an egui theme switch, or of `revision`) and not
+            /// otherwise: change `revision` when what it writes changes.
+            /// Nothing of it is kept: it writes into the one document the
+            /// renderer holds, and is the widget's again on the next write.
+            ///
+            /// The widget owns where it is drawn (the chart area), the
+            /// series list, the axes' ranges and categories and, without a
+            /// host style, the chrome's colours: an edit of the chart area is
+            /// undone, the ranges follow the fit and the user's navigation
+            /// (set them with `default_x_bounds` and `include_x`), and a
+            /// later style or theme write replaces colours, after which the
+            /// edit runs again. An edit the renderer refuses is the widget's
+            /// error ([`Error::Renderer`](crate::Error::Renderer)), shown in
+            /// its rectangle, and the widget draws without it.
+            pub fn configure(&mut self, revision: u64, edit: impl FnOnce(&mut $doc) + 'a) {
+                self.edit = Some($crate::options::Edit::new(revision, edit));
+            }
+        }
+    };
+}
+pub(crate) use ui_configure;

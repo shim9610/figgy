@@ -92,12 +92,19 @@ pub use limits::{Capacity, raise_data_limits};
 pub use monotonic::{MonotonicGroup, MonotonicLine, MonotonicPlot, MonotonicPlotUi};
 pub use options::{AutoFit, Corner, Legend};
 pub use pie::{PieChart, PieLabelFormat, PieLabels, PieUi, Slice};
-pub use plot::{Plot, PlotUi, export_png};
+pub use plot::{Plot, PlotUi, export_pdf, export_png, export_svg};
 pub use plot3d::{Line3D, Plot3D, Plot3DUi, Points3D, Surface};
 pub use polar::{AngleLabels, PolarPlot, PolarPlotUi, RadarChart, RadarUi};
 pub use response::{DataIndex, PlotBounds, PlotResponse};
 pub use style::{FiggyStyle, VisualsStyle};
 
+/// The figgy renderer the widgets draw with: the document types the
+/// widgets' and items' `configure` edit ([`Config`](renderer::Config),
+/// [`SeriesConfig`](renderer::SeriesConfig),
+/// [`RadialChart`](renderer::RadialChart)) and the export options of
+/// [`export_svg`] and [`export_pdf`]. Its version is the one this crate
+/// was built against.
+pub use renderer;
 /// figgy's colour, the stops of a [`ColorMap::Custom`] map. From an
 /// [`egui::Color32`] `c`: `let [r, g, b, a] = c.to_srgba_unmultiplied();
 /// Color::from_rgba8(r, g, b, a)`.

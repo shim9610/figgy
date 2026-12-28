@@ -336,6 +336,15 @@ MiB: the plot keeps only its envelope. `--samples`, `--chunk` and
 lavapipe draws any plot in about 40 ms a frame here; a GPU adapter draws
 the same frames in a fraction of that.
 
+#### Threads
+
+A live plot's full reduction (the first show, a resize, a zoom) splits
+the samples in view over up to four threads (#962); a view of fewer than
+about 4M samples stays on the thread that shows the plot. Set the most
+threads once, at install: `FiggyContext::install(ctx, render_state,
+FiggyOptions::default().with_monotonic_threads(2))`; `1` keeps every
+reduction on egui's thread. Appends always run on it.
+
 ### Polar plots, radar charts and pies
 
 ```rust,ignore
@@ -914,18 +923,94 @@ colour, strokes and text size into the chart; `FiggyStyle::named(..)` picks
 one of figgy's theme families. The chart is drawn in the display's
 physical pixels (`pixels_per_point`). `egui_figure::export_png(ctx,
 response.id, ExportScale::X1)` exports a plot at its size in points, `X2`
-at twice that; `MonotonicPlot::export_png` takes the groups' sources. An
-export is what the screen shows: the same ink (a plot with no host style
+at twice that; `MonotonicPlot::export_png` takes the groups' sources.
+`export_svg` and `export_pdf` (and `MonotonicPlot::export_svg` /
+`export_pdf`) write the same document as SVG or a one-page PDF; their last
+argument edits the renderer's `ExportOptions` after the widget has set the
+scale and background, for a size on paper, the data as vector marks, or
+text as text:
+
+```rust,ignore
+use egui_figure::renderer::{PaperSize, VectorData};
+
+// 85 mm wide, as a journal column; the height follows the plot.
+let pdf = egui_figure::export_pdf(ctx, response.id, ExportScale::X1, |options| {
+    options.paper = Some(PaperSize::width_millimetres(85.0));
+    options.vector_data = VectorData::Marks;
+})?;
+```
+
+An export is what the screen shows: the same ink (a plot with no host style
 draws in egui's dark or light ink, and exports in it), and the same
 background. Where the chart's own background is transparent, the PNG is
 filled with the `Ui`'s panel fill the widget was last shown on, not left
 transparent; a host that wants a transparent PNG gives the plot a style
 with a transparent background and the panel's fill under it.
 
+## Settings beyond the builders: `configure`
+
+The builders cover what egui_plot has. Everything else the renderer can
+draw is one door away: `configure` lends the document the widget built,
+by `&mut`, after the widget has written it (#971). On the widget's `Ui`
+(`PlotUi`, `PolarPlotUi`, `RadarUi`, `Plot3DUi`, `MonotonicPlotUi`) it is
+the renderer's `Config`, on `PieUi` its `RadialChart`, and on each item its
+`SeriesConfig`. The types are the renderer's, re-exported as
+`egui_figure::renderer`.
+
+```rust,ignore
+use egui_figure::renderer::config::{AxisBreak, AxisBreaks};
+use egui_figure::renderer::data_config::{CellBorder, CellGaps, FieldFillConfig};
+use egui_figure::renderer::{Color, DataRenderType, FillPattern, FillPatternKind};
+
+Plot::new("expression").show(ui, |plot_ui| {
+    // A broken y axis: 40..900 cut out.
+    plot_ui.configure(0, |config| {
+        config.left_y.breaks =
+            Some(AxisBreaks::new().with_ranges(vec![AxisBreak::new(40.0, 900.0)]));
+    });
+    // A heat map's cell borders and a gap after the third column.
+    plot_ui.heatmap(Heatmap::new("cells", &xs, &ys, columns).configure(0, |series| {
+        if let DataRenderType::Field(field) = &mut series.render_type {
+            let fill = field.fill.get_or_insert_with(FieldFillConfig::new);
+            fill.cell_border = Some(CellBorder::new(Color::WHITE, 1.0));
+            fill.cell_gaps = Some(CellGaps::new(vec![3], vec![], 4.0));
+        }
+    }));
+    // Hatched bars.
+    plot_ui.bar_chart(BarChart::new("counts", &counts).configure(0, |series| {
+        if let DataRenderType::CategoryBars(bars) = &mut series.render_type {
+            bars.style.pattern = Some(FillPattern::new(FillPatternKind::Diagonal));
+        }
+    }));
+});
+```
+
+- **When it runs.** On the frames the widget writes its document: the
+  first show, a change of its builders, items or style, an egui theme
+  switch, and a change of the edit's `revision` (the first argument).
+  Change the revision when what the edit writes changes; between writes the
+  closure is dropped unrun, so a frame costs nothing.
+- **Nothing is copied.** The edit writes into the one document the renderer
+  holds; the widget keeps only the revision. No setting lives twice.
+- **What stays the widget's.** Where the chart is drawn (an edit of the
+  chart area is undone), the series' ids (an item's edit cannot rename its
+  series), the axes' ranges (the fit and the user's navigation own them:
+  use `default_x_bounds` and `include_x`) and, without a host style, the
+  chrome's colours. A live plot's x mapping moves only through its sources
+  (M4): an edit that would move it is refused.
+- **A refused edit** is the widget's error (`Error::Renderer`), shown in its
+  rectangle while the host keeps it; the widget draws its own document
+  meanwhile.
+- **Navigation follows the axes.** Pan, zoom, box zoom and the pointer's
+  readout read the document's axes, so a logarithmic, probability or broken
+  axis set through `configure` pans and zooms about the pointer, and the
+  pointer reads no value inside a broken axis' gap.
+
 ## Widgets
 
 Each chart kind gets its own widget in egui_plot's style; the crate does
-not hand out the renderer or the chart document (#566). The planned
+not hand out the renderer, and lends the chart document only to
+`configure` (#566, #971). The planned
 widgets are all here: `Plot`, `MonotonicPlot`, `PolarPlot`, `RadarChart`,
 `PieChart` and `Plot3D`. Follow-ups are tracked on #566.
 
