@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>figgy monotonic zoom bench</title>
+<style>
+  body { margin: 0; font: 13px monospace; }
+  canvas { display: block; width: 1280px; height: 720px; }
+  pre { margin: 4px; }
+</style>
+</head>
+<body>
+<canvas id="chart" width="1280" height="720"></canvas>
+<pre id="log"></pre>
+<script type="module">
+// The browser side of ci/monotonic_zoom_bench.py: one monotonic chart of
+// N samples (Int16Array or Float32Array) on a FiggyPage, then at each view
+// width a run of `setMonotonic` calls over that many samples, panned a
+// little every frame, as a host that zooms and pans. Query parameters:
+// samples, type (i16|f32), frames, views (comma separated), raf_ms.
+//
+// serial: setMonotonic (copy into wasm + CPU reduction), frame (prepare,
+// record, submit) and the GPU wait (`_submittedWork`), one after another.
+// raf: one setMonotonic + frame per requestAnimationFrame for raf_ms, the
+// rate a user sees (vsync bound). The canvas is 1280x720 device px; the
+// driver sets deviceScaleFactor 1.
+import init from "./pkg/figgy.js";
+import { FiggyPage } from "./figgy-chart.js";
+
+const q = new URLSearchParams(location.search);
+const N = Number(q.get("samples") || 1e8);
+const TYPE = q.get("type") || "i16";
+const FRAMES = Number(q.get("frames") || 20);
+const RAF_MS = Number(q.get("raf_ms") || 2000);
+const VIEWS = (q.get("views") || "1e9,3e8,1e8,5e7,3e7,1e7,1e6,96")
+  .split(",").map(Number).filter((v) => v >= 2 && v <= N);
+const out = document.getElementById("log");
+const log = (s) => { out.textContent += s + "\n"; console.log(s); };
+const result = { samples: N, type: TYPE, frames: FRAMES, views: [] };
+window.__bench = { done: false, result };
+
+const quantile = (v, p) => {
+  const s = [...v].sort((a, b) => a - b);
+  return s[Math.round((s.length - 1) * p)];
+};
+const tick = () => new Promise((r) => requestAnimationFrame(r));
+
+// ADC-like counts as the native bench draws them: a slow sine of +-20000
+// counts (period 2*pi/2e-6 samples) plus uniform noise of +-512 counts.
+// A 32-bit xorshift and a rotation recurrence keep 1e9 samples quick; the
+// values differ from the native generator, the cost of a reduction does not
+// depend on them.
+function generate() {
+  const data = TYPE === "f32" ? new Float32Array(N) : new Int16Array(N);
+  let s = 2463534242;
+  const w = 2e-6, cw = Math.cos(w), sw = Math.sin(w);
+  let c = 1, sn = 0;
+  for (let i = 0; i < N; i++) {
+    if ((i & 0xfffff) === 0) { c = Math.cos(i * w); sn = Math.sin(i * w); }
+    s ^= s << 13; s ^= s >>> 17; s ^= s << 5;
+    const noise = ((s >>> 0) % 1025) - 512;
+    let v = Math.trunc(20000 * sn) + noise;
+    data[i] = v < -32768 ? -32768 : v > 32767 ? 32767 : v;
+    const nc = c * cw - sn * sw;
+    sn = sn * cw + c * sw;
+    c = nc;
+  }
+  return data;
+}
+
+async function run() {
+  const g0 = performance.now();
+  const data = generate();
+  result.generate_ms = performance.now() - g0;
+  log(`${N} ${TYPE} samples generated in ${result.generate_ms.toFixed(0)} ms`);
+
+  const wasm = await init();
+  const page = await FiggyPage.create();
+  const canvas = document.getElementById("chart");
+  await page.addChart("m", canvas);
+  const chart = page.chart("m");
+  const config = chart.getConfig();
+  config.left_y.min = -32768;
+  config.left_y.max = 32767;
+  const series = [{
+    label: null, series_id: "m", version: 1,
+    x_column: "m.x", y_column: "m.y",
+    render_type: { MonotonicLine: { channel: 0, group: "g", line: {
+      line_color: { a: 1, b: 0.7058823704719543, g: 0.46666666865348816, r: 0.12156862765550613 },
+      line_style: "Solid", line_width: 1 } } },
+  }];
+  chart.setMonotonicDocument(config, series);
+  const source = { group: "g", start: 0, interval: 1, data: [data] };
+  const set = (min, max) => chart.setMonotonic(source, [min, max]);
+
+  // The first full view: the first call of the page, then the frames
+  // until the series' pipelines are compiled and it is drawn.
+  const f0 = performance.now();
+  set(0, N - 1);
+  const firstSet = performance.now() - f0;
+  chart.frame();
+  await page.raw._submittedWork();
+  const firstFrame = performance.now() - f0;
+  await page.raw.pipelinesReady();
+  set(0, N - 1);
+  chart.frame();
+  await page.raw._submittedWork();
+  result.first = { set_ms: firstSet, first_frame_ms: firstFrame,
+    drawn_ms: performance.now() - f0 };
+  log(`FIRST ${JSON.stringify(result.first)}`);
+
+  for (const view of VIEWS) {
+    const span = view - 1;
+    const room = N - view;
+    const step = Math.min(span / 200, room / 4);
+    const at = (k) => {
+      const offset = [0, step, 0, -step][k % 4];
+      return Math.floor(Math.min(Math.max(room / 2 + offset, 0), room));
+    };
+    const t = { set: [], frame: [], gpu: [], total: [] };
+    for (let k = 0; k <= FRAMES; k++) {
+      const min = at(k);
+      const t0 = performance.now();
+      set(min, min + span);
+      const t1 = performance.now();
+      chart.frame();
+      const t2 = performance.now();
+      await page.raw._submittedWork();
+      const t3 = performance.now();
+      if (k === 0) continue;
+      t.set.push(t1 - t0); t.frame.push(t2 - t1); t.gpu.push(t3 - t2); t.total.push(t3 - t0);
+    }
+    // The display rate: one call and frame per animation frame.
+    const intervals = [];
+    let k = 0, last = await tick();
+    const end = last + RAF_MS;
+    while (last < end) {
+      const min = at(k++);
+      set(min, min + span);
+      chart.frame();
+      const now = await tick();
+      intervals.push(now - last);
+      last = now;
+    }
+    const sum = t.total.reduce((a, b) => a + b, 0);
+    const row = {
+      view, frames: FRAMES,
+      set_p50_ms: quantile(t.set, 0.5), set_p95_ms: quantile(t.set, 0.95),
+      frame_call_p50_ms: quantile(t.frame, 0.5),
+      gpu_p50_ms: quantile(t.gpu, 0.5), gpu_p95_ms: quantile(t.gpu, 0.95),
+      frame_p50_ms: quantile(t.total, 0.5), frame_p95_ms: quantile(t.total, 0.95),
+      fps: FRAMES / (sum / 1e3),
+      raf_frames: intervals.length,
+      raf_fps: intervals.length / (intervals.reduce((a, b) => a + b, 0) / 1e3),
+      raf_p50_ms: quantile(intervals, 0.5), raf_p95_ms: quantile(intervals, 0.95),
+    };
+    result.views.push(row);
+    log(`ZOOM ${JSON.stringify(row)}`);
+  }
+  result.memory = {
+    data_bytes: data.byteLength,
+    wasm_memory_bytes: wasm.memory.buffer.byteLength,
+    js_heap_used_bytes: performance.memory?.usedJSHeapSize ?? null,
+    gpu: page.gpuMemoryStatus(),
+  };
+  result.adapter = navigator.gpu
+    ? await navigator.gpu.requestAdapter().then((a) => a?.info ? {
+      vendor: a.info.vendor, architecture: a.info.architecture,
+      device: a.info.device, description: a.info.description } : null)
+    : null;
+  log(`MEMORY ${JSON.stringify(result.memory)}`);
+}
+
+run().catch((e) => {
+  result.error = `${e?.code ?? ""} ${e?.message ?? e}`;
+  log(`ERROR ${result.error}`);
+}).finally(() => { window.__bench.done = true; });
+</script>
+</body>
+</html>

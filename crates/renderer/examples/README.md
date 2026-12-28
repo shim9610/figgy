@@ -288,7 +288,7 @@ images are not in the README.
 | [constellation_demo.rs](constellation_demo.rs) | Despite its name, renders the Milkyway style: parameter sweeps of the line stars and ribbon, spectrum and sampling checks, scatter planets and errorbar jets, into `target/constellation_demo/` | `cargo run --locked -p figgy-renderer --example constellation_demo` |
 | [sketch_demo.rs](sketch_demo.rs) | Precise and Sketch exports of one chart, and a Sketch tour with line, scatter-line and errorbar series, into `target/sketch_demo/` | `cargo run --locked -p figgy-renderer --example sketch_demo` |
 | [raster_bench.rs](raster_bench.rs) | Prints the CPU raster time of the grid and decoration layers for Precise and Milkyway at two sizes; needs no GPU | `cargo run --locked --release -p figgy-renderer --example raster_bench` |
-| [monotonic_bench.rs](monotonic_bench.rs) | Times a monotonic-x chart on the native GPU: one full call of N samples, sliding appends to a window, and a 1x export check that the line covers each pixel column's data range; f64 data or i16 counts on a volts axis | `cargo run --locked --release -p figgy-renderer --example monotonic_bench -- once --samples 100000000` |
+| [monotonic_bench.rs](monotonic_bench.rs) | Times a monotonic-x chart on the native GPU: one full call of N samples, sliding appends to a window, a 1x export check that the line covers each pixel column's data range, and a zoom run that times frames at views of fewer and fewer samples (`ci/monotonic_zoom_bench.py` runs it natively and in the browser); f64 data, or i16 counts or the same counts as f32 on a volts axis | `cargo run --locked --release -p figgy-renderer --example monotonic_bench -- once --samples 100000000` |
 
 ## 한국어 안내
 
