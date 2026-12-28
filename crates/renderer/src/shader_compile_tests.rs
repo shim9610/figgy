@@ -28,13 +28,10 @@ fn fullscreen_textured_builder_compiles_only_its_shader() {
     assert_eq!(captured.pipelines.len(), 1);
 }
 
-/// Exercise real constructors rather than a second, approximate list of GPU
-/// descriptors. Exporting the capture also drives the WebGPU timing test.
-#[test]
-fn all_shader_compilation_times_and_entry_coverage() {
-    let (device, queue) = crate::data_render::shared_device().expect("required GPU adapter");
-    let gpu = RendererDevice::new(device.clone(), queue.clone()).expect("figgy poll thread");
-    let session = capture::Session::begin();
+/// Create every module and pipeline figgy has, through the real
+/// constructors: what the shader capture measures and the DX12 shader pack
+/// equality test (#975) records.
+pub(crate) fn create_every_pipeline(device: &wgpu::Device, gpu: &RendererDevice) {
     // Both shader sets (#299): a new renderer's basic modules, and
     // the full modules of one that has been handed a chart that needs them. The
     // same constructors run for each, so every entry of every module is
@@ -262,6 +259,16 @@ fn all_shader_compilation_times_and_entry_coverage() {
     // grid a renderer prepares.
     crate::data_render::hex_lattice::HexLatticePipeline::new(&device, gpu.pipeline_cache())
         .unwrap();
+}
+
+/// Exercise real constructors rather than a second, approximate list of GPU
+/// descriptors. Exporting the capture also drives the WebGPU timing test.
+#[test]
+fn all_shader_compilation_times_and_entry_coverage() {
+    let (device, queue) = crate::data_render::shared_device().expect("required GPU adapter");
+    let gpu = RendererDevice::new(device.clone(), queue.clone()).expect("figgy poll thread");
+    let session = capture::Session::begin();
+    create_every_pipeline(&device, &gpu);
     let capture = session.finish();
     if let Some(path) = std::env::var_os("FIGGY_SHADER_COMPILE_REPORT") {
         std::fs::write(path, serde_json::to_vec_pretty(&capture.json()).unwrap()).unwrap();

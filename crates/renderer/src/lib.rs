@@ -49,6 +49,12 @@ mod decoration_render;
 /// (#160).
 #[doc(hidden)]
 pub mod demo;
+/// DX12 shader packs (#975): recording the HLSL of the stages an app
+/// creates, for `figgy-dxil build`.
+#[cfg(all(feature = "dxil-pack", not(target_arch = "wasm32")))]
+mod dxil_pack;
+#[cfg(all(feature = "dxil-pack", not(target_arch = "wasm32")))]
+pub use dxil_pack::dxil_sources;
 mod error;
 mod gpu_compile;
 
