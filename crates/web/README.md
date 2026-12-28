@@ -179,6 +179,26 @@ node --experimental-vm-modules --test crates/web/tests/figgy-chart.test.mjs
 | [WASM guide](../renderer/WASM.md) (mostly in Korean; the [streaming contract](../renderer/WASM.md#streaming-contract), the document and monotonic-x line parts of section 7, and section 8, the radial chart host with the annotation layer and Cartesian selection helpers, are in English) | Build, lifecycle, streaming, async export and wrapper methods |
 | [JSON reference](SCHEMA.md) | The wrapper's JSON representation of the shared model |
 
+## npm package
+
+The npm package of this product is `figgyplot` (the Cargo package, the
+generated files and the API keep the name `figgy`). It is not published yet
+([#57](https://github.com/shim9610/figgy/issues/57)).
+[ci/npm_package.py](../../ci/npm_package.py) builds it from this crate and
+runs `npm pack`; it publishes nothing:
+
+```bash
+python3 ci/npm_package.py --pack          # default and full builds
+python3 ci/npm_package.py --no-full --pack
+```
+
+The package holds two builds with the same API: `import "figgyplot"` (the
+default features) and `import "figgyplot/full"` (with `map` and `bio`). Its
+manifest and npm README are in [npm/](npm/). Prereleases go out under the
+npm dist-tag of their prerelease word (`npm install figgyplot@beta`); the
+script refuses a manifest whose `publishConfig.tag` does not match its
+version.
+
 ## Errors and the element's calling convention
 
 Every value the wrapper and `<figgy-chart>` throw or reject with is an
@@ -600,3 +620,11 @@ GitHub README 안에서는 JavaScript와 WASM을 실행할 수 없으므로, 직
 별도 HTTPS 페이지에 올리고 링크로 연결한다. 저장소에는 이 데모를 배포한 실행 페이지 링크가
 아직 없다. [figgyplot.com Studio](https://figgyplot.com/)는 렌더러를 사용하는 별도
 애플리케이션이며 배포와 UI도 이 저장소의 브라우저용 제품과 별개다.
+
+npm 패키지 이름은 `figgyplot`이다(Cargo 패키지, 생성 파일, API 이름은 `figgy` 그대로다). 아직
+배포하지 않았다([#57](https://github.com/shim9610/figgy/issues/57)).
+`python3 ci/npm_package.py --pack`이 이 크레이트로 패키지를 만들고 `npm pack`까지 하며, 배포는 하지
+않는다. 패키지에는 API가 같은 빌드 두 개가 들어 있다. `import "figgyplot"`는 기본 기능이고,
+`import "figgyplot/full"`은 `map`과 `bio`를 켠 빌드다. 둘째를 빼려면 `--no-full`을 준다. 베타는
+npm 태그 `beta`로 올라간다(`npm install figgyplot@beta`). 매니페스트의 `publishConfig.tag`가 버전과
+맞지 않으면 스크립트가 거부한다.

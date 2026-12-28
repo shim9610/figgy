@@ -95,7 +95,7 @@ import type {
   FiggyStreamingLimits,
   FiggyTheme,
   FiggyThemeScope,
-} from "./figgy-types";
+} from "./figgy-types.js";
 
 /** A map link (`linkMap`), an opaque handle of the wasm page. */
 /** Options of an SVG or PDF export (#752). */
