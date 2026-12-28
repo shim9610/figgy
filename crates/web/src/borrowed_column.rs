@@ -245,9 +245,8 @@ impl ColumnSource for JsU32Column {
     }
 
     fn write_pairs(&self, dst: &mut ColumnPairWriter<'_>) {
-        for index in 0..dst.len() {
-            dst.write_value(index, f64::from(self.0.get_index(index as u32)));
-        }
+        js_u32s(&self.0, 0, dst.len())
+            .for_each_block(|first, values| write_u32_block(dst, first, values));
     }
 }
 
@@ -311,6 +310,268 @@ fn js_chunk_range(
     Ok(start..end)
 }
 
+/// Values copied between a JS typed array and wasm memory per step: the
+/// transfer block, not a limit on the values a column holds (rule 10).
+/// One `subarray(..).copy_to(..)` or `copy_from(..)` per block replaces
+/// one wasm-to-JS call per value; the block is fixed, so wasm memory does
+/// not grow with the array.
+#[cfg(any(target_arch = "wasm32", test))]
+const JS_BLOCK: usize = 4096;
+
+/// The values `from..from + count` of a typed array, in order, copied
+/// [`JS_BLOCK`] at a time: `length()` is the array's current length and
+/// `copy(begin, end, dst)` copies `array[begin..end]` into `dst`. An index
+/// at or past the array's end reads as `missing`, the value the array's
+/// own indexed read (`get_index`) gives there: NaN for a float array, 0
+/// for an integer one. A detached or shrunk array so reads as it did value
+/// by value.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) struct JsBlocks<T, L, C> {
+    block: [T; JS_BLOCK],
+    /// The next value of `block` to hand out, and how many it holds.
+    at: usize,
+    held: usize,
+    /// The array index `block` is refilled from, and the end.
+    next: u64,
+    end: u64,
+    missing: T,
+    length: L,
+    copy: C,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl<T, L, C> JsBlocks<T, L, C>
+where
+    T: Copy,
+    L: Fn() -> u32,
+    C: Fn(u32, u32, &mut [T]),
+{
+    pub(crate) fn new(from: u32, count: usize, missing: T, length: L, copy: C) -> Self {
+        Self {
+            block: [missing; JS_BLOCK],
+            at: 0,
+            held: 0,
+            next: u64::from(from),
+            end: u64::from(from) + count as u64,
+            missing,
+            length,
+            copy,
+        }
+    }
+
+    /// Copy the next block; `false` at the end.
+    fn refill(&mut self) -> bool {
+        let n = (self.end - self.next).min(JS_BLOCK as u64) as usize;
+        if n == 0 {
+            return false;
+        }
+        // What the array holds now; the rest of the block reads as
+        // `missing`. `next` is past `u32::MAX` only when nothing is held.
+        let held = u64::from((self.length)())
+            .saturating_sub(self.next)
+            .min(n as u64) as usize;
+        if held > 0 {
+            let begin = self.next as u32;
+            (self.copy)(begin, begin + held as u32, &mut self.block[..held]);
+        }
+        self.block[held..n].fill(self.missing);
+        self.next += n as u64;
+        self.at = 0;
+        self.held = n;
+        true
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl<T, L, C> JsBlocks<T, L, C>
+where
+    T: Copy,
+    L: Fn() -> u32,
+    C: Fn(u32, u32, &mut [T]),
+{
+    /// Hand each block to `each(first, values)`, `first` counting the
+    /// values handed out before it.
+    pub(crate) fn for_each_block(mut self, mut each: impl FnMut(usize, &[T])) {
+        let mut first = 0;
+        while self.refill() {
+            each(first, &self.block[..self.held]);
+            first += self.held;
+        }
+    }
+}
+
+/// The writes of one block of a column: their own function, called once
+/// per block, so the browser's wasm engine optimizes the loop after the
+/// first few blocks. A loop over the whole column inside one call would
+/// run in the engine's baseline code to the end (V8 swaps in optimized
+/// code only at the next call), about half as fast.
+#[cfg(target_arch = "wasm32")]
+#[inline(never)]
+fn write_f32_block(dst: &mut ColumnPairWriter<'_>, first: usize, values: &[f32]) {
+    for (k, &value) in values.iter().enumerate() {
+        dst.write_pair(first + k, value, 0.0);
+    }
+}
+
+/// [`write_f32_block`] for f64 values, written as their `(hi, lo)` split.
+#[cfg(target_arch = "wasm32")]
+#[inline(never)]
+fn write_f64_block(dst: &mut ColumnPairWriter<'_>, first: usize, values: &[f64]) {
+    for (k, &value) in values.iter().enumerate() {
+        dst.write_value(first + k, value);
+    }
+}
+
+/// [`write_f32_block`] for `u32` values, written as the f64 split.
+#[cfg(target_arch = "wasm32")]
+#[inline(never)]
+fn write_u32_block(dst: &mut ColumnPairWriter<'_>, first: usize, values: &[u32]) {
+    for (k, &value) in values.iter().enumerate() {
+        dst.write_value(first + k, f64::from(value));
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl<T, L, C> Iterator for JsBlocks<T, L, C>
+where
+    T: Copy,
+    L: Fn() -> u32,
+    C: Fn(u32, u32, &mut [T]),
+{
+    type Item = T;
+
+    #[inline]
+    fn next(&mut self) -> Option<T> {
+        if self.at == self.held && !self.refill() {
+            return None;
+        }
+        let value = self.block[self.at];
+        self.at += 1;
+        Some(value)
+    }
+}
+
+/// The values `from..from + count` of a `Float32Array`, a block at a time.
+#[cfg(target_arch = "wasm32")]
+fn js_f32s(
+    array: &js_sys::Float32Array,
+    from: u32,
+    count: usize,
+) -> JsBlocks<f32, impl Fn() -> u32 + '_, impl Fn(u32, u32, &mut [f32]) + '_> {
+    JsBlocks::new(
+        from,
+        count,
+        f32::NAN,
+        || array.length(),
+        |begin, end, dst: &mut [f32]| array.subarray(begin, end).copy_to(dst),
+    )
+}
+
+/// The values `from..from + count` of a `Float64Array`, a block at a time.
+#[cfg(target_arch = "wasm32")]
+fn js_f64s(
+    array: &js_sys::Float64Array,
+    from: u32,
+    count: usize,
+) -> JsBlocks<f64, impl Fn() -> u32 + '_, impl Fn(u32, u32, &mut [f64]) + '_> {
+    JsBlocks::new(
+        from,
+        count,
+        f64::NAN,
+        || array.length(),
+        |begin, end, dst: &mut [f64]| array.subarray(begin, end).copy_to(dst),
+    )
+}
+
+/// The values `from..from + count` of a `Uint32Array`, a block at a time.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn js_u32s(
+    array: &js_sys::Uint32Array,
+    from: u32,
+    count: usize,
+) -> JsBlocks<u32, impl Fn() -> u32 + '_, impl Fn(u32, u32, &mut [u32]) + '_> {
+    JsBlocks::new(
+        from,
+        count,
+        0,
+        || array.length(),
+        |begin, end, dst: &mut [u32]| array.subarray(begin, end).copy_to(dst),
+    )
+}
+
+/// Writes values into a typed array from index 0, [`JS_BLOCK`] at a time:
+/// `length()` is the array's current length and `copy(begin, src)`
+/// copies `src` into `array[begin..begin + src.len()]`. A value at or past
+/// the array's end is dropped, as the array's own indexed write
+/// (`set_index`) drops it. The last block is written by [`Self::finish`].
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) struct JsBlockWriter<T, L, C> {
+    block: [T; JS_BLOCK],
+    len: usize,
+    /// The array index of `block[0]`.
+    at: u64,
+    length: L,
+    copy: C,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl<T, L, C> JsBlockWriter<T, L, C>
+where
+    T: Copy + Default,
+    L: Fn() -> u32,
+    C: Fn(u32, &[T]),
+{
+    pub(crate) fn new(length: L, copy: C) -> Self {
+        Self {
+            block: [T::default(); JS_BLOCK],
+            len: 0,
+            at: 0,
+            length,
+            copy,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn push(&mut self, value: T) {
+        self.block[self.len] = value;
+        self.len += 1;
+        if self.len == JS_BLOCK {
+            self.flush();
+        }
+    }
+
+    fn flush(&mut self) {
+        let held = u64::from((self.length)())
+            .saturating_sub(self.at)
+            .min(self.len as u64) as usize;
+        if held > 0 {
+            (self.copy)(self.at as u32, &self.block[..held]);
+        }
+        self.at += self.len as u64;
+        self.len = 0;
+    }
+
+    /// Write the values pushed since the last full block.
+    pub(crate) fn finish(mut self) {
+        self.flush();
+    }
+}
+
+/// A writer into a `Uint32Array` from index 0, a block at a time.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn js_u32_writer(
+    array: &js_sys::Uint32Array,
+) -> JsBlockWriter<u32, impl Fn() -> u32 + '_, impl Fn(u32, &[u32]) + '_> {
+    JsBlockWriter::new(
+        || array.length(),
+        |begin, src: &[u32]| {
+            array
+                .subarray(begin, begin + src.len() as u32)
+                .copy_from(src)
+        },
+    )
+}
+
 #[cfg(target_arch = "wasm32")]
 impl ColumnSource for JsF32StreamSource {
     fn len(&self) -> usize {
@@ -318,9 +579,8 @@ impl ColumnSource for JsF32StreamSource {
     }
 
     fn write_pairs(&self, dst: &mut ColumnPairWriter<'_>) {
-        for index in 0..dst.len() {
-            dst.write_pair(index, self.0.get_index(index as u32), 0.0);
-        }
+        js_f32s(&self.0, 0, dst.len())
+            .for_each_block(|first, values| write_f32_block(dst, first, values));
     }
 
     /// Every value is `(value, 0)`: a resident upload stages 4 bytes per
@@ -335,9 +595,8 @@ impl ColumnSource for JsF32StreamSource {
         dst: &mut ColumnPairWriter<'_>,
     ) -> Result<(), ColumnRangeWriteError> {
         let range = js_chunk_range(self.0.length(), start, dst.len())?;
-        for (target, source) in range.enumerate() {
-            dst.write_pair(target, self.0.get_index(source), 0.0);
-        }
+        js_f32s(&self.0, range.start, range.len())
+            .for_each_block(|first, values| write_f32_block(dst, first, values));
         Ok(())
     }
 }
@@ -362,9 +621,8 @@ impl HiLoColumnSource for JsF64StreamSource {
     }
 
     fn write_pairs(&self, dst: &mut ColumnPairWriter<'_>) {
-        for index in 0..dst.len() {
-            dst.write_value(index, self.0.get_index(index as u32));
-        }
+        js_f64s(&self.0, 0, dst.len())
+            .for_each_block(|first, values| write_f64_block(dst, first, values));
     }
 
     fn write_pair_range(
@@ -373,9 +631,8 @@ impl HiLoColumnSource for JsF64StreamSource {
         dst: &mut ColumnPairWriter<'_>,
     ) -> Result<(), ColumnRangeWriteError> {
         let range = js_chunk_range(self.0.length(), start, dst.len())?;
-        for (target, source) in range.enumerate() {
-            dst.write_value(target, self.0.get_index(source));
-        }
+        js_f64s(&self.0, range.start, range.len())
+            .for_each_block(|first, values| write_f64_block(dst, first, values));
         Ok(())
     }
 }
@@ -780,6 +1037,117 @@ mod tests {
             .flat_map(|index| index.to_le_bytes())
             .collect();
         assert_eq!(bytes, expected);
+    }
+
+    /// A fake typed array for the block reader and writer: its values,
+    /// a length that may change between blocks, and the copies made.
+    struct FakeArray {
+        values: std::cell::RefCell<Vec<u32>>,
+        length: std::cell::Cell<u32>,
+        copies: std::cell::Cell<usize>,
+    }
+
+    impl FakeArray {
+        fn new(len: u32) -> Self {
+            Self {
+                values: std::cell::RefCell::new((0..len).map(|i| i * 3 + 1).collect()),
+                length: std::cell::Cell::new(len),
+                copies: std::cell::Cell::new(0),
+            }
+        }
+
+        fn reader(
+            &self,
+            from: u32,
+            count: usize,
+        ) -> JsBlocks<u32, impl Fn() -> u32 + '_, impl Fn(u32, u32, &mut [u32]) + '_> {
+            JsBlocks::new(
+                from,
+                count,
+                u32::MAX,
+                || self.length.get(),
+                |begin, end, dst: &mut [u32]| {
+                    // `subarray(begin, end).copy_to(dst)`: the lengths
+                    // must match, as `copy_to` asserts.
+                    assert!(end <= self.length.get());
+                    assert_eq!((end - begin) as usize, dst.len());
+                    self.copies.set(self.copies.get() + 1);
+                    dst.copy_from_slice(&self.values.borrow()[begin as usize..end as usize]);
+                },
+            )
+        }
+    }
+
+    #[test]
+    fn block_reads_hand_out_every_value_in_order_across_blocks() {
+        let len = 2 * JS_BLOCK as u32 + 7;
+        let array = FakeArray::new(len);
+        let read: Vec<u32> = array.reader(0, len as usize).collect();
+        assert_eq!(read, *array.values.borrow());
+        assert_eq!(array.copies.get(), 3);
+        // A range from inside the array, as a streamed chunk reads it.
+        let from = JS_BLOCK as u32 - 2;
+        let read: Vec<u32> = array.reader(from, JS_BLOCK + 5).collect();
+        assert_eq!(read, array.values.borrow()[from as usize..][..JS_BLOCK + 5]);
+        // The block form hands the same values with their first index.
+        let mut seen = Vec::new();
+        array
+            .reader(0, len as usize)
+            .for_each_block(|first, values| {
+                assert_eq!(first, seen.len());
+                seen.extend_from_slice(values);
+            });
+        assert_eq!(seen, *array.values.borrow());
+        assert_eq!(array.reader(0, 0).count(), 0);
+    }
+
+    #[test]
+    fn values_past_a_shrunk_or_detached_array_read_as_missing() {
+        let len = 2 * JS_BLOCK as u32;
+        let array = FakeArray::new(len);
+        let mut reader = array.reader(0, len as usize);
+        assert_eq!(reader.next(), Some(1));
+        // The array shrinks after the first block: the second block holds
+        // what is left, the rest reads as the indexed read's missing value.
+        array.length.set(JS_BLOCK as u32 + 3);
+        let rest: Vec<u32> = reader.collect();
+        assert_eq!(rest.len(), len as usize - 1);
+        assert_eq!(
+            rest[JS_BLOCK - 1..JS_BLOCK + 2],
+            array.values.borrow()[JS_BLOCK..JS_BLOCK + 3]
+        );
+        assert!(rest[JS_BLOCK + 2..].iter().all(|&value| value == u32::MAX));
+        // A detached array has length 0: nothing is copied.
+        array.length.set(0);
+        array.copies.set(0);
+        assert!(array.reader(0, 5).all(|value| value == u32::MAX));
+        assert_eq!(array.copies.get(), 0);
+    }
+
+    #[test]
+    fn block_writes_reach_every_index_and_drop_what_is_past_the_end() {
+        for (pushed, length) in [
+            (2 * JS_BLOCK + 3, 2 * JS_BLOCK + 3),
+            (2 * JS_BLOCK + 3, JS_BLOCK + 1),
+            (5, 0),
+        ] {
+            let array = std::cell::RefCell::new(vec![0u32; length]);
+            let copies = std::cell::Cell::new(0);
+            let mut writer = JsBlockWriter::new(
+                || array.borrow().len() as u32,
+                |begin, src: &[u32]| {
+                    copies.set(copies.get() + 1);
+                    array.borrow_mut()[begin as usize..][..src.len()].copy_from_slice(src);
+                },
+            );
+            for value in 0..pushed as u32 {
+                writer.push(value + 1);
+            }
+            writer.finish();
+            let expected: Vec<u32> = (1..=length as u32).collect();
+            assert_eq!(*array.borrow(), expected, "{pushed} into {length}");
+            assert_eq!(copies.get(), length.div_ceil(JS_BLOCK));
+        }
     }
 
     /// PAIR_CHUNK_8 (#152): every adapter writes one `(hi, lo)` pair per value

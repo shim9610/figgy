@@ -1213,7 +1213,7 @@ impl FiggyPage {
                     {
                         let mut combined = renderer::RowSelection::from_rows(
                             selection.series_len(),
-                            (0..base.length()).map(|index| base.get_index(index)),
+                            crate::borrowed_column::js_u32s(&base, 0, base.length() as usize),
                         )
                         .map_err(js_err)?;
                         combined.combine(&selection, step.mode).map_err(js_err)?;
@@ -1224,9 +1224,9 @@ impl FiggyPage {
                         self.renderer.upsert_row_set(id, &source).map_err(js_err)?;
                     }
                     let rows = js_sys::Uint32Array::new_with_length(selection.len());
-                    for (index, row) in selection.rows().enumerate() {
-                        rows.set_index(index as u32, row);
-                    }
+                    let mut writer = crate::borrowed_column::js_u32_writer(&rows);
+                    selection.rows().for_each(|row| writer.push(row));
+                    writer.finish();
                     step.done = Some(rows.into());
                     return Ok(());
                 }

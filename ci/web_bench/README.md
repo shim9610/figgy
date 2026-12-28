@@ -1,0 +1,33 @@
+# Web bench
+
+A repeatable browser bench for the web package: column upload time
+(f32 and f64), wasm and JS heap memory, the first frame and pan/zoom
+frames, for one or more builds side by side.
+
+```sh
+# Build the revisions to compare (needs the wasm32-unknown-unknown target
+# and the wasm-bindgen CLI of Cargo.lock).
+node ci/web_bench/build.cjs before=origin/integration/0.20 after=HEAD
+# Run them in the installed Chrome on the machine's GPU.
+BENCH_CHANNEL=chrome node ci/web_bench/run.cjs --sizes 1e6,1e7,5e7 --reps 3
+```
+
+`run.cjs` prints a Markdown table (medians of the reps) and writes every
+rep to `target/web-bench/results.json`. Each case runs in a fresh browser,
+and the reps alternate the builds. Options: `--variants`, `--pages`,
+`--sizes`, `--dtypes`, `--reps`, `--frames` (pan/zoom frames, default 40)
+and `--draw 0` (upload only, for a software adapter). Environment:
+`BENCH_CHANNEL` (`chrome`, `msedge`; Playwright's Chromium when unset),
+`BENCH_HEADLESS=0`, `BENCH_ARGS` (extra Chromium flags; in a container
+without a GPU: `--enable-unsafe-swiftshader --ignore-gpu-blocklist` under
+`xvfb-run -a` with `BENCH_HEADLESS=0`), `BENCH_VERBOSE=1` (page console).
+
+A case is `pages/<page>.html?n=&dtype=&variant=&frames=&draw=`. The data
+(`makeData`), the pan/zoom path (`viewAt`) and the result keys come from
+`pages/common.js`, so a page for another library (Plotly.js, ChartGPU)
+draws the same data, reports through `report`, and lands in the same
+table.
+
+Sizes the device cannot hold are reported as errors, not skipped: an f64
+column takes 8 bytes per value in the pool and again in its staging
+buffer while it uploads.
