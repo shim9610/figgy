@@ -408,6 +408,67 @@ pub(crate) fn clamp_rect_to_target(r: Rect, target: (u32, u32)) -> Option<Rect> 
     }
 }
 
+/// Which part of a panel composite's draw sequence one pass issues (#978).
+///
+/// A panel's draws run in one fixed order: every fill, then every body,
+/// piece by piece. On an Apple GPU a pass whose line strokes hold more
+/// segments than a budget is split into several passes over that same
+/// order, each issuing only the stroke segments inside its window of line
+/// segment positions, and every other draw in the window where its position
+/// falls. Every draw, and every segment, is issued exactly once and in the
+/// same order, so the image does not depend on the window size. `all`
+/// issues everything, as an unsplit pass does.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DrawCursor {
+    /// Line segment positions `[start, end)` this pass issues.
+    start: u64,
+    end: u64,
+    /// Line segment positions passed so far in the sequence.
+    at: u64,
+}
+
+impl DrawCursor {
+    /// Issue everything: the unsplit pass.
+    pub(crate) const fn all() -> Self {
+        Self {
+            start: 0,
+            end: u64::MAX,
+            at: 0,
+        }
+    }
+
+    /// Issue the window `[start, end)` of line segment positions.
+    pub(crate) const fn window(start: u64, end: u64) -> Self {
+        Self { start, end, at: 0 }
+    }
+
+    /// Whether a draw that is not a line stroke, at the current position,
+    /// belongs to this pass.
+    fn here(&self) -> bool {
+        self.start <= self.at && self.at < self.end
+    }
+
+    /// Pass `n` stroke segments; the part of them inside the window, as
+    /// instance indices of that stroke.
+    fn segments(&mut self, n: u64) -> Option<std::ops::Range<u32>> {
+        let first = self.at;
+        self.at = first.saturating_add(n);
+        let lo = first.max(self.start);
+        let hi = self.at.min(self.end);
+        (lo < hi).then(|| (lo - first) as u32..(hi - first) as u32)
+    }
+}
+
+/// The stroke segments a series' line layer draws in a panel composite:
+/// what [`DrawCursor`] counts.
+pub(crate) fn series_line_segments(series_list: &[SeriesLayers<'_>]) -> u64 {
+    series_list
+        .iter()
+        .filter_map(|s| s.line.as_ref())
+        .map(|l| u64::from(super::line::line_segment_count(l)))
+        .sum()
+}
+
 /// Issue one series' area fill. Called for every series before any series
 /// body (`issue_series_bodies`): the data pass is "every fill → every
 /// body → every picked highlight", in SSOT series order with no sorting, so
@@ -481,6 +542,35 @@ pub(crate) fn issue_series_data_with(
     series: &SeriesLayers<'_>,
     markers: Option<MarkerScissor>,
 ) {
+    issue_series_data_in(pass, series, markers, &mut DrawCursor::all());
+}
+
+/// [`issue_series_data_with`] for the part of the draw sequence `cursor`
+/// issues (#978): the draws under the line stroke, the stroke's segments in
+/// the window, then the draws over it.
+fn issue_series_data_in(
+    pass: &mut wgpu::RenderPass<'_>,
+    series: &SeriesLayers<'_>,
+    markers: Option<MarkerScissor>,
+    cursor: &mut DrawCursor,
+) {
+    if cursor.here() {
+        issue_series_under_line(pass, series);
+    }
+    if let Some(l) = series.line.as_ref() {
+        let n = super::line::line_segment_count(l);
+        if let Some(range) = cursor.segments(u64::from(n)) {
+            super::line::draw_line_layer_range(pass, l, range);
+        }
+    }
+    if cursor.here() {
+        issue_series_over_line(pass, series, markers);
+    }
+}
+
+/// The draws of one series under its line stroke, from the backdrop up to
+/// the error bars.
+fn issue_series_under_line(pass: &mut wgpu::RenderPass<'_>, series: &SeriesLayers<'_>) {
     // The field is the backdrop: it paints every cell of the grid, so bars,
     // contour lines and markers all have to land on top of it.
     if let Some(f) = series.field.as_ref().filter(|f| f.drawable) {
@@ -595,10 +685,15 @@ pub(crate) fn issue_series_data_with(
         // 36 vertices = 6 quads × 2 triangles (see errorbar_columnar.wgsl).
         draw_errorbar_layer(pass, eb, 36);
     }
+}
 
-    if let Some(l) = series.line.as_ref() {
-        draw_line_layer(pass, l);
-    }
+/// The draws of one series over its line stroke: parallel coordinates,
+/// trees, stars and markers.
+fn issue_series_over_line(
+    pass: &mut wgpu::RenderPass<'_>,
+    series: &SeriesLayers<'_>,
+    markers: Option<MarkerScissor>,
+) {
     if let Some(p) = series.parallel.as_ref() {
         draw_parallel_layer(pass, p);
     }
@@ -987,31 +1082,48 @@ pub(crate) fn issue_series_bodies(
     series_list: &[SeriesLayers<'_>],
     markers: Option<MarkerScissor>,
 ) {
-    issue_series_fills(pass, series_list);
-    issue_series_bodies_without_fills(pass, series_list, markers);
+    issue_series_bodies_in(pass, series_list, markers, &mut DrawCursor::all());
+}
+
+/// [`issue_series_bodies`] for the part of the draw sequence `cursor`
+/// issues (#978).
+pub(crate) fn issue_series_bodies_in(
+    pass: &mut wgpu::RenderPass<'_>,
+    series_list: &[SeriesLayers<'_>],
+    markers: Option<MarkerScissor>,
+    cursor: &mut DrawCursor,
+) {
+    issue_series_fills_in(pass, series_list, cursor);
+    issue_series_bodies_without_fills_in(pass, series_list, markers, cursor);
 }
 
 /// The first step of [`issue_series_bodies`]: every series' fill, under
-/// every series' body.
-pub(crate) fn issue_series_fills(
+/// every series' body, in the part of the draw sequence `cursor` issues
+/// (#978). A fill is not split: it goes in the pass where its position
+/// falls.
+pub(crate) fn issue_series_fills_in(
     pass: &mut wgpu::RenderPass<'_>,
     series_list: &[SeriesLayers<'_>],
+    cursor: &mut DrawCursor,
 ) {
-    for s in series_list {
-        issue_series_fill(pass, s);
+    if cursor.here() {
+        for s in series_list {
+            issue_series_fill(pass, s);
+        }
     }
 }
 
 /// The second step of [`issue_series_bodies`]: every series' body over the
 /// fills, the markers under their own scissor when `markers` gives one
-/// (#895).
-pub(crate) fn issue_series_bodies_without_fills(
+/// (#895), in the part of the draw sequence `cursor` issues (#978).
+pub(crate) fn issue_series_bodies_without_fills_in(
     pass: &mut wgpu::RenderPass<'_>,
     series_list: &[SeriesLayers<'_>],
     markers: Option<MarkerScissor>,
+    cursor: &mut DrawCursor,
 ) {
     for s in series_list {
-        issue_series_data_with(pass, s, markers);
+        issue_series_data_in(pass, s, markers, cursor);
     }
 }
 

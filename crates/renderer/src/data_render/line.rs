@@ -531,17 +531,39 @@ impl ColumnAreaLayer<'_> {
 /// Issue one line-slot draw (the shared 6-slot binding scheme). Used for the
 /// main line layer and the constellation star pass.
 pub(crate) fn draw_line_layer(pass: &mut wgpu::RenderPass<'_>, l: &ColumnLineLayer<'_>) {
-    // A colour column is index-aligned with the coordinates and bounds the
-    // segments too.
-    let count = l
-        .value_map
+    draw_line_layer_range(pass, l, 0..line_segment_count(l));
+}
+
+/// The points a line layer draws: a colour column is index-aligned with the
+/// coordinates and bounds the segments too.
+fn line_point_count(l: &ColumnLineLayer<'_>) -> u32 {
+    l.value_map
         .map_or(usize::MAX, |map| map.column.len_values)
         .min(l.third.map_or(usize::MAX, |c| c.len_values))
         .min(l.x.len_values)
-        .min(l.y.len_values) as u32;
-    if count < 2 {
+        .min(l.y.len_values) as u32
+}
+
+/// The segment instances a line layer draws (#978): one fewer than its
+/// points, none below two points. A closed line's closing segment goes
+/// with the last one.
+pub(crate) fn line_segment_count(l: &ColumnLineLayer<'_>) -> u32 {
+    line_point_count(l).saturating_sub(1)
+}
+
+/// [`draw_line_layer`] for the segment instances `segments` only (#978): a
+/// split pass draws a stroke's segments in order across several passes.
+/// The closing segment of a closed line is drawn with the last segment.
+pub(crate) fn draw_line_layer_range(
+    pass: &mut wgpu::RenderPass<'_>,
+    l: &ColumnLineLayer<'_>,
+    segments: std::ops::Range<u32>,
+) {
+    let count = line_point_count(l);
+    if count < 2 || segments.start >= segments.end {
         return;
     }
+    let segments = segments.start..segments.end.min(count - 1);
     pass.set_pipeline(l.pipeline);
     pass.set_bind_group(0, l.transform_bg, &[]);
     pass.set_bind_group(1, l.style_bg, &[]);
@@ -592,8 +614,8 @@ pub(crate) fn draw_line_layer(pass: &mut wgpu::RenderPass<'_>, l: &ColumnLineLay
     // Per-instance vertex count decided where the pipeline variant was
     // picked: 4 (precise) / 18 (sketch, constellation ribbon) per step piece,
     // through `line_step::strip_vertex_count`.
-    pass.draw(0..l.verts_per_instance, 0..(count - 1));
-    if l.closed {
+    pass.draw(0..l.verts_per_instance, segments.clone());
+    if l.closed && segments.end == count - 1 {
         // The closing segment: the same instance with A at the last point
         // and B at the first. A closed line is solid (a radar outline), so
         // its arc slots hold the inert filler; a bound prefix gives the

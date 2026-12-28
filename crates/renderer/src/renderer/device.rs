@@ -288,9 +288,102 @@ pub(super) struct RendererDeviceCaps {
     /// The arc scan needs 256-wide workgroups; downlevel (GL-class)
     /// adapters report smaller/zero compute limits.
     pub(super) max_compute_invocations_per_workgroup: u32,
+    /// Apple GPUs only (#978): the most line stroke segments one panel
+    /// composite pass issues, as `(multisampled, single sample)`. A tile
+    /// based Apple GPU whose pass overflows its tiled vertex buffer renders
+    /// it in partial renders, each storing and reloading the attachments,
+    /// and a whole-view stroke of tens of millions of segments held the GPU
+    /// past macOS' 40 s WindowServer watchdog. Past the budget the pass is
+    /// split into several passes and command buffers over the same draw
+    /// order, drawing the same image (`DrawCursor`). `None` on every other
+    /// GPU, which draws exactly as before. The budget is not a cap: every
+    /// segment is drawn.
+    pub(super) stroke_split: Option<(u64, u64)>,
+}
+
+/// The Apple split budgets (#978), in line stroke segments per pass: at
+/// 4x MSAA a 100k segment pass took 9-17 ms on an M4, and a single sample
+/// pass costs about a fifth of that.
+const APPLE_STROKE_SPLIT: (u64, u64) = (100_000, 500_000);
+
+/// Whether the device is an Apple GPU (#978). Natively: the Metal backend
+/// with memoryless storage, which only the Apple GPU families have (an
+/// Intel or AMD Mac reports none). In a browser: the WebGPU adapter's
+/// vendor is `apple`, or, where the browser leaves the vendor empty or the
+/// backend is WebGL, the user agent names a Mac, iPhone or iPad.
+fn is_apple_gpu(device: &wgpu::Device) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let info = device.adapter_info();
+        info.backend == wgpu::Backend::Metal && info.transient_saves_memory == Some(true)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        browser_is_apple(device)
+    }
+}
+
+/// The renderer's own measurements only (`test-internals`, #978):
+/// `FIGGY_TEST_STROKE_SPLIT=off` draws every pass whole on any GPU, and
+/// `FIGGY_TEST_STROKE_SPLIT=<segments>` splits at that budget on any GPU,
+/// for both sample counts. Unset, or without the feature, the device
+/// decides.
+#[cfg(all(feature = "test-internals", not(target_arch = "wasm32")))]
+fn stroke_split_override() -> Option<Option<(u64, u64)>> {
+    let value = std::env::var("FIGGY_TEST_STROKE_SPLIT").ok()?;
+    if value.eq_ignore_ascii_case("off") {
+        return Some(None);
+    }
+    let budget = value.trim().parse::<u64>().ok()?.max(1);
+    Some(Some((budget, budget)))
+}
+
+#[cfg(not(all(feature = "test-internals", not(target_arch = "wasm32"))))]
+fn stroke_split_override() -> Option<Option<(u64, u64)>> {
+    None
+}
+
+#[cfg(target_arch = "wasm32")]
+fn browser_is_apple(device: &wgpu::Device) -> bool {
+    use js_sys::Reflect;
+    use wasm_bindgen::JsValue;
+    let text = |object: &JsValue, key: &str| {
+        Reflect::get(object, &JsValue::from_str(key))
+            .ok()
+            .and_then(|value| value.as_string())
+            .unwrap_or_default()
+    };
+    let vendor = device
+        .as_webgpu()
+        .and_then(|gpu| {
+            let gpu: &JsValue = gpu.as_ref();
+            Reflect::get(gpu, &JsValue::from_str("adapterInfo")).ok()
+        })
+        .filter(|info| info.is_object())
+        .map(|info| text(&info, "vendor"))
+        .unwrap_or_default();
+    if !vendor.is_empty() {
+        return vendor.eq_ignore_ascii_case("apple");
+    }
+    let agent = Reflect::get(&js_sys::global(), &JsValue::from_str("navigator"))
+        .ok()
+        .filter(|navigator| navigator.is_object())
+        .map(|navigator| text(&navigator, "userAgent"))
+        .unwrap_or_default();
+    ["Macintosh", "iPhone", "iPad"]
+        .iter()
+        .any(|name| agent.contains(name))
 }
 
 impl RendererDeviceCaps {
+    /// The stroke segments one panel composite pass issues before it is
+    /// split (#978), for a multisampled or a single sample target. `None`
+    /// draws in one pass, as on every non-Apple GPU.
+    pub(super) fn stroke_split_budget(&self, multisampled: bool) -> Option<u64> {
+        self.stroke_split
+            .map(|(msaa, single)| if multisampled { msaa } else { single })
+    }
+
     pub(super) fn from_device(device: &wgpu::Device) -> Self {
         let limits = device.limits();
         Self {
@@ -300,6 +393,8 @@ impl RendererDeviceCaps {
             max_storage_buffer_binding_size: limits.max_storage_buffer_binding_size,
             max_compute_workgroups_per_dimension: limits.max_compute_workgroups_per_dimension,
             max_compute_invocations_per_workgroup: limits.max_compute_invocations_per_workgroup,
+            stroke_split: stroke_split_override()
+                .unwrap_or_else(|| is_apple_gpu(device).then_some(APPLE_STROKE_SPLIT)),
         }
     }
 }
