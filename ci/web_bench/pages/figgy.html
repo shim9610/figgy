@@ -5,6 +5,25 @@
 <script type="module">
 import { params, makeData, viewAt, stats, jsHeapMiB, run } from "./common.js";
 
+// The major spacing figgy's own range helpers write for a linear axis
+// (`figgy_model::tick::axis_major_spacing`: a 1, 2, 5 x 10^k step for about
+// ten ticks). `setConfig` replaces the whole config, so a host that edits
+// only `min`/`max` keeps the old spacing (SCHEMA.md): a pan or zoom sets
+// both, like the other libraries' automatic ticks.
+function axisMajorSpacing(min, max) {
+  const span = max - min;
+  if (!(Number.isFinite(span) && span > 0)) return 1;
+  const parts = (range, round) => {
+    const scale = Math.pow(10, Math.floor(Math.log10(range)));
+    const frac = range / scale;
+    const nice = round
+      ? (frac < 1.5 ? 1 : frac < 3 ? 2 : frac < 7 ? 5 : 10)
+      : (frac < 2 ? 2 : frac < 5 ? 5 : 10);
+    return nice * scale;
+  };
+  return parts(parts(span, false) / 9, true);
+}
+
 const { n, dtype, variant, frames, draw } = params();
 run(async () => {
   const base = `../v/${variant}`;
@@ -53,6 +72,7 @@ run(async () => {
   }]);
   const config = page.getConfig("c");
   config.bottom_x.min = data.xMin; config.bottom_x.max = data.xMax;
+  config.bottom_x.major_spacing = axisMajorSpacing(data.xMin, data.xMax);
   config.left_y.min = data.yMin; config.left_y.max = data.yMax;
   const t4 = performance.now();
   page.setConfig("c", config);
@@ -68,6 +88,7 @@ run(async () => {
   for (let k = 0; k < frames; k++) {
     const [lo, hi] = viewAt(k, frames, data.xMin, data.xMax);
     config.bottom_x.min = lo; config.bottom_x.max = hi;
+    config.bottom_x.major_spacing = axisMajorSpacing(lo, hi);
     const a = performance.now();
     raw.setConfig("c", config);
     const b = performance.now();

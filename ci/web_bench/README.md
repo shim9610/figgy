@@ -31,6 +31,13 @@ sampling and LOD, each as its own docs recommend for large data; compare
 the "upload to first frame" column, which counts what a library defers
 from the handoff to its first drawn frame.
 
+On every range change the figgy page also writes the axis's `major_spacing`
+(the 1, 2, 5 x 10^k step figgy's own range helpers write), as the other
+libraries pick their ticks automatically. `setConfig` keeps the spacing a
+host leaves unchanged, so a page that edits only `min` and `max` keeps the
+default 0.2 and draws up to 1,000 major and 4,000 minor grid lines at some
+zoom levels: those were the fixed-step CPU spikes of the first comparison.
+
 A case is `pages/<page>.html?n=&dtype=&variant=&frames=&draw=`. The data
 (`makeData`), the pan/zoom path (`viewAt`) and the result keys come from
 `pages/common.js`, so a page for another library (Plotly.js, ChartGPU)
