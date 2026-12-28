@@ -6,11 +6,13 @@ in the browser.
     python3 ci/monotonic_zoom_bench.py                 # native + browser, i16 (+ f32 if RAM allows)
     python3 ci/monotonic_zoom_bench.py --native-only
     python3 ci/monotonic_zoom_bench.py --web-only --samples 1e8
+    python3 ci/monotonic_zoom_bench.py --native-only --threads 1   # native reduction on one thread
 
 Native: `monotonic_bench zoom` (crates/renderer/examples/monotonic_bench.rs)
 in a fresh process per run, offscreen 1280x720 Bgra8Unorm, one sample, no
 MSAA, presentation or vsync. A frame is `set_monotonic` (the CPU reduction,
-on the calling thread), `prepare_monotonic`, record and submit, and the wait
+on up to `--threads` threads, the renderer's default without it, #962),
+`prepare_monotonic`, record and submit, and the wait
 for the GPU, one after another.
 
 Browser: crates/web/monotonic-zoom-bench.html on a FiggyPage, driven by
@@ -238,9 +240,11 @@ def native(args, kinds, report):
         for r in range(args.runs):
             print(f"\n== native {kind}, run {r + 1} of {args.runs}", flush=True)
             lines, memory = run_measured([str(exe), "zoom", "--samples", str(args.samples), "--type", kind,
-                                          "--frames", str(args.frames), "--views", args.views])
+                                          "--frames", str(args.frames), "--views", args.views]
+                                         + (["--threads", str(args.threads)] if args.threads is not None else []))
+            threads = next((int(l.split(": ", 1)[1]) for l in lines if l.startswith("monotonic threads: ")), None)
             adapter = next((l.split(": ", 1)[1] for l in lines if l.startswith("adapter: ")), None)
-            runs.append({"adapter": adapter, "first": tagged(lines, "FIRST")[0], "views": tagged(lines, "ZOOM"),
+            runs.append({"adapter": adapter, "threads": threads, "first": tagged(lines, "FIRST")[0], "views": tagged(lines, "ZOOM"),
                          "memory": {**tagged(lines, "MEMORY")[0], **memory}})
         report["native"][kind] = runs
 
@@ -380,6 +384,8 @@ def main():
                    help="comma separated i16,f32; auto = i16, and f32 when the RAM holds it twice over")
     p.add_argument("--views", default=VIEWS)
     p.add_argument("--frames", type=int, default=20, help="timed frames per view (one more warms up)")
+    p.add_argument("--threads", type=int, default=None,
+                   help="native: the renderer's monotonic threads (default: its own, the machine's threads up to 4)")
     p.add_argument("--runs", type=int, default=3, help="fresh processes per type")
     p.add_argument("--raf-ms", type=int, default=2000, help="browser: on-screen frames per view, in ms")
     p.add_argument("--native-only", action="store_true")
@@ -404,6 +410,7 @@ def main():
                f"{re.sub(r'[^A-Za-z0-9_.-]', '_', info['host'])}-{dt.datetime.now():%Y%m%d-%H%M%S}")
     out.mkdir(parents=True, exist_ok=True)
     report = {"machine": info, "samples": args.samples, "views": args.views, "frames": args.frames,
+              "threads": args.threads,
               "runs": args.runs, "native": {}, "web": {}}
     print(json.dumps(info), flush=True)
     failures = []
@@ -421,7 +428,9 @@ def main():
     md = [f"## Monotonic zoom bench on {info['host']}", "",
           f"{info['cpu']}, {info['cores']} cores, {ram} RAM, {info['os']}, commit {info['commit']}. "
           f"{args.samples:,} samples, one channel, 1280x720 px, {args.frames} timed frames per view, "
-          f"{args.runs} fresh processes per type.", ""]
+          f"{args.runs} fresh processes per type."
+          + "".join(f" Native {k} reduced on up to {r[0].get('threads')} threads."
+                    for k, r in report["native"].items() if r), ""]
     md += [native_table(k, r) for k, r in report["native"].items() if r]
     md += [web_table(k, r) for k, r in report["web"].items() if r]
     md += [f"Failed: {f}" for f in failures]
