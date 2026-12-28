@@ -1,0 +1,83 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>figgy web bench</title>
+<canvas id="chart" width="1200" height="700" style="width:1200px;height:700px"></canvas>
+<script type="module">
+import { params, makeData, viewAt, stats, jsHeapMiB, run } from "./common.js";
+
+const { n, dtype, variant, frames, draw } = params();
+run(async () => {
+  const base = `../v/${variant}`;
+  const { FiggyPage } = await import(`${base}/figgy-chart.js`);
+  const { default: init } = await import(`${base}/pkg/figgy.js`);
+  const page = await FiggyPage.create();
+  // The module's exports, once: the wasm memory is read from them.
+  const wasm = await init();
+  const wasmMiB = () => wasm.memory.buffer.byteLength / 2 ** 20;
+
+  const data = makeData(n, dtype);
+  const register = dtype === "f32" ? "registerColumnF32" : "registerColumnF64";
+  const wasmBefore = wasmMiB();
+  const heapBefore = jsHeapMiB();
+
+  // Upload: the two register calls (CPU side, synchronous), then the
+  // GPU's copy into the pool.
+  const t0 = performance.now();
+  page[register]("x", data.x);
+  const t1 = performance.now();
+  page[register]("y", data.y);
+  const t2 = performance.now();
+  await page._submittedWork();
+  const t3 = performance.now();
+  const wasmAfterUpload = wasmMiB();
+  const upload = {
+    library: "figgy", variant, n, dtype,
+    upload_x_ms: t1 - t0,
+    upload_y_ms: t2 - t1,
+    upload_cpu_ms: t2 - t0,
+    upload_total_ms: t3 - t0,
+    wasm_mib_before: wasmBefore,
+    wasm_mib_after_upload: wasmAfterUpload,
+    js_heap_mib_before: heapBefore,
+  };
+  if (!draw) return { ...upload, wasm_mib_end: wasmMiB(), js_heap_mib_end: jsHeapMiB() };
+
+  // First frame: the chart, its series and ranges, drawn whole and
+  // finished on the GPU (pipeline compiles included).
+  page.addChart("c", document.getElementById("chart"));
+  page.setSeries("c", [{
+    series_id: "s", label: null, x_column: "x", y_column: "y",
+    render_type: { Line: { line: {
+      line_color: { r: 0.12, g: 0.47, b: 0.71, a: 1 }, line_style: "Solid", line_width: 1,
+    } } },
+  }]);
+  const config = page.getConfig("c");
+  config.bottom_x.min = data.xMin; config.bottom_x.max = data.xMax;
+  config.left_y.min = data.yMin; config.left_y.max = data.yMax;
+  const t4 = performance.now();
+  page.setConfig("c", config);
+  await page.firstFrameReady("c");
+  const t5 = performance.now();
+
+  // Pan/zoom: each frame sets the x range, draws and waits for the GPU.
+  const frameMs = [];
+  for (let k = 0; k < frames; k++) {
+    const [lo, hi] = viewAt(k, frames, data.xMin, data.xMax);
+    config.bottom_x.min = lo; config.bottom_x.max = hi;
+    const a = performance.now();
+    page.setConfig("c", config);
+    await page.firstFrameReady("c");
+    frameMs.push(performance.now() - a);
+  }
+  return {
+    ...upload,
+    first_frame_ms: t5 - t4,
+    // The upload and the first frame together: the figure every page
+    // reports, whatever a library does at handoff and what it defers.
+    handoff_to_frame_ms: (t3 - t0) + (t5 - t4),
+    frame_ms: stats(frameMs),
+    wasm_mib_end: wasmMiB(),
+    js_heap_mib_end: jsHeapMiB(),
+  };
+});
+</script>
