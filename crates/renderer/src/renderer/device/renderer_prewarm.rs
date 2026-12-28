@@ -329,6 +329,10 @@ pub(in crate::renderer) fn prewarm_mesh_stage_into(
     {
         return;
     }
+    // Nor without `ternary` a ternary region.
+    if !cfg!(feature = "ternary") && matches!(stage, PrewarmMeshStage::TernaryRegion) {
+        return;
+    }
     match stage {
         PrewarmMeshStage::Surface => {
             // The 3D surface and its floor contours (`Config.view_3d`).

@@ -672,6 +672,7 @@ pub const MODULES: &[(&str, Assembled)] = &[
         crate::data_render::FIELD_EMIT_SHADER_BY_SET.mercator,
     ),
     ("tri_mesh", crate::data_render::tri_mesh::TRI_MESH_SHADER),
+    #[cfg(feature = "polygon")]
     ("polygon", crate::data_render::polygon::POLYGON_SHADER),
     #[cfg(feature = "hierarchy")]
     (
@@ -723,14 +724,17 @@ pub const MODULES: &[(&str, Assembled)] = &[
     ),
     ("radial", crate::radial::RADIAL_SHADER),
     ("radial_pick", crate::radial::RADIAL_PICK_SHADER),
+    #[cfg(feature = "vector")]
     (
         "vector_points",
         crate::data_render::vector::VECTOR_POINTS_SHADER,
     ),
+    #[cfg(feature = "vector")]
     (
         "vector_grid",
         crate::data_render::vector::VECTOR_GRID_SHADER,
     ),
+    #[cfg(feature = "vector")]
     (
         "vector_path",
         crate::data_render::vector::VECTOR_PATH_SHADER,
@@ -882,10 +886,12 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         "tri_surface",
         crate::data_render::surface_mesh::TRI_SURFACE_SHADER_BY_SET,
     ),
+    #[cfg(feature = "ternary")]
     (
         "ternary_region",
         crate::data_render::ternary_region::TERNARY_REGION_SHADER_BY_SET,
     ),
+    #[cfg(feature = "polygon")]
     (
         "polygon",
         crate::data_render::polygon::POLYGON_SHADER_BY_SET,
@@ -916,14 +922,17 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         "contour_label",
         crate::gpu_contour::CONTOUR_LABEL_SHADER_BY_SET,
     ),
+    #[cfg(feature = "vector")]
     (
         "vector_points",
         crate::data_render::vector::VECTOR_POINTS_SHADER_BY_SET,
     ),
+    #[cfg(feature = "vector")]
     (
         "vector_grid",
         crate::data_render::vector::VECTOR_GRID_SHADER_BY_SET,
     ),
+    #[cfg(feature = "vector")]
     (
         "vector_path",
         crate::data_render::vector::VECTOR_PATH_SHADER_BY_SET,
