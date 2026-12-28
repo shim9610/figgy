@@ -1694,3 +1694,99 @@ fn a_slide_by_a_distance_keeps_groups_of_other_intervals_on_one_mapping() {
         ));
     }
 }
+
+// ---------------------------------------------------------------------------
+// #960: the wider scan blocks find the same points as the old ones
+
+/// The scan of 64-sample blocks in 8 lanes that the reduction used before
+/// #960, as the reference.
+fn old_scan<T: MonotonicElement>(s: &[T]) -> Option<(usize, usize)> {
+    reduce::scan_blocks::<T, 64, 8>(s)
+}
+
+/// Runs of `n` values from `value(i)`, scanned both ways, for lengths
+/// around every block and lane edge of both scans.
+fn scans_agree<T: MonotonicElement + std::fmt::Debug>(name: &str, value: impl Fn(usize) -> T) {
+    let lengths = [
+        0, 1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 1023, 1024, 1025,
+        2047, 2048, 2049, 5000,
+    ];
+    for &n in &lengths {
+        let s: Vec<T> = (0..n).map(&value).collect();
+        assert_eq!(
+            reduce::scan_contiguous(&s),
+            old_scan(&s),
+            "{name}: {n} samples"
+        );
+        // The same run from every offset into a longer one, so that each
+        // value meets a block and lane edge in both scans.
+        for start in [1, 7, 31, 63, 1000] {
+            let t: Vec<T> = (0..n + start).map(&value).collect();
+            assert_eq!(
+                reduce::scan_contiguous(&t[start..]),
+                old_scan(&t[start..]),
+                "{name}: {n} samples from offset {start}"
+            );
+        }
+    }
+}
+
+#[test]
+fn wider_scan_blocks_keep_the_same_points_960() {
+    // Noise, plateaus (ties decide first lowest / last highest) and a
+    // constant run, for every element type.
+    let noise = |seed: u64| {
+        move |i: usize| {
+            let mut r = Rng(seed ^ (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            r.unit()
+        }
+    };
+    scans_agree("i16 noise", |i| (noise(1)(i) * 30000.0) as i16);
+    scans_agree("i16 ties", |i| (noise(2)(i) * 3.0) as i16);
+    scans_agree("i16 constant", |_| 7i16);
+    scans_agree("i16 full scale", |i| {
+        if i % 97 == 50 {
+            i16::MIN
+        } else if i % 89 == 3 {
+            i16::MAX
+        } else {
+            0
+        }
+    });
+    scans_agree("u16 noise", |i| ((noise(3)(i) + 1.0) * 30000.0) as u16);
+    scans_agree("u8 ties", |i| ((noise(4)(i) + 1.0) * 2.0) as u8);
+    scans_agree("i32 noise", |i| (noise(5)(i) * 1e9) as i32);
+    scans_agree("f32 noise", |i| noise(6)(i) as f32);
+    scans_agree("f32 ties", |i| (noise(7)(i) * 3.0).round() as f32);
+    scans_agree("f64 noise", noise(8));
+    scans_agree("f64 ties", |i| (noise(9)(i) * 3.0).round());
+    // Signed zeros compare equal: the first lowest is the first of them.
+    scans_agree(
+        "f32 signed zeros",
+        |i| if i % 3 == 0 { -0.0f32 } else { 0.0 },
+    );
+    scans_agree(
+        "f64 signed zeros",
+        |i| if i % 5 == 2 { -0.0f64 } else { 0.0 },
+    );
+    // Gaps anywhere, at block and lane edges included, refuse the scan in
+    // both: NaN, +inf and -inf.
+    for (name, gap) in [
+        ("NaN", f64::NAN),
+        ("+inf", f64::INFINITY),
+        ("-inf", f64::NEG_INFINITY),
+    ] {
+        for at in [0usize, 7, 8, 63, 64, 65, 1023, 1024, 1025, 4999] {
+            scans_agree(&format!("f64 {name} at {at}"), move |i| {
+                if i == at { gap } else { noise(10)(i) }
+            });
+            scans_agree(&format!("f32 {name} at {at}"), move |i| {
+                if i == at {
+                    gap as f32
+                } else {
+                    noise(11)(i) as f32
+                }
+            });
+        }
+    }
+}
