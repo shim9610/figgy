@@ -10,9 +10,15 @@
 // probability code (`Transform.scale_prob`, #209): on a probability axis
 // `min` / `max` hold `F⁻¹` of the bounds and the sample is placed at
 // `prob_forward`, before the linear and log arithmetic, which stays as it
-// was.
+// was. On a Web Mercator axis (code 4, #699) `min` holds the bound's
+// latitude and `max` that plus the Mercator span, and `merc_data_t` places
+// the sample.
 fn axis_data_t(v: vec2<f32>, min_hi: f32, max_hi: f32, min_lo: f32, max_lo: f32, is_log: f32, prob: f32) -> f32 {
     let range = fma(1.0, max_hi - min_hi, max_lo - min_lo);
+    // Web Mercator (code 4, #699): placed relative to the lower bound.
+    if (prob > 3.5) {
+        return merc_data_t(v, min_hi, max_hi, min_lo, max_lo);
+    }
     if (prob > 0.5) {
         let prob_num = (prob_forward(v, prob) - min_hi) - min_lo;
         return prob_num / range;

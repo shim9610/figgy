@@ -3,8 +3,9 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use egui_figure::{
-    Error, FiggyContext, FiggyOptions, FiggyStyle, Line, MonotonicGroup, MonotonicLine,
-    MonotonicPlot, MonotonicSlices, PieChart, Plot, Plot3D, Points3D, Slice, ThemeFamily,
+    Error, FiggyContext, FiggyOptions, FiggyStyle, Line, MonotonicBuffer, MonotonicGroup,
+    MonotonicLine, MonotonicPlot, MonotonicSlices, PieChart, Plot, Plot3D, Points3D, Slice,
+    ThemeFamily,
 };
 use egui_kittest::Harness;
 use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_setup};
@@ -186,8 +187,10 @@ fn clear_unused_frees_every_plot_not_shown_and_an_evicted_plot_keeps_its_selecti
         "tab 0, kept alive or not, is freed; tab 1 is shown"
     );
     let in_use = figgy(&h).capacity().expect("capacity").values_in_use;
+    // Two f64 columns of 100 values, two `f32` lanes each, and the pool's
+    // headers and alignment.
     assert!(
-        in_use <= 2 * 100 + 64,
+        in_use <= 2 * 2 * 100 + 256,
         "only tab 1's columns are left: {in_use}"
     );
     h.state_mut().tab = 0;
@@ -410,9 +413,64 @@ fn a_removed_item_frees_its_columns() {
     h.state_mut().both = false;
     h.run_steps(3);
     let without = figgy(&h).capacity().expect("capacity").values_in_use;
+    // a's 100k f64 values count as 200k `f32` values.
     assert!(
-        with_a >= 100_000 && without + 100_000 <= with_a,
+        with_a >= 200_000 && without + 200_000 <= with_a,
         "a's 100k values are freed: {with_a} -> {without}"
+    );
+}
+
+// ---- #592. capacity counts a column at the width it is stored ----
+
+#[test]
+fn capacity_counts_f32_columns_at_half_the_width_of_f64_ones() {
+    struct Wide {
+        single: bool,
+        narrow: (Vec<f32>, Vec<f32>),
+        wide: (Vec<f64>, Vec<f64>),
+    }
+    const N: usize = 10_000;
+    let rs = render_state();
+    let mut h = harness(
+        &rs,
+        |ui, s: &mut Wide| {
+            Plot::new("wide").show(ui, |plot| {
+                if s.single {
+                    let (x, y) = &s.narrow;
+                    plot.line(Line::new("narrow", x.as_slice(), y.as_slice()));
+                } else {
+                    let (x, y) = &s.wide;
+                    plot.line(Line::new("wide", x.as_slice(), y.as_slice()));
+                }
+            });
+        },
+        Wide {
+            single: true,
+            narrow: ((0..N).map(|i| i as f32).collect(), vec![1.0; N]),
+            wide: ((0..N).map(|i| i as f64).collect(), vec![1.0; N]),
+        },
+    );
+    h.run_steps(3);
+    let capacity = figgy(&h).capacity().expect("capacity");
+    let narrow = capacity.values_in_use;
+    // Two columns of N `f32` values, 4 bytes each, plus the pool's headers
+    // and alignment.
+    assert!(
+        (2 * N as u64..2 * N as u64 + 256).contains(&narrow),
+        "an f32 line counts its values once: {narrow}"
+    );
+    let limits = rs.device.limits();
+    let binding = limits
+        .max_storage_buffer_binding_size
+        .min(limits.max_buffer_size);
+    assert_eq!(capacity.values, binding / 4, "the binding over 4 bytes");
+    h.state_mut().single = false;
+    h.run_steps(3);
+    figgy(&h).clear_unused().expect("clear");
+    let wide = figgy(&h).capacity().expect("capacity").values_in_use;
+    assert!(
+        (4 * N as u64..4 * N as u64 + 256).contains(&wide),
+        "an f64 line counts each value twice: {wide}"
     );
 }
 
@@ -497,11 +555,10 @@ fn a_plot_shown_later_in_the_frame_is_not_evicted_by_an_earlier_one() {
 // ---- A live plot of several groups (#618) ----
 
 #[test]
-fn a_live_plot_of_two_groups_draws_the_first_and_says_why() {
+fn a_live_plot_of_two_groups_draws_both() {
     #[derive(Default)]
     struct Two {
         errors: Vec<String>,
-        several: Option<Vec<String>>,
     }
     const RED: egui::Color32 = egui::Color32::from_rgb(230, 40, 40);
     const BLUE: egui::Color32 = egui::Color32::from_rgb(20, 90, 250);
@@ -525,10 +582,8 @@ fn a_live_plot_of_two_groups_draws_the_first_and_says_why() {
                         .line(MonotonicLine::new("b").color(BLUE).width(3.0)),
                 );
             });
-            match r.error {
-                Some(Error::SeveralLiveGroups { groups }) => s.several = Some(groups),
-                Some(other) => s.errors.push(other.to_string()),
-                None => s.several = None,
+            if let Some(error) = r.error {
+                s.errors.push(error.to_string());
             }
         },
         Two::default(),
@@ -536,13 +591,8 @@ fn a_live_plot_of_two_groups_draws_the_first_and_says_why() {
     h.run_steps(4);
     assert!(
         h.state().errors.is_empty(),
-        "no renderer error: {:?}",
+        "no error: {:?}",
         h.state().errors
-    );
-    assert_eq!(
-        h.state().several,
-        Some(vec!["fast".to_owned(), "slow".to_owned()]),
-        "the plot names the groups it was given"
     );
     let image = h.render().expect("render");
     let near = |color: egui::Color32| {
@@ -557,9 +607,79 @@ fn a_live_plot_of_two_groups_draws_the_first_and_says_why() {
             .count()
     };
     assert!(near(RED) > 100, "the first group draws");
-    assert!(near(BLUE) < 10, "the second does not");
-    let warn = h.ctx.global_style().visuals.error_fg_color;
-    assert!(near(warn) > 50, "the reason is drawn in the plot");
+    assert!(near(BLUE) > 100, "the second group draws");
+}
+
+#[test]
+fn two_live_buffers_at_other_rates_slide_together() {
+    struct Live {
+        fast: MonotonicBuffer<f32>,
+        slow: MonotonicBuffer<f32>,
+        t: usize,
+        errors: Vec<String>,
+        bounds: Option<[f64; 2]>,
+        full: Option<u64>,
+    }
+    let rs = render_state();
+    let mut fast = MonotonicBuffer::<f32>::new(1, 0.0, 1e-3).retain(100_000);
+    let mut slow = MonotonicBuffer::<f32>::new(1, 0.0, 0.1).retain(1_000);
+    let first: Vec<f32> = (0..4000).map(|i| (i as f32 * 0.002).sin()).collect();
+    fast.push(&[first.as_slice()]).unwrap();
+    let first: Vec<f32> = (0..40).map(|i| (i as f32 * 0.3).cos()).collect();
+    slow.push(&[first.as_slice()]).unwrap();
+    let mut h = harness(
+        &rs,
+        |ui, s: &mut Live| {
+            // 100 ms of each per frame.
+            let chunk: Vec<f32> = (s.t..s.t + 100).map(|i| (i as f32 * 0.002).sin()).collect();
+            s.fast.push(&[chunk.as_slice()]).unwrap();
+            let k = s.t / 100;
+            s.slow.push(&[&[(k as f32 * 0.3).cos()]]).unwrap();
+            s.t += 100;
+            let r = MonotonicPlot::new("rates").show(ui, |p| {
+                p.group(MonotonicGroup::from_buffer("fast", &s.fast).line(MonotonicLine::new("f")));
+                p.group(MonotonicGroup::from_buffer("slow", &s.slow).line(MonotonicLine::new("s")));
+            });
+            if let Some(error) = r.error {
+                s.errors.push(error.to_string());
+            }
+            s.bounds = r.bounds.map(|b| b.x());
+            let figgy = FiggyContext::get(ui.ctx()).expect("context");
+            s.full = figgy
+                .plot_stats(r.id)
+                .expect("stats")
+                .map(|stats| stats.full_reductions);
+        },
+        Live {
+            fast,
+            slow,
+            t: 4000,
+            errors: Vec::new(),
+            bounds: None,
+            full: None,
+        },
+    );
+    h.run_steps(4);
+    let settled = h.state().full.expect("reductions");
+    let before = h.state().bounds.expect("bounds");
+    h.run_steps(10);
+    assert!(
+        h.state().errors.is_empty(),
+        "no error: {:?}",
+        h.state().errors
+    );
+    let after = h.state().bounds.expect("bounds");
+    // Ten frames of 100 ms each moved the window by one second, at its span.
+    assert!(
+        ((after[1] - before[1]) - 1.0).abs() < 1e-6
+            && ((after[1] - after[0]) - (before[1] - before[0])).abs() < 1e-6,
+        "{before:?} -> {after:?}"
+    );
+    assert_eq!(
+        h.state().full.expect("reductions"),
+        settled,
+        "the appends slid the window without a full reduction"
+    );
 }
 
 // ---- A1 recency in frames, not passes ----

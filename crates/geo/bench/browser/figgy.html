@@ -1,0 +1,36 @@
+<!doctype html><html><body style="margin:0;overflow:hidden"><canvas id="c"></canvas><script type="module">
+import { FiggyPage } from "./figgy-chart.js";
+const q = new URLSearchParams(location.search);
+const W = +q.get('w'), H = +q.get('h'), steps = +q.get('steps');
+const [a, b] = q.get('path').split(':').map(s => s.split(',').map(Number));
+const cam = t => ({ lon: a[0] + (b[0] - a[0]) * t, lat: a[1] + (b[1] - a[1]) * t, zoom: a[2] + (b[2] - a[2]) * t });
+const col = (r, g, bl) => ({ r, g, b: bl, a: 1 });
+window.run = async () => {
+  const t0 = performance.now();
+  const buf = new Uint8Array(await (await fetch('/file?p=' + encodeURIComponent(q.get('archive')))).arrayBuffer());
+  const loaded = performance.now();
+  const page = await FiggyPage.create();
+  await page.addMapArchive('a', { fetchRange: async (o, l) => buf.subarray(o, o + l) });
+  const layers = [];
+  for (let i = 0; i < 8; i++) layers.push({ layer: i, visible: true, fill: col(0.80, 0.86, 0.74), line: col(0.35, 0.40, 0.55), line_width: 1, point: col(0.85, 0.30, 0.20), point_radius: 2.5 });
+  const doc = { camera: cam(0), background: col(1, 1, 1), layers };
+  const canvas = document.getElementById('c');
+  canvas.width = W; canvas.height = H; canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+  await page.addMapChart('m', canvas, 'a', doc, W, H);
+  const map = page.map('m');
+  await map.firstFrameReady();
+  const first = performance.now() - loaded;
+  const frame = async () => { const t = performance.now(); await map.frame(); await page.raw._submittedWork(); return performance.now() - t; };
+  const times = [];
+  for (let i = 0; i < steps; i++) { { const c = cam(i / (steps - 1)); map.setCamera(c.lon, c.lat, c.zoom); }; times.push(await frame()); }
+  const end = cam(1), worldPx = 512 * 2 ** end.zoom, cold = [], warm = [];
+  const toW = (lon, lat) => [(lon + 180) / 360, 0.5 - Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)) / (2 * Math.PI)];
+  const toL = (x, y) => [x * 360 - 180, (2 * Math.atan(Math.exp((0.5 - y) * 2 * Math.PI)) - Math.PI / 2) * 180 / Math.PI];
+  for (const [sx, sy] of [[1.2, 1.2], [-1.2, 1.2], [1.2, -1.2], [-1.2, -1.2]]) {
+    const [x, y] = toW(end.lon, end.lat); const [lon, lat] = toL(x + sx * W / worldPx, y + sy * H / worldPx);
+    map.setCamera(lon, lat, end.zoom); cold.push(await frame()); warm.push(await frame());
+  }
+  return { engine: 'figgy', first_frame_s: first / 1e3, times, cold, warm };
+};
+window.ready = true;
+</script></body></html>

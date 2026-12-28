@@ -3,6 +3,12 @@
 
 use super::*;
 
+/// The style `shape_id` that marks a selection entry's style as a
+/// highlight's (#651, `common/style.wgsl`): its instances are the rows of a
+/// row set, `cap_half_px` (as bits) the set's lane base. No marker shape
+/// takes it.
+pub(crate) const SELECTION_ROWS_SHAPE: u32 = 0xffff_fffe;
+
 /// Per-primitive style uniform. 80 bytes, 16-byte aligned.
 ///
 /// One struct serves all three primitive shaders; each reads its own fields
@@ -248,6 +254,7 @@ pub fn shape_id(shape: &ScatterShape) -> u32 {
         ScatterShape::HexagonFilled => 23,
         ScatterShape::OctagonFilled => 24,
         ScatterShape::StarFilled => 25,
+        ScatterShape::Tick => 26,
         // A shape this renderer does not know draws as a circle.
         _ => 0,
     }
@@ -308,6 +315,21 @@ pub(crate) const STYLE_MASK_RADIUS: u32 = 2;
 /// The slot sets the shape (`STYLE_MASK_SHAPE`; the picker's
 /// `PICK_STYLE_MASK_SHAPE`).
 pub(crate) const STYLE_MASK_SHAPE: u32 = 4;
+/// The slot sets the outline colour (#821; `STYLE_MASK_OUTLINE_COLOR`).
+pub(crate) const STYLE_MASK_OUTLINE_COLOR: u32 = 8;
+/// The slot sets the outline width (#821; `STYLE_MASK_OUTLINE_WIDTH`; the
+/// picker's `PICK_STYLE_MASK_OUTLINE_WIDTH`).
+pub(crate) const STYLE_MASK_OUTLINE_WIDTH: u32 = 16;
+/// The slot sets the ground (#821; `STYLE_MASK_GROUND`).
+pub(crate) const STYLE_MASK_GROUND: u32 = 32;
+/// `Style.primitive_flags` bits of a precise marker (#821), the shader's
+/// `MARKER_OUTLINED` and `MARKER_OUTLINE_COLOR`: a filled shape draws its
+/// outline; the outline has its own colour.
+pub(crate) const MARKER_OUTLINED: u32 = 1;
+pub(crate) const MARKER_OUTLINE_COLOR: u32 = 2;
+/// The pick ring's `Style.primitive_flags` bit `RING_OUTLINED`: the series
+/// outlines its filled markers.
+pub(crate) const RING_OUTLINED: u32 = 4;
 
 /// GPU kinds of `model::Material`, in variant order. The WGSL constants of
 /// `common/material.wgsl` (SHADER_COMMON.md §5.9).
@@ -408,11 +430,18 @@ impl MaterialGpu {
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct ScatterStyleSlotGpu {
     pub color_premul: [f32; 4],
-    /// `(radius_px, shape_id as f32, mask_bits as f32, 0)`.
+    /// `(radius_px, shape_id as f32, mask_bits as f32, outline half-width
+    /// px)`.
     pub meta: [f32; 4],
+    /// The outline colour, premultiplied, under `STYLE_MASK_OUTLINE_COLOR`
+    /// (#821).
+    pub outline_premul: [f32; 4],
+    /// The ground of an open shape, premultiplied, under
+    /// `STYLE_MASK_GROUND` (#821).
+    pub ground_premul: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<ScatterStyleSlotGpu>() == 32);
+const _: () = assert!(std::mem::size_of::<ScatterStyleSlotGpu>() == 64);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -420,11 +449,16 @@ pub struct ScatterStyleOverrideGpu {
     pub point_index: u32,
     pub _pad: [u32; 3],
     pub color_premul: [f32; 4],
-    /// `(radius_px, shape_id as f32, mask_bits as f32, 0)`.
+    /// `(radius_px, shape_id as f32, mask_bits as f32, outline half-width
+    /// px)`.
     pub meta: [f32; 4],
+    /// As [`ScatterStyleSlotGpu::outline_premul`].
+    pub outline_premul: [f32; 4],
+    /// As [`ScatterStyleSlotGpu::ground_premul`].
+    pub ground_premul: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<ScatterStyleOverrideGpu>() == 48);
+const _: () = assert!(std::mem::size_of::<ScatterStyleOverrideGpu>() == 80);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -495,9 +529,29 @@ impl ScatterStyleMap {
     }
 }
 
-pub type ErrorBarStyleSlotGpu = ScatterStyleSlotGpu;
+/// An error-bar style table slot: `color_premul` and `(width px, cap half
+/// px, mask bits, cap width px)`, 32 bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct ErrorBarStyleSlotGpu {
+    pub color_premul: [f32; 4],
+    pub meta: [f32; 4],
+}
 
-pub type ErrorBarStyleOverrideGpu = ScatterStyleOverrideGpu;
+const _: () = assert!(std::mem::size_of::<ErrorBarStyleSlotGpu>() == 32);
+
+/// An error-bar style override: the point index, three pads and a slot,
+/// 48 bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct ErrorBarStyleOverrideGpu {
+    pub point_index: u32,
+    pub _pad: [u32; 3],
+    pub color_premul: [f32; 4],
+    pub meta: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<ErrorBarStyleOverrideGpu>() == 48);
 
 pub type ErrorBarStyleMapMeta = ScatterStyleMapMeta;
 
@@ -515,21 +569,120 @@ pub struct BarStyleSlotGpu {
     pub material: [f32; 4],
     /// Category bars only: `(corner_radius_px, emphasis brightness, 0, 0)`.
     pub finish: [f32; 4],
+    /// Under `BAR_STYLE_MASK_PATTERN` (#790): `(kind, spacing, line width,
+    /// has colour)`, spacing and width in logical pixels
+    /// (`fill_pattern.wgsl`, SHADER_COMMON.md §5.37).
+    pub pattern: [f32; 4],
+    /// The pattern's premultiplied colour when `pattern[3]` is 1.
+    pub pattern_color: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<BarStyleSlotGpu>() == 80);
+const _: () = assert!(std::mem::size_of::<BarStyleSlotGpu>() == 112);
 
 /// `BarStyleSlotGpu::params[3]` bit: the record sets the material and the
 /// finish of a category bar (`bar_columnar.wgsl`'s
 /// `BAR_STYLE_MASK_MATERIAL`).
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const BAR_STYLE_MASK_MATERIAL: u32 = 32;
+/// `BarStyleSlotGpu::params[3]` bit: the record sets the fill pattern
+/// (#790, `BAR_STYLE_MASK_PATTERN`).
+#[cfg(any(test, feature = "bar"))]
+pub(crate) const BAR_STYLE_MASK_PATTERN: u32 = 64;
+
+/// The GPU lanes of a fill pattern (#790): `(kind, spacing, line width,
+/// has colour)` and the premultiplied colour; kind 0 (no pattern) for
+/// `None`. Kinds are `FillPatternKind` in declaration order from 1.
+pub(crate) fn fill_pattern_lanes(pattern: Option<&model::FillPattern>) -> [[f32; 4]; 2] {
+    let Some(pattern) = pattern else {
+        return [[0.0; 4]; 2];
+    };
+    let kind = match pattern.kind {
+        model::FillPatternKind::Diagonal => 1.0,
+        model::FillPatternKind::AntiDiagonal => 2.0,
+        model::FillPatternKind::Horizontal => 3.0,
+        model::FillPatternKind::Vertical => 4.0,
+        model::FillPatternKind::Cross => 5.0,
+        model::FillPatternKind::DiagonalCross => 6.0,
+        model::FillPatternKind::Dots => 7.0,
+        // #551: a kind this renderer does not know draws no pattern;
+        // covered by `FillPatternKind::ALL`.
+        _ => 0.0,
+    };
+    let color = pattern.color.map(|c| {
+        let a = c.a.clamp(0.0, 1.0);
+        [c.r * a, c.g * a, c.b * a, a]
+    });
+    [
+        [
+            kind,
+            pattern.spacing,
+            pattern.line_width,
+            if color.is_some() { 1.0 } else { 0.0 },
+        ],
+        color.unwrap_or([0.0; 4]),
+    ]
+}
+/// A line fill's pattern lanes (#901, SHADER_COMMON.md §2.2): the
+/// `(kind, spacing, line width, has colour)` of [`fill_pattern_lanes`]
+/// with the spacing and width at `scale` (the fill's `Style` has no scale
+/// of its own), and the pattern's straight colour packed four 8-bit
+/// channels to a word, red lowest (`unpack4x8unorm`). Zeros without a
+/// pattern.
+pub(crate) fn area_fill_pattern_lanes(
+    pattern: Option<&model::FillPattern>,
+    scale: f32,
+) -> ([f32; 4], u32) {
+    let [mut lanes, _] = fill_pattern_lanes(pattern);
+    lanes[1] *= scale;
+    lanes[2] *= scale;
+    let packed = pattern.and_then(|p| p.color).map_or(0, |c| {
+        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+        byte(c.r) | byte(c.g) << 8 | byte(c.b) << 16 | byte(c.a) << 24
+    });
+    (lanes, packed)
+}
+
+/// The colour a fill pattern's lines take over `base` where they cover it
+/// fully (#790), drawn over the fill: the pattern's own colour, or the
+/// automatic contrast of `fill_pattern_apply` (`fill_pattern.wgsl`),
+/// `base` darkened by `FILL_PATTERN_AUTO_AMOUNT` or lightened when its
+/// luminance is below `FILL_PATTERN_DARK`; its alpha times `base`'s, as
+/// the draw lays the ink over a translucent fill (#936). For the geometry
+/// a legend swatch draws the pattern with; the draw's fill computes it per
+/// pixel.
+pub(crate) fn fill_pattern_ink(pattern: &model::FillPattern, base: model::Color) -> model::Color {
+    let ink = match pattern.color {
+        Some(color) => color,
+        None => fill_pattern_auto_ink(base),
+    };
+    model::Color {
+        a: ink.a * base.a.clamp(0.0, 1.0),
+        ..ink
+    }
+}
+
+/// The automatic contrast of a fill pattern without a colour over `base`
+/// ([`fill_pattern_ink`]), at full alpha: the ink of an opaque fill, which
+/// a translucent fill's alpha then scales (#936).
+pub(crate) fn fill_pattern_auto_ink(base: model::Color) -> model::Color {
+    model::Color {
+        a: 1.0,
+        ..model::FillPattern::auto_ink(base)
+    }
+}
+
 /// `BarStyleSlotGpu::params[3]` bits of `bar_columnar.wgsl`: the record sets
 /// the fill, the border colour, the border width, the gap or the width
 /// ratio.
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const BAR_STYLE_MASK_FILL: u32 = 1;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const BAR_STYLE_MASK_BORDER_COLOR: u32 = 2;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const BAR_STYLE_MASK_BORDER_WIDTH: u32 = 4;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const BAR_STYLE_MASK_GAP: u32 = 8;
+#[cfg(any(test, feature = "bar"))]
 pub(crate) const BAR_STYLE_MASK_WIDTH_RATIO: u32 = 16;
 
 #[repr(C)]
@@ -545,9 +698,13 @@ pub struct BarStyleOverrideGpu {
     pub material: [f32; 4],
     /// See [`BarStyleSlotGpu::finish`].
     pub finish: [f32; 4],
+    /// See [`BarStyleSlotGpu::pattern`].
+    pub pattern: [f32; 4],
+    /// See [`BarStyleSlotGpu::pattern_color`].
+    pub pattern_color: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<BarStyleOverrideGpu>() == 96);
+const _: () = assert!(std::mem::size_of::<BarStyleOverrideGpu>() == 128);
 
 pub type BarStyleMapMeta = ScatterStyleMapMeta;
 
@@ -593,23 +750,18 @@ pub fn create_per_point_style_map_bind_group_layout(
     )
 }
 
-pub fn create_scatter_style_map(
+/// A per-point style map of scatter slots ([`ScatterStyleSlotGpu`],
+/// [`ScatterStyleOverrideGpu`]) or error-bar slots
+/// ([`ErrorBarStyleSlotGpu`], [`ErrorBarStyleOverrideGpu`]).
+pub fn create_scatter_style_map<S: bytemuck::Pod, O: bytemuck::Pod>(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
-    style_slots: &[ScatterStyleSlotGpu],
-    overrides: &[ScatterStyleOverrideGpu],
+    style_slots: &[S],
+    overrides: &[O],
     meta: ScatterStyleMapMeta,
 ) -> crate::Result<ScatterStyleMap> {
-    let dummy_style = [ScatterStyleSlotGpu {
-        color_premul: [0.0; 4],
-        meta: [0.0; 4],
-    }];
-    let dummy_override = [ScatterStyleOverrideGpu {
-        point_index: 0,
-        _pad: [0; 3],
-        color_premul: [0.0; 4],
-        meta: [0.0; 4],
-    }];
+    let dummy_style = [S::zeroed()];
+    let dummy_override = [O::zeroed()];
     let style_slots = if style_slots.is_empty() {
         &dummy_style[..]
     } else {
@@ -816,4 +968,31 @@ pub(crate) fn create_bar_style_map_written(
         ],
     });
     Ok(BarStyleMap { bind_group })
+}
+
+#[cfg(test)]
+mod fill_pattern_ink_tests {
+    use super::{fill_pattern_auto_ink, fill_pattern_ink};
+
+    /// A legend swatch's pattern ink over a translucent fill takes the
+    /// fill's alpha, as the draw lays it over the fill (#936): a coloured
+    /// ink its own alpha times the fill's, the automatic contrast the
+    /// fill's; over an opaque fill both keep their own.
+    #[test]
+    fn the_ink_takes_the_fill_alpha() {
+        let fill = model::Color::new(0.84, 0.33, 0.08, 0.35);
+        let coloured = model::FillPattern::new(model::FillPatternKind::Vertical)
+            .with_color(Some(model::Color::new(0.46, 0.18, 0.04, 0.5)));
+        let ink = fill_pattern_ink(&coloured, fill);
+        assert_eq!((ink.r, ink.g, ink.b), (0.46, 0.18, 0.04));
+        assert!((ink.a - 0.175).abs() < 1e-6, "{ink:?}");
+        let auto = model::FillPattern::new(model::FillPatternKind::Vertical);
+        let ink = fill_pattern_ink(&auto, fill);
+        assert!((ink.a - 0.35).abs() < 1e-6, "{ink:?}");
+        assert!((ink.r - 0.84 * 0.55).abs() < 1e-6, "{ink:?}");
+        assert_eq!(fill_pattern_auto_ink(fill).a, 1.0);
+        let opaque = model::Color::new(0.84, 0.33, 0.08, 1.0);
+        assert_eq!(fill_pattern_ink(&coloured, opaque).a, 0.5);
+        assert_eq!(fill_pattern_ink(&auto, opaque).a, 1.0);
+    }
 }

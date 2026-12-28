@@ -19,6 +19,10 @@ pub struct FieldSeries {
     /// (`Config.view_3d`); kept and unused on a flat chart. `None` draws the
     /// surface with [`SurfaceStyle::default`].
     pub surface: Option<SurfaceStyle>,
+    /// Where the cells are drawn: on the grid they are declared on (the
+    /// default), or turned 45° with the diagonal along x
+    /// ([`FieldProjection::Diagonal`], a Hi-C contact map, #663).
+    pub projection: FieldProjection,
 }
 
 impl FieldSeries {
@@ -30,6 +34,7 @@ impl FieldSeries {
             fill: None,
             contour: None,
             surface: None,
+            projection: FieldProjection::Grid,
         }
     }
 
@@ -56,6 +61,59 @@ impl FieldSeries {
         self.surface = surface;
         self
     }
+
+    /// Sets [`Self::projection`], for chained construction.
+    pub fn with_projection(mut self, projection: FieldProjection) -> Self {
+        self.projection = projection;
+        self
+    }
+}
+
+/// Where a field's cells are drawn (#663).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum FieldProjection {
+    /// Cell `(i, j)` covers its x cell by its y cell, as declared.
+    #[default]
+    Grid,
+    /// The upper triangle of a matrix whose x and y coordinates are positions
+    /// on one axis, turned 45° (a Hi-C contact map, #663): cell `(i, j)` is
+    /// the diamond whose corners are the cell's corners `(a, b)` drawn at
+    /// `((a + b) / 2, b − a)`. The chart's x axis is the position, its y axis
+    /// the distance `y_j − x_i`; cells with a negative distance (the mirror
+    /// half) are not drawn. A `Heatmap` on linear, unbroken x and y axes of
+    /// a flat rectangular chart only: contours, a hexagonal grid, a 3D or
+    /// polar chart and streamed sources are refused. The host uploads the
+    /// matrix as it is; nothing is resampled or copied.
+    Diagonal,
+}
+
+impl FieldProjection {
+    /// Whether this is the default, [`Self::Grid`].
+    pub fn is_grid(&self) -> bool {
+        *self == Self::Grid
+    }
+
+    /// One value of every variant, in declaration order: the list the
+    /// renderer's tests drive through each `match` that takes a wildcard arm
+    /// outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::Grid, Self::Diagonal];
+}
+
+/// [`FieldProjection::ALL`] lists every variant once, in declaration order
+/// (#551).
+#[cfg(test)]
+#[test]
+fn field_projection_all_lists_every_variant() {
+    const ARMS: usize = 2;
+    let position = |value: &FieldProjection| match value {
+        FieldProjection::Grid => 0,
+        FieldProjection::Diagonal => 1,
+    };
+    let positions: Vec<usize> = FieldProjection::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 impl FieldSeries {
@@ -73,6 +131,27 @@ impl FieldSeries {
         }
         if self.fill.is_none() && self.surface.is_some() {
             return Err(crate::RuleKind::FieldSurfaceWithoutFill);
+        }
+        if self.projection == FieldProjection::Diagonal {
+            if self.contour.is_some() {
+                return Err(crate::RuleKind::DiagonalContours);
+            }
+            if self.matrix.grid_layout == GridLayout::Hexagonal {
+                return Err(crate::RuleKind::DiagonalHexagonalGrid);
+            }
+        }
+        if let Some(fill) = &self.fill
+            && fill.has_cell_style()
+        {
+            // Cell borders, gaps and outlines follow rectangular cells on
+            // the chart's axes (#827).
+            if matches!(self.matrix.grid_layout, GridLayout::Hexagonal)
+                || matches!(fill.shading, Shading::Interpolated)
+                || self.projection == FieldProjection::Diagonal
+            {
+                return Err(crate::RuleKind::HeatmapCellStyleLattice);
+            }
+            fill.validate_cell_style()?;
         }
         Ok(())
     }
@@ -240,9 +319,200 @@ pub struct FieldFillConfig {
     /// Multiplied into the colormap's alpha — the way to put contour lines over
     /// a muted field without editing the ramp.
     pub opacity: f32,
+    /// A line along every cell edge (#827), or none. The cell style draws on
+    /// a flat-shaded heat map of rectangular cells on a flat, rectangular
+    /// chart only.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub cell_border: Option<CellBorder>,
+    /// Gaps after chosen columns and rows of cells (#827), or none. A heat
+    /// map on a rectangular lattice only.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub cell_gaps: Option<CellGaps>,
+    /// An outline around chosen cells (#827), or none. A heat map on a
+    /// rectangular lattice only.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub outlined_cells: Option<CellOutlines>,
 }
 
+/// A line along every edge of a heat map's cells (#827): `width` logical
+/// pixels centred on the edge, the outer edges included, in `color` over
+/// the cells' colour. Scaled with the export like every logical width.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct CellBorder {
+    pub color: Color,
+    /// Logical pixels, in `0..=`[`MAX_CELL_LINE_PX`].
+    pub width: f32,
+}
+
+impl CellBorder {
+    /// A border `width` logical pixels wide in `color`.
+    pub fn new(color: Color, width: f32) -> Self {
+        Self { color, width }
+    }
+}
+
+/// Gaps in a heat map (#827): after each listed cell index along x and
+/// along y, a band `width` logical pixels wide, centred on the edge between
+/// that cell and the next, leaves the cells undrawn. The cells keep their
+/// places on the axes: a gap takes its width from the two cells beside it,
+/// and a pointer in a gap picks nothing. Indices count cells from the
+/// first coordinate in its column's order, as a pick reports them; an
+/// index past the grid draws nothing. Each list is strictly increasing and may hold any number of
+/// indices.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct CellGaps {
+    /// Cell indices along x after which a gap follows.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub after_x: Vec<u32>,
+    /// Cell indices along y after which a gap follows.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub after_y: Vec<u32>,
+    /// Logical pixels, in `0..=`[`MAX_CELL_GAP_PX`]: every gap's width
+    /// along an axis without its own list.
+    pub width: f32,
+    /// One width per entry of `after_x`, in logical pixels in
+    /// `0..=`[`MAX_CELL_GAP_PX`] (#922): entry `i` is the gap after
+    /// `after_x[i]`. `None` gives every gap along x `width`.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub widths_x: Option<Vec<f32>>,
+    /// One width per entry of `after_y`, as `widths_x` (#922).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub widths_y: Option<Vec<f32>>,
+}
+
+impl CellGaps {
+    /// Gaps `width` logical pixels wide after the cells `after_x` along x
+    /// and `after_y` along y.
+    pub fn new(after_x: Vec<u32>, after_y: Vec<u32>, width: f32) -> Self {
+        Self {
+            after_x,
+            after_y,
+            width,
+            widths_x: None,
+            widths_y: None,
+        }
+    }
+
+    /// The gaps with a width for each entry of `after_x` and `after_y`
+    /// (#922); `None` keeps `width` for that axis.
+    pub fn with_widths(mut self, widths_x: Option<Vec<f32>>, widths_y: Option<Vec<f32>>) -> Self {
+        self.widths_x = widths_x;
+        self.widths_y = widths_y;
+        self
+    }
+}
+
+/// An outline around chosen cells of a heat map (#827): `width` logical
+/// pixels inside each cell's edges, in `color`, over the cells' colour and
+/// border. Cells are `[x index, y index]`, as a pick reports them, in
+/// strictly increasing order of x then y, any number of them; a cell past
+/// the grid draws nothing.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct CellOutlines {
+    pub cells: Vec<[u32; 2]>,
+    pub color: Color,
+    /// Logical pixels, in `0..=`[`MAX_CELL_LINE_PX`].
+    pub width: f32,
+}
+
+impl CellOutlines {
+    /// Outlines `width` logical pixels wide in `color` around `cells`.
+    pub fn new(cells: Vec<[u32; 2]>, color: Color, width: f32) -> Self {
+        Self {
+            cells,
+            color,
+            width,
+        }
+    }
+}
+
+/// The widest cell border or outline, in logical pixels (#827): a style
+/// bound, not a data count.
+pub const MAX_CELL_LINE_PX: f32 = 64.0;
+
+/// The widest gap between cells, in logical pixels (#827): a style bound,
+/// as the tile matrix's `cell_gap`.
+pub const MAX_CELL_GAP_PX: f32 = 64.0;
+
 impl FieldFillConfig {
+    /// Whether the fill draws any cell decoration (#827).
+    pub fn has_cell_style(&self) -> bool {
+        self.cell_border.is_some() || self.cell_gaps.is_some() || self.outlined_cells.is_some()
+    }
+
+    /// The decorations' own rule (#827): finite widths in range, colours
+    /// with every channel in `0..=1`, and strictly increasing index lists.
+    pub(crate) fn validate_cell_style(&self) -> Result<(), crate::RuleKind> {
+        let bad = || Err(crate::RuleKind::HeatmapCellStyle);
+        let width = |w: f32, max: f32| w.is_finite() && (0.0..=max).contains(&w);
+        let color = |c: &Color| {
+            [c.r, c.g, c.b, c.a]
+                .iter()
+                .all(|v| v.is_finite() && (0.0..=1.0).contains(v))
+        };
+        if let Some(border) = &self.cell_border
+            && !(width(border.width, MAX_CELL_LINE_PX) && color(&border.color))
+        {
+            return bad();
+        }
+        if let Some(gaps) = &self.cell_gaps {
+            // A width list holds one width per gap of its axis (#922).
+            let matches = |widths: &Option<Vec<f32>>, after: &[u32]| {
+                widths.as_ref().is_none_or(|w| w.len() == after.len())
+            };
+            if !(matches(&gaps.widths_x, &gaps.after_x) && matches(&gaps.widths_y, &gaps.after_y)) {
+                return Err(crate::RuleKind::HeatmapCellGapWidths);
+            }
+        }
+        if let Some(gaps) = &self.cell_gaps
+            && !(width(gaps.width, MAX_CELL_GAP_PX)
+                && [&gaps.widths_x, &gaps.widths_y]
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .all(|&w| width(w, MAX_CELL_GAP_PX))
+                && gaps.after_x.windows(2).all(|w| w[0] < w[1])
+                && gaps.after_y.windows(2).all(|w| w[0] < w[1]))
+        {
+            return bad();
+        }
+        if let Some(outlines) = &self.outlined_cells
+            && !(width(outlines.width, MAX_CELL_LINE_PX)
+                && color(&outlines.color)
+                && outlines.cells.windows(2).all(|w| w[0] < w[1]))
+        {
+            return bad();
+        }
+        Ok(())
+    }
+
     /// The documented default, built without the `helpers` feature: the
     /// value `FieldFillConfig::default()` gives where that feature is on.
     #[allow(clippy::new_without_default)]
@@ -265,6 +535,24 @@ impl FieldFillConfig {
     /// Sets [`Self::opacity`], for chained construction.
     pub fn with_opacity(mut self, opacity: f32) -> Self {
         self.opacity = opacity;
+        self
+    }
+
+    /// Sets [`Self::cell_border`], for chained construction.
+    pub fn with_cell_border(mut self, cell_border: Option<CellBorder>) -> Self {
+        self.cell_border = cell_border;
+        self
+    }
+
+    /// Sets [`Self::cell_gaps`], for chained construction.
+    pub fn with_cell_gaps(mut self, cell_gaps: Option<CellGaps>) -> Self {
+        self.cell_gaps = cell_gaps;
+        self
+    }
+
+    /// Sets [`Self::outlined_cells`], for chained construction.
+    pub fn with_outlined_cells(mut self, outlined_cells: Option<CellOutlines>) -> Self {
+        self.outlined_cells = outlined_cells;
         self
     }
 }
@@ -476,9 +764,10 @@ impl ContourConfig {
                     }
                 }
             }
-            // The probability axis's own majors (#209); a colourbar refuses
-            // the scale, so this serves another caller's axis.
-            AxisScale::Probability(_) => {
+            // The probability (#209) or Web Mercator (#699) axis's own
+            // majors; a colourbar refuses both scales, so this serves
+            // another caller's axis.
+            AxisScale::Probability(_) | AxisScale::WebMercator => {
                 for value in crate::tick::major_ticks(axis) {
                     if inside(value) {
                         push_contour_level(&mut out, value)?;
@@ -784,5 +1073,169 @@ impl RgbImageSeries {
     pub fn with_opacity(mut self, opacity: f32) -> Self {
         self.opacity = opacity;
         self
+    }
+}
+
+/// The fields of a [`DataRenderType::ChannelImage`] series (#662): one
+/// grayscale matrix per channel, each coloured and added.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct ChannelImageSeries {
+    /// The channels, drawn in any order (they add). At least one; no upper
+    /// count.
+    pub channels: Vec<ImageChannel>,
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default = "crate::defaults::image_shading",
+            skip_serializing_if = "is_default_image_shading"
+        )
+    )]
+    pub shading: Shading,
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default = "crate::defaults::image_opacity",
+            skip_serializing_if = "is_default_image_opacity"
+        )
+    )]
+    pub opacity: f32,
+}
+
+impl ChannelImageSeries {
+    /// An image of `channels` with the documented shading and opacity.
+    pub fn new(channels: Vec<ImageChannel>) -> Self {
+        Self {
+            channels,
+            shading: crate::defaults::image_shading(),
+            opacity: crate::defaults::image_opacity(),
+        }
+    }
+
+    /// Sets [`Self::shading`], for chained construction.
+    pub fn with_shading(mut self, shading: Shading) -> Self {
+        self.shading = shading;
+        self
+    }
+
+    /// Sets [`Self::opacity`], for chained construction.
+    pub fn with_opacity(mut self, opacity: f32) -> Self {
+        self.opacity = opacity;
+        self
+    }
+}
+
+/// One channel of a [`ChannelImageSeries`]: a grayscale matrix, the colour
+/// it is shown in and its contrast window.
+///
+/// At each pixel a visible channel adds
+/// `color · clamp((v − window[0]) / (window[1] − window[0]), 0, 1)^gamma`;
+/// the sum is clamped to 1. A non-finite value adds nothing.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct ImageChannel {
+    /// The channel's name, for its legend entry (for example `"DAPI"`).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "String::is_empty")
+    )]
+    pub name: String,
+    pub matrix: MatrixRef,
+    /// The colour full intensity adds (its alpha is not read).
+    pub color: Color,
+    /// The values shown as black and as full colour; finite, low end first.
+    pub window: [f64; 2],
+    /// The exponent applied to the windowed value; finite and positive
+    /// (1, a straight ramp, by default).
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default = "crate::defaults::channel_gamma",
+            skip_serializing_if = "is_default_channel_gamma"
+        )
+    )]
+    pub gamma: f32,
+    /// Whether the channel adds to the image (true by default); a hidden
+    /// channel keeps its matrix and settings.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default = "yes", skip_serializing_if = "is_true")
+    )]
+    pub visible: bool,
+}
+
+impl ImageChannel {
+    /// A visible channel of `matrix` in `color`, `window[0]` black and
+    /// `window[1]` full colour, with a straight ramp and no name.
+    pub fn new(matrix: MatrixRef, color: Color, window: [f64; 2]) -> Self {
+        Self {
+            name: String::new(),
+            matrix,
+            color,
+            window,
+            gamma: crate::defaults::channel_gamma(),
+            visible: true,
+        }
+    }
+
+    /// Sets [`Self::name`], for chained construction.
+    pub fn with_name(mut self, name: impl Into<String>) -> Self {
+        self.name = name.into();
+        self
+    }
+
+    /// Sets [`Self::gamma`], for chained construction.
+    pub fn with_gamma(mut self, gamma: f32) -> Self {
+        self.gamma = gamma;
+        self
+    }
+
+    /// Sets [`Self::visible`], for chained construction.
+    pub fn with_visible(mut self, visible: bool) -> Self {
+        self.visible = visible;
+        self
+    }
+}
+
+#[cfg(feature = "serde")]
+fn is_default_channel_gamma(gamma: &f32) -> bool {
+    *gamma == crate::defaults::channel_gamma()
+}
+
+#[cfg(feature = "serde")]
+fn yes() -> bool {
+    true
+}
+
+#[cfg(feature = "serde")]
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
+/// Without the `field` feature a heatmap, contours, a hexbin and an RGB
+/// image are refused by name (#620).
+#[cfg(all(test, feature = "helpers", not(feature = "field")))]
+#[test]
+fn a_field_series_is_refused_without_the_feature() {
+    let grid = |prefix: &str| MatrixRef::columns_are_x((0..3).map(|i| format!("{prefix}{i}")));
+    let config = crate::defaults::config();
+    for item in [
+        SeriesConfig::heatmap("h", "x", "y", grid("z")),
+        SeriesConfig::contours("c", "x", "y", grid("z"), vec![0.5]),
+        SeriesConfig::hexbin("b", "x", "y", grid("z")),
+        SeriesConfig::rgb_image("i", "x", "y", grid("r"), grid("g"), grid("b")),
+    ] {
+        let error = config
+            .validate_series(std::slice::from_ref(&item))
+            .unwrap_err();
+        assert_eq!(error.series_id.as_deref(), Some(item.series_id.as_str()));
+        assert_eq!(
+            error.kind,
+            crate::RuleKind::FeatureDisabled {
+                feature: "field".into()
+            }
+        );
     }
 }

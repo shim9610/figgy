@@ -121,13 +121,20 @@ impl DataRenderType {
             DataRenderType::Histogram(_)
             | DataRenderType::Field(_)
             | DataRenderType::RgbImage(_)
+            | DataRenderType::ChannelImage(_)
             | DataRenderType::Vector(_)
             | DataRenderType::CategoryBars(_)
             | DataRenderType::BoxPlot(_)
             | DataRenderType::RangeBars(_)
             | DataRenderType::RangeLinks(_)
+            | DataRenderType::Ribbon(_)
             | DataRenderType::EnergyLevels(_)
             | DataRenderType::TriMesh(_)
+            | DataRenderType::Polygons(_)
+            | DataRenderType::Fish(_)
+            | DataRenderType::Edges(_)
+            | DataRenderType::Molecule(_)
+            | DataRenderType::Cartoon(_)
             | DataRenderType::Feynman(_)
             // A monotonic group's channels share its x grid, not offsets
             // (#271).
@@ -138,7 +145,10 @@ impl DataRenderType {
             // A ternary chart has no line offsets.
             | DataRenderType::Ternary(_)
             // Nor has a parallel chart.
-            | DataRenderType::Parallel(_) => false,
+            | DataRenderType::Parallel(_)
+            // A tree's edges join its nodes, not samples in order (#646).
+            | DataRenderType::Tree(_) => false,
+            | DataRenderType::TileMatrix(_) => false,
         }
     }
 
@@ -258,6 +268,49 @@ impl crate::config::Config {
                 && self.offset_member(&item.series_id) != self.offset_member(target)
             {
                 return Err(crate::RuleKind::LineOffsetFill);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl crate::config::Config {
+    /// The rules of series drawn beside their data
+    /// ([`SeriesConfig::pixel_offset`], #903): finite components, an xy
+    /// series only, drawn by a rectangular panel, and no
+    /// [`LineFill::ToSeries`] fill between two series with different offsets
+    /// (the fill is drawn with its own series' offset, so it would leave the
+    /// other line). A series with no offset is never held to these rules.
+    pub(crate) fn validate_pixel_offsets(
+        &self,
+        series: &[SeriesConfig],
+    ) -> Result<(), crate::RuleKind> {
+        for item in series {
+            if !item.has_pixel_offset() {
+                continue;
+            }
+            if !item.pixel_offset.iter().all(|v| v.is_finite()) {
+                return Err(crate::RuleKind::PixelOffsetValue);
+            }
+            if !matches!(item.render_type, DataRenderType::Xy(_)) {
+                return Err(crate::RuleKind::PixelOffsetKind);
+            }
+            if !matches!(
+                self.series_chart(&item.series_id).coordinates,
+                crate::coordinates::Coordinates::Cartesian
+            ) {
+                return Err(crate::RuleKind::PixelOffsetCoordinates);
+            }
+        }
+        for item in series {
+            if let Some(LineFill::ToSeries(target)) = item.render_type.line_fill() {
+                let other = series
+                    .iter()
+                    .find(|s| s.series_id == *target)
+                    .map_or([0.0, 0.0], |s| s.pixel_offset);
+                if other != item.pixel_offset {
+                    return Err(crate::RuleKind::PixelOffsetFill);
+                }
             }
         }
         Ok(())

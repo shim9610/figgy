@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Validate sources or extracted registry packages; never upload packages."""
 import argparse
+import fnmatch
 import hashlib
 import json
 import os
+import re
 from pathlib import Path, PurePosixPath
 import shlex
 import shutil
@@ -149,6 +151,12 @@ def run(args, *, cwd=ROOT, env=None, capture=False, collect=False):
 # the root `clippy.toml`; a derive's generated const
 # checks and `const _: () = assert!(..)` fail the build and never run, so
 # `panic_gate_findings` drops those.
+# The series-kind features of the renderer (#620), each also a feature of
+# the model and of the browser wrapper.
+SERIES_KIND_FEATURES = ("feynman", "energy_levels", "monotonic", "bar", "field", "radial",
+                        "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming",
+                        "genomic", "hierarchy", "tracks", "annotation-image", "polygon", "ribbon",
+                        "map")
 PANIC_GATE_LINTS = ("unwrap_used", "expect_used", "panic", "unreachable", "todo",
                     "unimplemented", "disallowed_macros", "let_underscore_must_use",
                     "let_underscore_future", "unused_result_ok", "disallowed_types")
@@ -223,10 +231,97 @@ def standalone_crates(root=ROOT):
     return found
 
 
+# A file a packaged crate reads must ship in its package: the package tests
+# build from the extracted `.crate`, which has no sibling crates (#842, #866).
+INCLUDE_MACRO = re.compile(r'\binclude(?:_str|_bytes)?!\s*\(\s*(?:"((?:[^"\\]|\\.)*)"'
+                           r'|concat!\s*\(\s*env!\s*\(\s*"CARGO_MANIFEST_DIR"\s*\)((?:\s*,\s*"[^"]*")*)\s*\))')
+PATH_ATTRIBUTE = re.compile(r'#\[\s*path\s*=\s*"([^"]*)"\s*\]')
+MANIFEST_DIR = re.compile(r'env!\s*\(\s*"CARGO_MANIFEST_DIR"\s*\)')
+LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"')
+
+
+def packaged_crate_directories(root=ROOT):
+    """The directories of the crates `PACKAGES` names, by their manifests."""
+    found = {}
+    for manifest in sorted((root / "crates").glob("*/Cargo.toml")):
+        name = tomllib.loads(manifest.read_text(encoding="utf-8")).get("package", {}).get("name")
+        if name in PACKAGES:
+            found[name] = manifest.parent
+    return found
+
+
+def packaged(relative, patterns):
+    """Whether a crate-relative POSIX path matches the manifest's `include`
+    patterns (rooted `/dir/**` and `/glob` forms, the ones the manifests use)."""
+    for pattern in patterns:
+        pattern = pattern.lstrip("/")
+        if pattern.endswith("/**"):
+            if relative.startswith(pattern[:-2]):
+                return True
+        elif "/" not in relative and fnmatch.fnmatchcase(relative, pattern):
+            return True
+    return False
+
+
+def package_read_findings(crate):
+    """Files the crate's Rust sources, tests and examples include or read
+    that its package does not carry: `include!`, `include_str!`,
+    `include_bytes!` and `#[path]` targets outside the package, and runtime
+    paths built on `CARGO_MANIFEST_DIR` that leave the crate."""
+    patterns = tomllib.loads((crate / "Cargo.toml").read_text(encoding="utf-8"))["package"].get("include", ["/**"])
+    findings = []
+
+    def check(source, line, target, runtime=False):
+        resolved = Path(os.path.normpath(target))
+        try:
+            relative = resolved.relative_to(crate).as_posix()
+        except ValueError:
+            relative = None
+        if relative is None or (not runtime and not packaged(relative, patterns)):
+            findings.append(f"{source.relative_to(crate.parent.parent).as_posix()}:{line}: "
+                            f"reads {Path(os.path.relpath(resolved, crate)).as_posix()}, which the package does not carry")
+
+    for source in sorted(crate.rglob("*.rs")):
+        relative_source = source.relative_to(crate).as_posix()
+        if relative_source.startswith("target/") or not packaged(relative_source, patterns):
+            continue
+        text = source.read_text(encoding="utf-8")
+        def line_of(offset):
+            return text.count("\n", 0, offset) + 1
+        for match in INCLUDE_MACRO.finditer(text):
+            if match.group(1) is not None:
+                check(source, line_of(match.start()), source.parent / match.group(1))
+            else:
+                parts = "".join(LITERAL.findall(match.group(2)))
+                check(source, line_of(match.start()), crate / parts.lstrip("/"))
+        for match in PATH_ATTRIBUTE.finditer(text):
+            check(source, line_of(match.start()), source.parent / match.group(1))
+        for match in MANIFEST_DIR.finditer(text):
+            if text[max(0, match.start() - 40):match.start()].rstrip().endswith("concat!("):
+                continue  # A compile-time include, checked above.
+            statement = text[match.end():text.find(";", match.end()) % (len(text) + 1)]
+            if re.search(r'\.(?:parent|ancestors)\s*\(', statement):
+                findings.append(f"{source.relative_to(crate.parent.parent).as_posix()}:"
+                                f"{line_of(match.start())}: leaves the crate through CARGO_MANIFEST_DIR")
+            for literal in LITERAL.findall(statement):
+                if ".." in PurePosixPath(literal).parts:
+                    check(source, line_of(match.start()), crate / literal, runtime=True)
+    return findings
+
+
+def check_package_reads(root=ROOT):
+    findings = [f for crate in packaged_crate_directories(root).values()
+                for f in package_read_findings(crate)]
+    if findings:
+        raise RuntimeError("packaged crates read files their packages do not carry:\n"
+                           + "\n".join(findings))
+
+
 def static():
     # CI script and package-relative documentation checks run before any compilation.
     run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "ci", "-p", "test_*.py"])
     check_checkout(ROOT)
+    check_package_reads()
     # Formatting is also checked before any build.
     run(["cargo", "fmt", "--all", "--check"])
     # The standalone crates' lockfiles still resolve: a root dependency bump
@@ -287,6 +382,17 @@ def static():
          "wasm32-unknown-unknown", "--features", "font-dashboard"])
     run(["cargo", "test", "--locked", "-p", PACKAGES[1], "--no-default-features",
          "--features", "helpers,test-internals", "--test", "no_bundled_fonts"])
+    # Series kinds are additive Cargo features (#620): the renderer library
+    # builds with none (checked above) and with each alone, the browser
+    # wrapper builds without them, and a build without a kind refuses its
+    # series by name.
+    for kind in SERIES_KIND_FEATURES:
+        run(["cargo", "check", "--locked", "-p", PACKAGES[1], "--lib", "--no-default-features",
+             "--features", kind])
+    run(["cargo", "check", "--locked", "-p", "figgy", "--lib", "--target",
+         "wasm32-unknown-unknown", "--no-default-features"])
+    run(["cargo", "test", "--locked", "-p", PACKAGES[0], "--lib", "--no-default-features",
+         "--features", "helpers", "--", "refused_without_the_feature"])
     # The model's tests also build without serde: a wire test is gated on it.
     run(["cargo", "check", "--locked", "-p", PACKAGES[0], "--lib", "--profile", "test",
          "--no-default-features"])
@@ -398,7 +504,7 @@ def gpu_failure_checks(cwd, *, missing_driver=None):
     cases = [
         (["--test", "gpu_required"], "required_gpu_initialization"),
         (["--test", "memory_scaling"],
-         "gpu_occupancy_is_linear_in_input_bytes_at_two_bytes_per_f32_byte"),
+         "gpu_occupancy_is_linear_in_input_bytes_at_one_byte_per_f32_byte"),
         (["--lib"], "data_render::tests::rgba_texture_upload_roundtrips_api"),
     ]
     for target, name in cases:
@@ -500,7 +606,9 @@ def repository_runs(shard, targets, bins=False):
     `main` also builds the examples, as the unsharded `cargo test` does
     (`--examples` on `cargo test` would build them as test harnesses
     instead), and tests the workspace's binaries when it has any (`bins`)."""
-    scope = ["--locked", "--workspace", "--features", f"{PACKAGES[1]}/serde"]
+    # figgy-geo's GeoParquet reader is off by default; its tests run here.
+    scope = ["--locked", "--workspace", "--features",
+             f"{PACKAGES[1]}/serde,figgy-geo/geoparquet"]
     base = ["cargo", "test", *scope, "--no-fail-fast"]
     threads = ["--", "--test-threads=1"]
     owned = owned_targets(targets)
@@ -632,7 +740,10 @@ def packages(allow_dirty, shard="all", layout=None):
         # dev-dependency on itself, which `cargo package` strips, so the
         # extracted tests name the feature; otherwise the CPU-twin tests
         # silently drop out of the packaged run (#47).
-        features = "figgy-model/serde,figgy-renderer/serde,figgy-renderer/test-internals"
+        # `map` (#699) is off by default; the self dev-dependency turns it
+        # on for the renderer's tests and is stripped the same way.
+        features = ("figgy-model/serde,figgy-renderer/serde,figgy-renderer/test-internals,"
+                    "figgy-renderer/map")
         base = ["cargo", "test", "--offline", "--locked", "--workspace", "--features", features]
         # Record the actual backend and adapter even when all tests pass.
         run(["cargo", "test", "--offline", "--locked", "-p", "figgy-renderer",

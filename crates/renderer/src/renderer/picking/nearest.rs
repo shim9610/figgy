@@ -4,6 +4,19 @@
 
 use super::*;
 
+/// A nearest-datum pick's plan ([`Renderer::plan_chart_nearest`]): one slot
+/// per registered series, in registry order.
+pub(super) struct NearestPlan {
+    pub(super) slots: Vec<crate::gpu_pick::NearestSlot>,
+    pub(super) monotonic_rows: Vec<crate::renderer::MonotonicPickRows>,
+    /// The subplot whose layer group was searched (`None`: the base layer
+    /// and its overlays).
+    pub(super) subplot: Option<usize>,
+    /// The layer an exact tie goes to.
+    pub(super) active: crate::LayerRef,
+    pub(super) set: AssemblySet,
+}
+
 impl Renderer {
     /// Each series' datum nearest to the cursor, and the nearest of them,
     /// on every pickable layer drawn at the cursor (#381): the base layer
@@ -64,6 +77,38 @@ impl Renderer {
         ),
         crate::gpu_pick::GpuPickError,
     > {
+        let planned = self.plan_chart_nearest(id, request)?;
+        let picker = &mut self.picker;
+        let active_registry =
+            picker
+                .active
+                .as_ref()
+                .ok_or(crate::gpu_pick::GpuPickError::Internal(
+                    "successful chart preparation publishes an active picker registry",
+                ))?;
+        let pipelines = match &mut picker.nearest {
+            Some(pipelines) if pipelines.set() == planned.set => pipelines,
+            slot => slot.insert(crate::gpu_pick::NearestPickPipelines::new(planned.set)),
+        };
+        let mut ticket = active_registry.engine.pick_nearest(
+            pipelines,
+            &self.pool,
+            request.display_scale,
+            &planned.slots,
+            planned.active,
+        )?;
+        ticket.monotonic = planned.monotonic_rows;
+        Ok((ticket, planned.subplot, planned.active))
+    }
+
+    /// The nearest-datum pick's plan at `request`'s cursor: the layer group
+    /// drawn there, each series' slot placed where its panel draws it, with
+    /// the picker registry prepared for the plan's series (in slot order).
+    pub(super) fn plan_chart_nearest(
+        &mut self,
+        id: ChartId,
+        request: GpuPickRequest,
+    ) -> std::result::Result<NearestPlan, crate::gpu_pick::GpuPickError> {
         self.pick_health()?;
         self.ensure_gpu_picking()?;
         self.admit_chart_shaders(id);
@@ -117,7 +162,7 @@ impl Renderer {
                 resource: "nearest pick slots",
             }
         })?;
-        let mut needs_full = false;
+        let mut needed = crate::shader_assembly::AssemblySet::Basic;
         // The layers drawn as panels of their own: a document squeezed
         // below its margins draws its base panel alone, with every series
         // on it (`expand_for_render`), and a layer it does not draw is not
@@ -141,7 +186,11 @@ impl Renderer {
             // base panel when the document fell back to it.
             let layer = drawn_as.unwrap_or(layer);
             let inputs = layer_pick_inputs(&displayed, layer, &series)?;
-            let plan = PickChartPlan::new(&inputs.panel, &inputs.series)?;
+            let plan = PickChartPlan::new_in(
+                &inputs.panel,
+                &inputs.series,
+                BarSlotScope::Declared(&displayed, &series),
+            )?;
             let first_member = inputs.series.len() - inputs.member_count();
             for descriptor in plan.descriptors {
                 // A line offset member is placed where its own panel draws
@@ -153,9 +202,10 @@ impl Renderer {
                 let panel = position
                     .and_then(|position| position.checked_sub(first_member))
                     .map_or(&*inputs.panel, |member| &inputs.member_panels[member]);
-                let transform = data_render::scatter_transform_from_config(panel);
-                needs_full |= transform.needs_full_shaders();
-                let (moved, _) = pick_request_outside_gaps(panel, request);
+                let mut transform = data_render::scatter_transform_from_config(panel);
+                transform.marker_window = pick_marker_window(panel, &request, &transform);
+                needed = needed.max(transform.shader_set_needed());
+                let moved = pick_request_for_markers(panel, request);
                 let chart_rect = panel.chart_area.0;
                 let query = crate::gpu_pick::GpuPickQuery {
                     transform,
@@ -192,48 +242,174 @@ impl Renderer {
                         .unwrap_or((0, 0));
                     Some((camera, heights))
                 });
+                // A molecule's bond slot (#560): its atoms' x and y lane
+                // bases and the atom count; the heights are `view3d`'s.
+                let lane = |id: &str| {
+                    self.pool.handle_for(id).and_then(|handle| {
+                        Some((
+                            u32::try_from(handle.offset / 4).ok()?,
+                            u32::try_from(handle.len_values).ok()?,
+                        ))
+                    })
+                };
+                // A cartoon's trace slot (#562): the same kernel in its
+                // trace mode, over the residues' x, y (and `view3d`'s
+                // heights) and the chain column.
+                let cartoon = descriptor
+                    .resource
+                    .molecule_bonds
+                    .then(|| position.map(|position| &inputs.series[position]))
+                    .flatten()
+                    .and_then(|cfg| Some((cfg, cfg.render_type.cartoon()?)));
+                let bonds = if let Some((cfg, cartoon)) = cartoon {
+                    let chain = match &cartoon.chain {
+                        Some(id) => match lane(id) {
+                            Some((base, _)) => base.saturating_add(1),
+                            None => continue,
+                        },
+                        None => 0,
+                    };
+                    // The residues the draw counts: every per-residue
+                    // column bounds them, as it bounds the draw.
+                    let Some(residues) = cartoon
+                        .columns()
+                        .try_fold(u32::MAX, |count, id| Some(count.min(lane(id)?.1)))
+                    else {
+                        continue;
+                    };
+                    match (
+                        lane(&cfg.x_column),
+                        lane(&cfg.y_column),
+                        view3d.as_ref().map(|(_, heights)| *heights),
+                    ) {
+                        (Some((x_base, x_len)), Some((y_base, y_len)), Some((_, z_len))) => {
+                            Some(crate::gpu_pick::NearestBonds {
+                                x_base,
+                                y_base,
+                                atoms: x_len.min(y_len).min(z_len).min(residues),
+                                element_base: chain,
+                                radius_base_plus_one: 0,
+                                atom_scale: 0.0,
+                                fixed_radius: 0.0,
+                                radius_to_box: 0.0,
+                                trace: true,
+                            })
+                        }
+                        _ => continue,
+                    }
+                } else if descriptor.resource.molecule_bonds {
+                    let molecule = position.map(|position| &inputs.series[position]);
+                    let Some((cfg, molecule)) =
+                        molecule.and_then(|cfg| Some((cfg, cfg.render_type.molecule()?)))
+                    else {
+                        continue;
+                    };
+                    let style = molecule.resolved_style();
+                    let radius = match &molecule.radius {
+                        Some(id) => match lane(id) {
+                            Some((base, _)) => base.saturating_add(1),
+                            None => continue,
+                        },
+                        None => 0,
+                    };
+                    match (
+                        lane(&cfg.x_column),
+                        lane(&cfg.y_column),
+                        lane(&molecule.elements),
+                        view3d.as_ref().map(|(_, heights)| *heights),
+                    ) {
+                        (
+                            Some((x_base, x_len)),
+                            Some((y_base, y_len)),
+                            Some((element_base, element_len)),
+                            Some((_, z_len)),
+                        ) => {
+                            let licorice =
+                                style.representation == crate::MoleculeRepresentation::Licorice;
+                            Some(crate::gpu_pick::NearestBonds {
+                                x_base,
+                                y_base,
+                                atoms: x_len.min(y_len).min(z_len).min(element_len),
+                                element_base,
+                                radius_base_plus_one: radius,
+                                atom_scale: style.atom_scale,
+                                fixed_radius: if licorice { style.bond_radius } else { 0.0 },
+                                radius_to_box: data_render::molecule::molecule_radius_to_box(panel),
+                                trace: false,
+                            })
+                        }
+                        _ => continue,
+                    }
+                } else {
+                    None
+                };
+                // A series on a genomic axis (#645): its segment columns and
+                // the panel's start table, placed by the genomic kernel.
+                let genomic = match position.map(|position| &inputs.series[position]) {
+                    Some(cfg) if crate::renderer::device::series_on_genomic_axis(cfg) => {
+                        let segments = |id: &Option<crate::data::ColumnId>| match id {
+                            Some(id) => lane(id),
+                            None => Some((0, 0)),
+                        };
+                        let (Some(x), Some(y)) = (
+                            segments(&cfg.x_segment_column),
+                            segments(&cfg.y_segment_column),
+                        ) else {
+                            continue;
+                        };
+                        let Some(starts) =
+                            self.genomic_pick_starts(state.ink_view.as_ref(), panel)?
+                        else {
+                            continue;
+                        };
+                        Some(crate::gpu_pick::NearestGenomic {
+                            segments: [x, y],
+                            starts,
+                        })
+                    }
+                    _ => None,
+                };
+                let clip_px = panel.data_area().ok().map(|area| {
+                    let area = area.0;
+                    [
+                        area.x as f32,
+                        area.y as f32,
+                        area.width as f32,
+                        area.height as f32,
+                    ]
+                });
                 slots.push(crate::gpu_pick::NearestSlot {
                     query,
                     layer,
                     view3d,
+                    bonds,
+                    genomic,
+                    clip_px,
                 });
                 descriptors.push(descriptor);
             }
         }
         let set = self.picker.ready_bundle()?.set;
-        if needs_full && set == ShaderSet::Basic {
+        if set < needed {
             return Err(crate::gpu_pick::GpuPickError::Internal(
-                "a chart with an axis break, a probability axis or polar coordinates is picked with the full shaders",
+                "a chart with an axis break, a probability or Web Mercator axis or polar coordinates is picked with a shader set that holds them",
             ));
         }
         self.picker
             .prepare_plan(&self.pool, id, PickChartPlan { descriptors })?;
-        let picker = &mut self.picker;
-        let active_registry =
-            picker
-                .active
-                .as_ref()
-                .ok_or(crate::gpu_pick::GpuPickError::Internal(
-                    "successful chart preparation publishes an active picker registry",
-                ))?;
-        let pipelines = match &mut picker.nearest {
-            Some(pipelines) if pipelines.set() == set => pipelines,
-            slot => slot.insert(crate::gpu_pick::NearestPickPipelines::new(set)),
-        };
-        let mut ticket = active_registry.engine.pick_nearest(
-            pipelines,
-            &self.pool,
-            request.display_scale,
-            &slots,
+        Ok(NearestPlan {
+            slots,
+            monotonic_rows,
+            subplot,
             active,
-        )?;
-        ticket.monotonic = monotonic_rows;
-        Ok((ticket, subplot, active))
+            set,
+        })
     }
 
     /// The pick of a registered chart (#381), [`ChartMut::pick`]: the
     /// nearest-datum pick of [`ChartMut::pick_nearest`], and a read of
-    /// the ink masks of the same layer group around the cursor. The cursor
+    /// the ink masks of the same layer group around the cursor, brought up
+    /// to date first ([`Self::refresh_ink_masks`], #569). The cursor
     /// hits when ink lies within `request.max_distance_px` canvas pixels
     /// of it; the series that owns the nearest inked texel decides the hit
     /// (an exact tie goes to the active layer, then to the panel and the
@@ -243,20 +419,20 @@ impl Renderer {
         id: ChartId,
         request: GpuPickRequest,
     ) -> std::result::Result<crate::gpu_pick::GpuPickTicket, crate::gpu_pick::GpuPickError> {
-        // The masks this pick reads owe their draw since the chart's last
-        // display change (#692). They are submitted before the nearest
-        // compute: on a tiling GPU a large pass that starts while earlier
-        // work still runs takes the driver's second parameter buffer, and
-        // its first overflow there costs one partial render per tile band
-        // (Apple M4: ~400 ms once per process); an idle host's first pick
-        // then starts the ink pass on an idle GPU.
-        // Each mask is drawn only around the window this pick reads; a
-        // pick whose reach or cursor is not finite reads none.
         let reach = request.max_distance_px;
         let cursor = request.canvas_position_px;
         let reads_ink = reach.is_finite() && reach >= 0.0 && cursor.iter().all(|c| c.is_finite());
+        // The masks are drawn on demand (#569): each panel whose data
+        // layer changed since its mask was drawn is drawn again here, and
+        // the passes are submitted before the read below. They go before
+        // the nearest compute (#692): on a tiling GPU a large pass that
+        // starts while earlier work still runs takes the driver's second
+        // parameter buffer, and its first overflow there costs one partial
+        // render per tile band (Apple M4: ~400 ms once per process); an
+        // idle host's first pick then starts the ink pass on an idle GPU.
         if reads_ink {
-            self.record_pending_ink(id, crate::gpu_pick::InkRead::bounds(cursor, reach));
+            self.refresh_ink_masks(id, Some(crate::gpu_pick::InkRead::bounds(cursor, reach)))
+                .map_err(crate::gpu_pick::GpuPickError::from_figgy)?;
         }
         let (nearest, subplot, active_layer) = self.pick_chart_nearest_grouped(id, request)?;
         if !reads_ink {
@@ -310,5 +486,45 @@ impl Renderer {
         let ink =
             crate::gpu_pick::InkRead::submit(&active.engine.handles(), &masks, cursor, reach)?;
         Ok(crate::gpu_pick::GpuPickTicket::from_nearest(nearest, ink))
+    }
+}
+
+impl Renderer {
+    /// The start table a pick of a series on `panel`'s genomic axes reads
+    /// (#645): the chart's ink view's (`ink_view`) when one of its panels
+    /// was written from the same tables, else one written for this pick.
+    /// `None` when the panel has no genomic axis.
+    #[cfg_attr(not(feature = "genomic"), allow(unused_variables))]
+    pub(in crate::renderer) fn genomic_pick_starts(
+        &self,
+        ink_view: Option<&ChartView>,
+        panel: &Config,
+    ) -> std::result::Result<Option<crate::gpu_pick::NearestStarts>, crate::gpu_pick::GpuPickError>
+    {
+        #[cfg(feature = "genomic")]
+        {
+            if let Some(view) = ink_view
+                && let Some(held) = std::iter::once(view)
+                    .chain(&view.overlay_views)
+                    .filter_map(|view| view.genomic.as_ref())
+                    .find(|held| held.matches(panel))
+            {
+                return Ok(Some(crate::gpu_pick::NearestStarts::held(
+                    held.buffer(),
+                    data_render::genomic_compressed(panel),
+                )));
+            }
+            let Some(axes) = data_render::genomic_axes(panel) else {
+                return Ok(None);
+            };
+            let table = data_render::create_starts_table(&self.device, &self.gpu_ledger, axes)
+                .map_err(crate::gpu_pick::GpuPickError::from_figgy)?;
+            Ok(Some(crate::gpu_pick::NearestStarts::written(
+                table,
+                data_render::genomic_compressed(panel),
+            )))
+        }
+        #[cfg(not(feature = "genomic"))]
+        Ok(None)
     }
 }

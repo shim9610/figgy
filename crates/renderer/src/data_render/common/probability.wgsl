@@ -18,9 +18,14 @@ fn prob_pq(pair: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(pair.x + pair.y, (1.0 - pair.x) - pair.y);
 }
 
-// A sample with a position: `p > 0` and `q > 0`, which also rules out a
-// non-finite value (NaN fails both, ±∞ fails one).
-fn prob_in_domain(pair: vec2<f32>) -> bool {
+// A sample with a position for scale code `kind`: on a probability axis
+// `p > 0` and `q > 0`, which also rules out a non-finite value (NaN fails
+// both, ±∞ fails one); on a Web Mercator axis (code 4, #699) a latitude
+// strictly between the poles.
+fn prob_in_domain(pair: vec2<f32>, kind: f32) -> bool {
+    if (kind > 3.5) {
+        return abs(pair.x + pair.y) < 90.0;
+    }
     let pq = prob_pq(pair);
     return pq.x > 0.0 && pq.y > 0.0;
 }
@@ -73,8 +78,12 @@ fn prob_forward(pair: vec2<f32>, kind: f32) -> f32 {
 }
 
 // `dF⁻¹/dp` at the pair, for a derivative in pixels per data unit
-// (`axis_px_per_unit_at`): `√(2π)·exp(z²/2)`, `1/(q·w)`, `1/(p·q)`.
+// (`axis_px_per_unit_at`): `√(2π)·exp(z²/2)`, `1/(q·w)`, `1/(p·q)`; on a
+// Web Mercator axis `1/cos φ`, the slope of `merc_t` in its degree units.
 fn prob_slope(pair: vec2<f32>, kind: f32) -> f32 {
+    if (kind > 3.5) {
+        return 1.0 / max(cos(radians(pair.x + pair.y)), 1e-6);
+    }
     let pq = max(prob_pq(pair), vec2<f32>(PROB_FLOOR));
     if (kind < 1.5) {
         let z = prob_normal(pq);

@@ -93,7 +93,9 @@ pub fn create_point_value_map_bind_group_layout(device: &wgpu::Device) -> wgpu::
 
 /// One series' value-map buffers: the params uniform (binding 0) and the
 /// ramp (binding 1). Kept beside their bind group so a 3D chart can bind
-/// them again with the camera in one group (#132).
+/// them again with the camera in one group (#132), and by the vector
+/// export's marker emit beside its output (#752).
+#[derive(Clone)]
 pub struct PointValueMapBuffers {
     pub params: wgpu::Buffer,
     pub stops: wgpu::Buffer,
@@ -132,6 +134,18 @@ pub fn create_point_value_map_buffers(
     params: &PointValueMapParamsGpu,
     stops: &[Color],
 ) -> crate::Result<(PointValueMapBuffers, crate::gpu_memory::SharedCharge)> {
+    create_value_map_buffers(device, ledger, params, stops.iter().copied())
+}
+
+/// [`create_point_value_map_buffers`] over any colours: a polygon series'
+/// category colours (#650) are written from its SSOT table as they are
+/// read, with no list of their own.
+pub(crate) fn create_value_map_buffers(
+    device: &wgpu::Device,
+    ledger: &std::sync::Arc<crate::gpu_memory::GpuLedger>,
+    params: &PointValueMapParamsGpu,
+    stops: impl ExactSizeIterator<Item = Color>,
+) -> crate::Result<(PointValueMapBuffers, crate::gpu_memory::SharedCharge)> {
     use crate::gpu_memory::{ChargeTally, charged_buffer, charged_buffer_init};
     let tally = ChargeTally::new();
     let param_buf = charged_buffer_init(
@@ -163,7 +177,7 @@ pub fn create_point_value_map_buffers(
         })?;
         let mut bytes = view.slice(..);
         bytes.fill(0);
-        for (index, color) in stops.iter().enumerate() {
+        for (index, color) in stops.enumerate() {
             let rgba = [color.r, color.g, color.b, color.a];
             bytes
                 .slice(index * 16..index * 16 + 16)

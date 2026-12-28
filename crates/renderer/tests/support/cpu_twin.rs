@@ -1203,8 +1203,11 @@ fn project_data_to_canvas_px(
     if (transform.scale_log[0] != 0.0 && x <= 0.0) || (transform.scale_log[1] != 0.0 && y <= 0.0) {
         return None;
     }
-    let out_of_domain =
-        |v: f32, axis: usize| transform.scale_prob[axis] > 0.5 && !(v > 0.0 && 1.0 - v > 0.0);
+    let out_of_domain = |v: f32, axis: usize| match transform.scale_prob[axis] {
+        // Web Mercator (#699): the poles have no position.
+        code if code > 3.5 => !(v.abs() < 90.0),
+        code => code > 0.5 && !(v > 0.0 && 1.0 - v > 0.0),
+    };
     if out_of_domain(x, 0) || out_of_domain(y, 1) {
         return None;
     }
@@ -1215,6 +1218,16 @@ fn project_data_to_canvas_px(
         let max_lo = transform.data_max_lo[axis];
         let linear_num = (value - min_hi) - min_lo;
         let range = (max_hi - min_hi) + (max_lo - min_lo);
+        if transform.scale_prob[axis] > 3.5 {
+            // Web Mercator (#699): the Mercator distance from the lower
+            // bound, in f64 (the shader's view-relative series is the
+            // product code; this is the reference it is held to).
+            let merc = |v: f64| v.to_radians().sin().atanh().to_degrees();
+            let min = f64::from(min_hi) + f64::from(min_lo);
+            let num = merc(f64::from(value)) - merc(min);
+            return transform.data_to_panel_offset[axis]
+                + (num / f64::from(range)) as f32 * transform.data_to_panel_scale[axis];
+        }
         if transform.scale_prob[axis] > 0.5 {
             let prob_num = (prob_forward(value, transform.scale_prob[axis]) - min_hi) - min_lo;
             return transform.data_to_panel_offset[axis]
@@ -1301,6 +1314,10 @@ fn prob_weibull_w(p: f32, q: f32) -> f32 {
 
 /// Twin of `prob_slope`: `dF⁻¹/dp`.
 fn prob_slope(p: f32, kind: f32) -> f32 {
+    // Web Mercator (code 4, #699): `d(merc°)/dφ = 1 / cos φ`.
+    if kind > 3.5 {
+        return (1.0 / f64::from(p).to_radians().cos()) as f32;
+    }
     let (p, q) = (p.max(1e-30), (1.0 - p).max(1e-30));
     if kind < 1.5 {
         let z = prob_normal(p, q);
@@ -2038,6 +2055,7 @@ mod tests {
 use crate::radial::{RadialTarget, Sector};
 use std::f32::consts::{PI, TAU};
 
+#[cfg_attr(not(feature = "radial"), allow(dead_code))]
 /// The CPU twin of the radial pick module (`radial_pick.wgsl`): the sector
 /// nearest the camera under `position` (logical pixels) of a frame of
 /// physical `size` at `scale`, by the twin of `hit_pixel`, with every
@@ -2071,12 +2089,14 @@ pub(crate) fn radial_pick(
         .map(|(_, t)| t)
 }
 
+#[cfg_attr(not(feature = "radial"), allow(dead_code))]
 fn radial_round_intersection(a: f32, b: f32, radius: f32) -> f32 {
     if radius < 0.000001 {
         return a.max(b);
     }
     (-radius).min(a.max(b)) + (radius + a).max(0.0).hypot((radius + b).max(0.0))
 }
+#[cfg_attr(not(feature = "radial"), allow(dead_code))]
 fn radial_footprint(p: [f32; 2], s: &Sector) -> f32 {
     let r = p[0].hypot(p[1]);
     let outer = r - 1.0;
@@ -2105,6 +2125,7 @@ fn radial_footprint(p: [f32; 2], s: &Sector) -> f32 {
         s.rounding[0].min(cap),
     ))
 }
+#[cfg_attr(not(feature = "radial"), allow(dead_code))]
 fn radial_solid(p: [f32; 3], s: &Sector) -> f32 {
     let bevel = s.detail[2]
         .min(s.arc[3] * 0.48)
@@ -2113,6 +2134,7 @@ fn radial_solid(p: [f32; 3], s: &Sector) -> f32 {
     let b = (p[2] - s.arc[3] * 0.5).abs() - (s.arc[3] * 0.5 - bevel);
     a.max(0.0).hypot(b.max(0.0)) + a.max(b).min(0.0) - bevel
 }
+#[cfg_attr(not(feature = "radial"), allow(dead_code))]
 fn radial_hit(s: &Sector, pixel: [f32; 2]) -> Option<f32> {
     let cs = s.arc[2].cos();
     let sn = s.arc[2].sin();

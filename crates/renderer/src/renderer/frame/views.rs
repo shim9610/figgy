@@ -99,30 +99,44 @@ impl Renderer {
     /// axis' piece frames to whole logical pixels, then scale, so a 2x
     /// raster is the 1x raster doubled, and its text is hinted only at 1x
     /// (#357). The view keeps the scale for [`Self::refresh_axis`].
+    ///
+    /// A `Chart` names no series, so the size legend (#798), which reads its
+    /// series' size map, is drawn by the first [`Self::prepare`] that is
+    /// given them, and by registered charts' frames and exports.
     pub fn create_chart_view(
         &self,
         chart: &Chart,
         panel_rect: Rect,
         options: ViewOptions,
     ) -> Result<ChartView> {
-        self.create_chart_view_scaled(chart, panel_rect, options.display_scale)
+        self.create_chart_view_scaled(chart, &[], panel_rect, options.display_scale)
     }
 
+    /// [`Self::create_chart_view`] with the chart's series, borrowed for the
+    /// size legend (#798).
     pub(in crate::renderer) fn create_chart_view_scaled(
         &self,
         chart: &Chart,
+        series: &[crate::data_config::SeriesConfig],
         panel_rect: Rect,
         scale: f32,
     ) -> Result<ChartView> {
-        self.health.check()?;
+        self.check_device()?;
         let panels = expand_for_render(chart.config())?;
         let places = panel_places(chart.config(), &panels, panel_rect);
         let font_generation = crate::text_render::font_generation();
-        let mut view =
-            self.create_panel_view(&panels[0], panel_rect, false, font_generation, scale)?;
+        let mut view = self.create_panel_view(
+            &panels[0],
+            series,
+            panel_rect,
+            false,
+            font_generation,
+            scale,
+        )?;
         for (panel, place) in panels[1..].iter().zip(&places[1..]) {
             view.overlay_views.push(self.create_panel_view(
                 panel,
+                series,
                 place.rect,
                 !place.draws_backdrop,
                 font_generation,
@@ -133,21 +147,20 @@ impl Renderer {
         // pass. One layer per document, on the base view, anchored in the
         // parent's own axis space (the group data area) and covering the
         // whole document (#414).
-        let (w, h) = checked_annotation_raster_size(self.caps, chart.config(), panel_rect)?;
+        checked_annotation_raster_size(self.caps, chart.config(), panel_rect)?;
         view.annotation_rect = annotation_rect(chart.config(), panel_rect);
-        let annotations =
-            annotation_raster_for_chart(chart, None, crate::layout::SnapGuides::NONE)?;
-        view.annotation_underlay = annotations
-            .underlay
-            .as_deref()
-            .map(|rgba| self.create_layer_texture(rgba, w, h))
-            .transpose()?;
-        view.annotation_overlay = annotations
-            .overlay
-            .as_deref()
-            .map(|rgba| self.create_layer_texture(rgba, w, h))
-            .transpose()?;
-        view.annotation_map = annotations.map;
+        view.annotation_map = crate::annotation::place_marks(
+            &annotation_request_for_config(
+                chart.config(),
+                None,
+                crate::layout::SnapGuides::NONE,
+                scale,
+            ),
+            &mut view.annotation_marks,
+            self.mark_gpu(),
+            false,
+            &mut |_| Ok(()),
+        )?;
         view.annotation_key = Some(AnnotationRasterKey {
             config: chart.config().clone(),
             selected: None,
@@ -181,6 +194,7 @@ impl Renderer {
     pub(in crate::renderer) fn create_panel_view(
         &self,
         config: &Config,
+        series: &[crate::data_config::SeriesConfig],
         panel_rect: Rect,
         overlay: bool,
         font_generation: u64,
@@ -193,7 +207,7 @@ impl Renderer {
         // Milkyway style gets a transparent grid: the backdrop is the base
         // panel's.
         let (grid_rgba, dec_rgba, tick_warnings) =
-            raster_panel_layers(config, overlay, &[], true, scale)?;
+            raster_panel_layers(config, series, overlay, &[], true, scale)?;
         let grid = self.create_layer_texture(&grid_rgba, w, h)?;
         let decoration = self.create_layer_texture(&dec_rgba, w, h)?;
 
@@ -209,13 +223,24 @@ impl Renderer {
             &transform_buffer,
         );
 
+        #[cfg(feature = "genomic")]
+        let mut genomic = None;
+        #[cfg(feature = "genomic")]
+        data_render::GenomicStarts::refresh(
+            &mut genomic,
+            &self.device,
+            &self.queue,
+            &self.gpu_ledger,
+            &transform_buffer,
+            config,
+        )?;
+
         Ok(ChartView {
             grid_texture: grid.texture,
             grid_bind_group: grid.bind_group,
             decoration_texture: decoration.texture,
             decoration_bind_group: decoration.bind_group,
-            annotation_underlay: None,
-            annotation_overlay: None,
+            annotation_marks: Default::default(),
             annotation_map: crate::annotation::AnnotationMap::empty(
                 crate::annotation::pixel_space_for_config(config),
             ),
@@ -229,6 +254,8 @@ impl Renderer {
             },
             transform_buffer,
             transform_bg,
+            #[cfg(feature = "genomic")]
+            genomic,
             content_revision: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             stream_revision: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             panel_rect,
@@ -236,10 +263,12 @@ impl Renderer {
             grid_space_gen: None,
             tick_warnings,
             legend_warnings: Vec::new(),
+            lattice_warnings: Vec::new(),
             render_warnings: Vec::new(),
             overlay_views: Vec::new(),
             raster_key: Some(PanelRasterKey::new(
                 config,
+                series,
                 &[],
                 font_generation,
                 panel_rect,
@@ -327,7 +356,7 @@ impl Renderer {
         selected: Option<usize>,
         guides: crate::layout::SnapGuides,
     ) -> Result<()> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         view.annotation_selected = selected;
         view.annotation_guides = if selected.is_some() {
             guides
@@ -347,7 +376,7 @@ impl Renderer {
         chart: &Chart,
         panel_rect: Rect,
     ) -> Result<()> {
-        let (w, h) = checked_annotation_raster_size(self.caps, chart.config(), panel_rect)?;
+        checked_annotation_raster_size(self.caps, chart.config(), panel_rect)?;
         let key = AnnotationRasterKey {
             config: chart.config().clone(),
             selected: view.annotation_selected,
@@ -358,49 +387,55 @@ impl Renderer {
         if view.annotation_key.as_ref() == Some(&key) {
             return Ok(());
         }
-        // Unknown until the raster is uploaded: a failure leaves it stale.
+        // Unknown until the marks are written: a failure leaves it stale.
         view.annotation_key = None;
-        let raster =
-            annotation_raster_for_chart(chart, view.annotation_selected, view.annotation_guides)?;
-        self.refresh_optional_layer(
-            &mut view.annotation_underlay,
-            raster.underlay.as_deref(),
-            w,
-            h,
+        // A layer that drew nothing and still draws nothing writes no
+        // marks, so its stamp stays (#569): a slide of a chart without
+        // annotations moves the anchor space but uploads nothing.
+        let drew = view.annotation_marks.draws_any();
+        view.annotation_map = crate::annotation::place_marks(
+            &annotation_request_for_config(
+                chart.config(),
+                view.annotation_selected,
+                view.annotation_guides,
+                view.display_scale,
+            ),
+            &mut view.annotation_marks,
+            self.mark_gpu(),
+            true,
+            &mut |_| Ok(()),
         )?;
-        self.refresh_optional_layer(
-            &mut view.annotation_overlay,
-            raster.overlay.as_deref(),
-            w,
-            h,
-        )?;
-        view.annotation_map = raster.map;
+        let written = drew || view.annotation_marks.draws_any();
         view.annotation_rect = annotation_rect(chart.config(), panel_rect);
-        view.layer_stamps.annotations += 1;
+        if written {
+            view.layer_stamps.annotations += 1;
+        }
         view.annotation_key = Some(key);
         view.rebuild_render_warnings();
         Ok(())
     }
 
-    pub(in crate::renderer) fn refresh_optional_layer(
-        &self,
-        slot: &mut Option<crate::annotation::LayerTexture>,
-        rgba: Option<&[u8]>,
-        w: u32,
-        h: u32,
-    ) -> Result<()> {
-        match (slot.as_mut(), rgba) {
-            (Some(layer), Some(rgba)) => {
-                self.refresh_one_layer(&mut layer.texture, &mut layer.bind_group, rgba, w, h)
-            }
-            (None, Some(rgba)) => {
-                *slot = Some(self.create_layer_texture(rgba, w, h)?);
-                Ok(())
-            }
-            (_, None) => {
-                *slot = None;
-                Ok(())
-            }
+    /// The GPU the annotation marks are written with (#603).
+    pub(in crate::renderer) fn mark_gpu(&self) -> crate::annotation_marks::MarkGpu<'_> {
+        crate::annotation_marks::MarkGpu {
+            device: &self.device,
+            queue: &self.queue,
+            ledger: &self.gpu_ledger,
+            bindings: &self.mark_bindings,
+            max_texture_dimension: self.caps.max_texture_dimension_2d,
+        }
+    }
+
+    /// Compile this target's annotation marks pipeline (#603) when a view
+    /// the caller draws itself (a stream display) `draws` marks.
+    pub(crate) fn ensure_marks_pipeline(&mut self, draws: bool) {
+        if draws {
+            self.pipelines.ensure_marks(
+                &self.device,
+                self.pipeline_cache.as_ref(),
+                &self.mark_bindings,
+                self.surface_format,
+            );
         }
     }
 
@@ -420,7 +455,7 @@ impl Renderer {
         view: &ChartView,
         chart: &Chart,
     ) -> Result<()> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let panels = expand_for_render(chart.config())?;
         let views = layer_views(view, panels.len())?;
         view.advance_stream_revision()?;
@@ -451,6 +486,7 @@ impl Renderer {
     /// parts on the document's active layer, the same box
     /// [`Self::selection_box`] returns for host UI. An id no element of the
     /// active layer has draws nothing. The view's display scale is kept.
+    /// The size legend is drawn as [`Self::create_chart_view`] says.
     pub fn refresh_axis(
         &mut self,
         view: &mut ChartView,
@@ -462,6 +498,7 @@ impl Renderer {
         let result = self.refresh_axis_with_selection_unreported(
             view,
             chart,
+            &[],
             panel_rect,
             options.selected,
             scale,
@@ -469,21 +506,37 @@ impl Renderer {
         self.reported(result)
     }
 
+    /// [`Self::refresh_axis`] with the chart's series, borrowed for the
+    /// size legend (#798), and the selected element by id.
     pub(super) fn refresh_axis_with_selection_unreported(
         &mut self,
         view: &mut ChartView,
         chart: &Chart,
+        series: &[crate::data_config::SeriesConfig],
         panel_rect: Rect,
         selected: Option<&str>,
         scale: f32,
     ) -> Result<()> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         // Unknown until the raster is drawn: a failure leaves the view stale.
         view.raster_source = None;
         view.display_scale = scale;
         // The drag in progress shows its snap guides with the box (#440).
         let selection: Vec<crate::select::SelectionBox> = selected
-            .and_then(|id| self.selection_box(chart, id))
+            .and_then(
+                |id| match crate::size_legend::SizeLegendRef::from_element_id(id) {
+                    // The size legend reads its series (#798), measured at the
+                    // scale the view draws it.
+                    Some(part) => crate::chrome::size_legend_selection_box(
+                        chart.config(),
+                        series,
+                        part,
+                        &crate::text_render::CpuTextMeasure::for_style(&chart.config().draw_style),
+                        scale,
+                    ),
+                    None => self.selection_box(chart, id),
+                },
+            )
             .map(|selection| selection.with_snap_guides(chart.snap_guides()))
             .into_iter()
             .collect();
@@ -499,6 +552,7 @@ impl Renderer {
             let place = &places[index];
             let layer = self.create_panel_view(
                 &panels[index],
+                series,
                 place.rect,
                 !place.draws_backdrop,
                 font_generation,
@@ -519,6 +573,7 @@ impl Renderer {
             self.refresh_panel_view(
                 layer_view,
                 panel,
+                series,
                 places[index].rect,
                 &routed[index],
                 !places[index].draws_backdrop,
@@ -576,6 +631,7 @@ impl Renderer {
         &mut self,
         view: &mut ChartView,
         config: &Config,
+        series: &[crate::data_config::SeriesConfig],
         panel_rect: Rect,
         selection: &[crate::select::SelectionBox],
         overlay: bool,
@@ -583,7 +639,25 @@ impl Renderer {
         scale: f32,
     ) -> Result<()> {
         let (w, h) = checked_panel_raster_size(self.caps, config, panel_rect)?;
-        let key = PanelRasterKey::new(config, selection, font_generation, panel_rect, scale);
+        // The start table follows the configuration whatever the raster
+        // does: an unchanged table is an identity check (#645).
+        #[cfg(feature = "genomic")]
+        data_render::GenomicStarts::refresh(
+            &mut view.genomic,
+            &self.device,
+            &self.queue,
+            &self.gpu_ledger,
+            &view.transform_buffer,
+            config,
+        )?;
+        let key = PanelRasterKey::new(
+            config,
+            series,
+            selection,
+            font_generation,
+            panel_rect,
+            scale,
+        );
         if view.raster_key.as_ref() == Some(&key) {
             // Same raster: the revisions still advance so a token prepared
             // before this call is retired, exactly as for a real rewrite.
@@ -606,7 +680,7 @@ impl Renderer {
         // instead of a grid raster.
         let backdrop = matches!(config.draw_style, DrawStyle::Milkyway(_)) && !overlay;
         let (grid_rgba, dec_rgba, tick_warnings) =
-            raster_panel_layers(config, overlay, selection, !backdrop, scale)?;
+            raster_panel_layers(config, series, overlay, selection, !backdrop, scale)?;
         if view.panel_rect != panel_rect {
             view.advance_stream_revision()?;
         }

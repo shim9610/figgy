@@ -6,7 +6,7 @@
 // of the axis' probability code, which is 0 on the charts drawn here.
 
 // No sample has a position: a probability axis draws nothing here.
-fn prob_in_domain(pair: vec2<f32>) -> bool {
+fn prob_in_domain(pair: vec2<f32>, kind: f32) -> bool {
     return false;
 }
 

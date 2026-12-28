@@ -180,12 +180,27 @@ impl PickChartPlan {
         series: &[SeriesConfig],
     ) -> std::result::Result<Self, crate::gpu_pick::GpuPickError> {
         let inputs = active_layer_pick_inputs(config, series)?;
-        Self::new(&inputs.panel, &inputs.series)
+        Self::new_in(
+            &inputs.panel,
+            &inputs.series,
+            BarSlotScope::Declared(config, series),
+        )
     }
 
+    /// The plan of one panel drawn on its own.
     pub(in crate::renderer) fn new(
         config: &Config,
         series: &[SeriesConfig],
+    ) -> std::result::Result<Self, crate::gpu_pick::GpuPickError> {
+        Self::new_in(config, series, BarSlotScope::Panel)
+    }
+
+    /// The plan of the panel `config` with its `series`, split from the
+    /// chart `slots` names (its bar slots, #770).
+    pub(in crate::renderer) fn new_in(
+        config: &Config,
+        series: &[SeriesConfig],
+        slots: BarSlotScope<'_>,
     ) -> std::result::Result<Self, crate::gpu_pick::GpuPickError> {
         let mut descriptors = Vec::new();
         descriptors.try_reserve_exact(series.len()).map_err(|_| {
@@ -206,8 +221,54 @@ impl PickChartPlan {
                 .filter(|_| primitives.box_points)
             {
                 descriptors.push(box_points_pick_descriptor(
-                    config, all_series, series, points,
+                    config, all_series, slots, series, points,
                 ));
+                continue;
+            }
+            // A molecule on a 3D panel (#560): its atoms as markers of its
+            // x, y and z columns (the 3D kind), and its bonds, when it draws
+            // them, as a second slot of the same series over the bond
+            // endpoint columns, placed by the bond kernel.
+            if let Some(molecule) = series.render_type.molecule() {
+                if config.view_3d().is_some() {
+                    descriptors.push(molecule_pick_descriptor(
+                        series,
+                        series.x_column.clone(),
+                        series.y_column.clone(),
+                        false,
+                    ));
+                    if let Some(bonds) = molecule
+                        .bonds
+                        .as_ref()
+                        .filter(|_| molecule.resolved_style().representation.draws_bonds())
+                    {
+                        descriptors.try_reserve(1).map_err(|_| {
+                            crate::gpu_pick::GpuPickError::AllocationFailed {
+                                resource: "renderer pick descriptor plan",
+                            }
+                        })?;
+                        descriptors.push(molecule_pick_descriptor(
+                            series,
+                            bonds.from.clone(),
+                            bonds.to.clone(),
+                            true,
+                        ));
+                    }
+                }
+                continue;
+            }
+            // A cartoon on a 3D panel (#562): one trace slot over its x and
+            // y columns, placed by the bond kernel's trace mode; its datum
+            // is a residue.
+            if series.render_type.cartoon().is_some() {
+                if config.view_3d().is_some() {
+                    descriptors.push(molecule_pick_descriptor(
+                        series,
+                        series.x_column.clone(),
+                        series.y_column.clone(),
+                        true,
+                    ));
+                }
                 continue;
             }
             // A point vector is picked on the arrows it draws, through the
@@ -239,6 +300,8 @@ impl PickChartPlan {
                     style_overrides: Vec::new(),
                     style_meta: None,
                     size_map: None,
+                    outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                    outlined: false,
                 })
             } else if primitives.scatter {
                 let scatter = extract_scatter(&series.render_type).ok_or(
@@ -249,6 +312,11 @@ impl PickChartPlan {
                 let scatter = scatter.as_ref();
                 let base_radius_px = scatter.point_size;
                 let base_shape_id = data_render::shape_id(&scatter.point_shape);
+                // The marker's stroke and whether a filled one is outlined
+                // (#821), at scale 1 like the radius.
+                let outline_half_px =
+                    crate::renderer::style::marker_stroke_half_px(scatter.outline_width, 1.0);
+                let outlined = scatter.outline_color.is_some() || scatter.outline_width.is_some();
                 if config.draw_style.is_precise() {
                     let style_table = scatter.point_style_table.as_deref().unwrap_or(&[]);
                     let overrides = scatter.point_style_overrides.as_deref().unwrap_or(&[]);
@@ -285,6 +353,8 @@ impl PickChartPlan {
                             _pad: [0; 3],
                             color_premul: slot.color_premul,
                             meta: slot.meta,
+                            outline_premul: [0.0; 4],
+                            ground_premul: [0.0; 4],
                         });
                     }
 
@@ -321,6 +391,8 @@ impl PickChartPlan {
                         style_overrides,
                         style_meta,
                         size_map,
+                        outline_half_px,
+                        outlined,
                     })
                 } else {
                     Some(OwnedGpuPickScatter {
@@ -331,6 +403,8 @@ impl PickChartPlan {
                         style_overrides: Vec::new(),
                         style_meta: None,
                         size_map: None,
+                        outline_half_px,
+                        outlined,
                     })
                 }
             } else {
@@ -384,6 +458,8 @@ impl PickChartPlan {
                     area,
                     stem,
                     line_closed,
+                    // Tested where it is drawn (#903).
+                    pixel_offset: series.pixel_offset,
                     // A streamline's arrowheads pick with its line.
                     path_arrows: line.and_then(|_| {
                         series
@@ -396,6 +472,7 @@ impl PickChartPlan {
                     // their third component too.
                     ternary_c: series.render_type.ternary_c_column().map(ColumnId::from),
                     ternary_region,
+                    molecule_bonds: false,
                 },
             });
         }
@@ -438,6 +515,53 @@ impl PickChartPlan {
             }
         }
         Ok(slots)
+    }
+}
+
+/// One pick slot of a molecule series (#560): its atoms (a marker per
+/// row of `x_column` and `y_column`, the heights its panel's) or its bonds
+/// (`bonds`: one per row of the endpoint columns); or the trace slot of a
+/// cartoon series (#562, `bonds` over its x and y columns), which the bond
+/// kernel places in its trace mode.
+fn molecule_pick_descriptor(
+    series: &SeriesConfig,
+    x_column: ColumnId,
+    y_column: ColumnId,
+    bonds: bool,
+) -> OwnedGpuPickSeriesDescriptor {
+    OwnedGpuPickSeriesDescriptor {
+        series_id: series.series_id.clone(),
+        source_id: series.source_id.clone(),
+        resource: PickSeriesResource {
+            x_column,
+            y_column,
+            scatter: (!bonds).then(|| OwnedGpuPickScatter {
+                base_radius_px: 0.0,
+                base_shape_id: data_render::shape_id(&ScatterShape::CircleFilled),
+                style_index_column: None,
+                style_slots: Vec::new(),
+                style_overrides: Vec::new(),
+                style_meta: None,
+                size_map: None,
+                outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                outlined: false,
+            }),
+            // The bond slot's datum is a segment: the line kind.
+            line_width_px: bonds.then_some(1.0),
+            line_interpolation: LineInterpolation::Linear,
+            line_style: LineStylePreset::Solid,
+            vector: None,
+            errorbar: None,
+            area: None,
+            stem: None,
+            line_closed: false,
+            pixel_offset: [0.0, 0.0],
+            path_arrows: None,
+            category_jitter: None,
+            ternary_c: None,
+            ternary_region: false,
+            molecule_bonds: bonds,
+        },
     }
 }
 
@@ -553,6 +677,8 @@ pub(super) fn errorbar_style_rows(
                 if row.color_premul[3] > 0.0 { 1.0 } else { 0.0 },
             ],
             meta: row.meta,
+            outline_premul: [0.0; 4],
+            ground_premul: [0.0; 4],
         }
     };
     slots.extend(
@@ -573,6 +699,8 @@ pub(super) fn errorbar_style_rows(
             _pad: [0; 3],
             color_premul: slot.color_premul,
             meta: slot.meta,
+            outline_premul: [0.0; 4],
+            ground_premul: [0.0; 4],
         });
     }
 }
@@ -613,10 +741,11 @@ pub(super) fn pick_area(
     }
 }
 
-/// A style table row or override as the pick reads it: its radius and
-/// shape at scale 1. The pick never reads colour, so the colour lanes and
-/// the colour mask bit stay zero and a colour-only edit leaves the row's
-/// bytes, and with them the slot's resource, equal.
+/// A style table row or override as the pick reads it: its radius, shape
+/// and outline half-width at scale 1. The pick never reads colour, so the
+/// colour lanes and the colour mask bit stay zero and a colour-only edit
+/// leaves the row's bytes, and with them the slot's resource, equal; the
+/// outline colour's bit stays, since it outlines a filled shape (#821).
 pub(super) fn pick_style_row(
     style: &DataScatterPointStyleConfig,
 ) -> data_render::ScatterStyleSlotGpu {
@@ -628,5 +757,9 @@ pub(super) fn pick_style_row(
         data_render::STYLE_MASK_SHAPE,
     );
     row.color_premul = [0.0; 4];
+    row.outline_premul = [0.0; 4];
+    row.ground_premul = [0.0; 4];
+    // A ground never changes what is hit.
+    row.meta[2] = ((row.meta[2] as u32) & !data_render::STYLE_MASK_GROUND) as f32;
     row
 }

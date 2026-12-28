@@ -14,15 +14,16 @@
 //! answers and that the device is destroyed; it is not a reproduction of
 //! the bug.
 //!
-//! The other tests check what is never destroyed: a device another chart
-//! still draws on (`FiggyBoundedChart.create_on`) and a device the host
+//! The other tests check what is never destroyed: the page's device while
+//! another chart on the page still draws on it (#722) and a device the host
 //! supplied (`RendererDevice::new`).
 
 use std::future::Future;
 
-use figgy::{FiggyChart, FiggyRadialChart};
 use renderer::RendererDevice;
 use renderer::{RadialChart, RadialSlice, Renderer};
+use support::PageChart;
+use support::PageRadial;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::*;
@@ -124,17 +125,19 @@ fn radial_document() -> String {
     serde_json::to_string(&chart).unwrap()
 }
 
-async fn radial_on(parent: &FiggyChart) -> FiggyRadialChart {
-    FiggyRadialChart::create_on_device_of(
-        parent,
+/// Add the radial chart `"child"` to `parent`'s page.
+async fn radial_on(parent: &mut PageChart) {
+    support::add_radial(
+        &mut parent.page,
+        "child",
         small_canvas(),
-        "radial".into(),
-        radial_document(),
+        "radial",
+        support::js_text(&radial_document()),
         480,
         360,
     )
     .await
-    .unwrap()
+    .unwrap();
 }
 
 fn small_canvas() -> HtmlCanvasElement {
@@ -144,8 +147,8 @@ fn small_canvas() -> HtmlCanvasElement {
     canvas
 }
 
-async fn line_chart() -> FiggyChart {
-    let mut chart = FiggyChart::create(small_canvas()).await.unwrap();
+async fn line_chart() -> PageChart {
+    let mut chart = PageChart::create(small_canvas()).await.unwrap();
     let xs: Vec<f32> = (0..1000).map(|i| i as f32).collect();
     let ys: Vec<f32> = xs.iter().map(|x| (x * 0.01).sin()).collect();
     chart.register_column_f32("x", &xs).unwrap();
@@ -159,7 +162,7 @@ async fn line_chart() -> FiggyChart {
 async fn a_chart_freed_with_work_in_flight_does_not_hang_the_page() {
     count_destroys();
     for _ in 0..ROUNDS {
-        let mut chart = FiggyChart::create(canvas()).await.unwrap();
+        let mut chart = PageChart::create(canvas()).await.unwrap();
         let values: Vec<f32> = (0..1_000_000).map(|i| (i as f32 * 0.01).sin()).collect();
         let xs: Vec<f32> = (0..1_000_000).map(|i| i as f32).collect();
         chart.register_column_f32("x", &xs).unwrap();
@@ -188,31 +191,43 @@ async fn a_chart_freed_with_work_in_flight_does_not_hang_the_page() {
     until_destroyed(ROUNDS as u32).await;
 }
 
-/// A radial chart on a Cartesian chart's device keeps drawing, exporting
-/// and picking after that chart is freed and collected, in either order:
-/// the device is destroyed only with the last chart on it.
+/// A radial chart on a Cartesian chart's page (#722) keeps drawing,
+/// exporting and picking after that chart is removed, in either order: the
+/// page's device is destroyed only with the page.
 #[wasm_bindgen_test(async)]
-async fn a_shared_device_outlives_the_chart_freed_first() {
+async fn the_page_device_outlives_the_chart_removed_first() {
     count_destroys();
-    // The parent first.
-    let parent = line_chart().await;
-    let mut child = radial_on(&parent).await;
-    child.first_frame_ready().await.unwrap();
-    drop(parent);
+    // The Cartesian chart first.
+    let mut parent = line_chart().await;
+    radial_on(&mut parent).await;
+    support::radial_first_frame_ready(&mut parent.page, "child")
+        .await
+        .unwrap();
+    let id = parent.id.clone();
+    assert!(parent.page.remove_chart(&id).unwrap());
+    collect().await;
     settle().await;
-    assert_eq!(destroyed(), 0, "the child still draws on the device");
-    child.frame().unwrap();
-    child.first_frame_ready().await.unwrap();
-    assert!(child.export_png(2.0).await.unwrap().length() > 0);
-    drop(child);
+    assert_eq!(destroyed(), 0, "the radial chart still draws on the device");
+    support::radial_first_frame_ready(&mut parent.page, "child")
+        .await
+        .unwrap();
+    let png: js_sys::Uint8Array = support::export_chart(&mut parent.page, "child", "png", 2.0)
+        .await
+        .unwrap()
+        .into();
+    assert!(png.length() > 0);
+    assert!(parent.page.remove_chart("child").unwrap());
+    settle().await;
+    assert_eq!(destroyed(), 0, "the page holds the device");
+    drop(parent);
     until_destroyed(1).await;
 
-    // The child first.
+    // The radial chart first.
     let mut parent = line_chart().await;
-    let child = radial_on(&parent).await;
-    drop(child);
+    radial_on(&mut parent).await;
+    assert!(parent.page.remove_chart("child").unwrap());
     settle().await;
-    assert_eq!(destroyed(), 1, "the parent still draws on the device");
+    assert_eq!(destroyed(), 1, "the chart still draws on the device");
     parent.frame().unwrap();
     parent.first_frame_ready().await.unwrap();
     assert!(parent.export_png(1.0).await.unwrap().length() > 0);
@@ -220,13 +235,13 @@ async fn a_shared_device_outlives_the_chart_freed_first() {
     until_destroyed(2).await;
 }
 
-/// A radial chart with its own device, freed with an export in flight:
-/// the page answers and the device is destroyed.
+/// A page with a radial chart, dropped with an export in flight: the page
+/// answers and the device is destroyed.
 #[wasm_bindgen_test(async)]
-async fn a_radial_chart_freed_with_work_in_flight_destroys_its_device() {
+async fn a_radial_page_freed_with_work_in_flight_destroys_its_device() {
     count_destroys();
     for round in 0..4 {
-        let mut chart = FiggyRadialChart::create(
+        let mut chart = PageRadial::create(
             small_canvas(),
             "radial",
             support::js_text(&radial_document()),
@@ -239,12 +254,10 @@ async fn a_radial_chart_freed_with_work_in_flight_destroys_its_device() {
         for _ in 0..4 {
             chart.frame().unwrap();
         }
-        {
-            let mut export = std::pin::pin!(chart.export_png(2.0));
-            let mut context = std::task::Context::from_waker(std::task::Waker::noop());
-            assert!(export.as_mut().poll(&mut context).is_pending());
-        }
+        // An export submitted and left in flight.
+        let step = chart.page.begin_export(&chart.id, "png", 2.0).unwrap();
         drop(chart);
+        drop(step);
         collect().await;
         until_destroyed(round + 1).await;
     }

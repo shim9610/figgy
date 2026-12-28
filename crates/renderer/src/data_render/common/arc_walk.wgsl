@@ -34,8 +34,9 @@ struct StarVsParams {
 @group(3) @binding(2) var<uniform> star_vsp: StarVsParams;
 
 fn star_pool_pair(base: u32, i: u32) -> vec2<f32> {
-    let j = base + i * 2u;
-    return vec2<f32>(star_pool[j], star_pool[j + 1u]);
+    let lanes = bitcast<u32>(star_pool[column_header_word(base)]);
+    let j = column_value_word(base, lanes, i);
+    return column_value(lanes, star_pool[j], star_pool[j + 1u]);
 }
 
 // The segment holding arc pair `arc_here` on a prefix of `n >= 2`

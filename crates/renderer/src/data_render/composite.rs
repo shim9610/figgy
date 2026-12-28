@@ -30,10 +30,16 @@ pub struct SeriesLayers<'a> {
     /// The picked sample's patch of the surface, or a mesh's picked
     /// triangle, in the live highlight slot.
     pub selected_surface: Option<super::surface_mesh::ColumnSurfaceLayer<'a>>,
+    /// The patches of the rows a row set highlights (#651), under the
+    /// picked one.
+    pub highlighted_surface: Option<super::surface_mesh::ColumnSurfaceLayer<'a>>,
     /// A ternary series' region fill, drawn into the panel composite's
     /// stencil attachment before every series' fill and body
     /// (`issue_series_regions`), never by `issue_series_data`.
     pub region: Option<super::ternary_region::ColumnTernaryRegionLayer<'a>>,
+    /// A polygon series' polygons (#650): filled areas, issued after the
+    /// field and mesh backdrops and before the bars.
+    pub polygon: Option<super::polygon::ColumnPolygonLayer<'a>>,
     /// Bars are area primitives, so they are issued before the stroked ones.
     pub bar: Option<ColumnBarLayer<'a>>,
     /// A box plot series' violins, under its boxes.
@@ -56,6 +62,9 @@ pub struct SeriesLayers<'a> {
     /// The rows of a parallel coordinates series (#141), drawn where a line
     /// is; its picked row is redrawn with the picked highlights.
     pub parallel: Option<ColumnParallelLayer<'a>>,
+    /// A tree series' wedges, edges and markers (#646), drawn where a line
+    /// is; its picked subtree is redrawn with the picked highlights.
+    pub tree: Option<ColumnTreeLayer<'a>>,
     /// Constellation star pass over the same polyline as `line` — drawn
     /// right after it, before `scatter`. `None` everywhere else.
     pub line_extra: Option<ColumnStarLayer<'a>>,
@@ -70,6 +79,17 @@ pub struct SeriesLayers<'a> {
     /// A point vector series on a 3D chart (#211), drawn as `line_3d` is,
     /// before every series' 3D line.
     pub vector_3d: Option<vector::ColumnVectorLayer<'a>>,
+    /// A molecule series on a 3D chart (#560): its atoms and bonds, drawn
+    /// as `line_3d` is, after every series' 3D markers.
+    pub molecule: Option<super::molecule::ColumnMoleculeLayer>,
+    /// The picked atoms and bonds of a molecule series, in the live
+    /// highlight slot.
+    pub picked_molecule: Vec<super::molecule::ColumnMoleculePickedLayer>,
+    /// A cartoon series on a 3D chart (#562): its residues, drawn as
+    /// `molecule` is.
+    pub cartoon: Option<super::cartoon::ColumnCartoonLayer>,
+    /// The picked residues of a cartoon series, in the live highlight slot.
+    pub picked_cartoon: Vec<super::cartoon::ColumnCartoonLayer>,
     pub selected_bars: Vec<ColumnBarSelectionLayer<'a>>,
     pub selected_fields: Vec<ColumnFieldSelectionLayer<'a>>,
     pub picked: Vec<ColumnPickRingLayer<'a>>,
@@ -95,7 +115,9 @@ impl SeriesLayers<'_> {
             surface: None,
             floor: None,
             selected_surface: None,
+            highlighted_surface: None,
             region: None,
+            polygon: None,
             bar: None,
             violin: None,
             category_bars: None,
@@ -106,11 +128,16 @@ impl SeriesLayers<'_> {
             stem: None,
             line: None,
             parallel: None,
+            tree: None,
             line_extra: None,
             scatter: None,
             line_3d: None,
             scatter_3d: None,
             vector_3d: None,
+            molecule: None,
+            picked_molecule: Vec::new(),
+            cartoon: None,
+            picked_cartoon: Vec::new(),
             selected_bars: Vec::new(),
             selected_fields: Vec::new(),
             picked: Vec::new(),
@@ -121,13 +148,16 @@ impl SeriesLayers<'_> {
 
     /// Whether the series draws through a 3D panel's composite with the
     /// depth test (`issue_series_surfaces`): its surface, floor contour, 3D
-    /// arrows, lines or markers, which no direct draw issues.
+    /// arrows, lines or markers, molecule or cartoon, which no direct draw
+    /// issues.
     pub(crate) fn draws_3d(&self) -> bool {
         self.surface.is_some()
             || self.floor.is_some()
             || self.line_3d.is_some()
             || self.scatter_3d.is_some()
             || self.vector_3d.is_some()
+            || self.molecule.is_some()
+            || self.cartoon.is_some()
     }
 }
 
@@ -386,7 +416,12 @@ pub(crate) fn issue_series_fill(pass: &mut wgpu::RenderPass<'_>, series: &Series
     let Some(a) = series.area.as_ref() else {
         return;
     };
-    let count = a.x.len_values.min(a.y.len_values).min(a.base.len_values) as u32;
+    let count = a
+        .segment
+        .map_or(usize::MAX, |segment| segment.len_values)
+        .min(a.x.len_values)
+        .min(a.y.len_values)
+        .min(a.base.len_values) as u32;
     if count < 2 {
         return;
     }
@@ -396,19 +431,37 @@ pub(crate) fn issue_series_fill(pass: &mut wgpu::RenderPass<'_>, series: &Series
     let x_full = a.x.byte_range();
     let y_full = a.y.byte_range();
     let base_full = a.base.byte_range();
-    let shift = crate::data::COLUMN_VALUE_BYTES as u64;
+    // One value along, in each column's own lanes (#630).
     pass.set_vertex_buffer(0, a.pool_buffer.slice(x_full.clone()));
     pass.set_vertex_buffer(1, a.pool_buffer.slice(y_full.clone()));
-    pass.set_vertex_buffer(2, a.pool_buffer.slice((x_full.start + shift)..x_full.end));
-    pass.set_vertex_buffer(3, a.pool_buffer.slice((y_full.start + shift)..y_full.end));
+    pass.set_vertex_buffer(
+        2,
+        a.pool_buffer
+            .slice((x_full.start + a.x.value_bytes())..x_full.end),
+    );
+    pass.set_vertex_buffer(
+        3,
+        a.pool_buffer
+            .slice((y_full.start + a.y.value_bytes())..y_full.end),
+    );
     // The second y column, one logical value apart like x/y, so instance i
     // sees base[i] and base[i + 1].
     pass.set_vertex_buffer(4, a.pool_buffer.slice(base_full.clone()));
     pass.set_vertex_buffer(
         5,
         a.pool_buffer
-            .slice((base_full.start + shift)..base_full.end),
+            .slice((base_full.start + a.base.value_bytes())..base_full.end),
     );
+    // A genomic fill's segment column, one value apart the same way (#645).
+    if let Some(segment) = &a.segment {
+        let full = segment.byte_range();
+        pass.set_vertex_buffer(6, a.pool_buffer.slice(full.clone()));
+        pass.set_vertex_buffer(
+            7,
+            a.pool_buffer
+                .slice((full.start + segment.value_bytes())..full.end),
+        );
+    }
     pass.draw(0..a.verts_per_instance, 0..(count - 1));
     if a.closed {
         super::line::draw_area_closing(pass, a, count);
@@ -418,6 +471,16 @@ pub(crate) fn issue_series_fill(pass: &mut wgpu::RenderPass<'_>, series: &Series
 /// Issue draw calls for one series' data primitives. The caller must have
 /// already set the viewport (panel) and scissor (data_area).
 pub(crate) fn issue_series_data(pass: &mut wgpu::RenderPass<'_>, series: &SeriesLayers<'_>) {
+    issue_series_data_with(pass, series, None);
+}
+
+/// [`issue_series_data`] with the markers under their own scissor
+/// (`markers`, #895); every other mark keeps the piece's.
+pub(crate) fn issue_series_data_with(
+    pass: &mut wgpu::RenderPass<'_>,
+    series: &SeriesLayers<'_>,
+    markers: Option<MarkerScissor>,
+) {
     // The field is the backdrop: it paints every cell of the grid, so bars,
     // contour lines and markers all have to land on top of it.
     if let Some(f) = series.field.as_ref().filter(|f| f.drawable) {
@@ -430,6 +493,11 @@ pub(crate) fn issue_series_data(pass: &mut wgpu::RenderPass<'_>, series: &Series
     // A triangle mesh's fill is a field over triangles: a backdrop too.
     if let Some(m) = series.mesh.as_ref() {
         super::tri_mesh::issue_tri_mesh_layer(pass, m);
+    }
+
+    // Polygons (#650): filled areas over the backdrops, in polygon order.
+    if let Some(p) = series.polygon.as_ref() {
+        super::polygon::issue_polygon_layer(pass, p);
     }
 
     // Bars next: they are filled areas, and the stroked primitives below must
@@ -446,7 +514,7 @@ pub(crate) fn issue_series_data(pass: &mut wgpu::RenderPass<'_>, series: &Series
             let edges = b.edges.byte_range();
             // The same column one logical value along — instance i then sees
             // `edges[i]` and `edges[i + 1]`.
-            let edges_next = (edges.start + crate::data::COLUMN_VALUE_BYTES as u64)..edges.end;
+            let edges_next = (edges.start + b.edges.value_bytes())..edges.end;
             pass.set_vertex_buffer(0, b.pool_buffer.slice(edges.clone()));
             pass.set_vertex_buffer(1, b.pool_buffer.slice(edges_next));
             pass.set_vertex_buffer(2, b.pool_buffer.slice(b.values.byte_range()));
@@ -471,6 +539,12 @@ pub(crate) fn issue_series_data(pass: &mut wgpu::RenderPass<'_>, series: &Series
         pass.set_bind_group(2, &c.data.style_map, &[]);
         pass.set_bind_group(3, &c.data.bind_group, &[]);
         pass.draw(0..c.vertices, 0..c.count);
+        // A bar series' error bars over its bars (#902), from the same
+        // groups.
+        if let Some(errors) = c.errors {
+            pass.set_pipeline(errors);
+            pass.draw(0..BAR_ERROR_VERTICES, 0..c.count);
+        }
     }
 
     // Contour lines: over the field they describe, under everything stroked for
@@ -528,6 +602,9 @@ pub(crate) fn issue_series_data(pass: &mut wgpu::RenderPass<'_>, series: &Series
     if let Some(p) = series.parallel.as_ref() {
         draw_parallel_layer(pass, p);
     }
+    if let Some(t) = series.tree.as_ref() {
+        draw_tree_layer(pass, t);
+    }
     if let Some(s) = series.line_extra.as_ref() {
         // Constellation star pass: indirect draw — the instance count was
         // computed on the GPU from the polyline's total arc (line_arc.wgsl
@@ -541,7 +618,7 @@ pub(crate) fn issue_series_data(pass: &mut wgpu::RenderPass<'_>, series: &Series
     }
 
     if let Some(s) = series.scatter.as_ref() {
-        draw_scatter_layer(pass, s);
+        MarkerScissor::around(markers, pass, |pass| draw_scatter_layer(pass, s));
     }
 }
 
@@ -552,7 +629,8 @@ pub(crate) fn draw_scatter_layer(pass: &mut wgpu::RenderPass<'_>, s: &ColumnScat
     let count =
         s.x.len_values
             .min(s.y.len_values)
-            .min(s.third.map_or(usize::MAX, |c| c.len_values)) as u32;
+            .min(s.third.map_or(usize::MAX, |c| c.len_values))
+            .min(segment_rows(s.segments)) as u32;
     if count == 0 {
         return;
     }
@@ -593,17 +671,61 @@ pub(crate) fn draw_scatter_layer(pass: &mut wgpu::RenderPass<'_>, s: &ColumnScat
         let size_value = s.size_value.as_ref().unwrap_or(&s.x);
         pass.set_vertex_buffer(5, s.pool_buffer.slice(size_value.byte_range()));
     }
+    set_segment_slots(pass, s.pool_buffer, s.style_map_bg.is_some(), s.segments);
     pass.draw(0..4, 0..count);
+}
+
+/// The rows a genomic series' segment columns hold (#645): no bound
+/// without them.
+pub(crate) fn segment_rows(segments: Option<[ColumnHandle; 2]>) -> usize {
+    segments.map_or(usize::MAX, |[x, y]| x.len_values.min(y.len_values))
+}
+
+/// Bind a genomic series' segment columns at slots 3 and 4, or 6 and 7
+/// on a mapped pipeline (#645).
+pub(crate) fn set_segment_slots(
+    pass: &mut wgpu::RenderPass<'_>,
+    pool: &wgpu::Buffer,
+    mapped: bool,
+    segments: Option<[ColumnHandle; 2]>,
+) {
+    if let Some([x, y]) = segments {
+        let first = if mapped { 6 } else { 3 };
+        pass.set_vertex_buffer(first, pool.slice(x.byte_range()));
+        pass.set_vertex_buffer(first + 1, pool.slice(y.byte_range()));
+    }
 }
 
 /// Issue one series' picked highlights: the selected bars and fields and the
 /// pick rings, after every body. The caller must have already set the
 /// viewport (panel) and scissor (data_area).
 pub(crate) fn issue_series_picked(pass: &mut wgpu::RenderPass<'_>, series: &SeriesLayers<'_>) {
+    issue_series_picked_with(pass, series, None);
+}
+
+/// [`issue_series_picked`] with the picked rings under the markers' own
+/// scissor (`markers`, #895).
+pub(crate) fn issue_series_picked_with(
+    pass: &mut wgpu::RenderPass<'_>,
+    series: &SeriesLayers<'_>,
+    markers: Option<MarkerScissor>,
+) {
     // The picked surface sample's patch (or a mesh's picked triangle, #210),
     // over whatever is in front of it (#49 D4): the live slot has no depth.
+    if let Some(patch) = &series.highlighted_surface {
+        super::surface_mesh::issue_surface_layer(pass, patch);
+    }
     if let Some(patch) = &series.selected_surface {
         super::surface_mesh::issue_surface_layer(pass, patch);
+    }
+    // A molecule's picked atoms and bonds (#560), over what is in front of
+    // them, as the surface patch.
+    for picked in &series.picked_molecule {
+        super::molecule::issue_molecule_picked(pass, picked);
+    }
+    // A cartoon's picked residues (#562), likewise.
+    for picked in &series.picked_cartoon {
+        super::cartoon::issue_cartoon_layer(pass, picked);
     }
     for selection in &series.selected_bars {
         pass.set_pipeline(selection.pipeline);
@@ -622,22 +744,26 @@ pub(crate) fn issue_series_picked(pass: &mut wgpu::RenderPass<'_>, series: &Seri
             continue;
         }
         let edges = selection.edges.byte_range();
-        let edges_next = (edges.start + crate::data::COLUMN_VALUE_BYTES as u64)..edges.end;
+        let edges_next = (edges.start + selection.edges.value_bytes())..edges.end;
         pass.set_vertex_buffer(0, selection.pool_buffer.slice(edges.clone()));
         pass.set_vertex_buffer(1, selection.pool_buffer.slice(edges_next));
         pass.set_vertex_buffer(
             2,
             selection.pool_buffer.slice(selection.values.byte_range()),
         );
+        // One bin picked, or every bin a row set highlights (#651).
         pass.draw(
             0..BAR_SELECTION_VERTICES,
-            selection.instance..selection.instance + 1,
+            selection.instance..selection.instance.saturating_add(selection.instances),
         );
     }
 
     // The picked row of a parallel coordinates series, over every row.
     if let Some(p) = series.parallel.as_ref() {
         draw_parallel_selection(pass, p);
+    }
+    if let Some(t) = series.tree.as_ref() {
+        draw_tree_selection(pass, t);
     }
 
     for selection in series.selected_fields.iter().filter(|layer| layer.drawable) {
@@ -653,6 +779,11 @@ pub(crate) fn issue_series_picked(pass: &mut wgpu::RenderPass<'_>, series: &Seri
         pass.draw(0..selection.vertices, selection.instances.clone());
     }
 
+    if let Some(m) = markers
+        && !series.picked.is_empty()
+    {
+        MarkerScissor::set(pass, m.markers);
+    }
     for p in &series.picked {
         pass.set_pipeline(p.pipeline);
         pass.set_bind_group(0, p.transform_bg, &[]);
@@ -671,6 +802,12 @@ pub(crate) fn issue_series_picked(pass: &mut wgpu::RenderPass<'_>, series: &Seri
             pass.set_bind_group(3, &view3d.bind_group, &[]);
         }
         pass.set_vertex_buffer(0, p.quad_vb.slice(..));
+        // The rings of the rows a series highlights (#651): one instance per
+        // row, every column read from the pool through group 1.
+        if let Some(rows) = p.highlight {
+            pass.draw(0..4, 0..rows);
+            continue;
+        }
         pass.set_vertex_buffer(1, p.pool_buffer.slice(p.x.byte_range()));
         pass.set_vertex_buffer(2, p.pool_buffer.slice(p.y.byte_range()));
         if let Some(c) = p.third {
@@ -685,7 +822,13 @@ pub(crate) fn issue_series_picked(pass: &mut wgpu::RenderPass<'_>, series: &Seri
             let size_value = p.size_value.as_ref().unwrap_or(&p.x);
             pass.set_vertex_buffer(5, p.pool_buffer.slice(size_value.byte_range()));
         }
+        set_segment_slots(pass, p.pool_buffer, p.style_map_bg.is_some(), p.segments);
         pass.draw(0..4, p.instance..p.instance + 1);
+    }
+    if let Some(m) = markers
+        && !series.picked.is_empty()
+    {
+        MarkerScissor::set(pass, m.piece);
     }
 }
 
@@ -743,6 +886,13 @@ fn draw_vector_layer(pass: &mut wgpu::RenderPass<'_>, v: &vector::ColumnVectorLa
                 pass.set_bind_group(3, &camera.bind_group, &[]);
             }
             pass.draw(0..vector::ARROW_VERTICES, 0..v.count);
+            // The highlighted edges (#651), then the picked edge over the
+            // edges (#669).
+            for (pipeline, style_bg, instances) in v.highlighted.iter().chain(&v.selected) {
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(1, style_bg, &[]);
+                pass.draw(0..vector::ARROW_VERTICES, instances.clone());
+            }
         }
         None => {}
     }
@@ -783,14 +933,62 @@ pub(crate) fn issue_series_surfaces(
             draw_scatter_layer(pass, scatter);
         }
     }
+    // The molecules (#560): their impostors write the depth of each hit,
+    // so the order among the 3D series decides no pixel.
+    for s in series_list {
+        if let Some(molecule) = &s.molecule {
+            super::molecule::issue_molecule_layer(pass, molecule);
+        }
+    }
+    // The cartoons (#562): triangles through the depth test.
+    for s in series_list {
+        if let Some(cartoon) = &s.cartoon {
+            super::cartoon::issue_cartoon_layer(pass, cartoon);
+        }
+    }
 }
 
+/// The scissors a piece's data draws switch between when its panel draws
+/// markers whole past the plot edge (#895): `piece` for every mark but the
+/// markers and their picked rings, `markers` (the panel, within the
+/// target and the host's clip) for those. Each is `[x, y, width, height]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MarkerScissor {
+    pub(crate) piece: [u32; 4],
+    pub(crate) markers: [u32; 4],
+}
+
+impl MarkerScissor {
+    fn set(pass: &mut wgpu::RenderPass<'_>, [x, y, w, h]: [u32; 4]) {
+        pass.set_scissor_rect(x, y, w, h);
+    }
+
+    /// Draw `draw` under the markers' scissor, then go back to the piece's.
+    fn around(
+        scissor: Option<Self>,
+        pass: &mut wgpu::RenderPass<'_>,
+        draw: impl FnOnce(&mut wgpu::RenderPass<'_>),
+    ) {
+        match scissor {
+            Some(s) => {
+                Self::set(pass, s.markers);
+                draw(pass);
+                Self::set(pass, s.piece);
+            }
+            None => draw(pass),
+        }
+    }
+}
+
+/// Every series' fill, then every series' body, the markers under their
+/// own scissor when `markers` gives one (#895).
 pub(crate) fn issue_series_bodies(
     pass: &mut wgpu::RenderPass<'_>,
     series_list: &[SeriesLayers<'_>],
+    markers: Option<MarkerScissor>,
 ) {
     issue_series_fills(pass, series_list);
-    issue_series_bodies_without_fills(pass, series_list);
+    issue_series_bodies_without_fills(pass, series_list, markers);
 }
 
 /// The first step of [`issue_series_bodies`]: every series' fill, under
@@ -805,13 +1003,15 @@ pub(crate) fn issue_series_fills(
 }
 
 /// The second step of [`issue_series_bodies`]: every series' body over the
-/// fills.
+/// fills, the markers under their own scissor when `markers` gives one
+/// (#895).
 pub(crate) fn issue_series_bodies_without_fills(
     pass: &mut wgpu::RenderPass<'_>,
     series_list: &[SeriesLayers<'_>],
+    markers: Option<MarkerScissor>,
 ) {
     for s in series_list {
-        issue_series_data(pass, s);
+        issue_series_data_with(pass, s, markers);
     }
 }
 

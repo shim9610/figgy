@@ -33,6 +33,7 @@ fn text(value: &str) -> Value {
 /// One series of every builder (#357 families), with a label.
 fn every_series() -> Vec<SeriesConfig> {
     use renderer::data_config::{GridLayout, MatrixOrientation, MatrixRef};
+    use renderer::{Color, ImageChannel};
     let matrix = || {
         MatrixRef::new(
             vec!["m0".into(), "m1".into()],
@@ -50,6 +51,18 @@ fn every_series() -> Vec<SeriesConfig> {
         SeriesConfig::contours("contours", "hx", "hy", matrix(), vec![0.5, 1.0]),
         SeriesConfig::hexbin("hexbin", "hx", "hy", matrix()),
         SeriesConfig::rgb_image("image", "hx", "hy", matrix(), matrix(), matrix()),
+        SeriesConfig::channel_image(
+            "channels",
+            "hx",
+            "hy",
+            vec![
+                ImageChannel::new(matrix(), Color::from_rgb8(0, 0, 255), [100.0, 3000.0])
+                    .with_name("DAPI")
+                    .with_gamma(0.8),
+                ImageChannel::new(matrix(), Color::from_rgb8(0, 255, 0), [80.0, 1500.0])
+                    .with_visible(false),
+            ],
+        ),
         SeriesConfig::vectors("vectors", "x", "y", "u", "v"),
         SeriesConfig::streamlines("streamlines", "x", "y"),
         SeriesConfig::category_bars("bars", "positions", "values"),
@@ -57,10 +70,79 @@ fn every_series() -> Vec<SeriesConfig> {
         SeriesConfig::range_bars("ranges", "positions", "start", "end"),
         SeriesConfig::timeline_bars("timeline", "positions", "start", "end").with_progress("p"),
         SeriesConfig::range_links("links", "timeline", [(0, 1)]),
+        SeriesConfig::of_kind(
+            "ribbon",
+            "",
+            "",
+            renderer::DataRenderType::Ribbon(
+                renderer::RibbonSeries::new(
+                    renderer::RibbonEnd::new(
+                        "s0",
+                        Some("s1".into()),
+                        renderer::RibbonLane::Fixed(0.0),
+                    ),
+                    renderer::RibbonEnd::new(
+                        "t0",
+                        Some("t1".into()),
+                        renderer::RibbonLane::Column("lane".into()),
+                    )
+                    .with_segment(Some("seg".into())),
+                    renderer::RibbonMode::Band,
+                    renderer::Color::BLACK,
+                )
+                .with_outline(Some(renderer::RibbonOutline::new(
+                    renderer::Color::WHITE,
+                    1.0,
+                )))
+                .with_curvature(Some(0.5))
+                .with_arc_side(renderer::ArcSide::Negative)
+                .with_weight(Some("w".into())),
+            ),
+        ),
+        SeriesConfig::of_kind(
+            "edges",
+            "from",
+            "to",
+            renderer::DataRenderType::Edges(
+                renderer::EdgeSeries::new("scatter", renderer::Color::BLACK, 1.5)
+                    .with_head(renderer::EdgeHead::Arrow)
+                    .with_bend(0.25)
+                    .with_color_map(Some(renderer::data_config::PointColorMap::new("score")))
+                    .with_width_map(Some(renderer::data_config::PointSizeMap::new(
+                        "weight", 0.0, 1.0, 0.5, 4.0,
+                    ))),
+            ),
+        ),
         SeriesConfig::radar("radar", "categories", "values"),
         SeriesConfig::ternary("ternary", "a", "b", "c"),
         SeriesConfig::parallel("parallel", ["p0", "p1", "p2"]),
         SeriesConfig::monotonic_line("monotonic", "daq", 0),
+        SeriesConfig::molecule("molecule", "ax", "ay", "az", "el").with_render_type(
+            renderer::DataRenderType::Molecule(
+                renderer::MoleculeSeries::new("el")
+                    .with_radius(Some("r".into()))
+                    .with_chain(Some("chain".into()))
+                    .with_bonds(Some(
+                        renderer::MoleculeBonds::new("from", "to").with_order(Some("order".into())),
+                    ))
+                    .with_style(Some(
+                        renderer::MoleculeStyle::new()
+                            .with_representation(renderer::MoleculeRepresentation::Licorice)
+                            .with_color(renderer::MoleculeColor::Chain),
+                    )),
+            ),
+        ),
+        SeriesConfig::cartoon("cartoon", "cx", "cy", "cz", "ss").with_render_type(
+            renderer::DataRenderType::Cartoon(
+                renderer::CartoonSeries::new("ss")
+                    .with_chain(Some("chain".into()))
+                    .with_style(Some(
+                        renderer::CartoonStyle::new()
+                            .with_helix(renderer::CartoonHelix::Cylinder)
+                            .with_color(renderer::CartoonColor::Chain),
+                    )),
+            ),
+        ),
     ]
 }
 
@@ -133,6 +215,9 @@ fn annotations() -> Vec<Value> {
 
 /// Every sample: a name, its TypeScript type and the value.
 fn samples() -> Vec<(String, &'static str, Value)> {
+    fn to_value(v: &impl serde::Serialize) -> Value {
+        serde_json::to_value(v).expect("sample json")
+    }
     let mut out: Vec<(String, &'static str, Value)> = Vec::new();
     let mut push = |name: String, ty: &'static str, value: Value| out.push((name, ty, value));
 
@@ -141,7 +226,56 @@ fn samples() -> Vec<(String, &'static str, Value)> {
         "FiggyConfig",
         text(&crate::default_config_json().unwrap()),
     );
+    // A 3D chart with every lighting effect (#564).
+    {
+        use renderer::view3d::{AmbientOcclusion, DepthCue, Outline3d};
+        let mut lit = renderer::default::default_config();
+        lit.set_view_3d(Some(
+            renderer::View3d::new()
+                .with_depth_cue(Some(
+                    DepthCue::new().with_color(Some(renderer::Color::rgb(0.95, 0.95, 1.0))),
+                ))
+                .with_outline(Some(Outline3d::new()))
+                .with_ambient_occlusion(Some(AmbientOcclusion::new())),
+        ));
+        push(
+            "config_3d_lighting".into(),
+            "FiggyConfig",
+            serde_json::to_value(&lit).unwrap(),
+        );
+    }
     let mut series = every_series();
+    // Fill patterns (#790): a patterned bar series, a box series with a
+    // coloured pattern, and a legend whose swatch draws the pattern.
+    {
+        use renderer::{DataRenderType, FillPattern, FillPatternKind};
+        let mut bars = SeriesConfig::category_bars("patterned_bars", "positions", "values");
+        let mut boxes = SeriesConfig::box_plot("patterned_boxes", "positions", "records");
+        if let DataRenderType::CategoryBars(b) = &mut bars.render_type {
+            b.style.pattern = Some(FillPattern::new(FillPatternKind::DiagonalCross));
+        }
+        if let DataRenderType::BoxPlot(b) = &mut boxes.render_type {
+            b.style.pattern = Some(
+                FillPattern::new(FillPatternKind::Dots)
+                    .with_spacing(6.0)
+                    .with_color(Some(renderer::Color::BLACK)),
+            );
+        }
+        let mut legend = renderer::default::default_config();
+        legend.legend.content.segments.clear();
+        renderer::config::append_legend_entry(
+            &mut legend.legend.content,
+            renderer::config::series_symbol_segments(&bars, None),
+            "patterned",
+        );
+        push(
+            "config_patterned_legend".into(),
+            "FiggyConfig",
+            serde_json::to_value(&legend).unwrap(),
+        );
+        series.push(bars);
+        series.push(boxes);
+    }
     for (index, item) in document_series().into_iter().enumerate() {
         series.push(serde_json::from_value(item).unwrap_or_else(|e| panic!("series {index}: {e}")));
     }
@@ -311,12 +445,237 @@ fn samples() -> Vec<(String, &'static str, Value)> {
             vertex_index: 1,
             distance_px: 0.0,
         },
+        renderer::PickedData::MoleculeBond {
+            source_id: None,
+            series_id: "molecule".into(),
+            bond_index: 2,
+            distance_px: 0.0,
+        },
+        renderer::PickedData::Polygon {
+            source_id: None,
+            series_id: "cells".into(),
+            polygon_index: 3,
+            distance_px: 0.0,
+        },
+        renderer::PickedData::Edge {
+            source_id: None,
+            series_id: "links".into(),
+            edge_index: 7,
+            distance_px: 0.5,
+        },
     ];
     for (index, picked) in picks.iter().enumerate() {
         push(
             format!("pick_data_{index}"),
             "FiggyDataPick",
             text(&crate::picked_data_json_string(picked).unwrap()),
+        );
+    }
+    // The options of each bio chart call, as the builders write them (#946).
+    {
+        use renderer::bio;
+        let c = renderer::Color::from_rgb8;
+        let name = || vec![bio::NamedPoint::new("TP53", 2.5, 12.0)];
+        let classes = || {
+            vec![
+                bio::Class::new("A", c(200, 60, 45)),
+                bio::Class::new("B", c(36, 110, 190)),
+            ]
+        };
+        let stems = || {
+            vec![bio::StemClass::new(
+                "Missense",
+                c(40, 140, 90),
+                "pos",
+                "count",
+            )]
+        };
+        let mut bio_sample =
+            |name: &str, ty: &'static str, v: Value| push(format!("bio_{name}"), ty, v);
+        bio_sample(
+            "volcano",
+            "FiggyBioVolcano",
+            to_value(
+                &bio::Volcano::new("fold", "logp")
+                    .with_class("class")
+                    .with_names(name()),
+            ),
+        );
+        bio_sample(
+            "ma",
+            "FiggyBioMaPlot",
+            to_value(&bio::MaPlot::new("mean", "fold").with_names(name())),
+        );
+        bio_sample(
+            "manhattan",
+            "FiggyBioManhattan",
+            to_value(&bio::Manhattan::new(
+                "chrom",
+                "pos",
+                "logp",
+                renderer::genomic::GenomicAxis::new(vec![renderer::genomic::GenomicSegment::new(
+                    "chr1", 2.5e8,
+                )]),
+            )),
+        );
+        bio_sample(
+            "qq",
+            "FiggyBioQqPlot",
+            to_value(&bio::QqPlot::new("expected", "observed")),
+        );
+        bio_sample(
+            "pae",
+            "FiggyBioPaeMatrix",
+            to_value(&bio::PaeMatrix::new(
+                "residue",
+                renderer::data_config::MatrixRef::columns_are_x(["pae0", "pae1"]),
+            )),
+        );
+        bio_sample(
+            "plddt",
+            "FiggyBioPlddtStructure",
+            to_value(
+                &bio::PlddtStructure::new("x", "y", "z", "ss", "plddt")
+                    .with_highlight(Some("site".into())),
+            ),
+        );
+        bio_sample(
+            "kaplan_meier",
+            "FiggyBioKaplanMeier",
+            to_value(
+                &bio::KaplanMeier::new(vec![
+                    bio::KaplanMeierArm::new("Treatment", c(36, 110, 190), "t", "s")
+                        .with_censored("ct", "cs")
+                        .with_at_risk(vec!["120".into(), "80".into()]),
+                ])
+                .with_at_risk_times(vec![0.0, 12.0]),
+            ),
+        );
+        bio_sample(
+            "forest",
+            "FiggyBioForestPlot",
+            to_value(
+                &bio::ForestPlot::new(
+                    vec!["Pooled".into(), "Study 1".into()],
+                    "row",
+                    "est",
+                    "low",
+                    "high",
+                )
+                .ratios()
+                .with_pooled(Some(bio::ForestRow {
+                    row: 0.0,
+                    estimate: 0.8,
+                    low: 0.7,
+                    high: 0.9,
+                }))
+                .with_columns(vec![renderer::TableLine::new(
+                    "HR",
+                    vec!["0.80".into(), "0.75".into()],
+                )]),
+            ),
+        );
+        bio_sample(
+            "swimmer",
+            "FiggyBioSwimmerPlot",
+            to_value(
+                &bio::SwimmerPlot::new(vec!["P01".into()], "row", "start", "end")
+                    .with_response("response", classes())
+                    .with_events(vec![bio::SwimmerEvent::new(
+                        "Response",
+                        renderer::ScatterShape::TriangleFilled,
+                        c(20, 20, 20),
+                        "event_t",
+                        "event_row",
+                    )]),
+            ),
+        );
+        bio_sample(
+            "spider",
+            "FiggyBioSpiderPlot",
+            to_value(&bio::SpiderPlot::new(vec![bio::SpiderGroup::new(
+                "Responders",
+                c(36, 110, 190),
+                "t",
+                "change",
+            )])),
+        );
+        bio_sample(
+            "embedding_clusters",
+            "FiggyBioEmbedding",
+            to_value(
+                &bio::Embedding::new("umap1", "umap2")
+                    .with_clusters("cluster", classes())
+                    .with_names(name()),
+            ),
+        );
+        bio_sample(
+            "embedding_value",
+            "FiggyBioEmbedding",
+            to_value(&bio::Embedding::new("umap1", "umap2").with_value(
+                "gene",
+                renderer::ColorMap::Viridis,
+                0.0,
+                4.0,
+                "Expression",
+            )),
+        );
+        bio_sample(
+            "ridgeline",
+            "FiggyBioRidgelinePlot",
+            to_value(&bio::RidgelinePlot::new(vec![bio::Ridge::new(
+                "Type 0",
+                c(36, 110, 190),
+                "x",
+                "density0",
+            )])),
+        );
+        bio_sample(
+            "biplot",
+            "FiggyBioBiplot",
+            to_value(
+                &bio::Biplot::new(vec![bio::ScoreGroup::new(
+                    "Control",
+                    c(120, 120, 120),
+                    "pc1",
+                    "pc2",
+                )])
+                .with_loadings("lx", "ly", name())
+                .with_explained(41.8, 23.6),
+            ),
+        );
+        bio_sample(
+            "lollipop",
+            "FiggyBioMutationLollipop",
+            to_value(
+                &bio::MutationLollipop::new(stems(), 600.0)
+                    .with_domains(Some(bio::DomainTrack::new(
+                        "lane",
+                        "start",
+                        "end",
+                        vec!["Kinase".into()],
+                        vec![c(86, 132, 196)],
+                    )))
+                    .with_names(name()),
+            ),
+        );
+        bio_sample(
+            "mirror",
+            "FiggyBioMirrorSpectrum",
+            to_value(&bio::MirrorSpectrum::new(stems()).with_library(stems())),
+        );
+        bio_sample(
+            "sbs96",
+            "FiggyBioSbs96",
+            to_value(&bio::Sbs96::new("context", "share")),
+        );
+        bio_sample(
+            "logo",
+            "FiggyBioSequenceLogo",
+            to_value(
+                &bio::SequenceLogo::new("position", bio::LogoLetter::nucleotides("bits"))
+                    .with_max_bits(Some(2.0)),
+            ),
         );
     }
     out

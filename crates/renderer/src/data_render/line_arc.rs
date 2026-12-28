@@ -34,7 +34,7 @@
 //! held as two `u32` words, `ARC_PAIR_BYTES` each (SHADER_COMMON.md §5.6 arc
 //! pairs, #107).
 
-use crate::shader_assembly::ShaderSet;
+use crate::shader_assembly::AssemblySet;
 use std::sync::Arc;
 
 use crate::gpu_compile::{storage_entry, uniform_entry};
@@ -47,6 +47,7 @@ use crate::init::{InitEvent, finished, observe_value, started};
 use super::ScatterTransform;
 
 /// The assembled arc-length scan module.
+#[cfg(not(feature = "genomic"))]
 pub(crate) const LINE_ARC_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
     "data_render/common/transform.wgsl",
     set,
@@ -55,12 +56,33 @@ pub(crate) const LINE_ARC_SHADER_BY_SET: crate::shader_assembly::AssembledBySet 
     "data_render/common/project_3d.wgsl",
     "data_render/common/line_step.wgsl",
     "data_render/common/arc_pair.wgsl",
+    "data_render/common/column_lanes.wgsl",
     "data_render/line_arc.wgsl",
+);
+/// The assembled arc-length scan module, with a genomic line's
+/// `seg_init_genomic` and the start table it reads (#645), as the module
+/// holds a 3D line's `seg_init_3d`: created only with the first genomic
+/// dashed line.
+#[cfg(feature = "genomic")]
+pub(crate) const LINE_ARC_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
+    "data_render/common/transform.wgsl",
+    set,
+    "data_render/common/projection.wgsl",
+    "data_render/common/sample_validity.wgsl",
+    "data_render/common/project_3d.wgsl",
+    "data_render/common/line_step.wgsl",
+    "data_render/common/arc_pair.wgsl",
+    "data_render/common/column_lanes.wgsl",
+    "data_render/line_arc.wgsl",
+    "data_render/common/genomic.wgsl",
+    "data_render/common/genomic_draw_binding.wgsl",
+    "data_render/line_arc_genomic.wgsl",
 );
 /// The full assembly of [`LINE_ARC_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
-pub(crate) const LINE_ARC_SHADER: crate::shader_assembly::Assembled = LINE_ARC_SHADER_BY_SET.full;
+pub(crate) const LINE_ARC_SHADER: crate::shader_assembly::Assembled =
+    LINE_ARC_SHADER_BY_SET.mercator;
 
 const INIT_SCOPE: &str = "renderer.arc_scan";
 
@@ -255,6 +277,21 @@ pub struct ArcScanPipelines {
     /// `seg_init_3d` from.
     shader: wgpu::ShaderModule,
     layout_3d: wgpu::PipelineLayout,
+    /// `seg_init` for a genomic line (#645): each end placed on its genomic
+    /// axis before it is measured, with the start table beside the
+    /// transform in group 0. Created with the first genomic dashed line
+    /// ([`Self::ensure_seg_init_genomic`]).
+    #[cfg(feature = "genomic")]
+    seg_init_genomic: Option<wgpu::ComputePipeline>,
+    /// `seg_init_genomic` on a compressed axis (#670): `GENOMIC_COMPRESSED`
+    /// on, created only with the first dashed line on one.
+    #[cfg(feature = "genomic")]
+    seg_init_genomic_compressed: Option<wgpu::ComputePipeline>,
+    /// Group 0 of `seg_init_genomic`: the genomic transform layout.
+    #[cfg(feature = "genomic")]
+    genomic_transform_bgl: wgpu::BindGroupLayout,
+    #[cfg(feature = "genomic")]
+    layout_genomic: wgpu::PipelineLayout,
     scan_block: wgpu::ComputePipeline,
     add_offsets: wgpu::ComputePipeline,
     apply_carry: wgpu::ComputePipeline,
@@ -276,6 +313,16 @@ pub(crate) const ARC_SCAN_LABEL: &str = "figgy arc scan pipeline";
 /// chart's line dispatches: a frame waits for it only then (#453).
 pub(crate) const ARC_SCAN_3D_LABEL: &str = "figgy arc scan 3D pipeline";
 
+/// The label of the arc scan's `seg_init_genomic` pipeline, which only a
+/// genomic dashed line dispatches (#645).
+#[cfg(feature = "genomic")]
+pub(crate) const ARC_SCAN_GENOMIC_LABEL: &str = "figgy arc scan genomic pipeline";
+
+/// The label of `seg_init_genomic` on a compressed axis (#670).
+#[cfg(feature = "genomic")]
+pub(crate) const ARC_SCAN_GENOMIC_COMPRESSED_LABEL: &str =
+    "figgy arc scan compressed genomic pipeline";
+
 /// The arc scan compute pipelines from the module assembled for `set`
 /// (#299): the renderer's own scan follows its shader set. Every entry,
 /// `seg_init_3d` included: the prewarms, the preparations and the streaming
@@ -283,11 +330,13 @@ pub(crate) const ARC_SCAN_3D_LABEL: &str = "figgy arc scan 3D pipeline";
 pub(crate) fn create_arc_scan_pipelines_by_set(
     device: &wgpu::Device,
     cache: Option<&wgpu::PipelineCache>,
-    set: ShaderSet,
+    set: AssemblySet,
     observer: &mut dyn FnMut(InitEvent),
 ) -> ArcScanPipelines {
     let mut pipelines = create_arc_scan_pipelines_2d_by_set(device, cache, set, observer);
     pipelines.ensure_seg_init_3d(device, cache, observer);
+    #[cfg(feature = "genomic")]
+    pipelines.ensure_seg_init_genomic(device, cache, observer, false);
     pipelines
 }
 
@@ -297,7 +346,7 @@ pub(crate) fn create_arc_scan_pipelines_by_set(
 pub(crate) fn create_arc_scan_pipelines_2d_by_set(
     device: &wgpu::Device,
     cache: Option<&wgpu::PipelineCache>,
-    set: ShaderSet,
+    set: AssemblySet,
     observer: &mut dyn FnMut(InitEvent),
 ) -> ArcScanPipelines {
     started(observer, INIT_SCOPE, "setup");
@@ -305,7 +354,7 @@ pub(crate) fn create_arc_scan_pipelines_2d_by_set(
         &device,
         wgpu::ShaderModuleDescriptor {
             label: Some("figgy line arc scan shader"),
-            source: wgpu::ShaderSource::Wgsl(LINE_ARC_SHADER_BY_SET.of(set).source.into()),
+            source: wgpu::ShaderSource::Wgsl(LINE_ARC_SHADER_BY_SET.of(set).source().into()),
         },
     );
 
@@ -388,6 +437,17 @@ pub(crate) fn create_arc_scan_pipelines_2d_by_set(
             immediate_size: 0,
         },
     );
+    #[cfg(feature = "genomic")]
+    let genomic_transform_bgl = super::create_genomic_transform_bind_group_layout(&device);
+    #[cfg(feature = "genomic")]
+    let layout_genomic = crate::gpu_compile::pipeline_layout(
+        &device,
+        &wgpu::PipelineLayoutDescriptor {
+            label: Some("figgy arc scan genomic layout"),
+            bind_group_layouts: &[Some(&genomic_transform_bgl), Some(&storage_bgl)],
+            immediate_size: 0,
+        },
+    );
     let replay_layout = crate::gpu_compile::pipeline_layout(
         &device,
         &wgpu::PipelineLayoutDescriptor {
@@ -463,33 +523,48 @@ pub(crate) fn create_arc_scan_pipelines_2d_by_set(
         view3d_bgl,
         shader,
         layout_3d,
+        #[cfg(feature = "genomic")]
+        seg_init_genomic: None,
+        #[cfg(feature = "genomic")]
+        seg_init_genomic_compressed: None,
+        #[cfg(feature = "genomic")]
+        genomic_transform_bgl,
+        #[cfg(feature = "genomic")]
+        layout_genomic,
     }
 }
+
+/// Every entry of the arc scan module, which the browser's prewarm
+/// compiles.
+#[cfg(target_arch = "wasm32")]
+const ARC_SCAN_ENTRIES: &[(&str, &str)] = &[
+    ("seg_init", "seg_init"),
+    ("seg_init_3d", "seg_init_3d"),
+    #[cfg(feature = "genomic")]
+    ("seg_init_genomic", "seg_init_genomic"),
+    ("scan_block", "scan_block"),
+    ("add_offsets", "add_offsets"),
+    ("apply_carry", "apply_carry"),
+    ("update_carry", "update_carry"),
+    ("collect_leaf_total", "collect_leaf_total"),
+    ("add_global_offset", "add_global_offset"),
+    ("star_indirect", "star_indirect"),
+];
 
 /// [`create_arc_scan_pipelines_by_set`] after the browser's asynchronous
 /// compute prewarm (#299).
 pub(crate) async fn create_arc_scan_pipelines_by_set_async(
     device: &wgpu::Device,
     cache: Option<&wgpu::PipelineCache>,
-    set: ShaderSet,
+    set: AssemblySet,
     observer: &mut dyn FnMut(InitEvent),
 ) -> Result<ArcScanPipelines, String> {
     #[cfg(target_arch = "wasm32")]
     crate::init::prewarm_compute_entries_js(
         device,
         "line.arc.async",
-        LINE_ARC_SHADER_BY_SET.of(set).source,
-        &[
-            ("seg_init", "seg_init"),
-            ("seg_init_3d", "seg_init_3d"),
-            ("scan_block", "scan_block"),
-            ("add_offsets", "add_offsets"),
-            ("apply_carry", "apply_carry"),
-            ("update_carry", "update_carry"),
-            ("collect_leaf_total", "collect_leaf_total"),
-            ("add_global_offset", "add_global_offset"),
-            ("star_indirect", "star_indirect"),
-        ],
+        &LINE_ARC_SHADER_BY_SET.of(set).source(),
+        ARC_SCAN_ENTRIES,
         observer,
     )
     .await?;
@@ -525,6 +600,90 @@ impl ArcScanPipelines {
             )
         });
         self.seg_init_3d = Some(pipeline);
+    }
+
+    /// Create `seg_init_genomic`, which a genomic dashed line dispatches,
+    /// unless it exists (#645); with `compressed`, its form on a compressed
+    /// axis (#670).
+    #[cfg(feature = "genomic")]
+    pub(crate) fn ensure_seg_init_genomic(
+        &mut self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        observer: &mut dyn FnMut(InitEvent),
+        compressed: bool,
+    ) {
+        let (slot, label, constants): (_, _, &[(&str, f64)]) = if compressed {
+            (
+                &mut self.seg_init_genomic_compressed,
+                ARC_SCAN_GENOMIC_COMPRESSED_LABEL,
+                super::GENOMIC_COMPRESSED_CONSTANTS,
+            )
+        } else {
+            (&mut self.seg_init_genomic, ARC_SCAN_GENOMIC_LABEL, &[])
+        };
+        if slot.is_some() {
+            return;
+        }
+        let (layout, shader) = (&self.layout_genomic, &self.shader);
+        let pipeline = observe_value(observer, INIT_SCOPE, "seg_init_genomic", || {
+            crate::gpu_compile::compute_pipeline(
+                device,
+                cache,
+                &wgpu::ComputePipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(layout),
+                    module: shader,
+                    entry_point: Some("seg_init_genomic"),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants,
+                        ..Default::default()
+                    },
+                    cache: None,
+                },
+            )
+        });
+        *slot = Some(pipeline);
+    }
+
+    /// Whether `seg_init_genomic`, or its compressed form, exists; never
+    /// without the `genomic` feature.
+    pub(crate) fn has_seg_init_genomic(&self, compressed: bool) -> bool {
+        self.seg_init_genomic(compressed).is_some()
+    }
+
+    /// `seg_init_genomic` (#645), or its form on a compressed axis (#670),
+    /// when it was created.
+    #[cfg_attr(not(feature = "genomic"), allow(unused_variables))]
+    fn seg_init_genomic(&self, compressed: bool) -> Option<&wgpu::ComputePipeline> {
+        #[cfg(feature = "genomic")]
+        return if compressed {
+            self.seg_init_genomic_compressed.as_ref()
+        } else {
+            self.seg_init_genomic.as_ref()
+        };
+        #[cfg(not(feature = "genomic"))]
+        None
+    }
+
+    /// The group 0 of `seg_init_genomic`: `transform` beside `starts`
+    /// (#645). `None` without the `genomic` feature.
+    #[cfg_attr(not(feature = "genomic"), allow(unused_variables))]
+    fn genomic_bind_group(
+        &self,
+        device: &wgpu::Device,
+        transform: &wgpu::Buffer,
+        starts: &wgpu::Buffer,
+    ) -> Option<wgpu::BindGroup> {
+        #[cfg(feature = "genomic")]
+        return Some(super::create_genomic_transform_bind_group(
+            device,
+            &self.genomic_transform_bgl,
+            transform,
+            starts,
+        ));
+        #[cfg(not(feature = "genomic"))]
+        None
     }
 
     /// Whether `seg_init_3d` exists.
@@ -712,6 +871,11 @@ pub struct ArcScratch {
     chunks: Vec<ChunkBinds>,
     /// A 3D line's camera (#132): `seg_init_3d` runs with it as group 3.
     view3d: Option<super::surface_mesh::View3dBinding>,
+    /// A genomic line's group 0 (#645): the scan's transform beside the
+    /// panel's start table, bound for `seg_init_genomic` only.
+    genomic: Option<wgpu::BindGroup>,
+    /// Whether `genomic`'s table compresses (#670).
+    genomic_compressed: bool,
     /// Constellation star pass state — built only for styles that draw the
     /// arc-driven star pass (`build`'s `star_data_bgl` argument).
     pub star: Option<StarPass>,
@@ -750,12 +914,33 @@ pub(crate) struct ArcParams {
     pub(crate) c_base: u32,
     /// `ARC_FLAG_*`.
     pub(crate) flags: u32,
-    pub(crate) _pad: u32,
+    /// A genomic line's axis (`ARC_FLAG_GENOMIC`, #645): 0 for x, 1 for y,
+    /// its segment column at `c_base`, measured by `seg_init_genomic`.
+    /// Zero otherwise.
+    pub(crate) genomic_axis: u32,
 }
 
 /// `ArcParams.flags`: the line is a 3D chart's, its height at `c_base`
 /// (#132). Pinned to the WGSL constant by `shader_consistency`.
 pub(crate) const ARC_FLAG_3D: u32 = 1;
+
+/// `ArcParams.flags`: the line is on a genomic axis (#645), its segment
+/// column at `c_base` and its axis in `genomic_axis`, measured by
+/// `seg_init_genomic` with the start table beside the transform.
+#[cfg_attr(not(feature = "genomic"), allow(dead_code))]
+pub(crate) const ARC_FLAG_GENOMIC: u32 = 2;
+
+/// A genomic line's scan input (#645): the panel's start table and the
+/// line's genomic axis (0 = x, 1 = y); its segment column is the scan's
+/// `c_base`.
+#[derive(Clone, Copy)]
+pub struct ArcGenomic<'a> {
+    pub starts: &'a wgpu::Buffer,
+    pub axis: u32,
+    /// Whether an axis of the table compresses (#670): the scan places
+    /// through `seg_init_genomic`'s compressed form.
+    pub compressed: bool,
+}
 
 const _: () = assert!(std::mem::size_of::<ArcParams>() == 32);
 
@@ -843,7 +1028,7 @@ impl ArcReplayLeaf {
             mode: 0,
             c_base: 0,
             flags: 0,
-            _pad: 0,
+            genomic_axis: 0,
         }
     }
 
@@ -988,13 +1173,24 @@ impl ArcScratch {
         step_mode: u32,
         c_base: u32,
         view3d: Option<&super::surface_mesh::View3dGpu>,
+        genomic: Option<ArcGenomic<'_>>,
     ) -> crate::Result<Option<Self>> {
         if view3d.is_some() && pipelines.seg_init_3d.is_none() {
             return Err(crate::FiggyError::internal(
                 "a 3D arc scan's caller ensured seg_init_3d",
             ));
         }
-        let arc_flags = if view3d.is_some() { ARC_FLAG_3D } else { 0 };
+        if genomic.is_some_and(|genomic| !pipelines.has_seg_init_genomic(genomic.compressed)) {
+            return Err(crate::FiggyError::internal(
+                "a genomic arc scan's caller ensured seg_init_genomic",
+            ));
+        }
+        let arc_flags = match (view3d.is_some(), genomic.is_some()) {
+            (true, _) => ARC_FLAG_3D,
+            (false, true) => ARC_FLAG_GENOMIC,
+            (false, false) => 0,
+        };
+        let genomic_axis = genomic.map_or(0, |genomic| genomic.axis);
         let view3d = view3d
             .map(|camera| {
                 super::surface_mesh::create_view3d_binding(
@@ -1094,6 +1290,10 @@ impl ArcScratch {
             }],
         });
 
+        let genomic_compressed = genomic.is_some_and(|genomic| genomic.compressed);
+        let genomic = genomic.and_then(|genomic| {
+            pipelines.genomic_bind_group(device, &transform_buf, genomic.starts)
+        });
         let storage_bg =
             |label: &str, dst: &wgpu::Buffer, sums: &wgpu::Buffer, params: &wgpu::Buffer| {
                 device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1140,7 +1340,7 @@ impl ArcScratch {
                     mode: step_mode,
                     c_base,
                     flags: arc_flags,
-                    _pad: 0,
+                    genomic_axis,
                 },
             )?;
             let p_s0 = params_buf(
@@ -1153,7 +1353,7 @@ impl ArcScratch {
                     mode: 0,
                     c_base: 0,
                     flags: 0,
-                    _pad: 0,
+                    genomic_axis: 0,
                 },
             )?;
             let p_s1 = params_buf(
@@ -1166,7 +1366,7 @@ impl ArcScratch {
                     mode: 0,
                     c_base: 0,
                     flags: 0,
-                    _pad: 0,
+                    genomic_axis: 0,
                 },
             )?;
             chunks.push(ChunkBinds {
@@ -1265,6 +1465,8 @@ impl ArcScratch {
             bg_transform,
             chunks,
             view3d,
+            genomic,
+            genomic_compressed,
             star,
             charge: shared_charge(tally, ledger, GpuResourceKind::ArcScan),
         }))
@@ -1316,17 +1518,32 @@ impl ArcScratch {
             let b0 = blocks(chunk.len);
             let b1 = blocks(b0);
 
-            match (&self.view3d, &pipelines.seg_init_3d) {
-                (Some(view3d), Some(seg_init_3d)) => {
+            match (&self.view3d, &pipelines.seg_init_3d, &self.genomic) {
+                (Some(view3d), Some(seg_init_3d), _) => {
                     pass.set_pipeline(seg_init_3d);
                     pass.set_bind_group(3, &view3d.bind_group, &[]);
                 }
                 // `build` refuses a 3D scratch without `seg_init_3d`.
-                (Some(_), None) => return,
-                (None, _) => pass.set_pipeline(&pipelines.seg_init),
+                (Some(_), None, _) => return,
+                // A genomic line's ends are placed with the start table,
+                // bound beside the transform for this entry only (#645).
+                (None, _, Some(genomic)) => {
+                    let Some(seg_init_genomic) =
+                        pipelines.seg_init_genomic(self.genomic_compressed)
+                    else {
+                        // `build` refuses a genomic scratch without it.
+                        return;
+                    };
+                    pass.set_pipeline(seg_init_genomic);
+                    pass.set_bind_group(0, genomic, &[]);
+                }
+                (None, _, None) => pass.set_pipeline(&pipelines.seg_init),
             }
             pass.set_bind_group(1, &chunk.bg_arc, &[]);
             pass.dispatch_workgroups(b0, 1, 1);
+            if self.genomic.is_some() {
+                pass.set_bind_group(0, &self.bg_transform, &[]);
+            }
 
             pass.set_pipeline(&pipelines.scan_block);
             pass.dispatch_workgroups(b0, 1, 1);
@@ -1592,8 +1809,20 @@ mod replay_product_tests {
     ) {
         let start = leaf.supply_start as usize * 2;
         let end = start + leaf.supply_len as usize * 2;
-        queue.write_buffer(pool, 0, bytemuck::cast_slice(&x[start..end]));
-        queue.write_buffer(pool, 257 * 8, bytemuck::cast_slice(&y[start..end]));
+        queue.write_buffer(pool, 16, bytemuck::cast_slice(&x[start..end]));
+        queue.write_buffer(
+            pool,
+            LEAF_Y_BASE as u64 * 4,
+            bytemuck::cast_slice(&y[start..end]),
+        );
+    }
+
+    /// A leaf column's values: past its 16-byte header (#630).
+    const LEAF_Y_BASE: u32 = 4 + 257 * 2 + 4;
+
+    /// The pool header (#630) of a pair column of `len` values, as words.
+    fn header(len: u32) -> [f32; 4] {
+        [f32::from_bits(2), 0.0, f32::from_bits(len), 0.0]
     }
 
     #[test]
@@ -1610,7 +1839,7 @@ mod replay_product_tests {
         assert!(adapter.limits().max_compute_workgroup_size_x >= WG);
         assert!(adapter.limits().max_compute_invocations_per_workgroup >= WG);
         let pipelines =
-            create_arc_scan_pipelines_by_set(&device, None, ShaderSet::Full, &mut |_| {});
+            create_arc_scan_pipelines_by_set(&device, None, AssemblySet::Full, &mut |_| {});
         let transform = ScatterTransform {
             data_min: [0.0, 0.0],
             data_max: [100.0, 100.0],
@@ -1628,6 +1857,7 @@ mod replay_product_tests {
             breaks: crate::data_render::NO_BREAKS,
             break_info: crate::data_render::NO_BREAK_INFO,
             scale_prob: crate::data_render::NO_PROBABILITY,
+            marker_window: crate::data_render::NO_MARKER_WINDOW,
         };
         let transform_buf = init(&device, &transform);
         let transform_bg = pipelines.replay_transform_bind_group(&device, &transform_buf);
@@ -1651,7 +1881,9 @@ mod replay_product_tests {
                 };
                 y[j + 1] = (i % 5) as f32 * 0.00002;
             }
-            let mut resident_data = x.clone();
+            let mut resident_data = header(n).to_vec();
+            resident_data.extend_from_slice(&x);
+            resident_data.extend_from_slice(&header(n));
             resident_data.extend_from_slice(&y);
             let resident_pool = charged_buffer_init(
                 &ChargeTally::new(),
@@ -1670,13 +1902,14 @@ mod replay_product_tests {
                 &pipelines,
                 &resident_pool,
                 n,
-                0,
-                n * 2,
+                4,
+                4 + n * 2 + 4,
                 max_workgroups,
                 Some(cap),
                 None,
                 0,
                 0,
+                None,
                 None,
             )
             .unwrap()
@@ -1695,9 +1928,16 @@ mod replay_product_tests {
 
             let leaf_pool = buffer(
                 &device,
-                257 * 16,
+                (16 + 257 * 8) * 2,
                 wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             );
+            for base in [4, LEAF_Y_BASE] {
+                queue.write_buffer(
+                    &leaf_pool,
+                    u64::from(base - 4) * 4,
+                    bytemuck::cast_slice(&header(257)),
+                );
+            }
             let leaf_arc = buffer(
                 &device,
                 257 * ARC_PAIR_BYTES,
@@ -1734,7 +1974,7 @@ mod replay_product_tests {
                 for block in 0..chunk.block_count() {
                     let leaf = chunk.leaf(block).expect("checked leaf");
                     upload_leaf(&queue, &leaf_pool, &x, &y, leaf);
-                    let arc_params = init(&device, &leaf.arc_params(0, 257 * 2));
+                    let arc_params = init(&device, &leaf.arc_params(4, LEAF_Y_BASE));
                     let replay_params = init(&device, &leaf.replay_params());
                     let storage = pipelines.replay_storage_bind_group(
                         &device,
@@ -1775,7 +2015,7 @@ mod replay_product_tests {
                             mode: 0,
                             c_base: 0,
                             flags: 0,
-                            _pad: 0,
+                            genomic_axis: 0,
                         },
                     );
                     let upper_params = init(
@@ -1788,7 +2028,7 @@ mod replay_product_tests {
                             mode: 0,
                             c_base: 0,
                             flags: 0,
-                            _pad: 0,
+                            genomic_axis: 0,
                         },
                     );
                     let top_storage = pipelines.replay_storage_bind_group(
@@ -1829,7 +2069,7 @@ mod replay_product_tests {
                 for block in 0..chunk.block_count() {
                     let leaf = chunk.leaf(block).expect("checked replay leaf");
                     upload_leaf(&queue, &leaf_pool, &x, &y, leaf);
-                    let arc_params = init(&device, &leaf.arc_params(0, 257 * 2));
+                    let arc_params = init(&device, &leaf.arc_params(4, LEAF_Y_BASE));
                     let replay_params = init(&device, &leaf.replay_params());
                     let storage = pipelines.replay_storage_bind_group(
                         &device,

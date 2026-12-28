@@ -12,9 +12,9 @@
 
 mod support;
 
-use figgy::FiggyChart;
 use renderer::layout::{ChartArea, Rect};
 use renderer::{Chart, SeriesConfig};
+use support::PageChart;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_test::*;
 use web_sys::HtmlCanvasElement;
@@ -58,13 +58,13 @@ fn value(i: usize) -> f64 {
     150.0 * (i as f64 * 0.01).sin()
 }
 
-fn needs(chart: &FiggyChart) -> serde_json::Value {
+fn needs(chart: &mut PageChart) -> serde_json::Value {
     serde_json::from_str(&support::text_of(&chart.needs_source().unwrap())).unwrap()
 }
 
 #[wasm_bindgen_test(async)]
 async fn typed_arrays_feed_set_append_pick_and_export() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     let series = vec![
         SeriesConfig::monotonic_line("a", "daq", 0),
         SeriesConfig::monotonic_line("b", "daq", 1),
@@ -76,7 +76,7 @@ async fn typed_arrays_feed_set_append_pick_and_export() {
     chart
         .set_monotonic_document(support::js(&config()), support::js_text(&series_json))
         .unwrap();
-    assert_eq!(needs(&chart)[0]["change"], "NotBuilt");
+    assert_eq!(needs(&mut chart)[0]["change"], "NotBuilt");
 
     // One Float64Array per channel.
     let a: Vec<f64> = (0..N).map(value).collect();
@@ -94,7 +94,7 @@ async fn typed_arrays_feed_set_append_pick_and_export() {
     ))
     .unwrap();
     assert_eq!(update["len"], N);
-    assert_eq!(needs(&chart), serde_json::json!([]));
+    assert_eq!(needs(&mut chart), serde_json::json!([]));
     chart.frame().unwrap();
 
     // One interleaved Int16Array, a timestamp column first.
@@ -163,7 +163,7 @@ async fn typed_arrays_feed_set_append_pick_and_export() {
     ))
     .unwrap();
     assert_eq!(update["x_range"][0], 100.0);
-    assert_eq!(needs(&chart), serde_json::json!([]));
+    assert_eq!(needs(&mut chart), serde_json::json!([]));
     chart.frame().unwrap();
 
     // A zoom through the general config call would move the x-to-pixel
@@ -190,7 +190,7 @@ async fn typed_arrays_feed_set_append_pick_and_export() {
     assert_eq!(zoomed.bottom_x.max, 500.0);
     // A style edit needs no source.
     chart.apply_theme("midnight").unwrap();
-    assert_eq!(needs(&chart), serde_json::json!([]));
+    assert_eq!(needs(&mut chart), serde_json::json!([]));
     // A resize moves the mapping: the plain call is refused, the
     // monotonic one reduces the group again from its source.
     assert_eq!(
@@ -201,14 +201,14 @@ async fn typed_arrays_feed_set_append_pick_and_export() {
     chart
         .resize_monotonic(WIDTH / 2, HEIGHT / 2, sources(&a, &b), JsValue::UNDEFINED)
         .unwrap();
-    assert_eq!(needs(&chart), serde_json::json!([]));
+    assert_eq!(needs(&mut chart), serde_json::json!([]));
     chart.frame().unwrap();
     chart
         .resize_monotonic(WIDTH, HEIGHT, sources(&a, &b), JsValue::UNDEFINED)
         .unwrap();
     // The layout fit takes the source too.
     chart.fit_layout(Some(sources(&a, &b))).unwrap();
-    assert_eq!(needs(&chart), serde_json::json!([]));
+    assert_eq!(needs(&mut chart), serde_json::json!([]));
     chart.frame().unwrap();
 
     // A plot-area resize gesture proposes a plot rect and applies nothing;
@@ -259,7 +259,7 @@ async fn typed_arrays_feed_set_append_pick_and_export() {
         u64::from(resized.data_area().unwrap().0.width),
         rect["width"].as_u64().unwrap()
     );
-    assert_eq!(needs(&chart), serde_json::json!([]));
+    assert_eq!(needs(&mut chart), serde_json::json!([]));
     chart.frame().unwrap();
 
     // A pick lands on a kept point and reports its logical index; the
@@ -287,7 +287,7 @@ async fn typed_arrays_feed_set_append_pick_and_export() {
 /// `code` `"monotonic_fill"`, changing nothing.
 #[wasm_bindgen_test(async)]
 async fn a_fill_to_the_baseline_draws_and_exports() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     let a: Vec<f64> = (0..N).map(value).collect();
     let b: Vec<f64> = (0..N).map(|i| -value(i)).collect();
     let plain = vec![
@@ -376,4 +376,90 @@ fn sources(a: &[f64], b: &[f64]) -> js_sys::Array {
     let sources = js_sys::Array::new();
     sources.push(&source);
     sources
+}
+
+/// Two groups at other rates on one x axis (#618): `setMonotonicGroups`
+/// moves their shared range in one call where `setMonotonic` of one group
+/// is refused, and `appendMonotonicGroups` slides both by the same second.
+#[wasm_bindgen_test(async)]
+async fn several_groups_share_one_x_axis() {
+    let mut chart = PageChart::create(canvas()).await.unwrap();
+    let series = vec![
+        SeriesConfig::monotonic_line("fast", "fast", 0),
+        SeriesConfig::monotonic_line("slow", "slow", 0),
+    ];
+    let mut document = config();
+    document.bottom_x.min = 0.0;
+    document.bottom_x.max = 5.0;
+    chart
+        .set_monotonic_document(
+            support::js(&document),
+            support::js_text(&serde_json::to_string(&series).unwrap()),
+        )
+        .unwrap();
+    let fast: Vec<f64> = (0..5000).map(|i| value(i) * 0.5).collect();
+    let slow: Vec<f64> = (0..50).map(|i| value(i * 37)).collect();
+    let one = |data: &[f64]| {
+        let channels = js_sys::Array::new();
+        channels.push(&js_sys::Float64Array::from(data));
+        JsValue::from(channels)
+    };
+    let both = js_sys::Array::new();
+    both.push(&support::mono_source(
+        "fast",
+        0.0,
+        1e-3,
+        one(&fast),
+        None,
+        None,
+    ));
+    both.push(&support::mono_source(
+        "slow",
+        0.05,
+        0.1,
+        one(&slow),
+        None,
+        None,
+    ));
+    let updates: serde_json::Value = serde_json::from_str(&support::text_of(
+        &chart
+            .set_monotonic_groups(both.clone(), x_range(0.0, 5.0))
+            .unwrap(),
+    ))
+    .unwrap();
+    assert_eq!(updates[0]["len"], 5000);
+    assert_eq!(updates[1]["len"], 50);
+    assert_eq!(needs(&mut chart), serde_json::json!([]));
+    // One group alone cannot move the shared axis.
+    assert!(
+        chart
+            .set_monotonic(
+                support::mono_source("fast", 0.0, 1e-3, one(&fast), None, None),
+                x_range(1.0, 4.0),
+            )
+            .is_err()
+    );
+    // The window ends at the newest sample, so a slide reads no sample it
+    // did not keep.
+    assert!(chart.set_monotonic_groups(both, x_range(1.0, 5.0)).is_ok());
+    chart.frame().unwrap();
+
+    // A sliding append of one second of each moves both by one second.
+    let new = js_sys::Array::new();
+    let more_fast: Vec<f64> = (0..1000).map(|i| value(5000 + i)).collect();
+    let more_slow: Vec<f64> = (0..10).map(|i| value(i * 41)).collect();
+    new.push(&support::mono_samples("fast", one(&more_fast), None, None));
+    new.push(&support::mono_samples("slow", one(&more_slow), None, None));
+    let updates: serde_json::Value = serde_json::from_str(&support::text_of(
+        &chart
+            .append_monotonic_groups(new, support::sliding(true))
+            .unwrap(),
+    ))
+    .unwrap();
+    let range = &updates[0]["x_range"];
+    assert!((range[0].as_f64().unwrap() - 2.0).abs() < 1e-9, "{updates}");
+    assert!((range[1].as_f64().unwrap() - 6.0).abs() < 1e-9, "{updates}");
+    assert_eq!(updates[1]["x_range"], updates[0]["x_range"]);
+    assert_eq!(needs(&mut chart), serde_json::json!([]));
+    chart.frame().unwrap();
 }

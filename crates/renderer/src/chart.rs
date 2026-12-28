@@ -79,6 +79,19 @@ pub(crate) fn apply_axis_range(
                 _ => {}
             }
         }
+        // #699: degrees of latitude, the linear axis' minors and an
+        // automatic format; another format is the axis' explicit choice.
+        AxisScale::WebMercator => {
+            axis.minor_count = 4;
+            if matches!(
+                axis.label_style.format,
+                LabelFormat::Decimal | LabelFormat::Power
+            ) {
+                axis.label_style.format =
+                    LabelFormat::Auto(crate::format::AutoNumberFormat::DEFAULT);
+                axis.label_style.significant_digits = 3;
+            }
+        }
         // #551: a variant this renderer does not know; covered by
         // `AxisScale::ALL`. The axis keeps its tick and
         // label settings.
@@ -163,6 +176,28 @@ fn probability_padded(scale: &AxisScale, min: f64, max: f64, padding_ratio: f64)
     }
 }
 
+/// A Web Mercator fit (#699): the latitudes `min..max`, clamped to the
+/// square world, padded by `padding_ratio` of their Mercator span and kept
+/// inside it. A flat extent widens by one degree each side.
+fn mercator_padded(min: f64, max: f64, padding_ratio: f64) -> (f64, f64) {
+    let limit = AxisScale::MERCATOR_MAX_LATITUDE;
+    let (min, max) = (min.clamp(-limit, limit), max.clamp(-limit, limit));
+    let (min, max) = if max > min {
+        (min, max)
+    } else {
+        ((min - 1.0).max(-limit), (max + 1.0).min(limit))
+    };
+    let scale = AxisScale::WebMercator;
+    let (Some(lo), Some(hi)) = (scale.forward(min), scale.forward(max)) else {
+        return (min, max);
+    };
+    let pad = (hi - lo) * padding_ratio.max(0.0);
+    match (scale.inverse(lo - pad), scale.inverse(hi + pad)) {
+        (Some(a), Some(b)) => (a.max(-limit), b.min(limit)),
+        _ => (min, max),
+    }
+}
+
 /// One axis' fit input: the union of everything that must stay visible.
 /// `min_positive` carries the log-axis safe floor (smallest positive bound)
 /// so log fitting works even when the extent dips to zero or below.
@@ -171,6 +206,30 @@ pub struct FitExtent {
     pub min: f64,
     pub max: f64,
     pub min_positive: Option<f64>,
+}
+
+/// What a diagonal field (#663) draws, from the extents of its x and y
+/// coordinates: cell `(i, j)` sits at `(x_i + y_j) / 2`, `y_j − x_i` high,
+/// and nothing below the diagonal is drawn. Empty where the matrix lies
+/// wholly below it.
+pub(crate) fn diagonal_fit_extents(x: FitExtent, y: FitExtent) -> (FitExtent, FitExtent) {
+    let top = y.max - x.min;
+    if !(x.min <= x.max && y.min <= y.max) || !(top >= 0.0) {
+        return (FitExtent::EMPTY, FitExtent::EMPTY);
+    }
+    let across = |min: f64, max: f64| FitExtent {
+        min,
+        max,
+        min_positive: if min > 0.0 {
+            Some(min)
+        } else {
+            (max > 0.0).then_some(max)
+        },
+    };
+    (
+        across(0.5 * (x.min + y.min), 0.5 * (x.max + y.max)),
+        across((y.min - x.max).max(0.0), top),
+    )
 }
 
 impl FitExtent {
@@ -242,9 +301,10 @@ impl FitExtent {
         if by == 0.0 {
             return *self;
         }
-        if let AxisScale::Probability(_) = scale {
+        if let AxisScale::Probability(_) | AxisScale::WebMercator = scale {
             // Shifted in `F⁻¹` units, as `shift_axis` shifts the axis
-            // (#209); a value outside (0, 1) has no position and stays.
+            // (#209, and in Mercator units, #699); a value with no
+            // position stays.
             let shift = |p: f64| {
                 scale
                     .forward(p)
@@ -407,6 +467,12 @@ fn fitted_axis_range(
     ext: &FitExtent,
     padding_ratio: f64,
 ) -> Option<(f64, f64)> {
+    // A genomic axis (#645) fits to its drawn segments, whatever positions
+    // the rows hold: a display choice made from the segment table.
+    if let Some(genomic) = &axis.genomic {
+        let (min, max) = genomic.full_range();
+        return (min.is_finite() && max.is_finite() && max > min).then_some((min, max));
+    }
     let spanned = ext.spanned();
     let ext = &spanned;
     if !ext.is_fittable() {
@@ -426,6 +492,7 @@ fn fitted_axis_range(
             probability_padded(&axis.scale, min, max, padding_ratio)
         }
         AxisScale::Linear => Chart::padded(ext.min, ext.max, padding_ratio),
+        AxisScale::WebMercator => mercator_padded(ext.min, ext.max, padding_ratio),
         // #551: a variant this renderer does not know; covered by
         // `AxisScale::ALL`. Not fitted.
         _ => return None,
@@ -435,6 +502,8 @@ fn fitted_axis_range(
 
 /// Fit one axis that has no partner, such as an overlay's y axis, to
 /// `ext` with the auto-fit rules ([`fitted_axis_range`], [`apply_axis_range`]).
+/// Used by the monotonic chart's fits (#620).
+#[cfg(feature = "monotonic")]
 pub(crate) fn apply_axis_fit(
     axis: &mut crate::config::AxisOptions,
     ext: &FitExtent,
@@ -598,10 +667,13 @@ pub(crate) fn category_bar_value_extent_measured(
             s.render_type.category_bars().is_some() && config.layer_of_series(&s.series_id) == layer
         })
     };
+    // The bars start from the baseline (#826), 0 without one: the range
+    // takes it in.
+    let base = groups.effective_baseline();
     let zero = FitExtent {
-        min: 0.0,
-        max: 0.0,
-        min_positive: None,
+        min: base,
+        max: base,
+        min_positive: (base > 0.0).then_some(base),
     };
     let mut extent = FitExtent::EMPTY;
     if members().next().is_none() {
@@ -609,7 +681,7 @@ pub(crate) fn category_bar_value_extent_measured(
     }
     extent.union(&zero);
     match groups.mode {
-        CategoryBarMode::Grouped => {
+        CategoryBarMode::Grouped | CategoryBarMode::Superimposed => {
             for item in members() {
                 extent.union(&Chart::slot_extent(
                     pool,
@@ -638,8 +710,9 @@ pub(crate) fn category_bar_value_extent_measured(
                 };
             }
             if let Some([min, max]) = measured {
-                stack.min = min.min(0.0);
-                stack.max = max.max(0.0);
+                // The measured stacks run from 0: they start at the base.
+                stack.min = base + min.min(0.0);
+                stack.max = base + max.max(0.0);
             }
             extent.union(&stack);
         }
@@ -686,22 +759,196 @@ pub fn range_bar_extents(
         value.union(&Chart::slot_extent(pool, &w.low)?);
         value.union(&Chart::slot_extent(pool, &w.high)?);
     }
-    if let Some(width) = bars.slot_width {
-        let positions = Chart::slot_extent(pool, &item.x_column)?;
-        if positions.min.is_finite() && positions.max.is_finite() {
-            let (min, max) = (positions.min - width * 0.5, positions.max + width * 0.5);
-            position.union(&FitExtent {
-                min,
-                max,
-                min_positive: if min > 0.0 {
-                    Some(min)
-                } else {
-                    (max > 0.0).then_some(max)
-                },
-            });
+    position.union(&slot_position_extent(
+        pool,
+        &item.x_column,
+        bars.slot_width,
+        bars.slot_decades,
+    )?);
+    Ok((value, position, groups.direction))
+}
+
+/// The extent a range bar or box series' slots span along a numeric
+/// position axis (#900), from the positions column's scalar statistics:
+/// its positions grown by half a `width` on each side on a linear axis,
+/// or scaled by `10^(±decades/2)` on a logarithmic one (from its smallest
+/// positive position). Empty on a categorical axis (neither set), which
+/// no fit moves.
+pub(crate) fn slot_position_extent(
+    pool: &ColumnPool,
+    positions: &str,
+    width: Option<f64>,
+    decades: Option<f64>,
+) -> Result<FitExtent> {
+    if width.is_none() && decades.is_none() {
+        return Ok(FitExtent::EMPTY);
+    }
+    let stats = Chart::slot_extent(pool, positions)?;
+    let (min, max) = match (width, decades) {
+        (_, Some(decades)) => {
+            let Some(low) = stats.min_positive else {
+                return Ok(FitExtent::EMPTY);
+            };
+            let ratio = 10f64.powf(decades * 0.5);
+            (low / ratio, stats.max * ratio)
+        }
+        (Some(width), None) => (stats.min - width * 0.5, stats.max + width * 0.5),
+        (None, None) => return Ok(FitExtent::EMPTY),
+    };
+    if !(min.is_finite() && max.is_finite()) {
+        return Ok(FitExtent::EMPTY);
+    }
+    Ok(FitExtent {
+        min,
+        max,
+        min_positive: if min > 0.0 {
+            Some(min)
+        } else {
+            (max > 0.0).then_some(max)
+        },
+    })
+}
+
+/// The x and y extents of a ribbon series (#649), from the pool's scalar
+/// statistics: the along axis spans every end's bounds, the lane axis its
+/// fixed lanes and lane columns. An arc's rise off its lane is a pixel
+/// amount of the drawn curve, which no column statistic holds. A series
+/// that is not a ribbon gives empty extents.
+#[cfg(feature = "ribbon")]
+pub(crate) fn ribbon_extents(
+    pool: &(impl AsRef<ColumnPool> + ?Sized),
+    config: &Config,
+    item: &SeriesConfig,
+) -> Result<(FitExtent, FitExtent)> {
+    let pool = pool.as_ref();
+    let mut along = FitExtent::EMPTY;
+    let mut lane = FitExtent::EMPTY;
+    let Some(ribbon) = item.render_type.ribbon() else {
+        return Ok((along, lane));
+    };
+    // A flow (#678, #677): the node series spans the layout, from its
+    // column's node totals; its links stay inside it.
+    if let Some(flow) = &ribbon.flow {
+        let Some((nodes, layout)) = ribbon.flow_node_part() else {
+            return Ok((along, lane));
+        };
+        let Some(resident) = pool.flow(&flow.column) else {
+            return Ok((along, lane));
+        };
+        let turn = crate::data_render::ribbon::polar_turn(config);
+        let places =
+            crate::data_render::ribbon::FlowPlaces::new(resident.stats(), nodes, layout, turn);
+        let ((x0, x1), (y0, y1)) = places.extents();
+        let extent = |min: f64, max: f64| FitExtent {
+            min,
+            max,
+            min_positive: if min > 0.0 {
+                Some(min)
+            } else {
+                (max > 0.0).then_some(max)
+            },
+        };
+        return Ok((extent(x0, x1), extent(y0, y1)));
+    }
+    for end in ribbon.ends() {
+        along.union(&Chart::slot_extent(pool, &end.start)?);
+        if let Some(id) = &end.end {
+            along.union(&Chart::slot_extent(pool, id)?);
+        }
+        match &end.lane {
+            model::ribbon::RibbonLane::Fixed(value) if value.is_finite() => {
+                lane.union(&FitExtent {
+                    min: *value,
+                    max: *value,
+                    min_positive: (*value > 0.0).then_some(*value),
+                })
+            }
+            model::ribbon::RibbonLane::Column(id) => lane.union(&Chart::slot_extent(pool, id)?),
+            // A non-finite fixed lane, or a lane kind this renderer does
+            // not know (refused by `validate`), adds nothing.
+            _ => {}
         }
     }
-    Ok((value, position, groups.direction))
+    Ok(match ribbon.along {
+        model::ribbon::RibbonAxis::Y => (lane, along),
+        _ => (along, lane),
+    })
+}
+
+/// The extents a tile matrix series `item` of `config` covers (#648), from
+/// the pool's scalar statistics: on a numeric axis its cells, index `p`
+/// spanning `p - 0.5..p + 0.5`, from the index column's range (in the dense
+/// layout from its column and row counts); a categorical axis, which no
+/// fit moves, gives the empty extent. Nothing per entry is read back.
+#[cfg(feature = "tile_matrix")]
+pub(crate) fn tile_matrix_extents(
+    pool: &(impl AsRef<ColumnPool> + ?Sized),
+    config: &Config,
+    item: &SeriesConfig,
+) -> Result<(FitExtent, FitExtent)> {
+    let pool = pool.as_ref();
+    let Some(tiles) = item.render_type.tile_matrix() else {
+        return Ok((FitExtent::EMPTY, FitExtent::EMPTY));
+    };
+    let overlay = match config.layer_of_series(&item.series_id) {
+        LayerRef::Overlay(index) | LayerRef::SubplotOverlay(_, index) => Some(index),
+        _ => None,
+    };
+    let (x_axis, y_axis) = config.series_chart(&item.series_id).scaling_axes(overlay);
+    let cells = |min: f64, max: f64| {
+        if !(min.is_finite() && max.is_finite() && min <= max) {
+            return FitExtent::EMPTY;
+        }
+        let (min, max) = (min - 0.5, max + 0.5);
+        FitExtent {
+            min,
+            max,
+            min_positive: if min > 0.0 {
+                Some(min)
+            } else {
+                (max > 0.0).then_some(max)
+            },
+        }
+    };
+    let (x, y) = match tiles.dense_columns {
+        Some(columns) => {
+            let len = match tiles.extra_columns().next() {
+                Some(id) => {
+                    pool.slot(id)
+                        .ok_or_else(|| FiggyError::UnknownColumn { id: id.to_string() })?
+                        .len_values
+                }
+                None => 0,
+            };
+            let columns = u64::from(columns.max(1));
+            let rows = (len as u64).div_ceil(columns);
+            if len == 0 {
+                (FitExtent::EMPTY, FitExtent::EMPTY)
+            } else {
+                (
+                    cells(0.0, (columns - 1) as f64),
+                    cells(0.0, (rows - 1) as f64),
+                )
+            }
+        }
+        None => {
+            let x = Chart::slot_extent(pool, &item.x_column)?;
+            let y = Chart::slot_extent(pool, &item.y_column)?;
+            (cells(x.min, x.max), cells(y.min, y.max))
+        }
+    };
+    Ok((
+        if x_axis.categories.is_some() {
+            FitExtent::EMPTY
+        } else {
+            x
+        },
+        if y_axis.categories.is_some() {
+            FitExtent::EMPTY
+        } else {
+            y
+        },
+    ))
 }
 
 /// The value-axis extent of the box plots `layer` of `config` draws, from
@@ -787,16 +1034,47 @@ pub fn box_plot_value_extent(
     Ok((extent, groups.direction))
 }
 
+/// The leaf-axis and depth-axis extents a tree series fits (#646): its
+/// leaf slots `0..leaves` and its depths, the distance column's range (0
+/// included, the root's side) or the edge counts `0..=max_depth` of a
+/// cladogram. Display parameters from the columns' statistics (rule 1).
+pub(crate) fn tree_fit_extents(
+    pool: &(impl AsRef<ColumnPool> + ?Sized),
+    series: &SeriesConfig,
+    tree: &model::hierarchy::TreeSeries,
+) -> Result<(FitExtent, FitExtent)> {
+    let pool = pool.as_ref();
+    let id = tree.tree_column(series);
+    let stats = pool
+        .tree_stats(id)
+        .ok_or_else(|| FiggyError::UnknownColumn { id: id.to_string() })?;
+    let span = |lo: f64, hi: f64| FitExtent {
+        min: lo,
+        max: hi,
+        min_positive: [lo, hi].into_iter().filter(|v| *v > 0.0).reduce(f64::min),
+    };
+    let leaf = span(0.0, f64::from(stats.leaves.saturating_sub(1)));
+    let depth = match (tree.depth, tree.distance_column(series)) {
+        (model::hierarchy::TreeDepth::Distance, Some(column)) => {
+            let mut depth = Chart::slot_extent(pool, column)?;
+            depth.union(&FitExtent::point(0.0));
+            depth
+        }
+        _ => span(0.0, f64::from(stats.max_depth)),
+    };
+    Ok((leaf, depth))
+}
+
 /// The x and y extents a Feynman series fits: the bounding box of its
 /// vertices' positions, committed or laid out (#234). A display parameter
 /// read from the SSOT. `None` for any other series and for a diagram
 /// without vertices.
+#[cfg_attr(not(feature = "feynman"), allow(unused_variables))]
 pub(crate) fn feynman_fit_extents(item: &SeriesConfig) -> Result<Option<(FitExtent, FitExtent)>> {
     let Some(diagram) = item.render_type.feynman() else {
         return Ok(None);
     };
-    let Some(box_) = diagram
-        .extent()
+    let Some(box_) = crate::kind_call!("feynman", Option<[[f64; 2]; 2]>, diagram.extent())
         .map_err(|error| crate::renderer::feynman_error(&item.series_id, error))?
     else {
         return Ok(None);
@@ -1042,8 +1320,14 @@ impl Chart {
     /// converted with its `text_sizes`) is fitted here, once, with the
     /// font its draw style renders ([`crate::layout::auto_layout`]): the
     /// chart is created with the layout it draws. A `Fixed` config is kept
-    /// exactly as given. No draw or export fits the layout.
-    pub fn new(config: Config) -> Self {
+    /// exactly as given, except that docked tracks (#647) are placed
+    /// beside their parents as the renderer places a registered chart's
+    /// ([`Config::place_docked_tracks`]): a track that would start past
+    /// the document's top or left edge shifts every chart area by the
+    /// overshoot, which a draw of the unplaced document cannot do. No draw
+    /// or export fits the layout.
+    pub fn new(mut config: Config) -> Self {
+        config.place_docked_tracks();
         let mut chart = Self::stored(config);
         chart.refit_kept_layout();
         chart
@@ -1608,6 +1892,38 @@ impl Chart {
         })
     }
 
+    /// The extent of ragged column `id`'s values (#650), from its values
+    /// member column's statistics, as [`Self::slot_extent`] reads a
+    /// column's.
+    pub(crate) fn ragged_extent(
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
+        id: &str,
+    ) -> Result<FitExtent> {
+        let pool = pool.as_ref();
+        let ragged = pool
+            .ragged(id)
+            .ok_or_else(|| FiggyError::UnknownColumn { id: id.to_string() })?;
+        Self::slot_extent(pool, &ragged.slot().values)
+    }
+
+    /// The value extent of fish column `id` (#674): from 0 to the height of
+    /// the band its roots share, the largest total of the roots over the
+    /// times (`FishStats::extent`).
+    pub(crate) fn fish_extent(
+        pool: &(impl AsRef<ColumnPool> + ?Sized),
+        id: &str,
+    ) -> Result<FitExtent> {
+        let stats = pool
+            .as_ref()
+            .fish_stats(id)
+            .ok_or_else(|| FiggyError::UnknownColumn { id: id.to_string() })?;
+        Ok(FitExtent {
+            min: 0.0,
+            max: stats.extent,
+            min_positive: (stats.extent > 0.0).then_some(stats.extent),
+        })
+    }
+
     /// Fit the X axis to a prepared [`FitExtent`] — the shared tail of every
     /// auto-fit path. Hosts with an already-prepared extent, including the
     /// web exact-series reducer, call this directly. An extent with no span
@@ -1915,11 +2231,16 @@ impl Chart {
             if cfg.render_type.range_links().is_some() {
                 continue;
             }
+            // Edges join their nodes (#669): their columns are node rows,
+            // not coordinates, and the node series fits the axes.
+            if cfg.render_type.edges().is_some() {
+                continue;
+            }
             // A category bar series fits its value axis to its group's bars;
             // its category positions sit on a categorical axis no fit moves.
             // The group's extent is one for all its members, read at the
             // first one, so a measured stack is dispatched once per group.
-            if cfg.render_type.category_bars().is_some() {
+            if cfg!(feature = "bar") && cfg.render_type.category_bars().is_some() {
                 let own = self.config.layer_of_series(&cfg.series_id);
                 let leader = series.iter().find(|item| {
                     include(item)
@@ -1950,7 +2271,7 @@ impl Chart {
             }
             // A range bar series fits its value axis to its ends and
             // whiskers, and a numeric position axis to its slots.
-            if cfg.render_type.range_bars().is_some() {
+            if cfg!(feature = "bar") && cfg.render_type.range_bars().is_some() {
                 let (value, position, direction) = range_bar_extents(pool, &self.config, cfg)?;
                 let (along_x, along_y) = match direction {
                     crate::data_config::CategoryBarDirection::Vertical => (position, value),
@@ -1964,18 +2285,107 @@ impl Chart {
                 }
                 continue;
             }
+            // A ribbon fits its along axis to its ends' bounds and its lane
+            // axis to its lanes (#649).
+            #[cfg(feature = "ribbon")]
+            if cfg.render_type.ribbon().is_some() {
+                let (own_x, own_y) = ribbon_extents(pool, &self.config, cfg)?;
+                if fit_x {
+                    x.union(&own_x);
+                }
+                if fit_y {
+                    y.union(&own_y);
+                }
+                continue;
+            }
+            // A tree fits its leaf axis to its leaf slots and its depth axis
+            // to its depths (#646): the tree column's and the distance
+            // column's statistics, read without a rescan.
+            if let Some(tree) = cfg.render_type.tree() {
+                let (leaf, depth) = tree_fit_extents(pool, cfg, tree)?;
+                let (along_x, along_y) = match tree.depth_axis {
+                    model::hierarchy::TreeAxis::Y => (leaf, depth),
+                    _ => (depth, leaf),
+                };
+                if fit_x {
+                    x.union(&along_x);
+                }
+                if fit_y {
+                    y.union(&along_y);
+                }
+                continue;
+            }
+            // A tile matrix fits a numeric axis to its cells (#648).
+            #[cfg(feature = "tile_matrix")]
+            if cfg.render_type.tile_matrix().is_some() {
+                let (own_x, own_y) = tile_matrix_extents(pool, &self.config, cfg)?;
+                if fit_x {
+                    x.union(&own_x);
+                }
+                if fit_y {
+                    y.union(&own_y);
+                }
+                continue;
+            }
             // A box plot series fits its value axis to its records' and
-            // outliers' statistics; its positions sit on a categorical axis.
-            if cfg.render_type.box_plot().is_some() {
+            // outliers' statistics, and a numeric position axis to its
+            // slots (#900); a categorical one no fit moves.
+            if let Some(boxes) = cfg.render_type.box_plot().filter(|_| cfg!(feature = "bar")) {
                 let own = self.config.layer_of_series(&cfg.series_id);
                 let (extent, direction) =
                     box_plot_value_extent(pool, &self.config, own, std::slice::from_ref(cfg))?;
-                match direction {
-                    crate::data_config::CategoryBarDirection::Vertical if fit_y => y.union(&extent),
-                    crate::data_config::CategoryBarDirection::Horizontal if fit_x => {
-                        x.union(&extent)
-                    }
-                    _ => {}
+                let position = slot_position_extent(
+                    pool,
+                    cfg.box_plot_columns().0,
+                    boxes.slot_width,
+                    boxes.slot_decades,
+                )?;
+                let (along_x, along_y) = match direction {
+                    crate::data_config::CategoryBarDirection::Vertical => (position, extent),
+                    crate::data_config::CategoryBarDirection::Horizontal => (extent, position),
+                };
+                if fit_x {
+                    x.union(&along_x);
+                }
+                if fit_y {
+                    y.union(&along_y);
+                }
+                continue;
+            }
+            // A fish series (#674) spans its time column and, from 0, its
+            // fish column's shared band.
+            if cfg.render_type.fish().is_some() {
+                if fit_x {
+                    x.union(&Self::slot_extent(pool, &cfg.x_column)?);
+                }
+                if fit_y {
+                    y.union(&Self::fish_extent(pool, &cfg.y_column)?);
+                }
+                continue;
+            }
+            // A polygon series' x is a ragged column (#650): its values are
+            // every vertex's x.
+            if cfg.render_type.polygons().is_some() {
+                if fit_x {
+                    x.union(&Self::ragged_extent(pool, &cfg.x_column)?);
+                }
+                if fit_y {
+                    y.union(&Self::slot_extent(pool, &cfg.y_column)?);
+                }
+                continue;
+            }
+            // A diagonal field (#663) fits the diamonds it draws, from both
+            // coordinate columns.
+            if crate::data_render::field_is_diagonal(&cfg.render_type) && (fit_x || fit_y) {
+                let (own_x, own_y) = diagonal_fit_extents(
+                    Self::slot_extent(pool, &cfg.x_column)?,
+                    Self::slot_extent(pool, &cfg.y_column)?,
+                );
+                if fit_x {
+                    x.union(&own_x);
+                }
+                if fit_y {
+                    y.union(&own_y);
                 }
                 continue;
             }
@@ -2015,7 +2425,9 @@ impl Chart {
                     y.union(&member_y);
                 }
             }
-            if let DataRenderType::Histogram(HistogramSeries { bar, .. }) = &cfg.render_type {
+            if let DataRenderType::Histogram(HistogramSeries { bar, .. }) = &cfg.render_type
+                && cfg!(feature = "bar")
+            {
                 let baseline = FitExtent {
                     min: bar.baseline,
                     max: bar.baseline,
@@ -2362,7 +2774,8 @@ impl Chart {
 
     /// The heights a `Data`-scaled 3D point vector's tips can reach, from
     /// its anchor heights' extent and its `w` column's statistics:
-    /// `[z_min + f·w_min, z_max + f·w_max]`, ordered for a negative factor.
+    /// `[z_min + f·w_min, z_max + f·w_max]`, ordered for a negative factor,
+    /// for a tail pivot; a middle or tip pivot shifts both ends (#712).
     /// A display parameter (rule 1): a superset of the tips, never the tips.
     /// `None` for any other series.
     fn vector_tip_heights(
@@ -2383,19 +2796,29 @@ impl Chart {
             return Ok(None);
         };
         let w = Self::slot_extent(pool, w)?;
-        let (low, high) = if factor >= 0.0 {
-            (w.min, w.max)
-        } else {
-            (w.max, w.min)
-        };
-        let min = anchors.min + factor * low;
-        let max = anchors.max + factor * high;
-        if !(min.is_finite() && max.is_finite()) {
-            return Ok(None);
+        // The pivot shifts the arrow along `w` (#712): its tail and tip are
+        // the anchor plus `tail · w` and `tip · w`, so the bound holds both.
+        let (tail, tip) = crate::renderer::vector_arrow_factors(factor, style.pivot);
+        let mut ends: Option<FitExtent> = None;
+        for c in [tail, tip] {
+            let (low, high) = if c >= 0.0 {
+                (w.min, w.max)
+            } else {
+                (w.max, w.min)
+            };
+            let min = anchors.min + c * low;
+            let max = anchors.max + c * high;
+            if !(min.is_finite() && max.is_finite()) {
+                return Ok(None);
+            }
+            let mut end = FitExtent::point(min);
+            end.union(&FitExtent::point(max));
+            match &mut ends {
+                Some(ends) => ends.union(&end),
+                None => ends = Some(end),
+            }
         }
-        let mut tips = FitExtent::point(min);
-        tips.union(&FitExtent::point(max));
-        Ok(Some(tips))
+        Ok(ends)
     }
 
     /// The `x` and `y` extents of series `series_id` of `config` as they are
@@ -2979,6 +3402,7 @@ mod tests {
                     .with_segments(broken),
                 box_style: None,
                 align: Default::default(),
+                angle_degrees: None,
             },
         ));
         assert!(matches!(

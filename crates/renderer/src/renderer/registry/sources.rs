@@ -23,7 +23,7 @@ impl Renderer {
         id: impl Into<RecordId>,
         source: &RecordSource<'_>,
     ) -> Result<RecordId> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let id = id.into();
         self.reject_streamed_composite(&id, "a record")?;
         let old = self
@@ -82,7 +82,7 @@ impl Renderer {
         id: impl Into<RaggedId>,
         source: &RaggedSource<'_>,
     ) -> Result<RaggedId> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let id = id.into();
         self.reject_streamed_composite(&id, "a ragged column")?;
         let old = self
@@ -126,7 +126,7 @@ impl Renderer {
     }
 
     pub(super) fn remove_record_unreported(&mut self, id: &str) -> Result<bool> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let Some(record) = self.pool.record(id) else {
             return Ok(false);
         };
@@ -163,7 +163,7 @@ impl Renderer {
     }
 
     pub(super) fn remove_ragged_unreported(&mut self, id: &str) -> Result<bool> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let Some(ragged) = self.pool.ragged(id) else {
             return Ok(false);
         };
@@ -206,7 +206,7 @@ impl Renderer {
         id: impl Into<TriangleId>,
         source: &TriangleSource<'_>,
     ) -> Result<TriangleId> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let id = id.into();
         self.reject_streamed_composite(&id, "a triangle index column")?;
         let old = self
@@ -250,7 +250,7 @@ impl Renderer {
     }
 
     pub(super) fn remove_triangles_unreported(&mut self, id: &str) -> Result<bool> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let Some(triangles) = self.pool.triangles(id) else {
             return Ok(false);
         };
@@ -260,6 +260,400 @@ impl Renderer {
         let invalidation = self.prepare_columns_invalidation(changed.iter().copied())?;
         let (picker_state, chart_states) = (&mut self.picker, &self.chart_states);
         let picker = self.pool.remove_triangles_with(id, move |pool| {
+            prepare_picker_for_pool_mutation(picker_state, pool, chart_states, false, changed)
+        })?;
+        let Some(picker) = picker else {
+            return Ok(false);
+        };
+        invalidation.publish(&mut self.chart_states, &mut self.visual_revision);
+        if let Some(picker) = picker {
+            picker.commit();
+        }
+        self.pending_defrag = true;
+        Ok(true)
+    }
+
+    /// Insert or replace the tree column `id` (#646): one row per node, in
+    /// pre-order, each its parent's row or [`crate::TREE_ROOT`]. The
+    /// renderer reads the parent source once, in row order, while it lays
+    /// the tree out into the column's one member (its layout record), and
+    /// rejects parents that are not integers, out of order, not in
+    /// pre-order or that do not start with a root (`ColumnPool::upsert_tree`).
+    /// Resident only, as [`Self::upsert_record`]; a streamed id is refused,
+    /// and a build without the `hierarchy` feature refuses every tree.
+    pub fn upsert_tree(
+        &mut self,
+        id: impl Into<crate::data_render::TreeId>,
+        source: &crate::TreeSource<'_>,
+    ) -> Result<crate::data_render::TreeId> {
+        let result = self.upsert_tree_unreported(id, source);
+        self.reported(result)
+    }
+
+    pub(super) fn upsert_tree_unreported(
+        &mut self,
+        id: impl Into<crate::data_render::TreeId>,
+        source: &crate::TreeSource<'_>,
+    ) -> Result<crate::data_render::TreeId> {
+        self.check_device_and_pool()?;
+        let id = id.into();
+        // A build without trees draws none, so it holds no tree column
+        // either (#620).
+        if !cfg!(feature = "hierarchy") {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: id,
+                kind: crate::RuleKind::FeatureDisabled {
+                    feature: "hierarchy".into(),
+                },
+            });
+        }
+        if self.streaming_sources.contains_key(&id) {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: id.clone(),
+                kind: crate::RuleKind::StreamedTree,
+            });
+        }
+        let old = self.pool.tree(&id).map(|tree| tree.slot().record.clone());
+        let changed_ids = match old.as_deref() {
+            Some(record) => [id.as_str(), record],
+            None => [id.as_str(), ""],
+        };
+        let replaced = old.is_some();
+        let changed = &changed_ids[..if replaced { 2 } else { 1 }];
+        let invalidation = self.prepare_columns_invalidation(changed.iter().copied())?;
+        let ctx = pool_alloc_ctx(&self.device, &self.queue, &self.gpu_ledger);
+        let (picker_state, chart_states) = (&mut self.picker, &self.chart_states);
+        let (relocated, picker) =
+            self.pool
+                .upsert_tree_with(id.clone(), source, ctx, move |pool, relocated| {
+                    let picker = prepare_picker_for_pool_mutation(
+                        picker_state,
+                        pool,
+                        chart_states,
+                        relocated,
+                        changed,
+                    )?;
+                    Ok((relocated, picker))
+                })?;
+        invalidation.publish(&mut self.chart_states, &mut self.visual_revision);
+        if let Some(picker) = picker {
+            picker.commit();
+        }
+        self.settle_composite_defrag(relocated, replaced);
+        Ok(id)
+    }
+
+    /// Delete the tree column `id` and free its member column. `false` when
+    /// no such column is resident.
+    pub fn remove_tree(&mut self, id: &str) -> Result<bool> {
+        let result = self.remove_tree_unreported(id);
+        self.reported(result)
+    }
+
+    pub(super) fn remove_tree_unreported(&mut self, id: &str) -> Result<bool> {
+        self.check_device_and_pool()?;
+        let Some(tree) = self.pool.tree(id) else {
+            return Ok(false);
+        };
+        let record = tree.slot().record.clone();
+        let changed_ids = [id, record.as_str()];
+        let changed = &changed_ids[..];
+        let invalidation = self.prepare_columns_invalidation(changed.iter().copied())?;
+        let (picker_state, chart_states) = (&mut self.picker, &self.chart_states);
+        let picker = self.pool.remove_tree_with(id, move |pool| {
+            prepare_picker_for_pool_mutation(picker_state, pool, chart_states, false, changed)
+        })?;
+        let Some(picker) = picker else {
+            return Ok(false);
+        };
+        invalidation.publish(&mut self.chart_states, &mut self.visual_revision);
+        if let Some(picker) = picker {
+            picker.commit();
+        }
+        self.pending_defrag = true;
+        Ok(true)
+    }
+
+    /// Insert or replace the flow column `id` (#678 Sankey, #677 chord): one
+    /// link per row, a source node, a target node and a weight. The
+    /// renderer reads the three sources once, while it lays the links out
+    /// into the column's one member (its layout record): each link's place
+    /// inside its nodes, in row order. It keeps each node's inflow and
+    /// outflow on the CPU ([`crate::FlowStats`]) and nothing per link. A
+    /// ribbon series with [`model::ribbon::RibbonSeries::flow`] draws it.
+    /// Resident only: a streamed id is refused, and a build without the
+    /// `ribbon` feature refuses every flow column.
+    pub fn upsert_flow(
+        &mut self,
+        id: impl Into<crate::data_render::FlowId>,
+        source: &crate::FlowSource<'_>,
+    ) -> Result<crate::data_render::FlowId> {
+        let result = self.upsert_flow_unreported(id, source);
+        self.reported(result)
+    }
+
+    pub(super) fn upsert_flow_unreported(
+        &mut self,
+        id: impl Into<crate::data_render::FlowId>,
+        source: &crate::FlowSource<'_>,
+    ) -> Result<crate::data_render::FlowId> {
+        self.health.check()?;
+        let id = id.into();
+        if !cfg!(feature = "ribbon") {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: id,
+                kind: crate::RuleKind::FeatureDisabled {
+                    feature: "ribbon".into(),
+                },
+            });
+        }
+        if self.streaming_sources.contains_key(&id) {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: id.clone(),
+                kind: crate::RuleKind::StreamedFlow,
+            });
+        }
+        let old = self.pool.flow(&id).map(|flow| flow.slot().record.clone());
+        let changed_ids = match old.as_deref() {
+            Some(record) => [id.as_str(), record],
+            None => [id.as_str(), ""],
+        };
+        let replaced = old.is_some();
+        let changed = &changed_ids[..if replaced { 2 } else { 1 }];
+        let invalidation = self.prepare_columns_invalidation(changed.iter().copied())?;
+        let ctx = pool_alloc_ctx(&self.device, &self.queue, &self.gpu_ledger);
+        let (picker_state, chart_states) = (&mut self.picker, &self.chart_states);
+        let (relocated, picker) =
+            self.pool
+                .upsert_flow_with(id.clone(), source, ctx, move |pool, relocated| {
+                    let picker = prepare_picker_for_pool_mutation(
+                        picker_state,
+                        pool,
+                        chart_states,
+                        relocated,
+                        changed,
+                    )?;
+                    Ok((relocated, picker))
+                })?;
+        invalidation.publish(&mut self.chart_states, &mut self.visual_revision);
+        if let Some(picker) = picker {
+            picker.commit();
+        }
+        self.settle_composite_defrag(relocated, replaced);
+        Ok(id)
+    }
+
+    /// Delete the flow column `id` and free its member column. `false` when
+    /// no such column is resident.
+    pub fn remove_flow(&mut self, id: &str) -> Result<bool> {
+        let result = self.remove_flow_unreported(id);
+        self.reported(result)
+    }
+
+    pub(super) fn remove_flow_unreported(&mut self, id: &str) -> Result<bool> {
+        self.health.check()?;
+        let Some(flow) = self.pool.flow(id) else {
+            return Ok(false);
+        };
+        let record = flow.slot().record.clone();
+        let changed_ids = [id, record.as_str()];
+        let changed = &changed_ids[..];
+        let invalidation = self.prepare_columns_invalidation(changed.iter().copied())?;
+        let (picker_state, chart_states) = (&mut self.picker, &self.chart_states);
+        let picker = self.pool.remove_flow_with(id, move |pool| {
+            prepare_picker_for_pool_mutation(picker_state, pool, chart_states, false, changed)
+        })?;
+        let Some(picker) = picker else {
+            return Ok(false);
+        };
+        invalidation.publish(&mut self.chart_states, &mut self.visual_revision);
+        if let Some(picker) = picker {
+            picker.commit();
+        }
+        self.pending_defrag = true;
+        Ok(true)
+    }
+
+    /// Insert or replace the fish column `id` (#674): one row per clone, in
+    /// pre-order, each its parent's row or [`crate::TREE_ROOT`] and then its
+    /// fraction at each of `source.times` times ([`crate::FishSource`]). The
+    /// renderer reads the rows once, in order, while it lays the clones out
+    /// into the column's one member (its layout record), and rejects rows
+    /// that are not laid out as `FishSource` describes
+    /// (`ColumnPool::upsert_fish`). Resident only; a streamed id is refused,
+    /// and a build without the `hierarchy` feature refuses every fish.
+    pub fn upsert_fish(
+        &mut self,
+        id: impl Into<crate::data_render::TreeId>,
+        source: &crate::FishSource<'_>,
+    ) -> Result<crate::data_render::TreeId> {
+        let result = self.upsert_fish_unreported(id, source);
+        self.reported(result)
+    }
+
+    pub(super) fn upsert_fish_unreported(
+        &mut self,
+        id: impl Into<crate::data_render::TreeId>,
+        source: &crate::FishSource<'_>,
+    ) -> Result<crate::data_render::TreeId> {
+        self.check_device()?;
+        let id = id.into();
+        // A build without fish plots draws none, so it holds no fish column
+        // either (#620).
+        if !cfg!(feature = "hierarchy") {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: id,
+                kind: crate::RuleKind::FeatureDisabled {
+                    feature: "hierarchy".into(),
+                },
+            });
+        }
+        if self.streaming_sources.contains_key(&id) {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: id.clone(),
+                kind: crate::RuleKind::StreamedFish,
+            });
+        }
+        let old = self.pool.fish(&id).map(|fish| fish.slot().record.clone());
+        let changed_ids = match old.as_deref() {
+            Some(record) => [id.as_str(), record],
+            None => [id.as_str(), ""],
+        };
+        let replaced = old.is_some();
+        let changed = &changed_ids[..if replaced { 2 } else { 1 }];
+        let invalidation = self.prepare_columns_invalidation(changed.iter().copied())?;
+        let ctx = pool_alloc_ctx(&self.device, &self.queue, &self.gpu_ledger);
+        let (picker_state, chart_states) = (&mut self.picker, &self.chart_states);
+        let (relocated, picker) =
+            self.pool
+                .upsert_fish_with(id.clone(), source, ctx, move |pool, relocated| {
+                    let picker = prepare_picker_for_pool_mutation(
+                        picker_state,
+                        pool,
+                        chart_states,
+                        relocated,
+                        changed,
+                    )?;
+                    Ok((relocated, picker))
+                })?;
+        invalidation.publish(&mut self.chart_states, &mut self.visual_revision);
+        if let Some(picker) = picker {
+            picker.commit();
+        }
+        self.settle_composite_defrag(relocated, replaced);
+        Ok(id)
+    }
+
+    /// Delete the fish column `id` and free its member column. `false` when
+    /// no such column is resident.
+    pub fn remove_fish(&mut self, id: &str) -> Result<bool> {
+        let result = self.remove_fish_unreported(id);
+        self.reported(result)
+    }
+
+    pub(super) fn remove_fish_unreported(&mut self, id: &str) -> Result<bool> {
+        self.check_device()?;
+        let Some(fish) = self.pool.fish(id) else {
+            return Ok(false);
+        };
+        let record = fish.slot().record.clone();
+        let changed_ids = [id, record.as_str()];
+        let changed = &changed_ids[..];
+        let invalidation = self.prepare_columns_invalidation(changed.iter().copied())?;
+        let (picker_state, chart_states) = (&mut self.picker, &self.chart_states);
+        let picker = self.pool.remove_fish_with(id, move |pool| {
+            prepare_picker_for_pool_mutation(picker_state, pool, chart_states, false, changed)
+        })?;
+        let Some(picker) = picker else {
+            return Ok(false);
+        };
+        invalidation.publish(&mut self.chart_states, &mut self.visual_revision);
+        if let Some(picker) = picker {
+            picker.commit();
+        }
+        self.pending_defrag = true;
+        Ok(true)
+    }
+
+    /// Insert or replace the row set column `id` (#651): the rows of a
+    /// series to highlight, which a series names in
+    /// `SeriesConfig::highlight_rows`. The rows upload as one `u32` lane
+    /// each (4 bytes per row, the only copy); the write observer rejects a
+    /// row that is not an integer in `0..=u32::MAX`
+    /// (`ColumnPool::upsert_row_set`). Any order, duplicates allowed, and an
+    /// empty set holds no bytes. Several series and charts may name one
+    /// set. Resident only, as [`Self::upsert_record`]: a host that links
+    /// charts writes the rows `selected_rows` reports, mapped as it needs,
+    /// here.
+    pub fn upsert_row_set(
+        &mut self,
+        id: impl Into<ColumnId>,
+        source: &RowSetSource<'_>,
+    ) -> Result<ColumnId> {
+        let result = self.upsert_row_set_unreported(id, source);
+        self.reported(result)
+    }
+
+    pub(super) fn upsert_row_set_unreported(
+        &mut self,
+        id: impl Into<ColumnId>,
+        source: &RowSetSource<'_>,
+    ) -> Result<ColumnId> {
+        self.check_device()?;
+        let id = id.into();
+        self.reject_streamed_composite(&id, "a row set column")?;
+        let old = self
+            .pool
+            .row_set(&id)
+            .and_then(|row_set| row_set.slot().rows.clone());
+        let replaced = self.pool.row_set(&id).is_some();
+        let changed_ids = match old.as_deref() {
+            Some(rows) => [id.as_str(), rows],
+            None => [id.as_str(), ""],
+        };
+        let changed = &changed_ids[..if old.is_some() { 2 } else { 1 }];
+        let invalidation = self.prepare_columns_invalidation(changed.iter().copied())?;
+        let ctx = pool_alloc_ctx(&self.device, &self.queue, &self.gpu_ledger);
+        let (picker_state, chart_states) = (&mut self.picker, &self.chart_states);
+        let (relocated, picker) =
+            self.pool
+                .upsert_row_set_with(id.clone(), source, ctx, move |pool, relocated| {
+                    let picker = prepare_picker_for_pool_mutation(
+                        picker_state,
+                        pool,
+                        chart_states,
+                        relocated,
+                        changed,
+                    )?;
+                    Ok((relocated, picker))
+                })?;
+        invalidation.publish(&mut self.chart_states, &mut self.visual_revision);
+        if let Some(picker) = picker {
+            picker.commit();
+        }
+        self.settle_composite_defrag(relocated, replaced);
+        Ok(id)
+    }
+
+    /// Delete the row set column `id` and free its member column. `false`
+    /// when no such column is resident. A series that still names it draws
+    /// no highlight.
+    pub fn remove_row_set(&mut self, id: &str) -> Result<bool> {
+        let result = self.remove_row_set_unreported(id);
+        self.reported(result)
+    }
+
+    pub(super) fn remove_row_set_unreported(&mut self, id: &str) -> Result<bool> {
+        self.check_device()?;
+        let Some(row_set) = self.pool.row_set(id) else {
+            return Ok(false);
+        };
+        let rows = row_set.slot().rows.clone();
+        let changed_ids = [id, rows.as_deref().unwrap_or("")];
+        let changed = &changed_ids[..if rows.is_some() { 2 } else { 1 }];
+        let invalidation = self.prepare_columns_invalidation(changed.iter().copied())?;
+        let (picker_state, chart_states) = (&mut self.picker, &self.chart_states);
+        let picker = self.pool.remove_row_set_with(id, move |pool| {
             prepare_picker_for_pool_mutation(picker_state, pool, chart_states, false, changed)
         })?;
         let Some(picker) = picker else {
@@ -308,8 +702,30 @@ impl Renderer {
         self.reported(result)
     }
 
+    /// Remove several resident columns in one transaction (#794) and
+    /// cascade-remove every renderer-owned series that reads any of them,
+    /// as [`Self::remove_column`] does for one. Returns how many of `ids`
+    /// were registered and removed; an id that is not registered is
+    /// skipped.
+    ///
+    /// The pool's column table is planned once and every chart is visited
+    /// once, whatever the number of ids, where removing them one at a time
+    /// costs one table copy per id. All or nothing: an id twice, a record
+    /// member or monotonic envelope column, or a streamed source (rule 8;
+    /// [`Self::remove_column`] removes those) refuses the whole call and
+    /// leaves every column, chart and selection as it was.
+    pub fn remove_columns(&mut self, ids: &[&str]) -> Result<usize> {
+        let result = self.remove_columns_unreported(ids);
+        self.reported(result)
+    }
+
+    pub(super) fn remove_columns_unreported(&mut self, ids: &[&str]) -> Result<usize> {
+        self.check_device_and_pool()?;
+        self.remove_columns_impl(ids)
+    }
+
     pub(super) fn remove_column_unreported(&mut self, id: &str) -> Result<bool> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         self.remove_column_impl(id, None)
     }
 
@@ -335,7 +751,7 @@ impl Renderer {
         chart_id: ChartId,
         next_config: Config,
     ) -> Result<bool> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         // A config that moves a monotonic series' x mapping needs its
         // group's source, which this call does not lend (#271).
         let monotonic = self
@@ -358,5 +774,128 @@ impl Renderer {
             self.forget_monotonic_chart(chart_id);
         }
         result
+    }
+}
+
+/// The first category order on `config`'s axes, its overlays' and its
+/// subplots' at any depth, whose inverse table is not resident (#647).
+#[cfg(any(feature = "bar", feature = "tile_matrix"))]
+pub(in crate::renderer) fn missing_category_order(
+    pool: &ColumnPool,
+    config: &Config,
+) -> Option<Arc<[u32]>> {
+    let own = [
+        &config.top_x,
+        &config.bottom_x,
+        &config.left_y,
+        &config.right_y,
+    ];
+    let overlays = config
+        .overlays
+        .iter()
+        .flat_map(|overlay| [&overlay.x_axis, &overlay.y_axis]);
+    own.into_iter()
+        .chain(overlays)
+        .filter(|axis| axis.categories.is_some())
+        .filter_map(|axis| axis.category_order.as_ref())
+        .find(|order| !order.is_empty() && pool.order_table(order).is_none())
+        .cloned()
+        .or_else(|| {
+            config
+                .subplots
+                .iter()
+                .find_map(|subplot| missing_category_order(pool, &subplot.config))
+        })
+}
+
+impl Renderer {
+    /// Make the inverse table of every category order `config` draws on
+    /// resident, and release the tables of orders no one holds any more
+    /// (#647). One table per order allocation, shared by every series and
+    /// track drawn on it: an order already resident costs a lookup. Runs
+    /// before anything reads the tables (a prepare, a pick, an export);
+    /// a reorder is a new order `Arc`, so it uploads one table and no
+    /// column.
+    #[cfg(any(feature = "bar", feature = "tile_matrix"))]
+    pub(in crate::renderer) fn ensure_category_orders(&mut self, config: &Config) -> Result<()> {
+        self.release_stale_category_orders()?;
+        while let Some(order) = missing_category_order(&self.pool, config) {
+            self.insert_category_order(&order)?;
+        }
+        Ok(())
+    }
+
+    /// [`Self::ensure_category_orders`] for the registered chart `id`.
+    #[cfg(any(feature = "bar", feature = "tile_matrix"))]
+    pub(in crate::renderer) fn ensure_registered_category_orders(
+        &mut self,
+        id: ChartId,
+    ) -> Result<()> {
+        self.release_stale_category_orders()?;
+        while let Some(order) = self
+            .chart_states
+            .get(&id)
+            .and_then(|state| missing_category_order(&self.pool, &state.config))
+        {
+            self.insert_category_order(&order)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(not(any(feature = "bar", feature = "tile_matrix")))]
+    pub(in crate::renderer) fn ensure_category_orders(&mut self, _config: &Config) -> Result<()> {
+        Ok(())
+    }
+
+    #[cfg(not(any(feature = "bar", feature = "tile_matrix")))]
+    pub(in crate::renderer) fn ensure_registered_category_orders(
+        &mut self,
+        _id: ChartId,
+    ) -> Result<()> {
+        Ok(())
+    }
+
+    /// Upload `order`'s inverse table, as a composite member is uploaded:
+    /// the active picker is prepared against the final pool, and a
+    /// relocation the upload needed is settled.
+    #[cfg(any(feature = "bar", feature = "tile_matrix"))]
+    fn insert_category_order(&mut self, order: &Arc<[u32]>) -> Result<()> {
+        let ctx = pool_alloc_ctx(&self.device, &self.queue, &self.gpu_ledger);
+        let (picker_state, chart_states) = (&mut self.picker, &self.chart_states);
+        let inserted = self
+            .pool
+            .insert_order_table_with(order, ctx, move |pool, relocated| {
+                let picker = prepare_picker_for_pool_mutation(
+                    picker_state,
+                    pool,
+                    chart_states,
+                    relocated,
+                    &[],
+                )?;
+                Ok((relocated, picker))
+            })?;
+        if let Some((relocated, picker)) = inserted {
+            if let Some(picker) = picker {
+                picker.commit();
+            }
+            self.settle_composite_defrag(relocated, false);
+        }
+        Ok(())
+    }
+
+    /// Free the tables of orders that no configuration holds any more.
+    #[cfg(any(feature = "bar", feature = "tile_matrix"))]
+    fn release_stale_category_orders(&mut self) -> Result<()> {
+        while let Some(column) = self.pool.stale_order_table().map(str::to_owned) {
+            let (picker_state, chart_states) = (&mut self.picker, &self.chart_states);
+            let picker = self.pool.remove_order_table_with(&column, move |pool| {
+                prepare_picker_for_pool_mutation(picker_state, pool, chart_states, false, &[])
+            })?;
+            if let Some(Some(picker)) = picker {
+                picker.commit();
+            }
+            self.pending_defrag = true;
+        }
+        Ok(())
     }
 }

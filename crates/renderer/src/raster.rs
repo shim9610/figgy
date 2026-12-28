@@ -80,6 +80,22 @@ impl Paint {
         self
     }
 
+    /// Whether the paint strokes rather than fills.
+    pub(crate) fn is_stroke(&self) -> bool {
+        matches!(self.style, PaintStyle::Stroke)
+    }
+
+    /// The paint's colour, as tiny-skia paints it.
+    pub(crate) fn color(&self) -> tiny_skia::Color {
+        self.color
+    }
+
+    /// The stroke the canvas strokes a path with (#603: the GPU annotation
+    /// layer outlines its strokes with the same one).
+    pub(crate) fn stroke_spec(&self) -> Stroke {
+        self.stroke_params()
+    }
+
     fn shader_paint(&self) -> tiny_skia::Paint<'static> {
         let mut p = tiny_skia::Paint::default();
         p.set_color(self.color);
@@ -96,6 +112,24 @@ impl Paint {
                 .and_then(|d| StrokeDash::new(d.clone(), 0.0)),
             ..Stroke::default()
         }
+    }
+}
+
+/// The shape calls the selection box is drawn with: the CPU canvas paints
+/// them, the GPU annotation layer (#603) outlines and fills them the way
+/// the canvas would.
+pub(crate) trait Painter {
+    fn draw_rect(&mut self, x: f32, y: f32, w: f32, h: f32, paint: &Paint);
+    fn draw_polyline(&mut self, points: &[(f32, f32)], paint: &Paint);
+}
+
+impl Painter for Canvas {
+    fn draw_rect(&mut self, x: f32, y: f32, w: f32, h: f32, paint: &Paint) {
+        Canvas::draw_rect(self, x, y, w, h, paint);
+    }
+
+    fn draw_polyline(&mut self, points: &[(f32, f32)], paint: &Paint) {
+        Canvas::draw_polyline(self, points, paint);
     }
 }
 
@@ -198,6 +232,42 @@ impl Canvas {
         self.ts = self.ts.pre_concat(rotation);
     }
 
+    /// Stroke `path` with `paint`, its width bounded by the reach any pixel
+    /// can need (#713). Every point of the canvas lies within `reach`, the
+    /// diagonal of the canvas and the path's device bounds together, of
+    /// every point of the path, so a straight stroke `2 * reach` wide covers
+    /// the same pixels as any wider one; a wider stroke only builds outline
+    /// coordinates that overflow the rasteriser's fixed point and panic
+    /// inside tiny-skia. The bound keeps four times that reach, which also
+    /// keeps the miter and bevel corners of a joined path. A non-finite
+    /// width or reach draws nothing.
+    fn stroke(&mut self, path: &tiny_skia::Path, paint: &Paint) {
+        let mut stroke = paint.stroke_params();
+        let b = path.bounds();
+        let mut corners = [
+            tiny_skia::Point::from_xy(b.left(), b.top()),
+            tiny_skia::Point::from_xy(b.right(), b.top()),
+            tiny_skia::Point::from_xy(b.left(), b.bottom()),
+            tiny_skia::Point::from_xy(b.right(), b.bottom()),
+        ];
+        self.ts.map_points(&mut corners);
+        let (mut x0, mut y0) = (0.0f32, 0.0f32);
+        let (mut x1, mut y1) = (self.pix.width() as f32, self.pix.height() as f32);
+        for p in corners {
+            (x0, y0) = (x0.min(p.x), y0.min(p.y));
+            (x1, y1) = (x1.max(p.x), y1.max(p.y));
+        }
+        let reach = (x1 - x0).hypot(y1 - y0);
+        if !(reach.is_finite() && stroke.width.is_finite()) {
+            return;
+        }
+        // The transform only translates and rotates (`translate`,
+        // `rotate_at`), so the device reach is the reach in path units.
+        stroke.width = stroke.width.min(4.0 * reach);
+        self.pix
+            .stroke_path(path, &paint.shader_paint(), &stroke, self.ts, None);
+    }
+
     // Primitives.
 
     pub fn draw_line(&mut self, p0: (f32, f32), p1: (f32, f32), paint: &Paint) {
@@ -205,13 +275,7 @@ impl Canvas {
         pb.move_to(p0.0, p0.1);
         pb.line_to(p1.0, p1.1);
         let Some(path) = pb.finish() else { return };
-        self.pix.stroke_path(
-            &path,
-            &paint.shader_paint(),
-            &paint.stroke_params(),
-            self.ts,
-            None,
-        );
+        self.stroke(&path, paint);
     }
 
     /// Stroke a connected polyline through `points` as **one** path: vertices
@@ -235,13 +299,7 @@ impl Canvas {
             }
         }
         let Some(path) = pb.finish() else { return };
-        self.pix.stroke_path(
-            &path,
-            &paint.shader_paint(),
-            &paint.stroke_params(),
-            self.ts,
-            None,
-        );
+        self.stroke(&path, paint);
     }
 
     /// [`Self::draw_polyline`] but with a smooth Catmull–Rom spline through
@@ -261,13 +319,7 @@ impl Canvas {
             crate::sketch::PathSegment::Close => pb.close(),
         });
         let Some(path) = pb.finish() else { return };
-        self.pix.stroke_path(
-            &path,
-            &paint.shader_paint(),
-            &paint.stroke_params(),
-            self.ts,
-            None,
-        );
+        self.stroke(&path, paint);
     }
 
     /// Stroke `segments` as **one** path (straight and cubic segments, a
@@ -299,13 +351,7 @@ impl Canvas {
             }
         }
         let Some(path) = pb.finish() else { return };
-        self.pix.stroke_path(
-            &path,
-            &paint.shader_paint(),
-            &paint.stroke_params(),
-            self.ts,
-            None,
-        );
+        self.stroke(&path, paint);
     }
 
     pub fn draw_rect(&mut self, x: f32, y: f32, w: f32, h: f32, paint: &Paint) {
@@ -344,13 +390,7 @@ impl Canvas {
                     return;
                 };
                 let path = PathBuilder::from_rect(rect);
-                self.pix.stroke_path(
-                    &path,
-                    &paint.shader_paint(),
-                    &paint.stroke_params(),
-                    self.ts,
-                    None,
-                );
+                self.stroke(&path, paint);
             }
         }
     }
@@ -375,6 +415,43 @@ impl Canvas {
             self.ts,
             None,
         );
+    }
+
+    /// Stroke the closed outline through `points` as one closed path, so
+    /// the first point gets a line join as every other one does (#923).
+    /// A non-finite point breaks the outline into open runs, as
+    /// [`Self::draw_polyline`] would draw it back to the first point.
+    pub(crate) fn draw_closed_polyline(&mut self, points: &[(f32, f32)], paint: &Paint) {
+        if points.len() < 2 {
+            return;
+        }
+        if points.iter().any(|(x, y)| !x.is_finite() || !y.is_finite()) {
+            let mut pb = PathBuilder::new();
+            let mut pen_down = false;
+            for &(x, y) in points.iter().chain(points.first()) {
+                if !x.is_finite() || !y.is_finite() {
+                    pen_down = false;
+                    continue;
+                }
+                if pen_down {
+                    pb.line_to(x, y);
+                } else {
+                    pb.move_to(x, y);
+                    pen_down = true;
+                }
+            }
+            let Some(path) = pb.finish() else { return };
+            self.stroke(&path, paint);
+            return;
+        }
+        let mut pb = PathBuilder::new();
+        pb.move_to(points[0].0, points[0].1);
+        for &(x, y) in &points[1..] {
+            pb.line_to(x, y);
+        }
+        pb.close();
+        let Some(path) = pb.finish() else { return };
+        self.stroke(&path, paint);
     }
 
     /// The current transform's translation, or `None` when it rotates/scales.
@@ -475,6 +552,45 @@ impl Canvas {
                 }
             }
         }
+    }
+
+    /// Paint `image` (premultiplied) stretched over `rect`, inside `clip`
+    /// only, sampled bilinearly, through the current transform: a picture
+    /// annotation (#830).
+    #[cfg(feature = "annotation-image")]
+    pub(crate) fn draw_image(
+        &mut self,
+        image: &Pixmap,
+        rect: crate::layout::RectF,
+        clip: crate::layout::RectF,
+    ) {
+        let x0 = rect.x.max(clip.x);
+        let y0 = rect.y.max(clip.y);
+        let x1 = (rect.x + rect.width).min(clip.x + clip.width);
+        let y1 = (rect.y + rect.height).min(clip.y + clip.height);
+        let Some(shown) = tiny_skia::Rect::from_ltrb(x0, y0, x1, y1) else {
+            return;
+        };
+        let to_rect = Transform::from_row(
+            rect.width / image.width() as f32,
+            0.0,
+            0.0,
+            rect.height / image.height() as f32,
+            rect.x,
+            rect.y,
+        );
+        let paint = tiny_skia::Paint {
+            shader: tiny_skia::Pattern::new(
+                image.as_ref(),
+                tiny_skia::SpreadMode::Pad,
+                FilterQuality::Bilinear,
+                1.0,
+                to_rect,
+            ),
+            anti_alias: true,
+            ..tiny_skia::Paint::default()
+        };
+        self.pix.fill_rect(shown, &paint, self.ts, None);
     }
 
     /// Filtered glyph blit for general transforms. Text at unit quarter turns

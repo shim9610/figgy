@@ -19,6 +19,12 @@
 //   category column, `category_lanes[k]` the value column of the label
 //   group's member `k`, this series' at its rank).
 //
+// - a flow node's name (#678) sits beside its node, read from the node
+//   table of the series' ribbon group 3 (`ribbon_place_flow.wgsl`): right
+//   of a Sankey bar (left of it where it would cross the data area's
+//   edge), or past a chord sector's rim along its middle; `Inside` centres
+//   it on the node.
+//
 // A range bar series with contrast ink (#357) bakes its atlas in white and
 // draws each label pixel in the dark or light ink that contrasts more with
 // what lies under it: the bar's fill, its unfinished part past a progress
@@ -54,7 +60,9 @@ struct ValueLabelParams {
     /// The selection box colour, premultiplied.
     selection_color: vec4<f32>,
     /// x = the selection box stroke width, y = its padding around the
-    /// label's frame, both in render pixels; zw = 0.
+    /// label's frame, both in render pixels; z = 1 for contrast ink; w = 1
+    /// when an automatic rose wedge label that would reach past the ring
+    /// reads inside its wedge (#714).
     selection: vec4<f32>,
     /// A radar series': x = the visual gap two labels keep (#272), in
     /// render pixels, y = 0; zw = the radius axis' ray, a unit vector y
@@ -80,6 +88,7 @@ const VALUE_LABEL_KIND_BARS: u32 = 0u;
 const VALUE_LABEL_KIND_BOXES: u32 = 1u;
 const VALUE_LABEL_KIND_RADAR: u32 = 2u;
 const VALUE_LABEL_KIND_RANGE: u32 = 3u;
+const VALUE_LABEL_KIND_FLOW: u32 = 4u;
 const VALUE_LABEL_OUTSIDE: u32 = 0u;
 const VALUE_LABEL_INSIDE: u32 = 1u;
 const VALUE_LABEL_AUTO: u32 = 2u;
@@ -185,7 +194,8 @@ fn value_label_crosses(centre: vec2<f32>, size: vec2<f32>, dir: vec2<f32>) -> bo
 /// that would cross the data area's edge goes inside the bar's end.
 fn value_label_bar(row: u32, size: vec2<f32>, placement: u32) -> ValueLabelBox {
     let bar = category_bar(row, resolve_bar_style(category_geometry_style(), row));
-    return value_label_bar_at(row, bar, category_params.mode == CATEGORY_BAR_MODE_GROUPED, size, placement);
+    // Superimposed bars (#826) label outside like grouped ones.
+    return value_label_bar_at(row, bar, !category_stacks(), size, placement);
 }
 
 /// A range bar's label: the bar rule of `value_label_bar` at the bar's end,
@@ -263,7 +273,10 @@ fn value_label_bar_at(row: u32, bar: CategoryBar, grouped: bool, size: vec2<f32>
 /// `VALUE_LABEL_AUTO` is the bar rule: outside grouped wedges, inside a
 /// stack's segments whose radial depth and arc fit the label. An outside
 /// label that would cross the data area's edge goes to the other side of
-/// the end.
+/// the end. An automatic outside label that would reach past the ring,
+/// where the angular category labels stand, goes inside the wedge when it
+/// fits there and its colour reads on the fill, and is hidden otherwise
+/// (#714); a dragged one stays outside.
 fn value_label_wedge(row: u32, bar: CategoryBar, grouped: bool, size: vec2<f32>, placement: u32) -> ValueLabelBox {
     let centre = bar.wedge.xy;
     let r_outer = bar.wedge.z;
@@ -273,18 +286,21 @@ fn value_label_wedge(row: u32, bar: CategoryBar, grouped: bool, size: vec2<f32>,
     let gap = value_label.metrics.x;
     let font = value_label.metrics.z;
     let reach = abs(dir.x) * size.x * 0.5 + abs(dir.y) * size.y * 0.5;
+    let pad = VALUE_LABEL_FIT_PAD * value_label.metrics.w;
+    let depth = r_outer - r_inner;
+    let width = (r_outer + r_inner) * 0.5 * bar.arc.y;
+    let fits = size.x + pad <= max(width, depth) && font * VALUE_LABEL_FIT_HEIGHT <= min(width, depth);
+    let inside_box = value_label_box_at(row, centre + dir * (r_outer + r_inner) * 0.5, size);
+    let automatic = placement == VALUE_LABEL_AUTO;
     var inside = placement == VALUE_LABEL_INSIDE;
-    if (placement == VALUE_LABEL_AUTO) {
+    if (automatic) {
         inside = !grouped;
-        let pad = VALUE_LABEL_FIT_PAD * value_label.metrics.w;
-        let depth = r_outer - r_inner;
-        let width = (r_outer + r_inner) * 0.5 * bar.arc.y;
-        if (inside && (size.x + pad > max(width, depth) || font * VALUE_LABEL_FIT_HEIGHT > min(width, depth))) {
+        if (inside && !fits) {
             return value_label_hidden();
         }
     }
     if (inside) {
-        return value_label_box_at(row, centre + dir * (r_outer + r_inner) * 0.5, size);
+        return inside_box;
     }
     if (!bar.exposed) {
         return value_label_hidden();
@@ -295,6 +311,16 @@ fn value_label_wedge(row: u32, bar: CategoryBar, grouped: bool, size: vec2<f32>,
     var box_centre = anchor + away * (gap + reach);
     if (value_label_crosses(box_centre, size, away)) {
         box_centre = anchor - away * (gap + reach);
+    }
+    // The farthest corner of the box from the ring's centre. A label the
+    // user dragged keeps the place its offset was measured from.
+    let corner = abs(box_centre - centre) + size * 0.5;
+    let dragged = any(value_label_cell(value_label.shape.z, row).zw != vec2<f32>(0.0));
+    if (automatic && !dragged && length(corner) > transform.polar_extent.w) {
+        if (fits && value_label.selection.w > 0.5) {
+            return inside_box;
+        }
+        return value_label_hidden();
     }
     return value_label_box_at(row, box_centre, size);
 }
@@ -788,6 +814,74 @@ fn value_label_meets_ring_labels(centre: vec2<f32>, size: vec2<f32>) -> bool {
     return all(box_lo < hi) && all(box_hi > lo);
 }
 
+// ───── Flow node names (#678) ─────
+//
+// The ribbon lane table entries the names read (`ribbon.wgsl`,
+// `ribbon_place_flow.wgsl`): the node table's first entry, the node count
+// and the flags; each node's start, size and box lanes as `(hi, lo)`
+// pairs.
+const VALUE_LABEL_FLOW_LANE_NODES: u32 = 1u;
+const VALUE_LABEL_FLOW_LANE_NODE_COUNT: u32 = 2u;
+const VALUE_LABEL_FLOW_LANE_FLAGS: u32 = 10u;
+const VALUE_LABEL_FLOW_NODE_WORDS: u32 = 18u;
+const VALUE_LABEL_FLOW_ALONG_Y: u32 = 2u;
+const VALUE_LABEL_FLOW_POLAR: u32 = 256u;
+
+fn value_label_flow_pair(node: u32, k: u32) -> vec2<f32> {
+    let w = category_lanes[VALUE_LABEL_FLOW_LANE_NODES] + node * VALUE_LABEL_FLOW_NODE_WORDS + k;
+    return vec2<f32>(bitcast<f32>(category_lanes[w]), bitcast<f32>(category_lanes[w + 1u]));
+}
+
+/// Node `row`'s name: beside its box's far lane (a Sankey bar's right side,
+/// a chord sector's rim) at the middle of its interval, or centred in it.
+fn value_label_flow(row: u32, size: vec2<f32>, placement: u32) -> ValueLabelBox {
+    let tf = transform;
+    if (row >= category_lanes[VALUE_LABEL_FLOW_LANE_NODE_COUNT]) {
+        return value_label_hidden();
+    }
+    let flags = category_lanes[VALUE_LABEL_FLOW_LANE_FLAGS];
+    let start = value_label_flow_pair(row, 0u);
+    let half = value_label_flow_pair(row, 2u) * 0.5;
+    let middle = vec2<f32>(start.x + half.x, start.y + half.y);
+    // The middle of the interval on each of the box's two lanes, through
+    // one inlined projection (#363).
+    var ends: array<vec2<f32>, 2>;
+    for (var k = 0u; k < 2u; k = k + 1u) {
+        let lane = value_label_flow_pair(row, 8u + 2u * k);
+        var x = middle;
+        var y = lane;
+        if ((flags & VALUE_LABEL_FLOW_ALONG_Y) != 0u) {
+            x = lane;
+            y = middle;
+        }
+        ends[k] = category_px(data_to_ndc(tf, x, y));
+    }
+    let near = ends[0];
+    let far = ends[1];
+    if (!bar_finite(near.x) || !bar_finite(near.y) || !bar_finite(far.x) || !bar_finite(far.y)) {
+        return value_label_hidden();
+    }
+    if (placement == VALUE_LABEL_INSIDE) {
+        return value_label_box_at(row, (near + far) * 0.5, size);
+    }
+    let gap = value_label.metrics.x;
+    if ((flags & VALUE_LABEL_FLOW_POLAR) != 0u) {
+        // Past the rim along the sector's middle.
+        let out = far - value_label_polar_centre();
+        if (!(dot(out, out) > 0.0)) {
+            return value_label_hidden();
+        }
+        let u = normalize(out);
+        return value_label_box_at(row, far + u * (gap + value_label_half_across(u, size)), size);
+    }
+    // Right of the bar, or left of it where that would cross the edge.
+    let right = vec2<f32>(max(near.x, far.x) + gap + size.x * 0.5, far.y);
+    if (value_label_crosses(right, size, vec2<f32>(1.0, 0.0))) {
+        return value_label_box_at(row, vec2<f32>(min(near.x, far.x) - gap - size.x * 0.5, far.y), size);
+    }
+    return value_label_box_at(row, right, size);
+}
+
 /// The cell of label `row` and its content size, for the placements below:
 /// `ok` is false past the series' labels and for an empty string.
 struct ValueLabelCell {
@@ -850,6 +944,14 @@ fn value_label_place_range(row: u32) -> ValueLabelBox {
         return value_label_hidden();
     }
     return value_label_range_bar(row, c.size, c.placement);
+}
+
+fn value_label_place_flow(row: u32) -> ValueLabelBox {
+    let c = value_label_cell_of(row);
+    if (!c.ok) {
+        return value_label_hidden();
+    }
+    return value_label_flow(row, c.size, c.placement);
 }
 
 /// Chart-area render pixels (y down) to NDC.
@@ -966,6 +1068,11 @@ fn vs_value_label_range(@builtin(vertex_index) vid: u32, @builtin(instance_index
     return out;
 }
 
+@vertex
+fn vs_value_label_flow(@builtin(vertex_index) vid: u32, @builtin(instance_index) row: u32) -> ValueLabelOut {
+    return value_label_vertex(vid, row, value_label_place_flow(row));
+}
+
 /// The relative luminance of a straight sRGB colour (WCAG 2).
 fn value_label_luminance(c: vec3<f32>) -> f32 {
     let lin = select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
@@ -1072,6 +1179,11 @@ fn vs_value_label_selection_radar(@builtin(vertex_index) vi: u32, @builtin(insta
 @vertex
 fn vs_value_label_selection_range(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> ValueLabelSelectionOut {
     return value_label_selection_vertex(vi, value_label_place_range(row));
+}
+
+@vertex
+fn vs_value_label_selection_flow(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> ValueLabelSelectionOut {
+    return value_label_selection_vertex(vi, value_label_place_flow(row));
 }
 
 /// The signed distance from `p` to the edge of `rect`, negative inside.
@@ -1184,5 +1296,18 @@ fn pick_value_labels_range(
     let group = data_pick_group(workgroup_id, groups);
     let row = data_pick_row(group, local_index);
     let best = value_label_pick_best(row, value_label_pick(row, value_label_place_range(row)));
+    data_pick_store(local_index, group, best);
+}
+
+@compute @workgroup_size(DATA_PICK_WORKGROUP_SIZE)
+fn pick_value_labels_flow(
+    @builtin(local_invocation_index) local_index: u32,
+    @builtin(workgroup_id) workgroup_id: vec3<u32>,
+    @builtin(num_workgroups) groups: vec3<u32>,
+) {
+    figgy_zero_workgroup(local_index);
+    let group = data_pick_group(workgroup_id, groups);
+    let row = data_pick_row(group, local_index);
+    let best = value_label_pick_best(row, value_label_pick(row, value_label_place_flow(row)));
     data_pick_store(local_index, group, best);
 }

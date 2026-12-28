@@ -2,13 +2,13 @@
 //! A triangle mesh (#210) through the WASM wrapper: `register_triangles`,
 //! the typed pick, `selection_details` and `step_selection`.
 
-use figgy::FiggyChart;
 use renderer::{
     Color, ColorMap, Config, DataRenderType, MeshValueLocation, MeshValues, SeriesConfig,
     TriMeshSeries,
     config::{DataSelectionsConfig, PickedDataRef},
     data_config::{FieldFillConfig, FillMode, Shading},
 };
+use support::PageChart;
 use wasm_bindgen_test::*;
 
 mod support;
@@ -50,7 +50,7 @@ fn at(config: &Config, x: f64, y: f64) -> (f32, f32) {
 
 #[wasm_bindgen_test(async)]
 async fn a_mesh_picks_reports_and_steps_its_triangles() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     chart
         .register_column_f64("mx", &[0.0, 2.0, 2.0, 0.0])
         .unwrap();
@@ -118,7 +118,7 @@ async fn a_mesh_picks_reports_and_steps_its_triangles() {
         .set_config_json(&serde_json::to_string(&selected).unwrap())
         .unwrap();
     chart.frame().unwrap();
-    let selected = details(&chart).await;
+    let selected = details(&mut chart).await;
     assert_eq!(selected["identity"]["kind"], "mesh_triangle", "{selected}");
     assert_eq!(selected["index"], 0);
     assert_eq!(selected["vertices"], serde_json::json!([0, 1, 2]));
@@ -129,7 +129,7 @@ async fn a_mesh_picks_reports_and_steps_its_triangles() {
     // `dx` walks the triangles and stops at the last; there is no other
     // mesh series for `dy`.
     assert!(chart.step_selection(1, 0).unwrap());
-    let stepped = details(&chart).await;
+    let stepped = details(&mut chart).await;
     assert_eq!(stepped["index"], 1);
     assert_eq!(stepped["vertices"], serde_json::json!([0, 2, 3]));
     assert!(!chart.step_selection(1, 0).unwrap());
@@ -141,7 +141,7 @@ async fn a_mesh_picks_reports_and_steps_its_triangles() {
             &serde_json::to_string(&vec![mesh(MeshValueLocation::Faces, "mf")]).unwrap(),
         )
         .unwrap();
-    let faces = details(&chart).await;
+    let faces = details(&mut chart).await;
     assert_eq!(faces["index"], 1);
     assert_eq!(faces["value"], 4.5);
     assert_eq!(faces["at"], "Faces");
@@ -162,7 +162,7 @@ async fn a_mesh_picks_reports_and_steps_its_triangles() {
         .set_config_json(&serde_json::to_string(&three_d).unwrap())
         .unwrap();
     chart.frame().unwrap();
-    let surface = details(&chart).await;
+    let surface = details(&mut chart).await;
     assert_eq!(surface["index"], 1, "{surface}");
     assert_eq!(surface["vertices"], serde_json::json!([0, 2, 3]));
     assert_eq!(surface["values"], serde_json::json!([0, 6, 4]));

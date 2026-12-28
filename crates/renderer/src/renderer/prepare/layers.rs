@@ -1,10 +1,16 @@
 //! Series layer building: build_series_layers and its per-kind arms.
 
+#[cfg(feature = "bar")]
 mod bars;
+mod cartoon;
 mod extras;
 mod field;
 mod lines;
 mod markers;
+pub(in crate::renderer) use markers::{genomic_group0, genomic_segments};
+mod molecule;
+mod polygon;
+pub(in crate::renderer) use polygon::{polygon_indexed, polygon_params};
 mod surface;
 mod vector;
 
@@ -55,7 +61,7 @@ const PRECISE_LINE_VERTICES: u32 = 4;
 /// constellation's arc-driven indirect star pass over the same polyline.
 #[derive(Clone, Copy)]
 struct LinePick<'p> {
-    pipeline: &'p wgpu::RenderPipeline,
+    pipeline: LaneRef<'p>,
     verts: u32,
     texture_bg: Option<&'p wgpu::BindGroup>,
 }
@@ -66,7 +72,7 @@ struct StarsPick<'p> {
 }
 #[derive(Clone, Copy)]
 struct ScatterPick<'p> {
-    pipeline: &'p wgpu::RenderPipeline,
+    pipeline: LaneRef<'p>,
     texture_bg: Option<&'p wgpu::BindGroup>,
 }
 
@@ -77,8 +83,8 @@ struct StylePicks<'p> {
     line: Option<LinePick<'p>>,
     stars: Option<StarsPick<'p>>,
     scatter: Option<ScatterPick<'p>>,
-    errorbar: Option<&'p wgpu::RenderPipeline>,
-    stem: Option<&'p wgpu::RenderPipeline>,
+    errorbar: Option<LaneRef<'p>>,
+    stem: Option<LaneRef<'p>>,
 }
 
 /// One series' inputs to the family builders: the panel's view, config,
@@ -88,6 +94,9 @@ struct SeriesInputs<'a, 's> {
     view: &'a ChartView,
     chart_config: &'a Config,
     series_specs: &'s [Series<'a>],
+    /// The chart the panel was split from, for its bar slots (#770).
+    #[cfg_attr(not(feature = "bar"), allow(dead_code))]
+    bar_slots: BarSlotScope<'a>,
     pipelines: &'a TargetPipelines,
     products: PreparedSeriesProducts<'a>,
     styled: Option<&'a StyleSet>,
@@ -104,6 +113,45 @@ struct SeriesInputs<'a, 's> {
     x_h: ColumnHandle,
     y_h: ColumnHandle,
     z_3d: Option<ColumnHandle>,
+    /// The transforms of a series drawn beside its data (#903); `None` for a
+    /// series at its data, which binds the panel's.
+    shift: Option<&'a super::frame::SeriesTransform>,
+}
+
+impl<'a> SeriesInputs<'a, '_> {
+    /// The group 0 this series' 2D layers bind: its own moved transform
+    /// when it is drawn beside its data (#903), else the panel's; the
+    /// genomic one (beside the panel's start table, #645) for a layer on a
+    /// genomic axis.
+    fn group0(&self, genomic: bool) -> Result<&'a wgpu::BindGroup> {
+        series_group0(self.view, self.chart_config, self.shift, genomic)
+    }
+}
+
+/// [`SeriesInputs::group0`] from its parts, for the selection layers too.
+pub(in crate::renderer) fn series_group0<'a>(
+    view: &'a ChartView,
+    chart_config: &Config,
+    shift: Option<&'a super::frame::SeriesTransform>,
+    genomic: bool,
+) -> Result<&'a wgpu::BindGroup> {
+    match (shift, genomic) {
+        (None, false) => Ok(&view.transform_bg),
+        (None, true) => genomic_group0(view, chart_config),
+        (Some(shift), false) => Ok(&shift.base.bind_group),
+        (Some(shift), true) => {
+            // The panel's start table must be this chart's, as for an
+            // unmoved series.
+            genomic_group0(view, chart_config)?;
+            shift
+                .base
+                .genomic_bind_group
+                .as_ref()
+                .ok_or(FiggyError::internal(
+                    "a moved series on a genomic panel has its genomic group 0",
+                ))
+        }
+    }
 }
 
 /// The field family's layers of one series.
@@ -113,11 +161,14 @@ struct FieldLayers<'a> {
     mesh_contour: Option<data_render::tri_mesh::ColumnTriMeshLayer<'a>>,
     surface: Option<data_render::surface_mesh::ColumnSurfaceLayer<'a>>,
     selected_surface: Option<data_render::surface_mesh::ColumnSurfaceLayer<'a>>,
+    /// The patches of the rows a row set highlights (#651).
+    highlighted_surface: Option<data_render::surface_mesh::ColumnSurfaceLayer<'a>>,
     floor: Option<data_render::surface_mesh::ColumnSurfaceLayer<'a>>,
     contour: Option<data_render::ColumnContourLayer<'a>>,
 }
 
 /// A box plot series' violins and raw points.
+#[cfg(feature = "bar")]
 type BoxExtraLayers<'a> = (
     Option<data_render::ColumnCategoryBarLayer<'a>>,
     Option<data_render::ColumnCategoryBarLayer<'a>>,
@@ -129,9 +180,11 @@ impl PrepareContext<'_> {
         view: &'a ChartView,
         chart_config: &'a Config,
         series_specs: &[Series<'a>],
+        bar_slots: BarSlotScope<'a>,
         pipelines: &'a TargetPipelines,
         products: PreparedSeriesProducts<'a>,
         styled: Option<&'a StyleSet>,
+        series_transforms: &'a [Option<Arc<super::frame::SeriesTransform>>],
     ) -> Result<(Vec<data_render::SeriesLayers<'a>>, HashMap<ColumnId, u64>)> {
         let pool = &self.pool;
         let mut column_sources = HashMap::new();
@@ -150,12 +203,14 @@ impl PrepareContext<'_> {
             view,
             chart_config,
             series_specs,
+            bar_slots,
             pipelines,
             products,
             styled,
             pool.buffer(),
             &mut lookup,
             None,
+            series_transforms,
         )?;
         Ok((layers, column_sources))
     }
@@ -168,26 +223,31 @@ impl PrepareContext<'_> {
         view: &'a ChartView,
         chart_config: &'a Config,
         series_specs: &[Series<'a>],
+        bar_slots: BarSlotScope<'a>,
         pipelines: &'a TargetPipelines,
         products: PreparedSeriesProducts<'a>,
         styled: Option<&'a StyleSet>,
         column_buffer: &'a wgpu::Buffer,
         mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
         phase: Option<streaming_runtime::StreamDrawPhase>,
+        series_transforms: &'a [Option<Arc<super::frame::SeriesTransform>>],
     ) -> Result<Vec<data_render::SeriesLayers<'a>>> {
         // The stem pipeline (#206) per draw style: the precise and sketch
         // stem entries, a Milkyway jet (its `vs_jet` stem branch), none
         // under Constellation, which drops a stem series.
+        let lane = |pairs, variants| LaneRef { pairs, variants };
         let stem_pipe = match styled {
-            None => pipelines.precise(PrecisePipeline::ErrorbarStem),
-            Some(StyleSet::Sketch { stem, .. }) => Some(stem),
-            Some(StyleSet::Milkyway(c)) => Some(&c.jets),
+            None => pipelines.precise_lanes(PrecisePipeline::ErrorbarStem),
+            Some(StyleSet::Sketch { stem, lanes, .. }) => {
+                Some(lane(stem, &lanes[SketchMember::Stem as usize]))
+            }
+            Some(StyleSet::Milkyway(c)) => Some(lane(&c.jets, &c.lanes[2])),
             Some(StyleSet::Constellation(_)) => None,
         };
         let (line_pick, stars_pick, scatter_pick, errorbar_pipe) = match styled {
             None => (
                 pipelines
-                    .precise(PrecisePipeline::Line)
+                    .precise_lanes(PrecisePipeline::Line)
                     .map(|pipeline| LinePick {
                         pipeline,
                         verts: PRECISE_LINE_VERTICES,
@@ -195,38 +255,39 @@ impl PrepareContext<'_> {
                     }),
                 None,
                 pipelines
-                    .precise(PrecisePipeline::Scatter)
+                    .precise_lanes(PrecisePipeline::Scatter)
                     .map(|pipeline| ScatterPick {
                         pipeline,
                         texture_bg: None,
                     }),
-                pipelines.precise(PrecisePipeline::Errorbar),
+                pipelines.precise_lanes(PrecisePipeline::Errorbar),
             ),
             Some(StyleSet::Sketch {
                 line,
                 scatter,
                 errorbar,
                 line_verts,
+                lanes,
                 ..
             }) => (
                 Some(LinePick {
-                    pipeline: line,
+                    pipeline: lane(line, &lanes[SketchMember::Line as usize]),
                     verts: *line_verts,
                     texture_bg: None,
                 }),
                 None,
                 Some(ScatterPick {
-                    pipeline: scatter,
+                    pipeline: lane(scatter, &lanes[SketchMember::Scatter as usize]),
                     texture_bg: None,
                 }),
-                Some(errorbar),
+                Some(lane(errorbar, &lanes[SketchMember::Errorbar as usize])),
             ),
             // Milkyway: line = ribbon + star pass, scatter = ringed
             // planets (premultiplied — they occlude the star field),
             // errorbar = bipolar jets with terminal shock knots.
             Some(StyleSet::Milkyway(c)) => (
                 Some(LinePick {
-                    pipeline: &c.ribbon,
+                    pipeline: lane(&c.ribbon, &c.lanes[0]),
                     verts: data_render::MILKYWAY_RIBBON_VERTICES,
                     texture_bg: Some(&c.star_tex_bg),
                 }),
@@ -235,23 +296,23 @@ impl PrepareContext<'_> {
                     texture_bg: &c.star_tex_bg,
                 }),
                 Some(ScatterPick {
-                    pipeline: &c.planets,
+                    pipeline: lane(&c.planets, &c.lanes[1]),
                     texture_bg: Some(&c.star_tex_bg),
                 }),
-                Some(&c.jets),
+                Some(lane(&c.jets, &c.lanes[2])),
             ),
             // Constellation: only ScatterLine is supported. The line is the
             // regular columnar stroke with style-level alpha; the scatter
             // layer renders PSF stars at the data points.
             Some(StyleSet::Constellation(c)) => (
                 Some(LinePick {
-                    pipeline: &c.line,
+                    pipeline: lane(&c.line, &c.lanes[0]),
                     verts: 4,
                     texture_bg: None,
                 }),
                 None,
                 Some(ScatterPick {
-                    pipeline: &c.stars,
+                    pipeline: lane(&c.stars, &c.lanes[1]),
                     texture_bg: Some(&c.star_tex_bg),
                 }),
                 None,
@@ -300,6 +361,29 @@ impl PrepareContext<'_> {
                 });
                 continue;
             }
+            // A tree reads its tree column and distance column through its
+            // own group 3 (#646): no generic handle is looked up, and it
+            // draws nothing but its own layer. Resident and precise only.
+            if let Some(tree) = tree_series(rt) {
+                let layer = if primitives.tree && phase.is_none() {
+                    self.tree_layer(
+                        view,
+                        chart_config,
+                        pipelines,
+                        column_buffer,
+                        *series,
+                        tree,
+                        &mut lookup,
+                    )?
+                } else {
+                    None
+                };
+                out.push(data_render::SeriesLayers {
+                    tree: layer,
+                    ..data_render::SeriesLayers::empty()
+                });
+                continue;
+            }
             // Range links read no column (#357): they route from their
             // bars' group 3, so the generic handles are the bars' own. Bars
             // left out of this pass (their pipelines still compiling, #299)
@@ -318,7 +402,52 @@ impl PrepareContext<'_> {
                 },
                 None => cfg,
             };
-            let x_h = match lookup(&columns.x_column) {
+            // A polygon series' x column is its ragged vertex column
+            // (#650): its layers read the pool through their own group.
+            // A fish series draws through the same layers (#674).
+            if rt.polygons().is_some() || rt.fish().is_some() {
+                if !primitives.polygon {
+                    out.push(data_render::SeriesLayers::empty());
+                    continue;
+                }
+                out.push(self.polygon_layers(
+                    view,
+                    chart_config,
+                    series,
+                    pipelines,
+                    column_buffer,
+                    phase,
+                    &mut lookup,
+                )?);
+                continue;
+            }
+            // A ribbon names no x or y column (#649): its columns are its
+            // ends', read by its own group 3; the generic handles are its
+            // source start's.
+            // A flow series (#678) names no end column: its flow record's.
+            let flow_record = rt
+                .ribbon()
+                .and_then(|ribbon| ribbon.flow.as_ref())
+                .and_then(|flow| self.pool.flow(&flow.column))
+                .map(|flow| &flow.slot().record);
+            let (x_id, y_id) = match (rt.ribbon(), flow_record) {
+                (Some(_), Some(record)) => (record, record),
+                (Some(ribbon), None) => (&ribbon.source.start, &ribbon.source.start),
+                (None, _) => (&columns.x_column, &columns.y_column),
+            };
+            // A dense tile matrix names no index column (#648): its layer
+            // reads its own columns, so the generic handles are its first
+            // value column's.
+            let tile_column = rt
+                .tile_matrix()
+                .filter(|_| cfg!(feature = "tile_matrix"))
+                .and_then(|tiles| {
+                    [columns.x_column.as_str()]
+                        .into_iter()
+                        .chain(tiles.extra_columns())
+                        .find(|id| !id.is_empty())
+                });
+            let x_h = match lookup(tile_column.unwrap_or(x_id)) {
                 // A monotonic series before its group's first full call has
                 // no envelope columns: it draws nothing (#271).
                 Err(FiggyError::UnknownColumn { .. }) if cfg.monotonic().is_some() => {
@@ -344,10 +473,12 @@ impl PrepareContext<'_> {
             };
             // A box plot's `y_column` is its record, not a column: its
             // member columns are looked up with its params below.
-            let y_h = if rt.box_plot().is_some() {
+            let y_h = if rt.box_plot().is_some()
+                || (tile_column.is_some() && columns.y_column.is_empty())
+            {
                 x_h
             } else {
-                lookup(&columns.y_column)?
+                lookup(y_id)?
             };
             // A radar polygon has one vertex per category: its columns are
             // data, so their lengths are checked here against the pool.
@@ -359,6 +490,7 @@ impl PrepareContext<'_> {
                 view,
                 chart_config,
                 series_specs,
+                bar_slots,
                 pipelines,
                 products,
                 styled,
@@ -375,6 +507,7 @@ impl PrepareContext<'_> {
                 x_h,
                 y_h,
                 z_3d,
+                shift: series_transforms.get(idx).and_then(Option::as_deref),
             };
             let FieldLayers {
                 field,
@@ -382,13 +515,22 @@ impl PrepareContext<'_> {
                 mesh_contour,
                 surface,
                 selected_surface,
+                highlighted_surface,
                 floor,
                 contour,
             } = self.field_layers(&s)?;
-            let vector = self.vector_layer(&s)?;
+            let vector = self.vector_layer(&s, &mut lookup)?;
+            let (molecule, picked_molecule) = self.molecule_layers(&s)?;
+            let (cartoon, picked_cartoon) = self.cartoon_layers(&s)?;
+            // Without the `bar` feature no series is a bar kind (#620).
+            #[cfg(feature = "bar")]
             let category_bars = self.category_bar_layer(&s, &mut lookup)?;
+            #[cfg(feature = "bar")]
             let (violin, box_points) = self.box_extra_layers(&s, &mut lookup)?;
+            #[cfg(feature = "bar")]
             let bar = self.bar_layer(&s)?;
+            #[cfg(not(feature = "bar"))]
+            let (category_bars, violin, box_points, bar) = (None, None, None, None);
             let line = self.line_layer(&s, &mut lookup)?;
             let area = self.area_layer(&s, line.is_some(), &mut lookup)?;
             let region = self.region_layer(&s, &mut lookup)?;
@@ -429,6 +571,7 @@ impl PrepareContext<'_> {
                 field,
                 mesh,
                 mesh_contour,
+                polygon: None,
                 bar,
                 violin,
                 category_bars,
@@ -439,11 +582,16 @@ impl PrepareContext<'_> {
                 stem,
                 line,
                 parallel,
+                tree: None,
                 line_extra,
                 scatter,
                 line_3d,
                 scatter_3d,
                 vector_3d,
+                molecule,
+                picked_molecule,
+                cartoon,
+                picked_cartoon,
                 selected_bars,
                 selected_fields,
                 picked,
@@ -451,6 +599,7 @@ impl PrepareContext<'_> {
                 energy_levels: None,
                 surface,
                 selected_surface,
+                highlighted_surface,
                 floor,
                 region,
             });

@@ -1,47 +1,13 @@
-//! The chart kernel every `FiggyChart` constructor builds.
+//! The state of a chart the page adds (#722).
 
 use super::*;
 
-pub(in crate::web) async fn create_chart_kernel(
-    canvas: HtmlCanvasElement,
-    on_event: Option<js_sys::Function>,
-    shader_set: renderer::ShaderSet,
-) -> Result<FiggyChart, JsValue> {
-    console_error_panic_hook::set_once();
-
-    let (mut renderer, w, h) = {
-        let on_event_ref = on_event.as_ref();
-        let mut failed = None;
-        let mut observer = |event| observe_init_progress(on_event_ref, event, &mut failed);
-        let (w, h) = (canvas.width().max(1), canvas.height().max(1));
-        // No pipeline compile is awaited (#299): the renderer schedules its
-        // shader set's render pipelines on its compile queue, which the
-        // browser works through in the background, and the first frame
-        // draws with the one pipeline an empty chart needs.
-        let renderer = Renderer::for_window(
-            wgpu::SurfaceTarget::Canvas(canvas),
-            (w, h),
-            renderer::WindowOptions::new()
-                .with_column_pool_bytes(POOL_CAPACITY)
-                .with_shader_set(shader_set)
-                .with_first_frame(renderer::FirstFrame::Immediately)
-                .with_observer(&mut observer),
-        )
-        .await
-        .map_err(js_err);
-        if let Some(error) = failed {
-            return Err(error);
-        }
-        let mut renderer = renderer?;
-        renderer.set_defrag_policy(DefragPolicy::OnAllocFailure);
-        (renderer, w, h)
-    };
-
-    emit_init_progress(
-        on_event.as_ref(),
-        InitEvent::new("web.create", "chart resources", InitPhase::Started),
-    )?;
-
+/// A new chart's state on `renderer` at surface size `(w, h)`: its
+/// registered chart, shown scaled to the surface, and its view (#722).
+pub(in crate::web) fn new_chart_state(
+    renderer: &mut WindowedRenderer<'static>,
+    (w, h): (u32, u32),
+) -> Result<ChartState, JsValue> {
     let mut config = renderer::default::default_config();
     config.chart_area = ChartArea(Rect {
         x: 0,
@@ -75,12 +41,7 @@ pub(in crate::web) async fn create_chart_kernel(
         )
         .map_err(js_err)?;
 
-    emit_init_progress(
-        on_event.as_ref(),
-        InitEvent::new("web.create", "chart resources", InitPhase::Finished),
-    )?;
-    let mut chart = FiggyChart {
-        renderer,
+    Ok(ChartState {
         chart_id,
         view,
         surface_size: (w, h),
@@ -111,16 +72,24 @@ pub(in crate::web) async fn create_chart_kernel(
         plot_resize: None,
         plot_resize_request: None,
         monotonic: None,
-    };
+    })
+}
 
-    emit_init_progress(
-        on_event.as_ref(),
-        InitEvent::new("web.create", "first frame", InitPhase::Started),
-    )?;
-    chart.first_frame_ready().await?;
-    emit_init_progress(
-        on_event.as_ref(),
-        InitEvent::new("web.create", "first frame", InitPhase::Finished),
-    )?;
-    Ok(chart)
+/// Remove what a chart's state holds in `renderer`: its registered chart
+/// and, when it shows one, its monotonic chart (#722).
+pub(in crate::web) fn remove_chart_state(
+    renderer: &mut WindowedRenderer<'static>,
+    state: ChartState,
+) -> Result<(), JsValue> {
+    #[cfg(feature = "monotonic")]
+    if let Some(id) = state.monotonic {
+        renderer
+            .monotonic_chart(id)
+            .and_then(|chart| chart.remove())
+            .map_err(js_err)?;
+    }
+    renderer
+        .chart_mut(state.chart_id)
+        .and_then(|chart| chart.remove())
+        .map_err(js_err)
 }

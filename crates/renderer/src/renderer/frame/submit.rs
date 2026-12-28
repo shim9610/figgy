@@ -38,6 +38,7 @@ impl Renderer {
     pub(in crate::renderer) fn preparation_parts(
         &mut self,
     ) -> (&HashMap<ChartId, ChartRenderState>, PrepareContext<'_>) {
+        let lighting_ready = self.lighting_ready();
         (
             &self.chart_states,
             PrepareContext {
@@ -53,7 +54,10 @@ impl Renderer {
                 field_bgl: &self.field_bgl,
                 surface_bgl: &self.surface_bgl,
                 region_bgl: &self.region_bgl,
+                polygon_bgl: &self.polygon_bgl,
+                polygon_index_bgl: &self.polygon_index_bgl,
                 vector_bgl: &self.vector_bgl,
+                molecule_bgl: &self.molecule_bgl,
                 category_bar_data_bgl: &self.category_bar_data_bgl,
                 parallel_bgl: &self.parallel_bgl,
                 value_label_bgl: &self.value_label_bgl,
@@ -72,18 +76,28 @@ impl Renderer {
                 field_cache: &mut self.field_cache,
                 value_map_cache: &mut self.value_map_cache,
                 vector_cache: &mut self.vector_cache,
+                molecule_cache: &mut self.molecule_cache,
+                cartoon_cache: &mut self.cartoon_cache,
                 contour_cache: &mut self.contour_cache,
                 arc_cache: &mut self.arc_cache,
                 texture_bgl: &self.texture_bgl,
+                mark_bindings: &self.mark_bindings,
                 target_sample_count: self.target_sample_count,
                 resident_displays: &mut self.resident_displays,
                 resident_display_serial: &mut self.resident_display_serial,
                 ink_masks: &mut self.ink_masks,
+                ink_mask_pipeline: &mut self.ink_mask_pipeline,
+                hex_lattice_pipeline: &mut self.hex_lattice_pipeline,
+                health: &self.health,
                 ink_charts: &[],
+                ink_window: None,
+                #[cfg(any(test, feature = "test-internals"))]
+                ink_mask_draws: &mut self.ink_mask_draws,
                 label_sources: &[],
                 contour_label_pipelines: &mut self.contour_label_pipelines,
                 arc_pipelines: &mut self.arc_pipelines,
                 surface_format: self.surface_format,
+                lighting_ready,
                 renderer_identity: self.renderer_identity,
                 target_pipeline_generation: self.target_pipeline_generation,
                 #[cfg(test)]
@@ -145,9 +159,15 @@ impl Renderer {
         &mut self,
         items: &mut [ChartDrawItem<'_>],
     ) -> Result<PreparedFrame> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
+        // The category order tables the charts draw on (#647).
+        for item in items.iter() {
+            self.ensure_category_orders(item.chart.config())?;
+        }
         for item in items.iter_mut() {
-            self.refresh_stale_view(item.view, item.chart)?;
+            self.refresh_stale_view(item.view, item.chart, item.series)?;
+            let series = item.series.iter().map(|series| series.config);
+            refresh_lattice_warnings(&mut self.field_cache, item.view, series);
         }
         let mut panels = Vec::new();
         panels.try_reserve_exact(items.len()).map_err(|error| {
@@ -160,14 +180,20 @@ impl Renderer {
             view: &*item.view,
             chart_config: item.chart.config(),
             series: item.series,
+            bar_slots: BarSlotScope::Panel,
         }));
         self.prepare_unreported(&panels)
     }
 
     /// Redraw `view`'s raster from `chart` when it was drawn from other
     /// content: another raster stamp, panel rect or scale, or font
-    /// generation.
-    fn refresh_stale_view(&mut self, view: &mut ChartView, chart: &Chart) -> Result<()> {
+    /// generation, or a size legend whose series changed (#798).
+    fn refresh_stale_view(
+        &mut self,
+        view: &mut ChartView,
+        chart: &Chart,
+        series: &[Series<'_>],
+    ) -> Result<()> {
         let panel_rect = chart.config().chart_area.0;
         let scale = view.display_scale;
         let stamp = chart.raster_stamp().ok_or(FiggyError::CounterExhausted {
@@ -179,12 +205,28 @@ impl Renderer {
             panel_rect,
             scale,
         });
-        if view.raster_source == source {
+        // The size legend reads one series, the one it names: borrowed as
+        // a one-element slice, so the draw items are not collected.
+        let sized = chart
+            .config()
+            .size_legend
+            .as_ref()
+            .and_then(|legend| {
+                series
+                    .iter()
+                    .find(|series| series.config.series_id == legend.series_id)
+            })
+            .map_or(&[][..], |series| std::slice::from_ref(series.config));
+        let legend_current = view.raster_key.as_ref().is_none_or(|key| {
+            key.size_legend == super::chart_view::size_legend_key(&key.config, sized)
+        });
+        if view.raster_source == source && legend_current {
             return Ok(());
         }
         self.refresh_axis_with_selection_unreported(
             view,
             chart,
+            sized,
             panel_rect,
             chart.selected(),
             scale,
@@ -214,11 +256,14 @@ impl Renderer {
         if view.raster_source == Some(source) {
             return Ok(());
         }
-        let selected = state.selected.and_then(|hit| {
-            crate::select::HitMap::for_active_layer(&state.config)
-                .get(hit)
-                .map(|element| element.element_id())
-        });
+        let selected = match state.size_legend_selected {
+            Some(part) => Some(part.element_id()),
+            None => state.selected.and_then(|hit| {
+                crate::select::HitMap::for_active_layer(&state.config)
+                    .get(hit)
+                    .map(|element| element.element_id())
+            }),
+        };
         // The guides are in the document's frame; the display draws the
         // document placed at `scale` (#440).
         let guides = {
@@ -236,13 +281,27 @@ impl Renderer {
         let legend_warnings = legend_render_warnings(&state.config, &state.series);
         let mut chart = Chart::stored(config.into_owned());
         chart.set_snap_guides(guides);
-        self.refresh_axis_with_selection_unreported(
+        // The size legend borrows the stored series (#798): moved out of the
+        // state for the refresh, which needs the renderer, and back.
+        let series = std::mem::take(
+            &mut self
+                .chart_states
+                .get_mut(&id)
+                .ok_or(FiggyError::UnknownChart { id })?
+                .series,
+        );
+        let refreshed = self.refresh_axis_with_selection_unreported(
             view,
             &chart,
+            &series,
             panel_rect,
             selected.as_deref(),
             scale,
-        )?;
+        );
+        if let Some(state) = self.chart_states.get_mut(&id) {
+            state.series = series;
+        }
+        refreshed?;
         view.legend_warnings = legend_warnings;
         view.rebuild_render_warnings();
         view.raster_source = Some(source);
@@ -250,21 +309,31 @@ impl Renderer {
     }
 
     pub(super) fn prepare_unreported(&mut self, items: &[PanelDraw<'_>]) -> Result<PreparedFrame> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         // The one point where a frame's charts are known before any of its
-        // pipelines is compiled (#299): a break, a probability axis or
-        // polar coordinates on any layer of any chart move the renderer to
-        // the full shaders.
-        self.admit_full_shaders(
+        // pipelines is compiled (#299): a break, a probability or Web
+        // Mercator axis or polar coordinates on any layer of any chart move
+        // the renderer to a set that holds them.
+        self.admit_shaders(
             items
                 .iter()
-                .any(|item| config_needs_full_shaders(item.chart_config)),
+                .map(|item| config_shader_set(item.chart_config))
+                .max()
+                .unwrap_or_default(),
         );
         for item in items {
             for series in item.series {
                 self.require_resident_series(series.config)?;
             }
         }
+        // A host-held 3D panel's lighting pass (#564) is scheduled in a
+        // browser as a registered chart's is; it is drawn once compiled.
+        #[cfg(target_arch = "wasm32")]
+        let _ = self.lighting_compiled(
+            items
+                .iter()
+                .any(|item| !item.series.is_empty() && lights(item.chart_config)),
+        );
         self.preparation_parts().1.prepare(items)
     }
 
@@ -290,7 +359,7 @@ impl Renderer {
         &mut self,
         items: &mut [RegisteredChartDrawItem<'_>],
     ) -> Result<PreparedFrame> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         // Every id resolves before any view is redrawn: a failed prepare
         // leaves every view as it was.
         for item in items.iter() {
@@ -298,8 +367,17 @@ impl Renderer {
                 return Err(FiggyError::UnknownChart { id: item.chart_id });
             }
         }
+        // A chart linked to a map draws the view the link gives it (#699).
+        for item in items.iter() {
+            self.sync_chart_map_links(item.chart_id)?;
+            // The category order tables the chart draws on (#647).
+            self.ensure_registered_category_orders(item.chart_id)?;
+        }
         for item in items.iter_mut() {
             self.refresh_stale_registered_view(item.view, item.chart_id)?;
+            if let Some(state) = self.chart_states.get(&item.chart_id) {
+                refresh_lattice_warnings(&mut self.field_cache, item.view, state.series.iter());
+            }
         }
         let mut panels = Vec::new();
         panels.try_reserve_exact(items.len()).map_err(|error| {
@@ -319,7 +397,7 @@ impl Renderer {
         &mut self,
         items: &[RegisteredPanel<'_>],
     ) -> Result<PreparedFrame> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         for item in items {
             self.admit_chart_shaders(item.chart_id);
         }
@@ -331,6 +409,22 @@ impl Renderer {
         &mut self,
         items: &[RegisteredPanel<'_>],
     ) -> Result<PreparedFrame> {
+        self.prepare_resident(items, ResidentPrepare::Screen)
+    }
+
+    /// The resident preparation of registered charts, for the screen
+    /// ([`Self::prepare_registered_resident`]) or for a pick's ink masks
+    /// ([`Self::refresh_ink_masks`], #569). The ink preparation resolves
+    /// the same series from the same state, draws each panel's stale ink
+    /// mask and no resident display, and leaves the frame's own state (its
+    /// completeness, the compile queue's frame, the first-pick warm-up and
+    /// `inked`) to the screen.
+    pub(in crate::renderer) fn prepare_resident(
+        &mut self,
+        items: &[RegisteredPanel<'_>],
+        purpose: ResidentPrepare,
+    ) -> Result<PreparedFrame> {
+        let screen = purpose == ResidentPrepare::Screen;
         let allocation =
             |error: std::collections::TryReserveError| FiggyError::StateAllocationFailed {
                 resource: "registered chart prepare inputs",
@@ -383,17 +477,25 @@ impl Renderer {
             // A chart on screen compiles its first pick's pipelines ahead
             // of that pick (#363, #381).
             #[cfg(target_arch = "wasm32")]
-            self.warm_first_pick(item.chart_id);
+            if screen {
+                self.warm_first_pick(item.chart_id);
+            }
         }
         // Whether each series of each item is drawn: resident sources only,
         // and in a browser only once its pipelines have compiled (#299).
-        // Flattened in item and series order into the reused scratch.
-        let mut drawn = std::mem::take(&mut self.frame_residency);
+        // Flattened in item and series order into the frame's reused
+        // scratch; a pick's ink preparation has a list of its own, because
+        // the scratch belongs to the frame.
+        let mut drawn = if screen {
+            std::mem::take(&mut self.frame_residency)
+        } else {
+            Vec::new()
+        };
         drawn.clear();
         let mut complete = true;
         // What this frame needs becomes the screen of the compile queue.
         #[cfg(target_arch = "wasm32")]
-        if let Some(queue) = &self.compile_queue {
+        if let Some(queue) = self.compile_queue.as_ref().filter(|_| screen) {
             queue.begin_frame();
         }
         for item in items {
@@ -407,11 +509,35 @@ impl Renderer {
                 complete &= ready;
                 drawn.push(self.require_resident_series(series).is_ok() && ready);
             }
+            // An edge series (#669) reads its ends and marker sizes from its
+            // node series: it is left out of a pass its nodes are not in.
+            #[cfg(feature = "network")]
+            {
+                let start = drawn.len() - state.series.len();
+                for (index, series) in state.series.iter().enumerate() {
+                    let Some(edges) = series.render_type.edges() else {
+                        continue;
+                    };
+                    let nodes_drawn = state
+                        .series
+                        .iter()
+                        .position(|s| s.series_id == edges.nodes)
+                        .is_some_and(|n| drawn[start + n]);
+                    if !nodes_drawn {
+                        drawn[start + index] = false;
+                    }
+                }
+            }
+            // A 3D panel's lighting pass (#564): the series draw without it
+            // until it compiles, and the frame is not complete till then.
+            complete &= self.registered_lighting_compiled(state);
         }
-        self.frame_complete = complete;
-        #[cfg(target_arch = "wasm32")]
-        if let Some(queue) = &self.compile_queue {
-            self.frame_settled = queue.settled();
+        if screen {
+            self.frame_complete = complete;
+            #[cfg(target_arch = "wasm32")]
+            if let Some(queue) = &self.compile_queue {
+                self.frame_settled = queue.settled();
+            }
         }
         let (states, mut preparation) = self.preparation_parts();
         let mut series_inputs = Vec::new();
@@ -469,13 +595,20 @@ impl Renderer {
                 view: item.view,
                 chart_config,
                 series,
+                bar_slots: BarSlotScope::Panel,
             });
         }
-        // Each chart's panels keep their ink masks (#381).
+        // A pick's ink preparation draws each chart's stale ink masks
+        // (#381, #569); the screen's draws none.
         let mut charts = Vec::new();
-        charts.try_reserve_exact(items.len()).map_err(allocation)?;
-        charts.extend(items.iter().map(|item| item.chart_id));
+        if !screen {
+            charts.try_reserve_exact(items.len()).map_err(allocation)?;
+            charts.extend(items.iter().map(|item| item.chart_id));
+        }
         preparation.ink_charts = &charts;
+        if let ResidentPrepare::Ink(bounds) = purpose {
+            preparation.ink_window = bounds;
+        }
         // Each chart's value labels keep their atlas and cells across
         // frames, keyed by the chart and its revisions (#443).
         let mut label_sources = Vec::new();
@@ -494,14 +627,16 @@ impl Renderer {
         preparation.label_sources = &label_sources;
         let mut frame = preparation.prepare(&draws)?;
         frame.registered_charts = stamps;
-        // The prepare kept each chart's ink masks, drawn or pending (#692):
-        // an inked pick may read them now (#498).
-        for id in &charts {
-            if let Some(state) = self.chart_states.get_mut(id) {
-                state.inked = true;
+        if screen {
+            // The chart has been shown: an inked pick may draw and read
+            // its ink masks now (#498, #569).
+            for item in items {
+                if let Some(state) = self.chart_states.get_mut(&item.chart_id) {
+                    state.inked = true;
+                }
             }
+            self.frame_residency = drawn;
         }
-        self.frame_residency = drawn;
         Ok(frame)
     }
 
@@ -599,6 +734,7 @@ impl Renderer {
                             .content_revision
                             .load(std::sync::atomic::Ordering::Acquire),
                         state.config.annotations.visible,
+                        self.pipelines.marks.as_ref(),
                     ),
                     data_area: state
                         .config
@@ -606,7 +742,7 @@ impl Renderer {
                         .map(|area| area.0)
                         .unwrap_or(item.view.panel_rect),
                     // A streamed chart has no breaks (rule 8).
-                    piece_transforms: Arc::new(no_piece_transforms()),
+                    piece_transforms: no_piece_transforms(),
                     data_pieces: super::composite::DataPieces::whole(
                         state
                             .config
@@ -615,7 +751,7 @@ impl Renderer {
                             .unwrap_or(item.view.panel_rect),
                     ),
                     axis_pipeline: self.pipelines.axis.clone(),
-                    series: Arc::new(Vec::new()),
+                    series: Vec::new(),
                     stream_display: Some(display),
                     resident_display: None,
                     column_fingerprint: 0,
@@ -632,6 +768,15 @@ impl Renderer {
         }
         Ok(frame)
     }
+}
+
+/// Whether a chart of `config` turns a 3D panel's outlines or ambient
+/// occlusion on (#564).
+#[cfg(target_arch = "wasm32")]
+fn lights(config: &crate::config::Config) -> bool {
+    config
+        .view_3d()
+        .is_some_and(|view| view.outline.is_some() || view.ambient_occlusion.is_some())
 }
 
 impl Renderer {
@@ -727,6 +872,91 @@ impl Renderer {
             }
             true
         }
+    }
+
+    /// Whether a 3D panel's lighting post pass (#564) may be compiled and
+    /// drawn in a preparation now. Natively, and for a renderer without a
+    /// background queue, always: it is created when a panel first turns it
+    /// on. In a browser, once the queue has compiled it (or the compile
+    /// ended otherwise, so the creation reports the error): until then the
+    /// composite is drawn without the effect, and never waits for it.
+    pub(in crate::renderer) fn lighting_ready(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            use crate::compile_schedule::LabelReadiness;
+            if self.pipelines.lighting.is_some() {
+                return true;
+            }
+            let Some(queue) = self
+                .compile_queue
+                .as_ref()
+                .filter(|queue| queue.serves(self.surface_format, self.target_sample_count))
+            else {
+                return true;
+            };
+            let label = data_render::lighting::lighting_pipeline_label(self.target_sample_count);
+            matches!(
+                queue.readiness(self.pipelines.shaders.set, label),
+                LabelReadiness::Ready | LabelReadiness::Ended
+            )
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            true
+        }
+    }
+
+    /// Whether the lighting post pass a registered chart's 3D panel turns
+    /// on (#564) has compiled, in a browser ([`Self::lighting_compiled`]).
+    #[cfg_attr(not(target_arch = "wasm32"), allow(unused_variables))]
+    pub(in crate::renderer) fn registered_lighting_compiled(
+        &self,
+        state: &ChartRenderState,
+    ) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let chart_config = match state.display.as_ref().and_then(|d| d.placed.as_ref()) {
+                Some(placed) => &placed.config,
+                None => &state.config,
+            };
+            self.lighting_compiled(!state.series.is_empty() && lights(chart_config))
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            true
+        }
+    }
+
+    /// Whether the lighting post pass (#564) a frame `wanted` has compiled,
+    /// in a browser: scheduled on demand, ahead of the rest, when first
+    /// wanted, and marked wanted by the frame. The series draw meanwhile;
+    /// a registered chart's frame is complete once the pass is drawn too.
+    /// Always true natively, and when not wanted.
+    #[cfg(target_arch = "wasm32")]
+    pub(in crate::renderer) fn lighting_compiled(&self, wanted: bool) -> bool {
+        use crate::compile_schedule::LabelReadiness;
+        if !wanted || self.pipelines.lighting.is_some() {
+            return true;
+        }
+        let Some(queue) = self
+            .compile_queue
+            .as_ref()
+            .filter(|queue| queue.serves(self.surface_format, self.target_sample_count))
+        else {
+            return true;
+        };
+        let set = self.pipelines.shaders.set;
+        let label = data_render::lighting::lighting_pipeline_label(self.target_sample_count);
+        let ready = match queue.readiness(set, label) {
+            LabelReadiness::Pending => {
+                queue.prioritize(set, label);
+                false
+            }
+            LabelReadiness::Ready | LabelReadiness::Ended => true,
+            LabelReadiness::Untracked => !matches!(queue.schedule_on_demand(set, label), Ok(true)),
+        };
+        queue.mark_wanted(set, label);
+        ready
     }
 
     /// Whether the last screen frame drew every series it was handed
@@ -985,6 +1215,42 @@ fn pipeline_failure(
         label: label.to_owned(),
         kind,
         message,
+    }
+}
+
+/// Report the chart's hexagonal grids whose lattice check has been read back
+/// as not uniform (#692). A check still in flight reports nothing yet; the
+/// view's warnings are rebuilt only when the list changes.
+fn refresh_lattice_warnings<'a>(
+    field_cache: &mut HashMap<String, super::prepare::FieldScratch>,
+    view: &mut ChartView,
+    series: impl Iterator<Item = &'a crate::SeriesConfig>,
+) {
+    let mut warnings = Vec::new();
+    for series in series {
+        let Some(verdict) = field_cache
+            .get_mut(series.series_id.as_str())
+            .and_then(|scratch| scratch.lattice.as_mut())
+            .and_then(|check| check.verdict())
+        else {
+            continue;
+        };
+        for (uniform, role, column) in [
+            (verdict.x_uniform, "x", &series.x_column),
+            (verdict.y_uniform, "y", &series.y_column),
+        ] {
+            if !uniform {
+                warnings.push(crate::RenderWarning::HexagonalCoordinatesNotUniform {
+                    series_id: series.series_id.clone(),
+                    role: role.to_owned(),
+                    column: column.to_string(),
+                });
+            }
+        }
+    }
+    if view.lattice_warnings != warnings {
+        view.lattice_warnings = warnings;
+        view.rebuild_render_warnings();
     }
 }
 

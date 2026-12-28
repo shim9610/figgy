@@ -362,6 +362,7 @@ impl<'w> WindowedRenderer<'w> {
     }
 
     /// [`Self::draw_registered`] for monotonic charts (#271).
+    #[cfg(feature = "monotonic")]
     pub fn draw_monotonic(
         &mut self,
         clear: crate::color::Color,
@@ -552,7 +553,7 @@ impl Renderer {
         &mut self,
         config: &wgpu::SurfaceConfiguration,
     ) -> Result<Option<MsaaTarget>> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let preferred_sample_count = preferred_msaa_sample_count(self.caps, config.format);
         let (target_sample_count, msaa_target) = match create_msaa_target(
             self.device(),
@@ -587,6 +588,14 @@ impl Renderer {
         convert: fn(FiggyError) -> E,
     ) -> std::result::Result<T, E> {
         let value = result?;
+        // While a browser growth is unconfirmed, errors from writes into its
+        // buffer wait for the next call that settles the pool, which reports
+        // them with their cause (#869).
+        #[cfg(target_arch = "wasm32")]
+        if self.pool.growth_pending() {
+            self.health.check_lost().map_err(convert)?;
+            return Ok(value);
+        }
         self.health.check().map_err(convert)?;
         Ok(value)
     }
@@ -619,7 +628,7 @@ impl Renderer {
     ///
     /// With [`ShaderSet::Full`] the renderer creates and warms the full
     /// modules only: a host whose charts use an axis break, a probability
-    /// axis or polar coordinates does not compile the basic set first and
+    /// or Web Mercator axis or polar coordinates does not compile the basic set first and
     /// discard it. A renderer built from a host device takes the set from
     /// its bundle instead ([`RendererDevice::with_shader_set`]).
     // Keep the Arc-based RendererDevice API identical across targets. wgpu's
@@ -690,7 +699,7 @@ impl Renderer {
         .await?;
         #[cfg(target_arch = "wasm32")]
         if minimal {
-            inner.start_browser_compiles(set);
+            inner.start_browser_compiles(set.into());
         }
         Ok(WindowedRenderer {
             inner,
@@ -711,7 +720,7 @@ impl Renderer {
     /// Without a queue (a target the contract has no descriptors for) the
     /// renderer creates each pipeline when it first draws it, as before.
     #[cfg(target_arch = "wasm32")]
-    pub(in crate::renderer) fn start_browser_compiles(&mut self, set: ShaderSet) {
+    pub(in crate::renderer) fn start_browser_compiles(&mut self, set: AssemblySet) {
         let sources = data_render::browser_render_sources(set);
         let queue = crate::browser_compile::CompileQueue::new(
             &self.device,

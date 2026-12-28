@@ -1,5 +1,7 @@
 // TypeScript types of figgy's web API (#499): the documents the kernel
-// (`FiggyChart`, `FiggyBoundedChart`) and `<figgy-chart>` take and return,
+// (`FiggyPage`, its chart objects `FiggyChart` from `page.chart(id)` and
+// `FiggyBoundedChart` from `page.radial(id)`, #722) and `<figgy-chart>` take
+// and return,
 // and the results of their queries. The generated `pkg/figgy.d.ts` embeds
 // this file; `figgy-chart.d.ts` imports it.
 //
@@ -158,6 +160,9 @@ export type FiggyDataPick =
     | { kind: "contour_level"; source_id: string | null; series_id: string; level_index: number; x_index: number; y_index: number; distance_px: number }
     | { kind: "value_label"; source_id: string | null; series_id: string; category_index: number; label_id: string; distance_px: number; part?: unknown }
     | { kind: "mesh_triangle"; source_id: string | null; series_id: string; triangle_index: number; vertex_index: number; distance_px: number }
+    | { kind: "molecule_bond"; source_id: string | null; series_id: string; bond_index: number; distance_px: number }
+    | { kind: "polygon"; source_id: string | null; series_id: string; polygon_index: number; distance_px: number }
+    | { kind: "edge"; source_id: string | null; series_id: string; edge_index: number; distance_px: number }
     | { kind: "feynman_vertex" | "feynman_propagator"; source_id: string | null; series_id: string; index: number; distance_px: number }
     | { kind: "feynman_label"; source_id: string | null; series_id: string; part: unknown; index: number; distance_px: number };
 
@@ -213,6 +218,7 @@ export interface FiggyRenderWarning {
         | "LogDecadeStepAdjusted"
         | "AnnotationSkipped"
         | "LegendSymbolMismatch"
+        | "HexagonalCoordinatesNotUniform"
         | "Other";
     message: string;
     axis?: string;
@@ -224,6 +230,8 @@ export interface FiggyRenderWarning {
     legend?: string;
     entry?: number;
     series_id?: string;
+    role?: string;
+    column?: string;
 }
 
 /** An annotation the current frame skipped. */
@@ -243,7 +251,7 @@ export interface FiggyDrawnAnnotation {
     id: string;
     /** The `hitTest` id of the drawn item: `"annotation_<index>"`. */
     element: string;
-    kind: "ReferenceLine" | "Span" | "Text" | "Arrow" | "Rect" | "Ellipse" | "Polygon" | "Annotation";
+    kind: "ReferenceLine" | "Span" | "Text" | "Arrow" | "Rect" | "Ellipse" | "Polygon" | "Table" | "Annotation";
     rect: FiggyRectTuple;
     handles: FiggyRectTuple[];
     selected: boolean;
@@ -252,7 +260,7 @@ export interface FiggyDrawnAnnotation {
 /** A placed annotation shape in one unit system. */
 export type FiggyAnnotationShape = (
     | { shape: "line" | "arrow" | "polygon"; points: [number, number][] }
-    | { shape: "span" | "text"; rect: FiggyRectTuple }
+    | { shape: "span" | "text" | "table"; rect: FiggyRectTuple }
 ) & { bounds: FiggyRectTuple };
 
 /** `annotationPreview`. */
@@ -411,7 +419,12 @@ export interface FiggyAppendOptions {
 }
 
 /** `setMonotonic`'s range: the x range, or a fit to the samples. */
-export type FiggyMonotonicRange = [number, number] | "autoscale";
+/**
+ * A monotonic full call's x range: `[min, max]`, `"autoscale"`, or
+ * `{ trailing: span }`, the last `span` x units, after which every append
+ * slides the window until a full call with another range (#587).
+ */
+export type FiggyMonotonicRange = [number, number] | "autoscale" | { trailing: number };
 
 /** `configureStreaming`'s limits; byte limits are safe integers. */
 export interface FiggyStreamingLimits {
@@ -423,8 +436,8 @@ export interface FiggyStreamingLimits {
 }
 
 /**
- * One init stage reported by `createWithProgress`, the `onProgress` of
- * `createWithOptions`, `prewarmAllWithProgress` and the element's
+ * One init stage reported by the `onProgress` of `FiggyPage.create`,
+ * `prewarmAllWithProgress` and the element's
  * `figgy-init-progress` event. An output: `scope` and `stage` name the
  * renderer's stages and gain values as it changes, so a host keeps a
  * default branch when it switches on them.
@@ -436,13 +449,12 @@ export interface FiggyInitProgressEvent {
 }
 
 /**
- * The callback of `createWithProgress`, the `onProgress` of
- * `createWithOptions` and `prewarmAllWithProgress`. It must not call the
- * chart; an exception it throws rejects the call that reported the stage.
+ * The `onProgress` of `FiggyPage.create` and the callback of
+ * `prewarmAllWithProgress`. It must not call the page; an exception it throws rejects the call that reported the stage.
  */
 export type FiggyInitProgressCallback = (event: FiggyInitProgressEvent) => void;
 
-/** `FiggyChart.createWithOptions`: both optional; any other key is refused. */
+/** `FiggyPage.create`: both optional; any other key is refused. */
 export interface FiggyCreateOptions {
     shaders?: "basic" | "full";
     onProgress?: FiggyInitProgressCallback;
@@ -450,6 +462,90 @@ export interface FiggyCreateOptions {
 
 /** A radial document (`FiggyBoundedChart`). */
 export type FiggyRadialDocument = FiggyRadialChart;
+
+/** A map chart's camera: centre longitude and latitude in degrees, zoom from 0. */
+export interface FiggyMapCamera {
+    lon: number;
+    lat: number;
+    zoom: number;
+}
+
+/** How one layer of a map archive is drawn: each geometry kind draws when its colour is set. */
+export interface FiggyMapLayerStyle {
+    layer: number;
+    visible?: boolean;
+    fill?: FiggyColor;
+    line?: FiggyColor;
+    line_width?: number;
+    point?: FiggyColor;
+    point_radius?: number;
+    name?: string;
+    label?: FiggyMapLabelStyle;
+}
+
+/**
+ * How a map layer's labels are drawn (#699): the names, anchors and
+ * priorities come from the archive's label sections. A family the page has
+ * not registered (`registerFont`) draws in the default face.
+ */
+export interface FiggyMapLabelStyle {
+    font_family: string;
+    /** Logical pixels. */
+    font_size: number;
+    color: FiggyColor;
+    /** The outline around each glyph; absent draws none. */
+    halo?: FiggyColor;
+    /** The outline's width in logical pixels, 0 to 8 (default 1.5). */
+    halo_width?: number;
+    /** A point whose label is not placed is not drawn either (default `true`). */
+    hide_unplaced_points?: boolean;
+    /** Dragged labels: logical pixels from their anchors, sorted by feature, one per feature. */
+    offsets?: { feature: number; dx: number; dy: number }[];
+}
+
+/** One feature of a map archive: its layer index and layer-wide feature id. */
+export interface FiggyMapFeatureId {
+    layer: number;
+    feature: number;
+}
+
+/** A map document (`MapConfig`, #699). */
+export interface FiggyMapDocument {
+    camera: FiggyMapCamera;
+    background: FiggyColor;
+    layers: FiggyMapLayerStyle[];
+    selected?: FiggyMapFeatureId;
+    highlight?: { color: FiggyColor; width: number };
+    decorations?: FiggyDecorationLayout;
+    chart_title?: FiggyBoundedTitleOptions | null;
+    legend?: { font_family: string; font_size: number; text_color: FiggyColor; background: FiggyColor };
+    scale_bar?: { font_family: string; font_size: number; color: FiggyColor };
+    annotations?: FiggyAnnotationLayer;
+    active_layer?: FiggyLayerRef;
+}
+
+/** How `linkMap` joins a map and a chart (#699). */
+export interface FiggyMapLinkOptions {
+    /** The side that sets the view first and when both moved: `"map"` (default) or `"chart"`. */
+    owner?: "map" | "chart";
+    /** The chart's plot: `"Base"` (default), `{ Overlay: n }` or `{ Subplot: i }`. */
+    layer?: FiggyLayerRef;
+    /** Keep map pixels square (default `true`); `false` stretches the map to the chart. */
+    aspect?: boolean;
+}
+
+/** A picked or selected map feature, with what the archive's metadata says of it. */
+export interface FiggyMapFeature extends FiggyMapFeatureId {
+    layerName: string | null;
+    attributes: Record<string, number | string | null>;
+    /** From `hover` and `pick`: `true` when the point is on the feature's label text, which `dragLabel(layer, feature, dx, dy)` moves. */
+    label?: boolean;
+}
+
+/** Where a map archive's bytes come from: an HTTP URL read with `Range` requests, or the host's own fetch. */
+export type FiggyMapArchiveSource =
+    | { url: string }
+    | { fetchRange(offset: number, length: number): Promise<ArrayBuffer | Uint8Array> };
 
 // ---- documents (the figgy-model serde types) ----------------------------
 
@@ -466,6 +562,8 @@ export interface FiggyConfig {
     grid: FiggyGridOptions;
     legend: FiggyLegend;
     colorbar?: FiggyColorBarOptions | null;
+    /** The marker size legend (#798); omitted when there is none. */
+    size_legend?: FiggySizeLegend | null;
     draw_style?: FiggyDrawStyle;
     overlays?: FiggyOverlayLayer[];
     subplots?: FiggySubplot[];
@@ -474,6 +572,8 @@ export interface FiggyConfig {
     bar_groups?: FiggyBarGroups | null;
     line_offsets?: FiggyLineOffsets | null;
     plot_background?: FiggyColor | null;
+    /** `false` draws a marker whose centre is inside the axis ranges whole past the data area's edge (#895); omitted (clipped) by default. */
+    clip_markers?: boolean | null;
     background?: FiggyColor | null;
     layout_state?: FiggyLayoutState;
     snap_to_guides?: boolean | null;
@@ -496,6 +596,8 @@ export interface FiggySeriesConfig {
     x_column: string;
     y_column: string;
     z_column?: string | null;
+    /** Draw the series this many logical pixels beside its data, [x right, y down] (#903). Xy series on a rectangular panel only; omitted at [0, 0]. */
+    pixel_offset?: [number, number];
     render_type: FiggyDataRenderType;
 }
 
@@ -511,6 +613,8 @@ export interface FiggyRichText {
     font_size: number;
     font: string;
     align?: FiggyTextAlign;
+    /** Least baseline-to-baseline distance between lines, in font sizes (0.8..4, #825). */
+    line_height_em?: number | null;
 }
 
 export type FiggyLayerRef =
@@ -549,11 +653,22 @@ export interface FiggyRadialChart {
     label_color: FiggyColor;
     background: FiggyColor;
     inner_label_fallback?: FiggyInnerLabelFallback;
+    /** The chart's legend (#825); its offsets stay 0, its position is in `decorations`. */
+    legend?: FiggyLegend | null;
 }
 
 export interface FiggyRadialTarget {
     group: number;
     index: number;
+}
+
+/** `radialLayout`: where a radial chart is drawn (#832), in physical canvas pixels. */
+export interface FiggyRadialLayout {
+    center: [number, number];
+    inner_radius: number;
+    outer_radius: number;
+    /** Each drawn slice label, its leader line included. */
+    labels: { group: number; index: number; rect: FiggyRectTuple }[];
 }
 
 export interface FiggyTheme {
@@ -683,9 +798,21 @@ export interface FiggyAxisOptions {
     category_groups?: FiggyCategoryGroups | null;
     cross_at?: number | null;
     log_ticks?: FiggyLogTickPolicy;
+    /** The base of a logarithmic axis' ticks and power labels (#820). */
+    log_base?: FiggyLogBase;
     breaks?: FiggyAxisBreaks | null;
     unit?: FiggyAxisUnit | null;
     category_bands?: FiggyCategoryBands | null;
+    /** Ticks at chosen values (#772); omitted when empty. */
+    extra_ticks?: FiggyExtraTick[];
+    /** Where the ticks stand when `cross_at` moves the line (#797); omitted at "Edge". */
+    tick_place?: "Edge" | "Line";
+    /** Where the tick labels stand when `cross_at` moves the line (#797); omitted at "Edge". */
+    label_place?: "Edge" | "Line";
+    /** Where the title stands when `cross_at` moves the line (#797); omitted at "Edge". */
+    title_place?: "Edge" | "End";
+    /** The label at the other axis' moved line, with `label_place: "Line"` (#797); omitted at "Omit". */
+    crossing_label?: "Omit" | "Keep";
 }
 
 export interface FiggyColor {
@@ -717,6 +844,14 @@ export interface FiggyBarGroups {
     direction: FiggyCategoryBarDirection;
     group_width: number;
     bar_gap: number;
+    /** Overlays count their bars into the base layer's slots (#770). Omitted while `false`. */
+    across_layers?: boolean;
+    /** The order of a stack's bars in each category (#671): `"Ascending"` stacks them by size, smallest first. Omitted while `"Series"`. */
+    stack_order?: "Series" | "Ascending";
+    /** The value bars start from (#826); 0 when omitted. */
+    baseline?: number;
+    /** The gap as a share of a bar's slot, 0..1 (#826); replaces `bar_gap`. */
+    bar_gap_fraction?: number;
 }
 
 export type FiggyChartArea = FiggyRect;
@@ -785,6 +920,33 @@ export interface FiggyLegend {
     border_color: FiggyColor;
 }
 
+/**
+ * The marker size legend (#798): sample markers drawn with the radius series
+ * `series_id`'s `point_size_map` gives their values. Hit test ids
+ * `size_legend` and `size_legend_title`.
+ */
+export interface FiggySizeLegend {
+    series_id: string;
+    visible?: boolean;
+    title?: FiggyRichText;
+    /** The values drawn; omitted: `count` round values inside the map's domain. */
+    values?: number[] | null;
+    /** 2 to 5 (default 3). */
+    count?: number;
+    direction?: "Vertical" | "Horizontal";
+    corner?: FiggyLegendCorner;
+    offset_x?: number;
+    offset_y?: number;
+    title_offset_x?: number;
+    title_offset_y?: number;
+    padding?: number;
+    bg_color?: FiggyColor;
+    border_color?: FiggyColor;
+    /** Omitted: the series' point colour. */
+    color?: FiggyColor | null;
+    label_style?: FiggyLabelStyle;
+}
+
 export interface FiggyLineOffsets {
     series: string[];
     step_y: number;
@@ -808,6 +970,16 @@ export interface FiggySubplot {
     marker?: FiggyInsetMarker | null;
     text_scale?: FiggySubplotTextScale;
     anchor?: FiggyInsetAnchor | null;
+    /** A track docked to a side of another panel's plot (#647). */
+    dock?: FiggyTrackDock | null;
+}
+
+/** Where a docked track sits (#647): `gap` and `thickness` in logical pixels. `"Outer"` and `"Inner"` dock a ring round a polar parent's ring or inside its hole (#666). */
+export interface FiggyTrackDock {
+    parent: FiggyCellRef;
+    side: "Left" | "Right" | "Top" | "Bottom" | "Outer" | "Inner";
+    gap?: number;
+    thickness: number;
 }
 
 export type FiggyDataRenderType =
@@ -821,8 +993,9 @@ export type FiggyDataRenderType =
     | { LineScatterErrorbarY: { scatter: FiggyDataScatterStyleConfig; line: FiggyDataLineStyleConfig; err_y: FiggyErrorRef; err_style: FiggyDataErrorBarStyleConfig; stem?: FiggyStem | null; } }
     | { LineScatterErrorbarXY: { scatter: FiggyDataScatterStyleConfig; line: FiggyDataLineStyleConfig; err_x: FiggyErrorRef; err_y: FiggyErrorRef; err_style: FiggyDataErrorBarStyleConfig; stem?: FiggyStem | null; } }
     | { Histogram: FiggyHistogramSeries }
-    | { Heatmap: { matrix: FiggyMatrixRef; fill: FiggyFieldFillConfig; surface?: FiggySurfaceStyle | null; } }
+    | { Heatmap: { matrix: FiggyMatrixRef; fill: FiggyFieldFillConfig; surface?: FiggySurfaceStyle | null; projection?: FiggyFieldProjection; } }
     | { RgbImage: FiggyRgbImageSeries }
+    | { ChannelImage: FiggyChannelImageSeries }
     | { Contour: { matrix: FiggyMatrixRef; contour: FiggyContourConfig; } }
     | { HeatmapContour: { matrix: FiggyMatrixRef; fill: FiggyFieldFillConfig; contour: FiggyContourConfig; surface?: FiggySurfaceStyle | null; } }
     | { Vector: FiggyVectorSeries }
@@ -830,6 +1003,7 @@ export type FiggyDataRenderType =
     | { BoxPlot: FiggyBoxSeries }
     | { RangeBars: FiggyRangeBarSeries }
     | { RangeLinks: FiggyRangeLinkSeries }
+    | { Ribbon: FiggyRibbonSeries }
     | { Radar: FiggyRadarPolygonSeries }
     | { Ternary: FiggyTernarySeries }
     | { Streamlines: FiggyStreamlineSeries }
@@ -837,16 +1011,39 @@ export type FiggyDataRenderType =
     | { EnergyLevels: FiggyEnergyLevelSeries }
     | { TriMesh: FiggyTriMeshSeries }
     | { Feynman: FiggyFeynmanSeries }
-    | { MonotonicLine: FiggyMonotonicLineSeries };
+    | { MonotonicLine: FiggyMonotonicLineSeries }
+    | { Molecule: FiggyMoleculeSeries }
+    | { Cartoon: FiggyCartoonSeries }
+    | { Polygons: FiggyPolygonSeries }
+    | { Fish: FiggyFishSeries }
+    | { Edges: FiggyEdgeSeries };
 
 export type FiggyAnnotationKind =
-    | { ReferenceLine: { axis: FiggyAnnotationAxis; value: number; style: FiggyAnnotationLineStyle; label?: FiggyRichText | null; } }
+    | { ReferenceLine: { axis: FiggyAnnotationAxis; value: number; style: FiggyAnnotationLineStyle; label?: FiggyRichText | null; below?: boolean; } }
     | { Span: { axis: FiggyAnnotationAxis; from: number; to: number; fill: FiggyColor; } }
-    | { Text: { anchor: FiggyAnchor; text: FiggyRichText; box_style?: FiggyBoxStyle | null; align?: FiggyNoteAlign; } }
+    | { Text: { anchor: FiggyAnchor; text: FiggyRichText; box_style?: FiggyBoxStyle | null; align?: FiggyNoteAlign; angle_degrees?: number | null; } }
     | { Arrow: { from: FiggyAnchor; to: FiggyAnchor; style: FiggyArrowStyle; text?: FiggyRichText | null; } }
     | { Rect: { from: FiggyAnchor; to: FiggyAnchor; style?: FiggyShapeStyle; } }
     | { Ellipse: { from: FiggyAnchor; to: FiggyAnchor; style?: FiggyShapeStyle; } }
-    | { Polygon: { vertices: FiggyAnchor[]; style?: FiggyShapeStyle; } };
+    | { Polygon: { vertices: FiggyAnchor[]; style?: FiggyShapeStyle; } }
+    /** A picture between two anchors (#830): `image` is a PNG file as a base64 string; `area` clips it as a shape's (default `"Plot"`), `below` draws it under the data (#925). */
+    | { Image: { from: FiggyAnchor; to: FiggyAnchor; image: string; area?: FiggyShapeArea; below?: boolean; } }
+    | { Table: FiggyTableAnnotation };
+
+/** A table of text cells beside the plot whose cells follow one axis (#655, #676). */
+export interface FiggyTableAnnotation {
+    axis: FiggyAnnotationAxis;
+    /** `"Bottom"` or `"Top"` for an `X` table, `"Left"` or `"Right"` for a `Y` table. */
+    side: "Bottom" | "Top" | "Left" | "Right";
+    /** Logical pixels between the plot edge and the table, 0..4096. */
+    offset: number;
+    /** The axis values the cells sit at. */
+    positions: number[];
+    /** Rows (`X`) or columns (`Y`): one cell per position each. */
+    lines: { label?: string; cells: string[] }[];
+    title?: FiggyRichText;
+    style: { font?: string; font_size: number; color: FiggyColor; line_gap: number };
+}
 
 export interface FiggyRichSegment {
     text: string;
@@ -867,6 +1064,18 @@ export interface FiggyRichSegment {
     math_node?: FiggyMathNode | null;
     math_parent?: FiggyMathSlot | null;
     series_id?: string | null;
+    swatch_pattern?: FiggyFillPattern | null;
+    /** Outline of a legend mark, its width in em of the segment's font size (#825): inside the square of a swatch, a ring around any other glyph (#921). */
+    swatch_outline?: FiggySwatchOutline | null;
+    /** The inside of an open marker glyph, drawn under it (#921). */
+    swatch_ground?: FiggyColor | null;
+    /** A swatch drawn this many em wide instead of square, 0.1 to 8 (#924). */
+    swatch_width_em?: number | null;
+}
+
+export interface FiggySwatchOutline {
+    color: FiggyColor;
+    width_em: number;
 }
 
 export type FiggyTextAlign =
@@ -881,6 +1090,9 @@ export type FiggyPickedDataRef =
     | { kind: "contour_level" } & { source_id?: string | null; series_id: string; level_index: number; x_index: number; y_index: number; }
     | { kind: "value_label" } & { source_id?: string | null; series_id: string; category_index: number; part?: FiggyLabelPart | null; }
     | { kind: "mesh_triangle" } & { source_id?: string | null; series_id: string; triangle_index: number; }
+    | { kind: "molecule_bond" } & { source_id?: string | null; series_id: string; bond_index: number; }
+    | { kind: "polygon" } & { source_id?: string | null; series_id: string; polygon_index: number; }
+    | { kind: "edge" } & { source_id?: string | null; series_id: string; edge_index: number; }
     | { kind: "feynman_vertex" } & { source_id?: string | null; series_id: string; vertex_index: number; }
     | { kind: "feynman_propagator" } & { source_id?: string | null; series_id: string; propagator_index: number; }
     | { kind: "feynman_label" } & { source_id?: string | null; series_id: string; part: FiggyFeynmanLabelPart; index: number; };
@@ -931,6 +1143,8 @@ export interface FiggyRadialSlice {
     text?: string | null;
     text_generated?: boolean;
     children?: FiggyRadialSlice[];
+    /** `false` hides the slice and keeps its place empty (#832); omitted while `true`. */
+    visible?: boolean;
 }
 
 export interface FiggyRadialSplit {
@@ -957,6 +1171,7 @@ export interface FiggyRadialStyle {
     hover_brightness: number;
     gloss: number;
     texture_angle_degrees: number;
+    pattern?: FiggyFillPattern | null;
 }
 
 export type FiggyChartKind =
@@ -1077,7 +1292,8 @@ export type FiggyCategoryBarLabels =
 export type FiggyCategoryBarMode =
     | "Grouped"
     | "Stacked"
-    | "PercentStacked";
+    | "PercentStacked"
+    | "Superimposed";
 
 export interface FiggyCategoryBarOverride {
     target: FiggyCategoryBarTarget;
@@ -1097,6 +1313,7 @@ export interface FiggyCategoryBarStyle {
     texture_scale: number;
     gloss: number;
     emphasis_brightness: number;
+    pattern?: FiggyFillPattern | null;
 }
 
 export interface FiggyCategoryBarTarget {
@@ -1125,6 +1342,10 @@ export interface FiggyBoxPlotOverride {
     color?: FiggyColor | null;
     style?: FiggyBoxPlotStyle | null;
     labels?: FiggyBoxPlotLabels | null;
+    /** This category's violin, both halves (#796): outline and fill. */
+    violin?: FiggyViolinStyle | null;
+    /** On a numeric position axis, the box's row; `target.category_id` is then empty (#900). */
+    row?: number | null;
 }
 
 export interface FiggyBoxPlotSeries {
@@ -1143,6 +1364,8 @@ export interface FiggyBoxPlotStyle {
     outline_color: FiggyColor;
     median_width: number;
     median_color: FiggyColor;
+    /** The median line's dash pattern (#901); omitted while `"Solid"`. */
+    median_line_style?: FiggyLineStylePreset;
     whisker_width: number;
     whisker_color: FiggyColor;
     caps: boolean;
@@ -1161,6 +1384,7 @@ export interface FiggyBoxPlotStyle {
     texture_scale: number;
     gloss: number;
     emphasis_brightness: number;
+    pattern?: FiggyFillPattern | null;
 }
 
 export interface FiggyBoxPlotTarget {
@@ -1221,6 +1445,7 @@ export interface FiggyAxisBreaks {
 export type FiggyAxisScale =
     | "Linear"
     | "Logarithmic"
+    | "WebMercator"
     | { Probability: FiggyProbabilityScale };
 
 export interface FiggyAxisTitleOptions {
@@ -1228,6 +1453,8 @@ export interface FiggyAxisTitleOptions {
     visible: boolean;
     offset_x: number;
     offset_y: number;
+    /** Clockwise degrees, -90..=90 (#819); omitted keeps the side's angle. */
+    angle_degrees?: number | null;
 }
 
 export interface FiggyAxisUnit {
@@ -1256,6 +1483,8 @@ export interface FiggyLabelStyle {
     format: FiggyLabelFormat;
     significant_digits: number;
     clearance?: FiggyLabelClearanceMode;
+    /** Clockwise degrees, -90..=90 (#819); omitted keeps the labels level. */
+    angle_degrees?: number | null;
 }
 
 export type FiggyLineStylePreset =
@@ -1329,6 +1558,38 @@ export interface FiggyView3d {
     distance: number;
     projection: FiggyProjection3d;
     box_aspect?: [number, number, number] | null;
+    depth_cue?: FiggyDepthCue | null;
+    outline?: FiggyOutline3d | null;
+    ambient_occlusion?: FiggyAmbientOcclusion | null;
+}
+
+/**
+ * The depth cue of a 3D panel (#564): far parts fade towards `color` (the
+ * plot's background when absent). The near and far ends are the box's.
+ * `start` and `strength` are in `0..=1`.
+ */
+export interface FiggyDepthCue {
+    start?: number;
+    strength?: number;
+    color?: FiggyColor | null;
+}
+
+/**
+ * The outline of a 3D panel (#564): a line along silhouettes and depth
+ * discontinuities, `width` logical pixels in `0.25..=8`.
+ */
+export interface FiggyOutline3d {
+    width?: number;
+    color?: FiggyColor;
+}
+
+/**
+ * The ambient occlusion of a 3D panel (#564), from its depth: `radius`
+ * logical pixels in `1..=64`, `strength` in `0..=1`.
+ */
+export interface FiggyAmbientOcclusion {
+    radius?: number;
+    strength?: number;
 }
 
 export interface FiggyConstellationOptions {
@@ -1391,6 +1652,10 @@ export interface FiggyBoxSeries {
     overrides?: FiggyBoxPlotOverride[] | null;
     violin?: FiggyViolin | null;
     points?: FiggyBoxPoints | null;
+    /** The slot of one box on a linear numeric position axis, in data units (#900). */
+    slot_width?: number | null;
+    /** The slot of one box on a logarithmic position axis, in decades (#900). */
+    slot_decades?: number | null;
 }
 
 export interface FiggyCategoryBarSeries {
@@ -1399,6 +1664,16 @@ export interface FiggyCategoryBarSeries {
     labels?: FiggyCategoryBarSeriesLabels;
     label_format?: FiggyCategoryBarLabelFormat;
     overrides?: FiggyCategoryBarOverride[] | null;
+    /** A letter each bar draws, stretched to the bar (#671, a sequence logo). Omitted while unset. */
+    letter?: string | null;
+    /** Error bars at the middle of each bar's value end (#902). Omitted while unset. */
+    errors?: FiggyBarErrors | null;
+}
+
+/** Error columns and their look on category or range bars (#902). */
+export interface FiggyBarErrors {
+    values: FiggyErrorRef;
+    style: FiggyDataErrorBarStyleConfig;
 }
 
 export interface FiggyContourConfig {
@@ -1424,6 +1699,8 @@ export interface FiggyDataLineStyleConfig {
     line_width: number;
     fill?: FiggyLineFill | null;
     fill_color?: FiggyColor | null;
+    /** A pattern drawn over the fill under the line (#901); omitted while unset. */
+    fill_pattern?: FiggyFillPattern | null;
     interpolation?: FiggyLineInterpolation;
 }
 
@@ -1436,6 +1713,14 @@ export interface FiggyDataScatterStyleConfig {
     point_style_overrides?: FiggyDataScatterPointStyleOverride[] | null;
     point_color_map?: FiggyPointColorMap | null;
     point_size_map?: FiggyPointSizeMap | null;
+    /** The outline's colour (#821); the point colour when omitted. A
+     * filled shape is outlined only when this or `outline_width` is set. */
+    outline_color?: FiggyColor | null;
+    /** The stroke width in logical px (#821, #822); 1.5 when omitted,
+     * scaled by the display and export scale like `point_size`. */
+    outline_width?: number | null;
+    /** The inside of an open closed shape, under its stroke (#821). */
+    ground?: FiggyColor | null;
 }
 
 export interface FiggyEnergyLevelSeries {
@@ -1463,6 +1748,33 @@ export interface FiggyFieldFillConfig {
     mode: FiggyFillMode;
     shading: FiggyShading;
     opacity: number;
+    /** A line along every cell edge (#827). */
+    cell_border?: FiggyCellBorder | null;
+    /** Clear bands after chosen cells along x and y (#827). */
+    cell_gaps?: FiggyCellGaps | null;
+    /** Outlines inside chosen `[x, y]` cells (#827). */
+    outlined_cells?: FiggyCellOutlines | null;
+}
+
+export interface FiggyCellBorder {
+    color: FiggyColor;
+    width: number;
+}
+
+export interface FiggyCellGaps {
+    after_x?: number[];
+    after_y?: number[];
+    width: number;
+    /** One width per entry of `after_x` (#922); without it, `width`. */
+    widths_x?: number[] | null;
+    /** One width per entry of `after_y` (#922); without it, `width`. */
+    widths_y?: number[] | null;
+}
+
+export interface FiggyCellOutlines {
+    cells: [number, number][];
+    color: FiggyColor;
+    width: number;
 }
 
 export interface FiggyHistogramSeries {
@@ -1502,7 +1814,20 @@ export interface FiggyRangeBarSeries {
     progress?: FiggyRangeProgress | null;
     connector?: FiggyRangeConnector | null;
     slot_width?: number | null;
+    /** The slot of one row on a logarithmic position axis, in decades (#900). */
+    slot_decades?: number | null;
     labels?: FiggyCategoryBarSeriesLabels;
+    /** Per-bar overrides by row (#796); later ones layer over earlier ones. */
+    overrides?: FiggyRangeBarOverride[] | null;
+    /** Error bars at the middle of each bar's end (#902). Omitted while unset. */
+    errors?: FiggyBarErrors | null;
+}
+
+/** One range bar's own look (#796). `color` needs `color_by` `Single`. */
+export interface FiggyRangeBarOverride {
+    row: number;
+    color?: FiggyColor | null;
+    style?: FiggyCategoryBarStyle | null;
 }
 
 export interface FiggyRangeLinkSeries {
@@ -1512,6 +1837,61 @@ export interface FiggyRangeLinkSeries {
     head: number;
     inset: number;
     links?: FiggyRangeLink[];
+}
+
+/** Ribbons or arcs between two intervals per row (#649). */
+export interface FiggyRibbonSeries {
+    source: FiggyRibbonEnd;
+    target: FiggyRibbonEnd;
+    along?: FiggyRibbonAxis;
+    mode: FiggyRibbonMode;
+    color: FiggyColor;
+    width?: number;
+    line_style?: FiggyLineStylePreset;
+    outline?: FiggyRibbonOutline | null;
+    curvature?: number | null;
+    arc_side?: FiggyArcSide;
+    weight?: string | null;
+    color_map?: FiggyPointColorMap | null;
+    size_map?: FiggyPointSizeMap | null;
+}
+
+/** One end of a ribbon: an interval's column ids and its lane. */
+export interface FiggyRibbonEnd {
+    start: string;
+    end?: string | null;
+    segment?: string | null;
+    lane: FiggyRibbonLane;
+}
+
+export type FiggyRibbonLane = { Fixed: number } | { Column: string };
+
+export type FiggyRibbonAxis = "X" | "Y";
+
+export type FiggyRibbonMode = "Band" | "Stroke";
+
+export type FiggyArcSide = "Positive" | "Negative";
+
+export interface FiggyRibbonOutline {
+    color: FiggyColor;
+    width: number;
+}
+
+/** One grayscale matrix per channel, each in its colour and added (#662). */
+export interface FiggyChannelImageSeries {
+    channels: FiggyImageChannel[];
+    shading?: FiggyShading;
+    opacity?: number;
+}
+
+/** A channel of a `ChannelImage`: `window` maps to black..`color`, raised to `gamma`. */
+export interface FiggyImageChannel {
+    name?: string;
+    matrix: FiggyMatrixRef;
+    color: FiggyColor;
+    window: [number, number];
+    gamma?: number;
+    visible?: boolean;
 }
 
 export interface FiggyRgbImageSeries {
@@ -1562,6 +1942,145 @@ export interface FiggyTriMeshSeries {
     surface?: FiggySurfaceStyle | null;
 }
 
+/**
+ * Filled polygons (#650): the series' `x_column` is a ragged column
+ * (`registerRagged`) whose values are every vertex's x, one group per
+ * polygon; `y_column` holds every vertex's y. A NaN vertex starts another
+ * ring; rings fill by the even-odd rule.
+ */
+export interface FiggyPolygonSeries {
+    color: FiggyColor;
+    color_by?: FiggyPolygonColor;
+    fill_opacity?: number;
+    outline?: FiggyPolygonOutline | null;
+}
+
+export type FiggyPolygonColor =
+    | "Single"
+    | { Value: { column: string; } }
+    | { Category: { column: string; categories: FiggyPolygonCategory[]; } };
+
+export interface FiggyPolygonCategory {
+    name: string;
+    color: FiggyColor;
+}
+
+export interface FiggyPolygonOutline {
+    width_px: number;
+    color?: FiggyColor | null;
+    opacity?: number;
+}
+
+/**
+ * A fish or Muller plot (#674): the series' `x_column` holds the times and
+ * `y_column` is a fish column (`registerFish`). Its clones pick and select
+ * as `polygon` with the clone row as `polygon_index`.
+ */
+export interface FiggyFishSeries {
+    color: FiggyColor;
+    color_by?: FiggyPolygonColor;
+    fill_opacity?: number;
+    outline?: FiggyPolygonOutline | null;
+    layout?: "Centered" | "Stacked";
+}
+
+/**
+ * Network edges (#669): the series' `x_column` and `y_column` hold each
+ * edge's source and target node rows (whole numbers, `u32` or `f32`
+ * columns) of the scatter series `nodes` in the same layer. Each edge is
+ * cut at its nodes' markers.
+ */
+export interface FiggyEdgeSeries {
+    nodes: string;
+    color: FiggyColor;
+    width_px: number;
+    head?: "None" | "Arrow" | "Bar";
+    head_length_px?: number;
+    head_width_px?: number;
+    bend?: number;
+    gap_px?: number;
+    color_map?: FiggyPointColorMap | null;
+    width_map?: FiggyPointSizeMap | null;
+}
+
+/** A molecule on a 3D chart (#560): atoms from the series' x, y and z columns. */
+export interface FiggyMoleculeSeries {
+    elements: string;
+    radius?: string | null;
+    chain?: string | null;
+    residue?: string | null;
+    value?: string | null;
+    bonds?: FiggyMoleculeBonds | null;
+    style?: FiggyMoleculeStyle | null;
+}
+
+export interface FiggyMoleculeBonds {
+    from: string;
+    to: string;
+    order?: string | null;
+}
+
+export type FiggyMoleculeRepresentation =
+    | "BallAndStick"
+    | "Spacefill"
+    | "Licorice";
+
+export type FiggyMoleculeColor =
+    | "Element"
+    | "Chain"
+    | "Residue"
+    | "Value"
+    | { Uniform: FiggyColor };
+
+export interface FiggyMoleculeStyle {
+    representation?: FiggyMoleculeRepresentation;
+    color?: FiggyMoleculeColor;
+    atom_scale?: number;
+    bond_radius?: number;
+    material?: FiggyMaterial;
+    gloss?: number;
+    emphasis_brightness?: number;
+}
+
+/**
+ * A cartoon on a 3D chart (#562): the residue trace from the series' x, y
+ * and z columns, one row per residue; `structure` holds each residue's
+ * secondary-structure code (0 coil, 1 helix, 2 strand, 3 nucleic). A
+ * residue picks as a `point`.
+ */
+export interface FiggyCartoonSeries {
+    structure: string;
+    chain?: string | null;
+    residue?: string | null;
+    value?: string | null;
+    style?: FiggyCartoonStyle | null;
+}
+
+export type FiggyCartoonHelix =
+    | "Ribbon"
+    | "Cylinder";
+
+export type FiggyCartoonColor =
+    | "Structure"
+    | "Chain"
+    | "Residue"
+    | "Value"
+    | { Uniform: FiggyColor };
+
+export interface FiggyCartoonStyle {
+    helix?: FiggyCartoonHelix;
+    color?: FiggyCartoonColor;
+    tube_radius?: number;
+    ribbon_width?: number;
+    ribbon_thickness?: number;
+    arrow_width?: number;
+    cylinder_radius?: number;
+    nucleic_radius?: number;
+    material?: FiggyMaterial;
+    gloss?: number;
+    emphasis_brightness?: number;
+}
+
 export interface FiggyVectorSeries {
     components: FiggyVectorComponents;
     style: FiggyVectorStyle;
@@ -1585,7 +2104,14 @@ export interface FiggyArrowStyle {
     line: FiggyAnnotationLineStyle;
     head_length: number;
     head_width: number;
+    /** The end at `to` (#830); `"Filled"` when omitted. */
+    head?: FiggyArrowHead;
+    /** The end at `from` (#830); `"None"` when omitted. */
+    tail?: FiggyArrowHead;
 }
+
+/** An arrow end (#830). */
+export type FiggyArrowHead = "Filled" | "Open" | "Barbed" | "Round" | "Flat" | "None";
 
 export interface FiggyBoxStyle {
     fill: FiggyColor;
@@ -1609,7 +2135,13 @@ export interface FiggyShapeStyle {
     fill?: FiggyColor | null;
     border: FiggyAnnotationLineStyle;
     below: boolean;
+    /** The area the shape is clipped to (#799); omitted while "Plot". */
+    area?: FiggyShapeArea;
+    /** A line or dot pattern drawn inside the shape (#830); omitted while unset. */
+    pattern?: FiggyFillPattern | null;
 }
+
+export type FiggyShapeArea = "Plot" | "Panel";
 
 export interface FiggyMathNode {
     id: number;
@@ -1661,6 +2193,24 @@ export interface FiggyRectF {
     y: number;
     width: number;
     height: number;
+}
+
+export type FiggyFillPatternKind =
+    | "Diagonal"
+    | "AntiDiagonal"
+    | "Horizontal"
+    | "Vertical"
+    | "Cross"
+    | "DiagonalCross"
+    | "Dots";
+
+/** A fill pattern over a bar's, box's or slice's fill (#790): spacing and
+ * line width in logical pixels, `color` absent for the automatic contrast. */
+export interface FiggyFillPattern {
+    kind: FiggyFillPatternKind;
+    spacing?: number;
+    line_width?: number;
+    color?: FiggyColor | null;
 }
 
 export type FiggyMaterial =
@@ -1891,6 +2441,10 @@ export type FiggyRadarMarker =
 export interface FiggyAxisBreak {
     from: number;
     to: number;
+    /** Major tick interval of the piece above this cut, in shown units (#831). */
+    interval_after?: number;
+    /** Minor ticks per major interval of the piece above this cut, 0 for none (#938). */
+    minor_count_after?: number;
 }
 
 export type FiggyAxisBreakStyle =
@@ -2025,6 +2579,9 @@ export interface FiggyDataScatterPointStyleConfig {
     point_color?: FiggyColor | null;
     point_shape?: FiggyScatterShape | null;
     point_size?: number | null;
+    outline_color?: FiggyColor | null;
+    outline_width?: number | null;
+    ground?: FiggyColor | null;
 }
 
 export type FiggyDataScatterPointStyleOverride = {
@@ -2070,7 +2627,8 @@ export type FiggyScatterShape =
     | "PentagonFilled"
     | "HexagonFilled"
     | "OctagonFilled"
-    | "StarFilled";
+    | "StarFilled"
+    | "Tick";
 
 export interface FiggyEnergyLevel {
     id: string;
@@ -2206,6 +2764,11 @@ export type FiggyGridLayout =
     | "Centers"
     | "Hexagonal";
 
+/** Where a heatmap's cells are drawn (#663): `"Diagonal"` turns the upper triangle 45°. */
+export type FiggyFieldProjection =
+    | "Grid"
+    | "Diagonal";
+
 export type FiggyMatrixOrientation =
     | "ColumnsAreX"
     | "ColumnsAreY";
@@ -2326,7 +2889,21 @@ export interface FiggyAutoNumberFormat {
 export interface FiggyPlainNumberFormat {
     decimals?: number | null;
     trim_zeros?: boolean;
+    /** One character between groups of three digits, such as "," (#820). */
+    thousands?: string | null;
+    /** One character in place of ".", such as "," (#820). */
+    decimal?: string | null;
+    /** Text before the number, at most 16 bytes (#820). */
+    prefix?: string | null;
+    /** Text after the number, at most 16 bytes (#820). */
+    suffix?: string | null;
+    /** Write the value as elapsed time in this unit (#820). */
+    duration?: FiggyDurationUnit | null;
 }
+
+export type FiggyDurationUnit = "Seconds" | "Minutes" | "Hours";
+
+export type FiggyLogBase = "Ten" | "Two" | "E";
 
 export interface FiggyTimestampLabelFormat {
     unit: FiggyTimestampUnit;
@@ -2598,9 +3175,237 @@ export interface FiggyViolinStyle {
     outline: boolean;
     outline_width: number;
     outline_color: FiggyColor;
+    /** A pattern drawn over the violin's fill (#901); omitted while unset. */
+    pattern?: FiggyFillPattern | null;
 }
 
 export type FiggyWavelengthUnit =
     | "Nm"
     | "Angstrom"
     | "Um";
+
+/** A tick at a chosen value of an axis (#772). `text` absent prints the value; an empty text draws no label. `mark` and `grid` default to `true`. */
+export interface FiggyExtraTick {
+    value: number;
+    text?: FiggyRichText | null;
+    mark?: boolean;
+    grid?: boolean;
+}
+
+// ---- Bio chart builders (#946): the options of `setVolcano`, `setManhattan`, ...
+// Columns are named by their registered ids; the builders compute no data.
+
+/** A class of a colour code column: its name in the legend and its colour. */
+export interface FiggyBioClass {
+    label: string;
+    color: FiggyColor;
+}
+
+/** A point to name on the plot, at its data coordinates. */
+export interface FiggyBioNamedPoint {
+    name: string;
+    x: number;
+    y: number;
+}
+
+/** Fields left out take the builder's defaults (thresholds 1 and 0.05, Up/Down/Not significant); `null` turns a threshold off. */
+export interface FiggyBioVolcano {
+    fold?: string;
+    log_p?: string;
+    class?: string | null;
+    classes?: FiggyBioClass[];
+    fold_threshold?: number | null;
+    p_threshold?: number | null;
+    names?: FiggyBioNamedPoint[];
+}
+
+export interface FiggyBioMaPlot {
+    mean?: string;
+    fold?: string;
+    class?: string | null;
+    classes?: FiggyBioClass[];
+    fold_threshold?: number | null;
+    names?: FiggyBioNamedPoint[];
+}
+
+export interface FiggyBioManhattan {
+    /** The segment (chromosome) index per variant, a `u32` column. */
+    segment: string;
+    position: string;
+    log_p: string;
+    genome: { segments: { name: string; length: number }[]; order?: number[] | null; gap_fraction?: number };
+    colors?: FiggyColor[];
+    /** p of the genome-wide line, drawn at its -log10. */
+    genome_wide?: number | null;
+    suggestive?: number | null;
+}
+
+export interface FiggyBioQqPlot {
+    expected: string;
+    observed: string;
+}
+
+export interface FiggyBioPaeMatrix {
+    residue: string;
+    matrix: FiggyMatrixRef;
+    max_error?: number;
+}
+
+export interface FiggyBioPlddtStructure {
+    x: string;
+    y: string;
+    z: string;
+    structure: string;
+    plddt: string;
+    highlight?: string | null;
+}
+
+export interface FiggyBioKaplanMeierArm {
+    label: string;
+    color: FiggyColor;
+    time: string;
+    survival: string;
+    /** The censoring marks' (time, survival) columns. */
+    censored?: [string, string] | null;
+    at_risk?: string[];
+}
+
+export interface FiggyBioKaplanMeier {
+    arms: FiggyBioKaplanMeierArm[];
+    at_risk_times?: number[];
+}
+
+export interface FiggyBioForestRow {
+    row: number;
+    estimate: number;
+    low: number;
+    high: number;
+}
+
+export interface FiggyBioForestPlot {
+    names: string[];
+    row: string;
+    estimate: string;
+    low: string;
+    high: string;
+    pooled?: FiggyBioForestRow | null;
+    columns?: { label?: string; cells: string[] }[];
+    log_scale?: boolean;
+    null_value?: number | null;
+}
+
+export interface FiggyBioSwimmerEvent {
+    label: string;
+    shape: FiggyScatterShape;
+    color: FiggyColor;
+    time: string;
+    row: string;
+}
+
+export interface FiggyBioSwimmerPlot {
+    names: string[];
+    row: string;
+    start: string;
+    end: string;
+    response?: string | null;
+    responses?: FiggyBioClass[];
+    events?: FiggyBioSwimmerEvent[];
+}
+
+export interface FiggyBioSpiderGroup {
+    label: string;
+    color: FiggyColor;
+    time: string;
+    change: string;
+}
+
+export interface FiggyBioSpiderPlot {
+    groups: FiggyBioSpiderGroup[];
+    thresholds?: number[];
+}
+
+export type FiggyBioEmbeddingColor =
+    | { Plain: FiggyColor }
+    | { Clusters: { column: string; classes: FiggyBioClass[] } }
+    | { Value: { column: string; map: FiggyColorMap; min: number; max: number; title: string } };
+
+export interface FiggyBioEmbedding {
+    x: string;
+    y: string;
+    color: FiggyBioEmbeddingColor;
+    names?: FiggyBioNamedPoint[];
+    point_size?: number | null;
+}
+
+export interface FiggyBioRidge {
+    label: string;
+    color: FiggyColor;
+    x: string;
+    density: string;
+}
+
+export interface FiggyBioRidgelinePlot {
+    ridges: FiggyBioRidge[];
+    overlap?: number;
+}
+
+export interface FiggyBioScoreGroup {
+    label: string;
+    color: FiggyColor;
+    x: string;
+    y: string;
+}
+
+export interface FiggyBioBiplot {
+    groups: FiggyBioScoreGroup[];
+    /** The loadings' (x, y) columns, drawn as arrows from the origin. */
+    loadings?: [string, string] | null;
+    loading_names?: FiggyBioNamedPoint[];
+    /** The variance explained by the two components, in percent. */
+    explained?: [number, number] | null;
+}
+
+export interface FiggyBioStemClass {
+    label: string;
+    color: FiggyColor;
+    x: string;
+    y: string;
+}
+
+export interface FiggyBioDomainTrack {
+    lane: string;
+    start: string;
+    end: string;
+    names: string[];
+    colors: FiggyColor[];
+}
+
+export interface FiggyBioMutationLollipop {
+    classes: FiggyBioStemClass[];
+    length: number;
+    domains?: FiggyBioDomainTrack | null;
+    names?: FiggyBioNamedPoint[];
+}
+
+export interface FiggyBioMirrorSpectrum {
+    measured: FiggyBioStemClass[];
+    library?: FiggyBioStemClass[];
+    names?: FiggyBioNamedPoint[];
+}
+
+export interface FiggyBioSbs96 {
+    position: string;
+    value: string;
+}
+
+export interface FiggyBioLogoLetter {
+    letter: string;
+    color: FiggyColor;
+    height: string;
+}
+
+export interface FiggyBioSequenceLogo {
+    position: string;
+    letters: FiggyBioLogoLetter[];
+    max_bits?: number | null;
+}

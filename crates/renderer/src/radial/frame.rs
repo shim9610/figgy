@@ -8,11 +8,18 @@ use super::*;
 pub(super) fn frame_globals(
     chart: &RadialChart,
     l: &layout::Layout,
-    (width, height): (u32, u32),
+    window: crate::layout::Rect,
     format: wgpu::TextureFormat,
 ) -> Globals {
     Globals {
-        size: [width as f32, height as f32, l.sectors.len() as f32, 2.0],
+        // The region drawn is the window (#615): its size, and its corner
+        // in the chart next to the shadow flag.
+        size: [
+            window.width as f32,
+            window.height as f32,
+            l.sectors.len() as f32,
+            2.0,
+        ],
         background: [
             chart.background.r,
             chart.background.g,
@@ -25,7 +32,12 @@ pub(super) fn frame_globals(
             chart.style.light[2],
             0.0,
         ],
-        shadow: [if chart.style.shadow { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+        shadow: [
+            if chart.style.shadow { 1.0 } else { 0.0 },
+            window.x as f32,
+            window.y as f32,
+            0.0,
+        ],
         groups: l.groups,
         meta: [
             if chart.split.is_some() { 2.0 } else { 1.0 },
@@ -82,7 +94,7 @@ impl RadialFrame {
     }
     /// Every decoration this frame draws, with its hit-map entry: the plot
     /// area, the title, then the slice labels in slice order, main circle
-    /// first.
+    /// first, then the legend (#825).
     pub fn decoration_ids<'a>(
         &'a self,
         chart: &'a RadialChart,
@@ -98,6 +110,7 @@ impl RadialFrame {
         ]
         .into_iter()
         .chain(labels)
+        .chain(std::iter::once(model::DecorationId::Legend))
         .filter_map(|id| Some((self.decoration(&id)?, id)))
     }
     /// The id of decoration `hit` of `chart`.
@@ -351,19 +364,28 @@ impl RadialFrame {
     pub fn size(&self) -> (u32, u32) {
         self.size
     }
+    /// The part of the chart this frame draws, in its physical pixels
+    /// (#615): the `visible` rectangle of
+    /// [`crate::RadialChartMut::prepare_visible`], or the whole chart. A
+    /// draw into an area of [`Self::size`] draws only this part of it;
+    /// picks and decorations still answer for the whole chart.
+    pub fn window(&self) -> crate::layout::Rect {
+        self.window
+    }
     /// Draw the frame at the top-left corner of the pass's attachment, which
     /// has this frame's size, the renderer's format and its target sample
     /// count: [`Self::draw_in`] with the whole attachment as the region.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         let area = self.area_at([0, 0]);
         let whole = crate::PaintTarget::new(self.size);
+        let window = self.window_in(area);
         self.record(
             pass,
             self.target_pipeline(),
             &self.bind_group,
             whole,
             area,
-            area,
+            window,
         );
     }
     /// Draw the frame into `area` of the pass's attachment, a target of
@@ -437,7 +459,8 @@ impl RadialFrame {
         let area = self.area_at([0, 0]);
         let bind_group = bind_group.unwrap_or(&self.bind_group);
         let whole = crate::PaintTarget::new(self.size);
-        self.record(pass, &self.pipeline, bind_group, whole, area, area);
+        let window = self.window_in(area);
+        self.record(pass, &self.pipeline, bind_group, whole, area, window);
     }
     /// The scissor of a draw of this frame into `area` of `target`: `None`
     /// when the area lies wholly outside the target or its clip, and an
@@ -455,7 +478,17 @@ impl RadialFrame {
                 ),
             });
         }
-        Ok(target.clamp(area))
+        Ok(target.clamp(self.window_in(area)))
+    }
+    /// The frame's window ([`Self::window`]) inside `area`, the chart's
+    /// region: where the frame's pixels are drawn.
+    fn window_in(&self, area: crate::layout::Rect) -> crate::layout::Rect {
+        crate::layout::Rect {
+            x: area.x + self.window.x,
+            y: area.y + self.window.y,
+            width: self.window.width,
+            height: self.window.height,
+        }
     }
     /// The frame's area with its top-left corner at `origin`.
     fn area_at(&self, [x, y]: [u32; 2]) -> crate::layout::Rect {
@@ -486,7 +519,7 @@ impl RadialFrame {
         area: crate::layout::Rect,
         clip: crate::layout::Rect,
     ) {
-        target.set_viewport(pass, area);
+        target.set_viewport(pass, self.window_in(area));
         pass.set_scissor_rect(clip.x, clip.y, clip.width, clip.height);
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, bind_group, &[]);

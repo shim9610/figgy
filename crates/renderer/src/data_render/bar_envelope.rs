@@ -1,4 +1,7 @@
 //! GPU-only subpixel histogram envelope, prepared before painting.
+// Without the `bar` feature (#620) no histogram is drawn: the pipelines are
+// never built, and only the types and the label remain.
+#![cfg_attr(not(feature = "bar"), allow(dead_code, unused_imports))]
 use super::*;
 use crate::gpu_memory::{
     ChargeTally, GpuLedger, GpuResourceKind, SharedCharge, charged_buffer, charged_buffer_init,
@@ -22,10 +25,16 @@ pub struct Snapshot {
     data: wgpu::BindGroup,
     map: wgpu::BindGroup,
     pixels: u32,
+    /// The params uniform and the winners `data` binds (handles to the
+    /// same buffers): the vector export's envelope emit (#752) binds them
+    /// beside its output.
+    params: wgpu::Buffer,
+    winners: wgpu::Buffer,
     _charge: SharedCharge,
 }
 
 impl Pipelines {
+    #[cfg(feature = "bar")]
     pub(crate) fn new(
         device: &wgpu::Device,
         cache: Option<&wgpu::PipelineCache>,
@@ -115,6 +124,7 @@ impl Pipelines {
         }
     }
 
+    #[cfg(feature = "bar")]
     pub(crate) fn prepare(
         &self,
         device: &wgpu::Device,
@@ -204,12 +214,29 @@ impl Pipelines {
             data,
             map,
             pixels,
+            params: uniform,
+            winners,
             _charge: Arc::new(tally.into_charge(ledger, GpuResourceKind::Uniform)),
         })
     }
 }
 
 impl Snapshot {
+    /// The pixel columns the envelope covers: one winner each.
+    pub(crate) fn pixels(&self) -> u32 {
+        self.pixels
+    }
+
+    /// The style map the envelope resolves its winners' styles with.
+    pub(crate) fn style_map(&self) -> &wgpu::BindGroup {
+        &self.map
+    }
+
+    /// The params uniform and the winners buffer.
+    pub(crate) fn buffers(&self) -> (&wgpu::Buffer, &wgpu::Buffer) {
+        (&self.params, &self.winners)
+    }
+
     pub(crate) fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,

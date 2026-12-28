@@ -1,6 +1,6 @@
 #![cfg(target_arch = "wasm32")]
 
-use figgy::FiggyChart;
+use support::PageChart;
 use wasm_bindgen_test::*;
 
 mod support;
@@ -35,9 +35,7 @@ fn cast_bounds(values: &[f64]) -> (f64, f64) {
 
 #[wasm_bindgen_test(async)]
 async fn load_demo_publishes_complete_repeatable_state_and_recreates_extents_lazily() {
-    let mut chart = FiggyChart::create(canvas())
-        .await
-        .expect("FiggyChart.create");
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
     chart
         .ensure_extent_engine()
         .await

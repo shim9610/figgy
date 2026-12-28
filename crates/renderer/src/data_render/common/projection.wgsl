@@ -40,9 +40,11 @@ fn axis_baseline_ndc(t: Transform, base: vec2<f32>, axis: u32) -> f32 {
     // A probability axis (#209): a baseline at or past 0 or 1 has no
     // position either and is clamped to the axis end on its side (p ≤ 0 the
     // low end, p ≥ 1 the high end, which an inverted axis swaps).
-    if (t.scale_prob[axis] > 0.5 && !prob_in_domain(base)) {
+    if (t.scale_prob[axis] > 0.5 && !prob_in_domain(base, t.scale_prob[axis])) {
         let range = (t.data_max[axis] - t.data_min[axis]) + (t.data_max_lo[axis] - t.data_min_lo[axis]);
-        let low = value < 0.5;
+        // The low side: below p = 0.5, or south of the equator on a Web
+        // Mercator axis (#699), whose out-of-domain values are the poles.
+        let low = value < select(0.5, 0.0, t.scale_prob[axis] > 3.5);
         let data_t = select(1.0, 0.0, low == (range > 0.0));
         return fma(data_t, t.data_to_panel_scale[axis], t.data_to_panel_offset[axis]) * 2.0 - 1.0;
     }

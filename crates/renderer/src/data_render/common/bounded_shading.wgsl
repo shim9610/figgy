@@ -25,5 +25,5 @@ fn bar_surface(p:vec2<f32>,b:Bar)->vec3<f32> {
     let tangent=select(vec3(0.0,1.0,0.0),vec3(1.0,0.0,0.0),horizontal);
     let up=vec3(0.0,0.0,1.0);
     return material_surface(b.material,b.color.rgb,vec3(o,0.0),up,up,normalize(BAR_LIGHT),tangent,
-        vec2(across,along*2.0),BAR_UNIT_PX*b.effects.y);
+        vec2(across,along*2.0),BAR_UNIT_PX*b.effects.y,b.effects.y);
 }

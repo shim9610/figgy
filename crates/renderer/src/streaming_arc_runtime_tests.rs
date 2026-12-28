@@ -35,7 +35,7 @@ fn parity_with_samples(
 ) {
     let _font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (device, queue) = data_render::shared_device().unwrap();
     let make = || {
         Renderer::try_new_with_sample_count(
@@ -145,7 +145,9 @@ fn parity_with_samples(
             max_in_flight_chunks: 2,
             max_columns_per_chunk: 2,
             max_chunk_input_bytes: io * if hilo { 16 } else { 8 },
-            max_in_flight_gpu_bytes: io * 64,
+            // Two chunks of two columns, each in staging and work: pairs
+            // and a 16-byte header per column (#630).
+            max_in_flight_gpu_bytes: io * 64 + 128,
         })
         .unwrap();
     let mut view = streamed

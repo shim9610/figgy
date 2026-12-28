@@ -15,12 +15,12 @@
 use crate::color::Color;
 use crate::data::ColumnId;
 use crate::data_config::{
-    BoxSeries, CategoryBarLabels, CategoryBarSeries, DataBarStyleConfig, DataErrorBarStyleConfig,
-    DataLineStyleConfig, DataRenderType, DataScatterStyleConfig, ErrorBars, ErrorRef,
-    FieldFillConfig, FieldSeries, GridLayout, HistogramSeries, LineFill, MatrixOrientation,
-    MatrixRef, ParallelSeries, RadarPolygonSeries, RangeBarSeries, RangeColor, RangeLinkSeries,
-    RangeProgress, RgbImageSeries, ScatterShape, SeriesConfig, Stem, StreamlineSeries,
-    TernarySeries, VectorComponents, VectorSeries, VectorStyle, XySeries,
+    BoxSeries, CategoryBarLabels, CategoryBarSeries, ChannelImageSeries, DataBarStyleConfig,
+    DataErrorBarStyleConfig, DataLineStyleConfig, DataRenderType, DataScatterStyleConfig,
+    ErrorBars, ErrorRef, FieldFillConfig, FieldSeries, GridLayout, HistogramSeries, ImageChannel,
+    LineFill, MatrixOrientation, MatrixRef, ParallelSeries, RadarPolygonSeries, RangeBarSeries,
+    RangeColor, RangeLinkSeries, RangeProgress, RgbImageSeries, ScatterShape, SeriesConfig, Stem,
+    StreamlineSeries, TernarySeries, VectorComponents, VectorSeries, VectorStyle, XySeries,
 };
 use crate::line::LineStylePreset;
 use crate::preset::ColorCycle;
@@ -94,6 +94,10 @@ impl SeriesConfig {
             x_column: x.into(),
             y_column: y.into(),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
+            highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type,
         }
     }
@@ -217,6 +221,7 @@ impl SeriesConfig {
                 fill: Some(FieldFillConfig::default()),
                 contour: None,
                 surface: None,
+                projection: crate::data_config::FieldProjection::Grid,
             },
         )
     }
@@ -245,6 +250,7 @@ impl SeriesConfig {
                     labels: None,
                 }),
                 surface: None,
+                projection: crate::data_config::FieldProjection::Grid,
             },
         )
         .color(CONTOUR_INK)
@@ -259,6 +265,22 @@ impl SeriesConfig {
         matrix: MatrixRef,
     ) -> Self {
         Self::heatmap(id, x, y, matrix.with_layout(GridLayout::Hexagonal))
+    }
+
+    /// A channel image (#662): one grayscale matrix per channel on one
+    /// lattice, each shown in its colour through its window and added.
+    pub fn channel_image(
+        id: impl Into<String>,
+        x: impl Into<ColumnId>,
+        y: impl Into<ColumnId>,
+        channels: Vec<ImageChannel>,
+    ) -> Self {
+        Self::of_kind(
+            id,
+            x,
+            y,
+            DataRenderType::ChannelImage(ChannelImageSeries::new(channels)),
+        )
     }
 
     /// An RGB image: three matrices on one lattice, each channel's values
@@ -345,11 +367,13 @@ impl SeriesConfig {
             positions,
             values,
             DataRenderType::CategoryBars(CategoryBarSeries {
+                letter: None,
                 color: SERIES_INK,
                 style: crate::defaults::category_bar_style(),
                 labels: crate::defaults::category_bar_series_labels(),
                 label_format: crate::defaults::category_bar_label_format(),
                 overrides: None,
+                errors: None,
             }),
         )
     }
@@ -375,6 +399,8 @@ impl SeriesConfig {
                 overrides: None,
                 violin: None,
                 points: None,
+                slot_width: None,
+                slot_decades: None,
             }),
         )
     }
@@ -403,7 +429,10 @@ impl SeriesConfig {
                 progress: None,
                 connector: None,
                 slot_width: None,
+                slot_decades: None,
                 labels: crate::defaults::category_bar_series_labels(),
+                overrides: None,
+                errors: None,
             }),
         )
     }
@@ -585,6 +614,44 @@ impl SeriesConfig {
         )
     }
 
+    /// A molecule on a 3D chart (#560): atoms at `(x, y, z)` with the atomic
+    /// numbers in `elements`, ball-and-stick in element colours, no bonds
+    /// until [`crate::molecule::MoleculeSeries::with_bonds`] gives them.
+    pub fn molecule(
+        id: impl Into<String>,
+        x: impl Into<ColumnId>,
+        y: impl Into<ColumnId>,
+        z: impl Into<ColumnId>,
+        elements: impl Into<ColumnId>,
+    ) -> Self {
+        Self::of_kind(
+            id,
+            x,
+            y,
+            DataRenderType::Molecule(crate::molecule::MoleculeSeries::new(elements)),
+        )
+        .with_z_column(Some(z.into()))
+    }
+
+    /// A cartoon on a 3D chart (#562): residues traced through `(x, y, z)`
+    /// with the [`crate::cartoon::SecondaryStructure`] codes in
+    /// `structure`, in one chain, coloured by structure.
+    pub fn cartoon(
+        id: impl Into<String>,
+        x: impl Into<ColumnId>,
+        y: impl Into<ColumnId>,
+        z: impl Into<ColumnId>,
+        structure: impl Into<ColumnId>,
+    ) -> Self {
+        Self::of_kind(
+            id,
+            x,
+            y,
+            DataRenderType::Cartoon(crate::cartoon::CartoonSeries::new(structure)),
+        )
+        .with_z_column(Some(z.into()))
+    }
+
     /// Channel `channel` of the monotonic group `group` (#271), drawn as a
     /// line in the host default style. Its envelope columns are named after
     /// the series ([`SeriesConfig::monotonic_column_ids`]); the renderer
@@ -601,6 +668,7 @@ impl SeriesConfig {
                 group: group.into(),
                 channel,
                 line: DataLineStyleConfig::default(),
+                follow: None,
             }),
         )
         .color(SERIES_INK)
@@ -670,6 +738,7 @@ impl SeriesConfig {
             | DataRenderType::BoxPlot(BoxSeries { color: c, .. })
             | DataRenderType::RangeBars(RangeBarSeries { color: c, .. })
             | DataRenderType::RangeLinks(RangeLinkSeries { color: c, .. })
+            | DataRenderType::Ribbon(crate::ribbon::RibbonSeries { color: c, .. })
             | DataRenderType::Radar(RadarPolygonSeries { color: c, .. }) => *c = color,
             DataRenderType::Ternary(TernarySeries { scatter, line, .. }) => {
                 if let Some(scatter) = scatter {
@@ -683,10 +752,37 @@ impl SeriesConfig {
             | DataRenderType::Parallel(ParallelSeries { line, .. }) => {
                 line.line_color = color;
             }
+            // A tree's edges; its dots follow the line colour unless set.
+            DataRenderType::Tree(tree) => tree.line.line_color = color,
             DataRenderType::MonotonicLine(series) => series.line.line_color = color,
+            // A molecule takes one colour for every atom (#560).
+            DataRenderType::Molecule(molecule) => {
+                let style = molecule
+                    .resolved_style()
+                    .into_owned()
+                    .with_color(crate::molecule::MoleculeColor::Uniform(color));
+                molecule.style = Some(style);
+            }
+            // A cartoon takes one colour for every residue (#562).
+            DataRenderType::Cartoon(cartoon) => {
+                let style = cartoon
+                    .resolved_style()
+                    .into_owned()
+                    .with_color(crate::cartoon::CartoonColor::Uniform(color));
+                cartoon.style = Some(style);
+            }
+            // The series colour: the fill under a single colouring, the
+            // fallback of a category without an entry (#650).
+            DataRenderType::Polygons(polygons) => polygons.color = color,
+            DataRenderType::Fish(fish) => fish.color = color,
+            // The stroke and head colour without a colour map (#669).
+            DataRenderType::Edges(edges) => edges.color = color,
+            // A tile matrix takes its colours from its glyph table (#648).
             DataRenderType::RgbImage(_)
+            | DataRenderType::ChannelImage(_)
             | DataRenderType::EnergyLevels(_)
-            | DataRenderType::Feynman(_) => {}
+            | DataRenderType::Feynman(_)
+            | DataRenderType::TileMatrix(_) => {}
         }
         self
     }
@@ -816,6 +912,7 @@ impl SeriesConfig {
             })
             | DataRenderType::Streamlines(StreamlineSeries { line, .. })
             | DataRenderType::Parallel(ParallelSeries { line, .. }) => visit(line),
+            DataRenderType::Tree(tree) => visit(&mut tree.line),
             DataRenderType::MonotonicLine(series) => visit(&mut series.line),
             DataRenderType::Field(FieldSeries {
                 contour: Some(contour),

@@ -23,6 +23,8 @@ fn fraction(axis: &AxisOptions, value: f64) -> Option<f64> {
         }
         // A 3D chart refuses a probability axis (#209).
         AxisScale::Probability(_) => None,
+        // And a Web Mercator axis (#699).
+        AxisScale::WebMercator => None,
         AxisScale::Linear => {
             let (lo, hi) = axis.data_range();
             crate::layout::span_fraction(value, lo, hi, &AxisScale::Linear)

@@ -28,6 +28,8 @@ use crate::pick::PickedPoint;
 
 mod engine;
 mod nearest;
+#[cfg(feature = "region_select")]
+mod region;
 mod registry;
 mod shader;
 pub(crate) mod types;
@@ -44,10 +46,40 @@ use engine::{GPU_PICK_DIRECT_SCAN_POINTS, GPU_PICK_WORKGROUP_SIZE, GpuPickTicket
 use engine::{ReduceResources, create_buffer_checked, gate_dispatch_layout, lane_base};
 #[cfg(target_arch = "wasm32")]
 pub(crate) use nearest::NEAREST_PICK_COMPILES;
-pub(crate) use nearest::{InkMaskRead, InkRead, InkSeries, NearestPickPipelines, NearestSlot};
+#[cfg(any(
+    test,
+    all(
+        feature = "genomic",
+        any(feature = "test-internals", target_arch = "wasm32")
+    )
+))]
+pub(crate) use nearest::NEAREST_PICK_GENOMIC_MODULE;
+pub(crate) use nearest::{
+    InkMaskRead, InkRead, InkSeries, NearestBonds, NearestGenomic, NearestPickPipelines,
+    NearestSlot, NearestStarts,
+};
 pub use nearest::{InkOwner, NearestDatum, NearestPick, NearestPickTicket};
 #[cfg(any(test, feature = "test-internals", target_arch = "wasm32"))]
-pub(crate) use nearest::{NEAREST_PICK_3D_MODULE, NEAREST_PICK_MODULE};
+pub(crate) use nearest::{
+    NEAREST_PICK_3D_MODULE, NEAREST_PICK_BOND_3D_MODULE, NEAREST_PICK_MODULE,
+};
+#[cfg(all(
+    feature = "region_select",
+    feature = "genomic",
+    any(test, feature = "test-internals", target_arch = "wasm32")
+))]
+pub(crate) use region::REGION_SELECT_GENOMIC_MODULE;
+#[cfg(all(
+    feature = "region_select",
+    any(test, feature = "test-internals", target_arch = "wasm32")
+))]
+pub(crate) use region::REGION_SELECT_MODULE;
+#[cfg(feature = "region_select")]
+pub(crate) use region::RegionSelectPipeline;
+#[cfg(feature = "region_select")]
+pub use region::{
+    RegionSelectRequest, RegionSelectTicket, RowSelection, SelectionMode, SelectionRegion,
+};
 #[cfg(test)]
 use registry::GpuPickSeriesId;
 pub(crate) use registry::{GpuPickRegistrySlot, PreparedPickRegistryTransition};

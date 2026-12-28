@@ -4,6 +4,7 @@ use super::*;
 
 impl Renderer {
     /// A histogram series' bins for the typed data pick, at the pick's display transform.
+    #[cfg(feature = "bar")]
     pub(super) fn histogram_data_pick(
         &mut self,
         request: GpuPickRequest,
@@ -62,11 +63,13 @@ impl Renderer {
 
     /// A box plot series' boxes for the typed data pick, at the pick's display transform.
     #[allow(clippy::too_many_arguments)]
+    #[cfg(feature = "bar")]
     pub(super) fn box_plot_data_pick(
         &mut self,
         config: &Config,
         display_config: &Config,
         series: &[SeriesConfig],
+        slots: BarSlotScope<'_>,
         request: GpuPickRequest,
         cfg: &SeriesConfig,
         paint_order: u32,
@@ -84,6 +87,7 @@ impl Renderer {
                 effective_series_primitives(&config.draw_style, &s.render_type).box_plot
             }),
             cfg,
+            slots,
             request.display_scale,
             &self.pool,
             |id| {
@@ -138,6 +142,7 @@ impl Renderer {
                     effective_series_primitives(&config.draw_style, &s.render_type).box_plot
                 }),
                 cfg,
+                slots,
                 request.display_scale,
                 |id| {
                     self.pool
@@ -160,11 +165,12 @@ impl Renderer {
 
     /// A range bar series' bars for the typed data pick, at the pick's display transform.
     #[allow(clippy::too_many_arguments)]
+    #[cfg(feature = "bar")]
     pub(super) fn range_bar_data_pick(
         &mut self,
-        config: &Config,
-        display_config: &Config,
+        (config, display_config, ink_view): (&Config, &Config, Option<&ChartView>),
         series: &[SeriesConfig],
+        slots: BarSlotScope<'_>,
         request: GpuPickRequest,
         cfg: &SeriesConfig,
         paint_order: u32,
@@ -183,6 +189,7 @@ impl Renderer {
                 effective_series_primitives(&config.draw_style, &s.render_type).range_bars
             }),
             cfg,
+            slots,
             request.display_scale,
             |id| {
                 self.pool
@@ -190,6 +197,15 @@ impl Renderer {
                     .ok_or_else(|| FiggyError::UnknownColumn { id: id.into() })
             },
         )?;
+        // On a genomic value axis, the panel's start table: the view's
+        // when it holds this panel's (#645).
+        let genomic = if crate::renderer::device::series_on_genomic_axis(cfg) {
+            Some(self.genomic_pick_starts(ink_view, display_config)?.ok_or(
+                FiggyError::internal("a series on a genomic axis has a panel with one"),
+            )?)
+        } else {
+            None
+        };
         if count != 0 {
             data_series.push(crate::gpu_data_pick::GpuDataPickSeries {
                 source_id: cfg.source_id.clone(),
@@ -198,6 +214,54 @@ impl Renderer {
                 geometry: crate::gpu_data_pick::GpuDataPickGeometry::RangeBars {
                     data,
                     rows: count,
+                    genomic,
+                    polar: display_config.polar().is_some(),
+                    errors: cfg
+                        .render_type
+                        .range_bars()
+                        .is_some_and(|bars| bars.errors.is_some()),
+                },
+            });
+        }
+        Ok(())
+    }
+
+    /// A tile matrix series' entries for the typed data pick (#648), at
+    /// the pick's display transform, from the same group 3 and glyph table
+    /// as the draw.
+    #[cfg(feature = "tile_matrix")]
+    pub(super) fn tile_matrix_data_pick(
+        &mut self,
+        display_config: &Config,
+        request: GpuPickRequest,
+        cfg: &SeriesConfig,
+        paint_order: u32,
+        data_series: &mut Vec<crate::gpu_data_pick::GpuDataPickSeries>,
+    ) -> Result<()> {
+        let (data, counts) = tile_matrix_data(
+            &self.device,
+            &self.gpu_ledger,
+            &self.category_bar_data_bgl,
+            &self.per_point_style_map_bgl,
+            self.pool.buffer(),
+            &self.pool,
+            display_config,
+            cfg,
+            request.display_scale,
+            |id| {
+                self.pool
+                    .handle_for(id)
+                    .ok_or_else(|| FiggyError::UnknownColumn { id: id.into() })
+            },
+        )?;
+        if counts.entries != 0 {
+            data_series.push(crate::gpu_data_pick::GpuDataPickSeries {
+                source_id: cfg.source_id.clone(),
+                series_id: cfg.series_id.clone(),
+                paint_order,
+                geometry: crate::gpu_data_pick::GpuDataPickGeometry::TileMatrix {
+                    data,
+                    rows: counts.entries,
                 },
             });
         }
@@ -208,11 +272,13 @@ impl Renderer {
     /// pick's display transform: the routes of the draw, from the same
     /// group 3 of the bars they join.
     #[allow(clippy::too_many_arguments)]
+    #[cfg(feature = "bar")]
     pub(super) fn range_link_data_pick(
         &mut self,
         config: &Config,
         display_config: &Config,
         series: &[SeriesConfig],
+        slots: BarSlotScope<'_>,
         request: GpuPickRequest,
         cfg: &SeriesConfig,
         paint_order: u32,
@@ -229,6 +295,7 @@ impl Renderer {
                 effective_series_primitives(&config.draw_style, &s.render_type).range_bars
             }),
             cfg,
+            slots,
             request.display_scale,
             |id| {
                 self.pool
@@ -250,13 +317,70 @@ impl Renderer {
         Ok(())
     }
 
+    /// A ribbon series' links for the typed data pick (#649), at the pick's
+    /// display transform: the links of the draw, from the same group 3
+    /// (`ribbon_data`), and on a genomic axis the panel's start table.
+    #[cfg(feature = "ribbon")]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn ribbon_data_pick(
+        &mut self,
+        display_config: &Config,
+        ink_view: Option<&ChartView>,
+        request: GpuPickRequest,
+        series: &[SeriesConfig],
+        cfg: &SeriesConfig,
+        paint_order: u32,
+        data_series: &mut Vec<crate::gpu_data_pick::GpuDataPickSeries>,
+    ) -> Result<()> {
+        let ribbon = ribbon_data(
+            &self.device,
+            &self.gpu_ledger,
+            &self.category_bar_data_bgl,
+            &self.per_point_style_map_bgl,
+            self.pool.buffer(),
+            &self.pool,
+            display_config,
+            cfg,
+            &|id| series.iter().find(|s| s.series_id == id),
+            request.display_scale,
+            |id| {
+                self.pool
+                    .handle_for(id)
+                    .ok_or_else(|| FiggyError::UnknownColumn { id: id.into() })
+            },
+        )?;
+        let genomic = if crate::renderer::device::ribbon_on_genomic_axis(cfg) {
+            Some(self.genomic_pick_starts(ink_view, display_config)?.ok_or(
+                FiggyError::internal("a ribbon along a genomic axis has a panel with one"),
+            )?)
+        } else {
+            None
+        };
+        if ribbon.count != 0 {
+            data_series.push(crate::gpu_data_pick::GpuDataPickSeries {
+                source_id: cfg.source_id.clone(),
+                series_id: cfg.series_id.clone(),
+                paint_order,
+                geometry: crate::gpu_data_pick::GpuDataPickGeometry::Ribbon {
+                    data: ribbon.data,
+                    rows: ribbon.count,
+                    genomic,
+                    flow: crate::renderer::device::ribbon_is_flow(cfg),
+                },
+            });
+        }
+        Ok(())
+    }
+
     /// A category bar series' bars for the typed data pick, at the pick's display transform.
     #[allow(clippy::too_many_arguments)]
+    #[cfg(feature = "bar")]
     pub(super) fn category_bar_data_pick(
         &mut self,
         config: &Config,
         display_config: &Config,
         series: &[SeriesConfig],
+        slots: BarSlotScope<'_>,
         request: GpuPickRequest,
         cfg: &SeriesConfig,
         paint_order: u32,
@@ -279,9 +403,10 @@ impl Renderer {
             &display_config,
             group.clone(),
             cfg,
+            slots,
             request.display_scale,
             lookup,
-            |id| self.pool.slot(id).map(|slot| slot.min),
+            &self.pool,
         )?;
         if params.count != 0 {
             let style_map = crate::renderer::style::category_bar_style_map(
@@ -291,20 +416,29 @@ impl Renderer {
                 bars,
                 request.display_scale,
             )?;
+            // The error record (#902) last, as the draw's table has it.
+            let errors =
+                category_bar_error_record(&display_config, cfg, request.display_scale, lookup)?;
+            let record = errors.as_ref().map_or(&[][..], |r| &r[..]);
             data_series.push(crate::gpu_data_pick::GpuDataPickSeries {
                 source_id: cfg.source_id.clone(),
                 series_id: cfg.series_id.clone(),
                 paint_order,
                 geometry: crate::gpu_data_pick::GpuDataPickGeometry::CategoryBars {
                     rows: params.count,
+                    errors: errors.is_some(),
                     data: data_render::create_category_bar_data_bind_group(
                         &self.device,
                         &self.gpu_ledger,
                         &self.category_bar_data_bgl,
                         self.pool.buffer(),
                         &params,
-                        params.members as usize,
-                        |push| category_bar_lanes(&display_config, group, cfg, lookup, push),
+                        (params.members as usize).saturating_add(record.len()),
+                        |push| {
+                            category_bar_lanes(&display_config, group, cfg, lookup, &mut *push)?;
+                            record.iter().for_each(|&word| push(word));
+                            Ok(())
+                        },
                         style_map,
                     )?,
                 },
@@ -350,10 +484,52 @@ impl Renderer {
         Ok(())
     }
 
+    /// A tree series' nodes for the typed data pick (#646), at the pick's
+    /// display scale, over the group 3 the draw builds; no node is picked.
+    pub(super) fn tree_data_pick(
+        &mut self,
+        request: GpuPickRequest,
+        cfg: &SeriesConfig,
+        paint_order: u32,
+        data_series: &mut Vec<crate::gpu_data_pick::GpuDataPickSeries>,
+    ) -> Result<()> {
+        let Some(tree) = cfg.render_type.tree() else {
+            return Ok(());
+        };
+        let lookup = |id: &str| {
+            self.pool
+                .handle_for(id)
+                .ok_or_else(|| FiggyError::UnknownColumn { id: id.into() })
+        };
+        let layout = data_render::create_tree_data_bind_group_layout(&self.device);
+        let data = build_tree_data(
+            &self.device,
+            &self.gpu_ledger,
+            &layout,
+            self.pool.buffer(),
+            &self.pool,
+            cfg,
+            tree,
+            request.display_scale,
+            None,
+            lookup,
+        )?;
+        if data.nodes != 0 {
+            data_series.push(crate::gpu_data_pick::GpuDataPickSeries {
+                source_id: cfg.source_id.clone(),
+                series_id: cfg.series_id.clone(),
+                paint_order,
+                geometry: crate::gpu_data_pick::GpuDataPickGeometry::Tree { data },
+            });
+        }
+        Ok(())
+    }
+
     /// A vector series' arrows for the typed data pick, at the pick's display transform.
     pub(super) fn vector_data_pick(
         &mut self,
         config: &Config,
+        series: &[SeriesConfig],
         request: GpuPickRequest,
         cfg: &SeriesConfig,
         paint_order: u32,
@@ -362,8 +538,10 @@ impl Renderer {
         // A grid vector picks the arrows it draws, as the cells they
         // are drawn for: the vector shader's own pick entry walks
         // them with the draw's group 2 at the pick's display scale.
-        // A point vector is a point pick (`pick_chart`).
-        self.ensure_vector_scratch(&config, cfg, request.display_scale)?;
+        // A point vector is a point pick (`pick_chart`). An edge series
+        // picks its edges the same way (#669).
+        let nodes = crate::renderer::prepare::edge_nodes(cfg, series.iter());
+        self.ensure_vector_scratch(&config, cfg, nodes, request.display_scale)?;
         let scratch = self
             .vector_cache
             .get(cfg.series_id.as_str())
@@ -376,6 +554,24 @@ impl Renderer {
                 geometry: crate::gpu_data_pick::GpuDataPickGeometry::VectorGrid {
                     vector_bg: scratch.vector_bg.clone(),
                     charge: Arc::clone(&scratch.charge),
+                },
+            });
+        }
+        #[cfg(feature = "network")]
+        if scratch.input == data_render::vector::VectorInput::Edges && scratch.count != 0 {
+            let pieces = scratch
+                .signature
+                .grid
+                .get(3)
+                .map_or(1, |entry| entry.len.max(1));
+            data_series.push(crate::gpu_data_pick::GpuDataPickSeries {
+                source_id: cfg.source_id.clone(),
+                series_id: cfg.series_id.clone(),
+                paint_order,
+                geometry: crate::gpu_data_pick::GpuDataPickGeometry::VectorEdges {
+                    vector_bg: scratch.vector_bg.clone(),
+                    charge: Arc::clone(&scratch.charge),
+                    edges: scratch.count / pieces,
                 },
             });
         }
@@ -435,6 +631,61 @@ impl Renderer {
         Ok(())
     }
 
+    /// A polygon series' polygons for the typed data pick (#650), at the
+    /// pick's display scale: the polygon entry walks them over a group 2
+    /// built as the draw's, with the neutral colour map (a pick reads no
+    /// colour), after the pick builds the edge index in its own frame.
+    pub(super) fn polygon_data_pick(
+        &mut self,
+        request: GpuPickRequest,
+        cfg: &SeriesConfig,
+        paint_order: u32,
+        data_series: &mut Vec<crate::gpu_data_pick::GpuDataPickSeries>,
+    ) -> Result<()> {
+        let pool = &self.pool;
+        let Some(params) =
+            crate::renderer::prepare::polygon_params(pool, cfg, request.display_scale, |id| {
+                pool.handle_for(id)
+                    .ok_or_else(|| FiggyError::UnknownColumn { id: id.into() })
+            })?
+        else {
+            return Ok(());
+        };
+        let data_render::polygon::PolygonBindGroups {
+            bind_group: polygon_bg,
+            build_bind_group,
+            charge,
+        } = data_render::polygon::create_polygon_bind_group(
+            &self.gpu_ledger,
+            &self.device,
+            &self.polygon_bgl,
+            &self.polygon_index_bgl,
+            pool.buffer(),
+            &params,
+            &self.neutral_point_value_map_buffers,
+            crate::renderer::prepare::polygon_indexed(pool, cfg),
+        )?;
+        data_series.push(crate::gpu_data_pick::GpuDataPickSeries {
+            source_id: cfg.source_id.clone(),
+            series_id: cfg.series_id.clone(),
+            paint_order,
+            geometry: crate::gpu_data_pick::GpuDataPickGeometry::Polygon {
+                polygon_bg,
+                build_bind_group,
+                charge,
+                polygons: params.bases[3],
+                fish: cfg.render_type.fish().is_some(),
+                // A series whose polygons hold no run builds no index.
+                vertices: if crate::renderer::prepare::polygon_indexed(pool, cfg) {
+                    params.color[2]
+                } else {
+                    0
+                },
+            },
+        });
+        Ok(())
+    }
+
     /// A field or contour series' cells and levels for the typed data pick, at the pick's display transform.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn field_data_pick(
@@ -454,7 +705,7 @@ impl Renderer {
         let has_contour = primitives.contour;
         let mut nan_color_premul = [0.0; 4];
         let (field_bg, charge, drawable) = if has_fill {
-            self.ensure_field_scratch(&config, cfg)?;
+            self.ensure_field_scratch(&config, cfg, request.display_scale)?;
             let scratch = self
                 .field_cache
                 .get(cfg.series_id.as_str())
@@ -511,6 +762,9 @@ impl Renderer {
                 charge,
                 has_fill,
                 has_contour,
+                cell_style: has_fill
+                    && crate::renderer::series::extract_field_fill(&cfg.render_type)
+                        .is_some_and(|fill| fill.has_cell_style()),
                 contour_width_px,
                 nan_color_premul,
                 label,

@@ -27,12 +27,16 @@ pub fn fit_display_panel(logical_size: (u32, u32), surface_size: (u32, u32)) -> 
 /// The annotation raster of a chart at its config's scale: the config
 /// already carries export or display scaling in its pixel dims, exactly as
 /// the axis raster is drawn, so the annotation raster is drawn at 1:1.
-pub(in crate::renderer) fn annotation_raster_for_chart(
-    chart: &Chart,
+/// The annotation layer of `config` as a frame draws it: the whole
+/// document at logical scale, with `selected`'s selection box and the drag's
+/// snap guides. An export passes `None` and no guides. `carried` is the
+/// display or export scale `config`'s pixels carry (#861).
+pub(crate) fn annotation_request_for_config(
+    config: &Config,
     selected: Option<usize>,
     guides: crate::layout::SnapGuides,
-) -> Result<crate::annotation::AnnotationRaster> {
-    let config = chart.config();
+    carried: f32,
+) -> crate::annotation::RasterRequest<'_> {
     let model::internal::fields::ConfigFields {
         // The layer's raster covers the document area, which reads the
         // chart area and the subplots' areas (#414).
@@ -49,6 +53,7 @@ pub(in crate::renderer) fn annotation_raster_for_chart(
         legend: _,
         picked_data: _,
         colorbar: _,
+        size_legend: _,
         draw_style,
         coordinates: _,
         overlays: _,
@@ -63,6 +68,8 @@ pub(in crate::renderer) fn annotation_raster_for_chart(
         line_offsets: _,
         // The plot fill is under the grid, not the annotations (#203).
         plot_background: _,
+        // How the data's markers are clipped (#895): not the annotations.
+        clip_markers: _,
         background: _,
         // Who owns the layout: the annotations follow the data area it set.
         layout_state: _,
@@ -72,17 +79,18 @@ pub(in crate::renderer) fn annotation_raster_for_chart(
     // The layer covers the whole document (#414): its overlay is the
     // document's top layer, over every panel, subplots and insets included.
     let area = config.document_area();
-    crate::annotation::rasterize(&crate::annotation::RasterRequest {
+    crate::annotation::RasterRequest {
         layer: annotations,
         space: crate::annotation::pixel_space_for_config(config),
         origin: [area.x as f32, area.y as f32],
         size: (area.width.max(1), area.height.max(1)),
         scale: 1.0,
+        carried,
         selected,
         guides,
         policy: crate::text_render::FontPolicy::for_style(draw_style),
         markers: Some(config),
-    })
+    }
 }
 
 /// Derive the scaled display config and centered panel for a surface.
@@ -275,14 +283,20 @@ pub(in crate::renderer) fn layer_views(view: &ChartView, panels: usize) -> Resul
 /// panel's own tick warnings come with them, from the same pass.
 pub(in crate::renderer) fn raster_panel_layers(
     config: &Config,
+    series: &[crate::data_config::SeriesConfig],
     overlay: bool,
     selection: &[crate::select::SelectionBox],
     grid: bool,
     scale: f32,
 ) -> Result<(Vec<u8>, Vec<u8>, Vec<crate::RenderWarning>)> {
     let milkyway = matches!(config.draw_style, DrawStyle::Milkyway(_));
-    let (grid_rgba, dec_rgba, warnings) =
-        axis_render::raster_panel_layers(config, selection, grid && !(overlay && milkyway), scale)?;
+    let (grid_rgba, dec_rgba, warnings) = axis_render::raster_panel_layers(
+        config,
+        series,
+        selection,
+        grid && !(overlay && milkyway),
+        scale,
+    )?;
     if grid && overlay && milkyway {
         let (w, h) = (config.chart_area.0.width, config.chart_area.0.height);
         let len = (w as usize)
@@ -531,5 +545,33 @@ pub(in crate::renderer) fn render_panel_count(config: &Config) -> Result<usize> 
         Ok(1)
     } else {
         Ok(expand_for_render(config)?.len())
+    }
+}
+
+/// The chart a panel was split from, for bars counted across layers
+/// (`BarGroups::across_layers`, #770): the bar slot of a series is the
+/// chart's answer ([`Config::bar_slot`]) over its whole series list, which
+/// a panel's own slice does not hold. Borrowed, never copied.
+#[derive(Clone, Copy)]
+pub(crate) enum BarSlotScope<'a> {
+    /// A panel that is the whole chart: its layer places its own bars.
+    Panel,
+    /// A panel of `chart`, drawn with `series`.
+    Drawn(&'a Config, &'a [Series<'a>]),
+    /// A panel of `chart`, picked with its declared `series`.
+    Declared(&'a Config, &'a [SeriesConfig]),
+}
+
+impl BarSlotScope<'_> {
+    /// The `(slot, slots)` of `series_id` across its chart's layers, or
+    /// `None` where its layer places its own bars.
+    pub(crate) fn of(&self, series_id: &str) -> Option<(usize, usize)> {
+        match *self {
+            Self::Panel => None,
+            Self::Drawn(chart, series) => {
+                chart.bar_slot(series.iter().map(|s| s.config), series_id)
+            }
+            Self::Declared(chart, series) => chart.bar_slot(series, series_id),
+        }
     }
 }

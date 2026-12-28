@@ -249,29 +249,32 @@ impl RegisteredFonts {
     }
 
     /// This snapshot with `bytes` added, and the families the file declares.
-    /// The bytes are leaked only when the file has a usable face.
+    /// Owned bytes are leaked only when the file has a usable face; static
+    /// bytes are read where they are, never copied (#833).
     fn with_font(
         &self,
-        bytes: Vec<u8>,
+        bytes: FontBytes,
     ) -> Result<(Self, Vec<String>, &'static [u8]), crate::FiggyError> {
-        // Probe on a scratch database first, so a file without a usable face
-        // is dropped rather than leaked.
-        let bytes = Arc::new(bytes);
-        let mut probe = fontdb::Database::new();
-        let ids = probe.load_font_source(fontdb::Source::Binary(bytes.clone()));
-        if !ids
-            .iter()
-            .filter_map(|id| probe.face(*id))
-            .any(|face| !face.families.is_empty())
-        {
-            return Err(crate::FiggyError::InvalidFont {
-                reason: "the data contains no usable face",
-            });
-        }
-        drop(probe);
-        let bytes = Arc::try_unwrap(bytes)
-            .map_err(|_| crate::FiggyError::internal("font bytes are not shared after probing"))?;
-        let leaked: &'static [u8] = Box::leak(bytes.into_boxed_slice());
+        let leaked: &'static [u8] = match bytes {
+            FontBytes::Static(bytes) => {
+                if !has_usable_face(Arc::new(bytes)) {
+                    return Err(no_usable_face());
+                }
+                bytes
+            }
+            FontBytes::Owned(bytes) => {
+                // Probe on a scratch database first, so a file without a
+                // usable face is dropped rather than leaked.
+                let bytes = Arc::new(bytes);
+                if !has_usable_face(bytes.clone()) {
+                    return Err(no_usable_face());
+                }
+                let bytes = Arc::try_unwrap(bytes).map_err(|_| {
+                    crate::FiggyError::internal("font bytes are not shared after probing")
+                })?;
+                Box::leak(bytes.into_boxed_slice())
+            }
+        };
 
         let mut next = self.clone();
         let source: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(leaked);
@@ -298,6 +301,39 @@ impl RegisteredFonts {
     }
 }
 
+/// The bytes of a font file to register: a vector the registry keeps (and
+/// leaks once), or a slice that already lives for the whole program, read in
+/// place (#833).
+enum FontBytes {
+    Owned(Vec<u8>),
+    Static(&'static [u8]),
+}
+
+impl FontBytes {
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            FontBytes::Owned(bytes) => bytes,
+            FontBytes::Static(bytes) => bytes,
+        }
+    }
+}
+
+/// Whether `bytes` hold a face with a family name, probed on a scratch
+/// database that is dropped afterwards.
+fn has_usable_face(bytes: Arc<dyn AsRef<[u8]> + Send + Sync>) -> bool {
+    let mut probe = fontdb::Database::new();
+    let ids = probe.load_font_source(fontdb::Source::Binary(bytes));
+    ids.iter()
+        .filter_map(|id| probe.face(*id))
+        .any(|face| !face.families.is_empty())
+}
+
+fn no_usable_face() -> crate::FiggyError {
+    crate::FiggyError::InvalidFont {
+        reason: "the data contains no usable face",
+    }
+}
+
 /// The registered fonts and their registration state.
 struct FontRegistry {
     /// The current snapshot; read without a lock.
@@ -307,7 +343,7 @@ struct FontRegistry {
     ///
     /// This lock is the one approved exception to rule 4 (no lock-based
     /// synchronization; maintainer decision in #160, 2026-11-15). It is held
-    /// only inside [`register_font_bytes`]; lookups read the `fonts`
+    /// only inside [`register_font_bytes`] and [`register_font_static`]; lookups read the `fonts`
     /// `ArcSwap` snapshot and never take it. `ci/verify.py static` refuses
     /// every other `Mutex` and `RwLock` in product code.
     #[allow(
@@ -333,7 +369,7 @@ impl FontRegistry {
     /// publish when the bytes were new (`None` for a repeat).
     fn register(
         &self,
-        bytes: Vec<u8>,
+        bytes: FontBytes,
         generation: u64,
     ) -> Result<(Vec<String>, Option<u64>), crate::FiggyError> {
         let mut registered = self
@@ -369,6 +405,20 @@ fn font_registry() -> &'static FontRegistry {
 /// draw (per-character fallback), so registering a font can change text
 /// whose `font` names another family.
 pub fn register_font_bytes(bytes: Vec<u8>) -> crate::Result<Vec<String>> {
+    register_font(FontBytes::Owned(bytes))
+}
+
+/// [`register_font_bytes`] for bytes that live for the whole program, such
+/// as a font built into the binary with `include_bytes!` or one the host
+/// keeps for its own interface: the registry reads the slice where it is,
+/// with no copy (#833). The same rules, errors and idempotence as
+/// [`register_font_bytes`]; the same bytes registered through either call
+/// are one registration.
+pub fn register_font_static(bytes: &'static [u8]) -> crate::Result<Vec<String>> {
+    register_font(FontBytes::Static(bytes))
+}
+
+fn register_font(bytes: FontBytes) -> crate::Result<Vec<String>> {
     let generation = font_generation();
     let (families, successor) = font_registry().register(bytes, generation)?;
     let Some(successor) = successor else {
@@ -656,15 +706,19 @@ fn fallback_font(ch: char, bold: bool, italic: bool) -> Option<FontRef<'static>>
 }
 
 /// The chain after the primary face: (a) runtime-registered faces, (b) the
-/// bundled Liberation Sans of the same style (with `font-sans`), (c) on
-/// native only, installed system faces. Anything resolvable on every target
-/// (registered, bundled) therefore resolves identically on native and wasm;
-/// installed system fonts are a native-only last resort, consistent with
-/// family resolution, which already consults system fonts on native. The
-/// registry and system face caches are locked one at a time, never nested.
+/// bundled Liberation Sans of the same style (with `font-sans`), (c) the
+/// bundled math face (with `font-math`), which holds the geometric shapes
+/// Liberation Sans lacks, such as the open triangles of legend marks
+/// (#824), (d) on native only, installed system faces. Anything resolvable
+/// on every target (registered, bundled) therefore resolves identically on
+/// native and wasm; installed system fonts are a native-only last resort,
+/// consistent with family resolution, which already consults system fonts
+/// on native. The registry and system face caches are locked one at a
+/// time, never nested.
 fn find_fallback(ch: char, bold: bool, italic: bool) -> Option<FontRef<'static>> {
     lookup_registered_fallback(ch, bold, italic)
         .or_else(|| embedded_font(bold, italic).filter(|face| draws(*face, ch)))
+        .or_else(|| math_font::bundled_math_font().filter(|face| draws(*face, ch)))
         .or_else(|| lookup_system_fallback(ch, bold, italic))
 }
 
@@ -1428,9 +1482,16 @@ const LINE_SKIP_EM: f32 = 0.2;
 /// Baseline-to-baseline advance between two lines. Ink envelopes alone make
 /// descender-less lines collapse together, so clamp to a nominal line height
 /// derived from the font size; a line whose ink reaches past it keeps
-/// [`LINE_SKIP_EM`] clear of its neighbour. Shared by draw + measure.
+/// [`LINE_SKIP_EM`] clear of its neighbour. A text that sets its line
+/// height (`RichText::line_height_em`, #825) advances by that height, and
+/// only a line whose ink would overlap its neighbour's moves further, to
+/// touching. Shared by draw + measure.
 fn line_advance(prev: &TextMetrics, this: &TextMetrics, rt: &RichText) -> f32 {
-    (prev.descent + this.ascent + rt.font_size * LINE_SKIP_EM).max(rt.font_size * 1.15)
+    let ink = prev.descent + this.ascent;
+    match rt.line_height_em {
+        Some(height) => ink.max(rt.font_size * height),
+        None => (ink + rt.font_size * LINE_SKIP_EM).max(rt.font_size * 1.15),
+    }
 }
 
 /// Where the glyphs and rules of a laid-out cell go. The canvas sink paints
@@ -1456,8 +1517,38 @@ pub(crate) trait GlyphSink {
         pen: (f32, f32),
         color: &Color,
     );
+    /// The character the next [`Self::glyph`] draws (#793): called by the
+    /// text placements, one character per glyph, so a vector export can
+    /// write the glyph as that text. A math layout's glyphs (stretched
+    /// delimiters, radicals, assembled parts) are drawn without it and stay
+    /// outlines. Only the vector sink keeps it.
+    fn source_char(&mut self, _ch: char) {}
+    /// Whether what follows is drawn for a rule segment (#951): the
+    /// painting passes of a cell with rules ([`place_cell`]) draw its rules
+    /// first. Other sinks ignore it.
+    fn rule_scope(&mut self, _on: bool) {}
+    /// The ring of a legend mark (#921): glyph `glyph` grown by `reach`
+    /// past its edge, filled in `color`, handed before the glyph itself so
+    /// the glyph is drawn over it. A sink that neither paints nor records
+    /// ink ignores it.
+    #[allow(clippy::too_many_arguments)]
+    fn glyph_ring(
+        &mut self,
+        _font: FontRef<'static>,
+        _glyph: u16,
+        _size: f32,
+        _script: bool,
+        _pen: (f32, f32),
+        _color: &Color,
+        _reach: f32,
+    ) {
+    }
     /// A filled rectangle: rules, dashes, bands, underlines, fraction bars.
     fn rect(&mut self, rect: RectF, color: &Color);
+    /// A filled convex polygon through `points`: the lines and dots of a
+    /// legend swatch's fill pattern (#790). Not outlined: the swatch glyph
+    /// under it carries the text outline.
+    fn polygon(&mut self, points: &[(f32, f32)], color: &Color);
     /// No face can draw a glyph of `role` (#525): no bundled face, no
     /// registered font and no system font resolves, or a formula has no
     /// math face. A painting sink records
@@ -1475,6 +1566,7 @@ impl GlyphSink for MeasureSink {
     }
     fn glyph(&mut self, _: FontRef<'static>, _: u16, _: f32, _: bool, _: (f32, f32), _: &Color) {}
     fn rect(&mut self, _: RectF, _: &Color) {}
+    fn polygon(&mut self, _: &[(f32, f32)], _: &Color) {}
     fn no_font(&mut self, _: crate::FontRole) {}
 }
 
@@ -1506,10 +1598,55 @@ impl GlyphSink for InkSink<'_> {
             });
         }
     }
+    fn glyph_ring(
+        &mut self,
+        font: FontRef<'static>,
+        glyph: u16,
+        size: f32,
+        _: bool,
+        pen: (f32, f32),
+        _: &Color,
+        reach: f32,
+    ) {
+        let g = glyph_extents_id(font, size, glyph);
+        if g.ink_right > g.ink_left && g.ink_bottom > g.ink_top {
+            (self.0)(RectF {
+                x: pen.0 + g.ink_left - reach,
+                y: pen.1 + g.ink_top - reach,
+                width: g.ink_right - g.ink_left + 2.0 * reach,
+                height: g.ink_bottom - g.ink_top + 2.0 * reach,
+            });
+        }
+    }
     fn rect(&mut self, r: RectF, _: &Color) {
         (self.0)(r);
     }
+    fn polygon(&mut self, points: &[(f32, f32)], _: &Color) {
+        if let Some(r) = polygon_bounds(points) {
+            (self.0)(r);
+        }
+    }
     fn no_font(&mut self, _: crate::FontRole) {}
+}
+
+/// The bounding box of `points`, `None` for none or a non-finite point.
+pub(crate) fn polygon_bounds(points: &[(f32, f32)]) -> Option<RectF> {
+    if points.is_empty() || points.iter().any(|(x, y)| !x.is_finite() || !y.is_finite()) {
+        return None;
+    }
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for &(x, y) in points {
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x);
+        y1 = y1.max(y);
+    }
+    Some(RectF {
+        x: x0,
+        y: y0,
+        width: x1 - x0,
+        height: y1 - y0,
+    })
 }
 
 /// The sink of [`draw_rich_text`]: paints onto the canvas. Its third field
@@ -1555,6 +1692,36 @@ impl GlyphSink for CanvasSink<'_> {
             self.1 = Some(error);
         }
     }
+    /// The glyph's mask stroked `2 * reach` wide, centred on its edge, as
+    /// the text outline (#357) is.
+    fn glyph_ring(
+        &mut self,
+        font: FontRef<'static>,
+        glyph: u16,
+        size: f32,
+        script: bool,
+        pen: (f32, f32),
+        color: &Color,
+        reach: f32,
+    ) {
+        if self.1.is_some() {
+            return;
+        }
+        let hint = glyph_hinting(font, size, self.2, script);
+        if let Err(error) = draw_glyph_stroked(
+            self.0,
+            font,
+            size,
+            glyph,
+            hint,
+            pen.0,
+            pen.1,
+            color,
+            2.0 * reach,
+        ) {
+            self.1 = Some(error);
+        }
+    }
     fn rect(&mut self, r: RectF, color: &Color) {
         self.0.draw_rect(
             r.x,
@@ -1563,6 +1730,10 @@ impl GlyphSink for CanvasSink<'_> {
             r.height,
             &crate::raster::Paint::fill(color),
         );
+    }
+    fn polygon(&mut self, points: &[(f32, f32)], color: &Color) {
+        self.0
+            .fill_polygon(points, &crate::raster::Paint::fill(color));
     }
     fn no_font(&mut self, role: crate::FontRole) {
         self.1.get_or_insert(crate::FiggyError::NoFont { role });
@@ -1609,6 +1780,7 @@ impl GlyphSink for OutlineCanvasSink<'_> {
             &crate::raster::Paint::fill(&self.3),
         );
     }
+    fn polygon(&mut self, _: &[(f32, f32)], _: &Color) {}
     fn no_font(&mut self, role: crate::FontRole) {
         self.1.get_or_insert(crate::FiggyError::NoFont { role });
     }
@@ -1693,7 +1865,119 @@ fn place_cell(
     origin: (f32, f32),
     policy: FontPolicy,
 ) -> TextMetrics {
+    // A cell with rules (a legend mark) paints its rules first, so a glyph
+    // placed over a rule (a line's marker, #951) is drawn on top of it.
+    if sink.paints() && segments.iter().any(|s| s.rule) {
+        place_cell_pass(
+            &mut PassSink {
+                inner: sink,
+                rules: true,
+                in_rule: false,
+            },
+            segments,
+            rt,
+            origin,
+            policy,
+        );
+        return place_cell_pass(
+            &mut PassSink {
+                inner: sink,
+                rules: false,
+                in_rule: false,
+            },
+            segments,
+            rt,
+            origin,
+            policy,
+        );
+    }
+    place_cell_pass(sink, segments, rt, origin, policy)
+}
+
+/// One painting pass of a cell with rules ([`place_cell`]): it hands the
+/// inner sink only what is drawn for rules (`rules`), or only the rest.
+struct PassSink<'a> {
+    inner: &'a mut dyn GlyphSink,
+    rules: bool,
+    in_rule: bool,
+}
+
+impl PassSink<'_> {
+    fn on(&self) -> bool {
+        self.rules == self.in_rule
+    }
+}
+
+impl GlyphSink for PassSink<'_> {
+    fn paints(&self) -> bool {
+        self.inner.paints()
+    }
+    fn rule_scope(&mut self, on: bool) {
+        self.in_rule = on;
+    }
+    fn glyph(
+        &mut self,
+        font: FontRef<'static>,
+        glyph: u16,
+        size: f32,
+        script: bool,
+        pen: (f32, f32),
+        color: &Color,
+    ) {
+        if self.on() {
+            self.inner.glyph(font, glyph, size, script, pen, color);
+        }
+    }
+    fn source_char(&mut self, ch: char) {
+        if self.on() {
+            self.inner.source_char(ch);
+        }
+    }
+    fn glyph_ring(
+        &mut self,
+        font: FontRef<'static>,
+        glyph: u16,
+        size: f32,
+        script: bool,
+        pen: (f32, f32),
+        color: &Color,
+        reach: f32,
+    ) {
+        if self.on() {
+            self.inner
+                .glyph_ring(font, glyph, size, script, pen, color, reach);
+        }
+    }
+    fn rect(&mut self, rect: RectF, color: &Color) {
+        if self.on() {
+            self.inner.rect(rect, color);
+        }
+    }
+    fn polygon(&mut self, points: &[(f32, f32)], color: &Color) {
+        if self.on() {
+            self.inner.polygon(points, color);
+        }
+    }
+    fn no_font(&mut self, role: crate::FontRole) {
+        if !self.rules {
+            self.inner.no_font(role);
+        }
+    }
+}
+
+/// [`place_cell`] through `sink`, painting what `sink` lets through.
+fn place_cell_pass(
+    sink: &mut dyn GlyphSink,
+    segments: &[RichSegment],
+    rt: &RichText,
+    origin: (f32, f32),
+    policy: FontPolicy,
+) -> TextMetrics {
     let (mut pen_x, baseline) = origin;
+    // The end and dash phase of the last rule drawn (#951): a rule that
+    // starts where it ended, with the same dashes, continues its pattern,
+    // so a line's two halves around its marker are one stroke.
+    let mut rule_run: Option<(f32, f32, Option<&[f32]>)> = None;
     let mut total_w = 0.0f32;
     let mut max_ascent = 0.0f32;
     let mut max_descent = 0.0f32;
@@ -1776,8 +2060,18 @@ fn place_cell(
                 .unwrap_or(crate::text::RULE_THICKNESS_EM);
             let t = (base * thickness).max(1.0);
             let center = y_offset - base * RULE_Y_RATIO;
+            let dash = seg.rule_dash.as_deref();
+            let phase = match rule_run {
+                Some((end, phase, run_dash)) if (end - pen_x).abs() < 0.01 && run_dash == dash => {
+                    phase
+                }
+                _ => 0.0,
+            };
+            rule_run = Some((pen_x + field, phase + field, dash));
             if sink.paints() {
-                place_rule(sink, seg, (pen_x, y), field, t, base, &color);
+                sink.rule_scope(true);
+                place_rule(sink, seg, (pen_x, y), field, t, base, &color, phase);
+                sink.rule_scope(false);
             }
             (field, field, center - t * 0.5, center + t * 0.5)
         } else {
@@ -1800,34 +2094,99 @@ fn place_cell(
             let g = resolved.map_or(GlyphExtents::EMPTY, |(font, glyph)| {
                 glyph_extents_id(font, size, glyph)
             });
-            let pen_advance = match seg.field_em {
-                Some(f) => {
-                    // Center the glyph ink inside the fixed field.
-                    let field = f * base;
+            let has_ink = g.ink_right > g.ink_left && g.ink_bottom > g.ink_top;
+            // A swatch wider than its square (#924) and a ring around the
+            // glyph (#921) grow the field and the ink.
+            let wide = seg.swatch_width_em.filter(|_| seg.field_em.is_some());
+            let ring = seg
+                .swatch_outline
+                .as_ref()
+                .filter(|_| wide.is_none() && ch != SWATCH_SQUARE)
+                .map(|outline| (outline.color, swatch_ring_reach(outline, base)));
+            let field_advance = seg
+                .field_em
+                .map(|f| f * base)
+                .map(|field| wide.map_or(field, |w| field.max(w * base)));
+            let pen_advance = match field_advance {
+                Some(field) => {
+                    // Center the glyph ink (or the wide swatch) inside the
+                    // fixed field.
                     let inset = (field - g.advance) * 0.5;
-                    if let Some((font, glyph)) = resolved {
-                        sink.glyph(font, glyph, size, at_script, (pen_x + inset, y), &color);
+                    let ink = |left: f32, width: f32| RectF {
+                        x: left,
+                        y: y + g.ink_top,
+                        width,
+                        height: g.ink_bottom - g.ink_top,
+                    };
+                    let mark = match wide {
+                        Some(w) => ink(pen_x + (field - w * base) * 0.5, w * base),
+                        None => ink(pen_x + inset + g.ink_left, g.ink_right - g.ink_left),
+                    };
+                    if let Some(ground) = &seg.swatch_ground
+                        && wide.is_none()
+                        && sink.paints()
+                        && has_ink
+                    {
+                        place_swatch_ground(sink, mark, ch, ground);
+                    }
+                    match (wide, resolved) {
+                        (Some(_), _) => {
+                            if has_ink {
+                                sink.rect(mark, &color);
+                            }
+                        }
+                        (None, Some((font, glyph))) => {
+                            if let Some((ring_color, reach)) = &ring {
+                                sink.glyph_ring(
+                                    font,
+                                    glyph,
+                                    size,
+                                    at_script,
+                                    (pen_x + inset, y),
+                                    ring_color,
+                                    *reach,
+                                );
+                            }
+                            sink.source_char(ch);
+                            sink.glyph(font, glyph, size, at_script, (pen_x + inset, y), &color);
+                        }
+                        (None, None) => {}
+                    }
+                    if let Some(pattern) = &seg.swatch_pattern
+                        && sink.paints()
+                        && has_ink
+                    {
+                        place_swatch_pattern(sink, mark, pattern, &color, SWATCH_PATTERN_PERIODS);
+                    }
+                    if let Some(outline) = &seg.swatch_outline
+                        && ring.is_none()
+                        && sink.paints()
+                        && has_ink
+                    {
+                        place_swatch_outline(sink, mark, outline, base);
                     }
                     field
                 }
                 None => {
                     pen_x += script.kern_before;
                     if let Some((font, glyph)) = resolved {
+                        sink.source_char(ch);
                         sink.glyph(font, glyph, size, at_script, (pen_x, y), &color);
                     }
                     g.advance
                 }
             };
             // A fixed field replaces both the kern and the glyph advance.
-            let adv = match seg.field_em {
-                Some(f) => f * base,
+            let adv = match field_advance {
+                Some(field) => field,
                 None => script.advance(g.advance),
             };
+            let reach = ring.map_or(0.0, |(_, reach)| reach);
             (
                 adv,
                 pen_advance,
-                y_offset + g.ink_top,
-                y_offset + g.ink_bottom,
+                y_offset + g.ink_top - reach,
+                y_offset + g.ink_bottom + reach,
             )
         };
 
@@ -1864,10 +2223,270 @@ fn place_cell(
     }
 }
 
+/// The filled square, the glyph of a swatch: its outline is drawn inside
+/// it (#825); any other glyph's is a ring around it (#921).
+const SWATCH_SQUARE: char = '\u{25A0}';
+
+/// How far the ring of a legend mark (#921) reaches past its glyph's edge:
+/// the outline's width at the base font size `base`, at least one render
+/// pixel.
+fn swatch_ring_reach(outline: &model::SwatchOutline, base: f32) -> f32 {
+    (outline.width_em * base).max(1.0)
+}
+
+/// The points of a circle's ground, inscribed in its glyph's box.
+const GROUND_CIRCLE_POINTS: usize = 32;
+
+/// How much of an open glyph's box its ground covers (#921), about the
+/// box's centre: the ground stays under the glyph's stroke, so its
+/// antialiased edge never shows outside it.
+const GROUND_SHARE: f32 = 0.9;
+
+/// The ground of an open marker glyph `ch` (#921): the glyph's inside as a
+/// convex polygon in its ink box `ink`, filled in `ground` under the glyph.
+/// A glyph without an inside (`× + |`, the letters) draws none.
+fn place_swatch_ground(sink: &mut dyn GlyphSink, ink: RectF, ch: char, ground: &Color) {
+    let (cx, cy) = (ink.x + ink.width * 0.5, ink.y + ink.height * 0.5);
+    let (hw, hh) = (
+        ink.width * 0.5 * GROUND_SHARE,
+        ink.height * 0.5 * GROUND_SHARE,
+    );
+    let (l, r, t, b) = (cx - hw, cx + hw, cy - hh, cy + hh);
+    match ch {
+        '\u{25CB}' => {
+            let mut points = [(0.0, 0.0); GROUND_CIRCLE_POINTS];
+            for (i, p) in points.iter_mut().enumerate() {
+                let a = i as f32 * std::f32::consts::TAU / GROUND_CIRCLE_POINTS as f32;
+                *p = (cx + hw * a.cos(), cy + hh * a.sin());
+            }
+            sink.polygon(&points, ground);
+        }
+        '\u{25A1}' => sink.polygon(&[(l, t), (r, t), (r, b), (l, b)], ground),
+        '\u{25B3}' => sink.polygon(&[(cx, t), (r, b), (l, b)], ground),
+        '\u{25BD}' => sink.polygon(&[(l, t), (r, t), (cx, b)], ground),
+        '\u{25C1}' => sink.polygon(&[(l, cy), (r, t), (r, b)], ground),
+        '\u{25B7}' => sink.polygon(&[(l, t), (r, cy), (l, b)], ground),
+        '\u{25CA}' => sink.polygon(&[(cx, t), (r, cy), (cx, b), (l, cy)], ground),
+        _ => {}
+    }
+}
+
+/// The outline of a legend swatch (#825): four rectangles inside the
+/// swatch glyph's ink box `ink`, `outline.width_em` of the base font size
+/// `base` wide (at least one render pixel, at most half the box), in the
+/// outline's colour, so the mark is drawn where the glyph is and the box
+/// the layout measured does not grow.
+fn place_swatch_outline(
+    sink: &mut dyn GlyphSink,
+    ink: RectF,
+    outline: &model::SwatchOutline,
+    base: f32,
+) {
+    let half = ink.width.min(ink.height) * 0.5;
+    let w = (outline.width_em * base).max(1.0).min(half);
+    if !(w > 0.0) {
+        return;
+    }
+    let color = &outline.color;
+    let (x0, y0, x1, y1) = (ink.x, ink.y, ink.x + ink.width, ink.y + ink.height);
+    sink.rect(
+        RectF {
+            x: x0,
+            y: y0,
+            width: ink.width,
+            height: w,
+        },
+        color,
+    );
+    sink.rect(
+        RectF {
+            x: x0,
+            y: y1 - w,
+            width: ink.width,
+            height: w,
+        },
+        color,
+    );
+    sink.rect(
+        RectF {
+            x: x0,
+            y: y0 + w,
+            width: w,
+            height: ink.height - 2.0 * w,
+        },
+        color,
+    );
+    sink.rect(
+        RectF {
+            x: x1 - w,
+            y: y0 + w,
+            width: w,
+            height: ink.height - 2.0 * w,
+        },
+        color,
+    );
+}
+
+/// The periods of a fill pattern across a legend swatch (#790): the swatch
+/// is a key a few pixels wide, so its pattern is scaled to fit this many
+/// lines across, keeping the pattern's kind, colour and its line width's
+/// share of the spacing.
+const SWATCH_PATTERN_PERIODS: f32 = 3.0;
+
+/// The fill pattern of a patterned series' legend swatch (#790), drawn as
+/// geometry over the swatch glyph's ink box `ink`: rectangles for straight
+/// lines, the diagonal bands cut to the box, and octagons for dots, in the
+/// pattern's ink over `base` ([`crate::data_render::fill_pattern_ink`]).
+/// Lines follow `fill_pattern.wgsl`: `Diagonal` runs along `x - y` constant
+/// and `AntiDiagonal` along `x + y` constant.
+///
+/// `periods` is how many periods the box's shorter side holds:
+/// [`SWATCH_PATTERN_PERIODS`] on a swatch, 1 on a line fill's band, which
+/// is a few pixels tall (#901).
+fn place_swatch_pattern(
+    sink: &mut dyn GlyphSink,
+    ink: RectF,
+    pattern: &model::FillPattern,
+    base: &Color,
+    periods: f32,
+) {
+    use model::FillPatternKind as K;
+    let color = crate::data_render::fill_pattern_ink(pattern, *base);
+    let s = ink.width.min(ink.height) / periods;
+    if !(s > 0.0) || !pattern.is_valid() {
+        return;
+    }
+    // At least one render pixel wide, so the key shows at 1x.
+    let w = (s * pattern.line_width / pattern.spacing).max(1.0).min(s);
+    let (x0, y0, x1, y1) = (ink.x, ink.y, ink.x + ink.width, ink.y + ink.height);
+    let cx = ink.x + ink.width * 0.5;
+    let cy = ink.y + ink.height * 0.5;
+    // Straight lines, centred on the box's middle line.
+    let lines = |sink: &mut dyn GlyphSink, vertical: bool| {
+        let (lo, hi, mid) = if vertical { (x0, x1, cx) } else { (y0, y1, cy) };
+        let first = ((lo - mid) / s).floor() as i32;
+        let last = ((hi - mid) / s).ceil() as i32;
+        for k in first..=last {
+            let c = mid + k as f32 * s;
+            let (a, b) = ((c - w * 0.5).max(lo), (c + w * 0.5).min(hi));
+            if b > a {
+                let q = if vertical {
+                    [(a, y0), (b, y0), (b, y1), (a, y1)]
+                } else {
+                    [(x0, a), (x1, a), (x1, b), (x0, b)]
+                };
+                sink.polygon(&q, &color);
+            }
+        }
+    };
+    // Diagonal bands: `n · p` within `w / 2` of `k s`, cut to the box.
+    let bands = |sink: &mut dyn GlyphSink, n: (f32, f32)| {
+        let at = |p: (f32, f32)| n.0 * (p.0 - cx) + n.1 * (p.1 - cy);
+        let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
+        let reach = corners.iter().map(|&p| at(p).abs()).fold(0.0f32, f32::max);
+        let count = (reach / s).ceil() as i32;
+        for k in -count..=count {
+            let c = k as f32 * s;
+            let mut poly = ClippedPolygon::from(corners);
+            poly.clip(|p| at(p) - (c - w * 0.5));
+            poly.clip(|p| (c + w * 0.5) - at(p));
+            if poly.len >= 3 {
+                sink.polygon(&poly.points[..poly.len], &color);
+            }
+        }
+    };
+    const H: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    match pattern.kind {
+        K::Vertical => lines(sink, true),
+        K::Horizontal => lines(sink, false),
+        K::Cross => {
+            lines(sink, true);
+            lines(sink, false);
+        }
+        K::Diagonal => bands(sink, (H, -H)),
+        K::AntiDiagonal => bands(sink, (H, H)),
+        K::DiagonalCross => {
+            bands(sink, (H, -H));
+            bands(sink, (H, H));
+        }
+        K::Dots => {
+            // A dot as wide as 0.7 of a period at least: a key's dots of the
+            // pattern's share would be a pixel speck.
+            let r = w.max(s * 0.7) * 0.5;
+            // `periods` dots across the shorter side, and as many more
+            // along the longer one as fit in its extra length.
+            let half = (periods * 0.5).floor() as i32;
+            let extra = |side: f32| ((side - ink.width.min(ink.height)) / (2.0 * s)).floor() as i32;
+            let half_x = half + extra(ink.width);
+            let half_y = half + extra(ink.height);
+            for j in -half_y..=half_y {
+                for i in -half_x..=half_x {
+                    let (px, py) = (cx + i as f32 * s, cy + j as f32 * s);
+                    if px - r < x0 || px + r > x1 || py - r < y0 || py + r > y1 {
+                        continue;
+                    }
+                    let mut q = [(0.0, 0.0); 8];
+                    for (m, v) in q.iter_mut().enumerate() {
+                        let t = (m as f32 + 0.5) * std::f32::consts::FRAC_PI_4;
+                        *v = (px + r * t.cos(), py + r * t.sin());
+                    }
+                    sink.polygon(&q, &color);
+                }
+            }
+        }
+        // #551: a kind this renderer does not know draws no pattern.
+        _ => {}
+    }
+}
+
+/// A convex polygon of at most eight corners cut by half-planes
+/// (Sutherland–Hodgman): a rectangle cut by the two sides of a band has at
+/// most six. Fixed size, no allocation.
+struct ClippedPolygon {
+    points: [(f32, f32); 8],
+    len: usize,
+}
+
+impl From<[(f32, f32); 4]> for ClippedPolygon {
+    fn from(corners: [(f32, f32); 4]) -> Self {
+        let mut points = [(0.0, 0.0); 8];
+        points[..4].copy_from_slice(&corners);
+        Self { points, len: 4 }
+    }
+}
+
+impl ClippedPolygon {
+    /// Keep the part where `side(p) >= 0` (`side` linear in `p`).
+    fn clip(&mut self, side: impl Fn((f32, f32)) -> f32) {
+        let mut out = [(0.0, 0.0); 8];
+        let mut n = 0;
+        for i in 0..self.len {
+            let a = self.points[i];
+            let b = self.points[(i + 1) % self.len];
+            let (sa, sb) = (side(a), side(b));
+            if sa >= 0.0 && n < out.len() {
+                out[n] = a;
+                n += 1;
+            }
+            if (sa >= 0.0) != (sb >= 0.0) && n < out.len() {
+                let t = sa / (sa - sb);
+                out[n] = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+                n += 1;
+            }
+        }
+        self.points = out;
+        self.len = n;
+    }
+}
+
 /// A rule segment filling its fixed `field` with its pen at `pen`
 /// (left, baseline): the band under it, then the solid or dashed bar of
 /// thickness `t`, centered on the symbol axis — the exact-length line stroke
 /// of legend marks.
+///
+/// A dashed rule starts its pattern `phase` pixels in: where the rule
+/// before it ended, when it continues that rule (#951).
+#[allow(clippy::too_many_arguments)]
 fn place_rule(
     sink: &mut dyn GlyphSink,
     seg: &RichSegment,
@@ -1876,6 +2495,7 @@ fn place_rule(
     t: f32,
     base: f32,
     color: &Color,
+    phase: f32,
 ) {
     let (pen_x, y) = pen;
     let ry = y - base * RULE_Y_RATIO - t * 0.5;
@@ -1884,15 +2504,20 @@ fn place_rule(
     if let Some(band) = &seg.rule_band {
         let top = y - base * RULE_Y_RATIO;
         let bottom = y - base * RULE_BAND_BOTTOM_RATIO;
-        sink.rect(
-            RectF {
-                x: pen_x,
-                y: top,
-                width: field,
-                height: (bottom - top).max(1.0),
-            },
-            band,
-        );
+        let rect = RectF {
+            x: pen_x,
+            y: top,
+            width: field,
+            height: (bottom - top).max(1.0),
+        };
+        sink.rect(rect, band);
+        // A patterned line fill's pattern over its band (#901), as a
+        // patterned swatch's over its square.
+        if let Some(pattern) = &seg.swatch_pattern
+            && sink.paints()
+        {
+            place_swatch_pattern(sink, rect, pattern, band, 1.0);
+        }
     }
     let bar = RectF {
         x: pen_x,
@@ -1901,7 +2526,7 @@ fn place_rule(
         height: t,
     };
     match &seg.rule_dash {
-        Some(pattern) => place_dashed_rule(sink, bar, color, pattern, base),
+        Some(pattern) => place_dashed_rule(sink, bar, color, pattern, base, phase),
         None => sink.rect(bar, color),
     }
 }
@@ -1912,6 +2537,7 @@ fn place_dashed_rule(
     color: &Color,
     dash_em: &[f32],
     base: f32,
+    phase: f32,
 ) {
     let pattern: Vec<f32> = dash_em
         .iter()
@@ -1925,11 +2551,32 @@ fn place_dashed_rule(
         return;
     }
 
-    let mut offset = 0.0;
+    // Skip `phase` pixels of the pattern: whole dashes and gaps, then the
+    // part of the one it falls in. An odd pattern repeats with ink and gap
+    // swapped, so its period is twice its sum.
+    let sum: f32 = pattern.iter().sum();
+    let period = if pattern.len() % 2 == 1 {
+        2.0 * sum
+    } else {
+        sum
+    };
+    let mut skip = if phase.is_finite() && period > 0.0 {
+        phase.rem_euclid(period)
+    } else {
+        0.0
+    };
     let mut pattern_i = 0usize;
     let mut ink = true;
+    while skip >= pattern[pattern_i % pattern.len()] {
+        skip -= pattern[pattern_i % pattern.len()];
+        pattern_i += 1;
+        ink = !ink;
+    }
+
+    let mut offset = 0.0;
     while offset < rect.width {
-        let len = pattern[pattern_i % pattern.len()].min(rect.width - offset);
+        let len = (pattern[pattern_i % pattern.len()] - skip).min(rect.width - offset);
+        skip = 0.0;
         if ink {
             sink.rect(
                 RectF {
@@ -1950,6 +2597,88 @@ fn place_dashed_rule(
 #[cfg(test)]
 mod dashed_rule_tests {
     use super::*;
+
+    /// Records the rectangles it is handed, and the glyphs as markers in
+    /// the order they arrive.
+    #[derive(Default)]
+    struct Drawn {
+        rects: Vec<RectF>,
+        order: Vec<char>,
+    }
+
+    impl GlyphSink for Drawn {
+        fn paints(&self) -> bool {
+            true
+        }
+        fn glyph(
+            &mut self,
+            _: FontRef<'static>,
+            _: u16,
+            _: f32,
+            _: bool,
+            _: (f32, f32),
+            _: &Color,
+        ) {
+            self.order.push('g');
+        }
+        fn rect(&mut self, r: RectF, _: &Color) {
+            self.rects.push(r);
+            self.order.push('r');
+        }
+        fn polygon(&mut self, _: &[(f32, f32)], _: &Color) {}
+        fn no_font(&mut self, _: crate::FontRole) {}
+    }
+
+    /// #951: a line's two halves around its marker (a rule, a glyph in a
+    /// field of no width, a rule) draw the same dashes as one rule of the
+    /// whole width, and the marker over both.
+    #[test]
+    fn a_lines_halves_continue_one_dash_pattern_under_the_marker() {
+        let blue = Color::rgb(0.0, 0.0, 1.0);
+        let dash = vec![0.5, 0.3];
+        let text = |segments: Vec<RichSegment>| RichText::new(segments, Color::BLACK, 20.0, "");
+        let draw = |rt: &RichText| {
+            let mut sink = Drawn::default();
+            place_rich_text(&mut sink, rt, (10.0, 40.0), FontPolicy::Standard);
+            sink
+        };
+        let whole = draw(&text(vec![RichSegment::dashed_rule(
+            2.0,
+            Some(blue),
+            dash.clone(),
+        )]));
+        let halves = draw(&text(vec![
+            RichSegment::dashed_rule(1.0, Some(blue), dash.clone()),
+            RichSegment::fielded('\u{25CF}', 0.0, Some(blue)),
+            RichSegment::dashed_rule(1.0, Some(blue), dash),
+        ]));
+        // Merge touching dashes: the halves split a dash at the middle.
+        let spans = |rects: &[RectF]| {
+            let mut out: Vec<(f32, f32)> = Vec::new();
+            for r in rects {
+                match out.last_mut() {
+                    Some(last) if (last.1 - r.x).abs() < 1e-3 => last.1 = r.x + r.width,
+                    _ => out.push((r.x, r.x + r.width)),
+                }
+            }
+            out
+        };
+        let (a, b) = (spans(&whole.rects), spans(&halves.rects));
+        assert_eq!(a.len(), b.len(), "{a:?} vs {b:?}");
+        for (x, y) in a.iter().zip(&b) {
+            assert!(
+                (x.0 - y.0).abs() < 1e-3 && (x.1 - y.1).abs() < 1e-3,
+                "{a:?} vs {b:?}"
+            );
+        }
+        // Every rule rectangle is drawn before the marker.
+        let glyph_at = halves.order.iter().position(|c| *c == 'g').unwrap();
+        assert!(
+            halves.order[glyph_at..].iter().all(|c| *c == 'g'),
+            "{:?}",
+            halves.order
+        );
+    }
 
     /// The mask cache stays inside its byte budget however many sizes a
     /// thread rasterizes, and the metrics cache inside its entry cap (#152).
@@ -2609,9 +3338,24 @@ pub(crate) fn place_plain_text(
             continue;
         };
         let glyph = font.charmap().map(ch);
+        sink.source_char(ch);
         sink.glyph(font, glyph, size, false, (pen_x, baseline), &color);
         pen_x += glyph_extents_id(font, size, glyph).advance;
     }
+}
+
+/// Whether a regular plain text of `family` at `size` pixels draws without
+/// an error whatever its characters (#589): the size is one a glyph is
+/// rasterized at ([`MAX_GLYPH_PX`]) and a face resolves for the family, so
+/// [`glyph_font`] finds a face for every character. The canvas sink skips a
+/// text it would paint nowhere only then, so a text that fails to draw
+/// fails wherever it is placed.
+pub(crate) fn plain_text_draws(family: &str, size: f32, policy: FontPolicy) -> bool {
+    let hand = match policy {
+        FontPolicy::Handwritten => handwritten_font(false, false),
+        FontPolicy::Standard => None,
+    };
+    size <= MAX_GLYPH_PX && (hand.is_some() || resolve_font(family, false, false).is_some())
 }
 
 /// Return the advance width and measured vertical extent of single-style text.
@@ -2756,6 +3500,90 @@ mod tests {
 
     fn measure_rich_text_std(rt: &RichText) -> TextMetrics {
         measure_rich_text(rt, FontPolicy::Standard)
+    }
+
+    /// #825: a text's line height sets the advance between its lines. A
+    /// legend of three entries is two advances taller than one entry, the
+    /// default keeps the spacing every text had (so older documents measure
+    /// the same), and a tight height never lets two lines' ink overlap.
+    #[test]
+    fn line_height_sets_the_advance_between_lines() {
+        let rt = |height: Option<f32>| {
+            let mut t = RichText::plain("Ag\nAg\nAg", Color::BLACK, 20.0, "");
+            t.line_height_em = height;
+            t
+        };
+        let one = measure_rich_text_std(&RichText::plain("Ag", Color::BLACK, 20.0, ""));
+        let height = |m: TextMetrics| m.ascent + m.descent;
+        let default = measure_rich_text_std(&rt(None));
+        // Before the field: the advance of `line_advance` without a height.
+        let ink = one.descent + one.ascent;
+        let before = (ink + 20.0 * LINE_SKIP_EM).max(20.0 * 1.15);
+        assert!((height(default) - height(one) - 2.0 * before).abs() < 0.5);
+        let loose = measure_rich_text_std(&rt(Some(2.5)));
+        assert!(
+            (height(loose) - height(one) - 2.0 * 2.5 * 20.0).abs() < 0.5,
+            "2.5 font sizes per line: {} vs one line {}",
+            height(loose),
+            height(one)
+        );
+        let tight = measure_rich_text_std(&rt(Some(0.8)));
+        assert!(height(tight) < height(default));
+        // Lines touch at most: each advance is at least their ink.
+        assert!(height(tight) >= height(one) + 2.0 * (one.ascent + one.descent) * 0.5 - 0.5);
+        assert!(height(tight) - height(one) >= 2.0 * 0.8 * 20.0 - 0.5);
+    }
+
+    /// #825: an outlined swatch draws its outline inside the glyph's
+    /// square, in the outline's colour, and leaves the fill inside; the
+    /// measured box does not grow.
+    #[test]
+    fn a_swatch_outline_rims_the_square_inside_its_ink() {
+        let fill = Color::rgb(1.0, 0.0, 0.0);
+        let rim = Color::rgb(0.0, 0.0, 1.0);
+        let swatch = |outline: Option<model::SwatchOutline>| {
+            RichText::new(
+                vec![
+                    RichSegment::fielded('\u{25A0}', 1.6, Some(fill)).with_swatch_outline(outline),
+                ],
+                Color::BLACK,
+                40.0,
+                "",
+            )
+        };
+        let outline = model::SwatchOutline {
+            color: rim,
+            width_em: 0.1,
+        };
+        let plain = measure_rich_text_std(&swatch(None));
+        let outlined = measure_rich_text_std(&swatch(Some(outline)));
+        assert_eq!(
+            (plain.width, plain.ascent, plain.descent),
+            (outlined.width, outlined.ascent, outlined.descent)
+        );
+        let count = |rt: &RichText| {
+            let mut canvas = Canvas::new(120, 80).unwrap();
+            draw_rich_text(&mut canvas, rt, (10.0, 60.0), FontPolicy::Standard).unwrap();
+            let px = canvas.into_rgba();
+            let blue = px
+                .chunks_exact(4)
+                .filter(|p| p[2] > 200 && p[0] < 60 && p[3] > 200)
+                .count();
+            let red = px
+                .chunks_exact(4)
+                .filter(|p| p[0] > 200 && p[2] < 60 && p[3] > 200)
+                .count();
+            (blue, red)
+        };
+        let (blue_plain, red_plain) = count(&swatch(None));
+        let (blue, red) = count(&swatch(Some(outline)));
+        assert_eq!(blue_plain, 0);
+        // A 4 px rim around the square: over a hundred pixels.
+        assert!(blue > 100, "the outline draws: {blue} px");
+        assert!(
+            red > 0 && red < red_plain,
+            "the fill stays inside: {red} of {red_plain}"
+        );
     }
 
     // The handwritten policy must force the bundled Dewdrop Pen for covered
@@ -2997,7 +3825,7 @@ mod tests {
         let fonts = FontRegistry::new();
 
         let error = fonts
-            .register(EMBEDDED_REGULAR.to_vec(), u64::MAX)
+            .register(FontBytes::Owned(EMBEDDED_REGULAR.to_vec()), u64::MAX)
             .expect_err("exhausted generation must reject registration");
 
         assert!(matches!(
@@ -3014,7 +3842,7 @@ mod tests {
     fn a_file_without_a_usable_face_is_refused_without_publishing() {
         let fonts = FontRegistry::new();
         let error = fonts
-            .register(b"not a font".to_vec(), 0)
+            .register(FontBytes::Owned(b"not a font".to_vec()), 0)
             .expect_err("bytes that are no font must be refused");
         assert!(matches!(error, crate::FiggyError::InvalidFont { .. }));
         assert_eq!(fonts.fonts.load().db.faces().count(), 0);
@@ -3026,9 +3854,11 @@ mod tests {
         let fonts = FontRegistry::new();
         let bytes = EMBEDDED_REGULAR.to_vec();
 
-        let (first_families, first_generation) = fonts.register(bytes.clone(), 41).unwrap();
+        let (first_families, first_generation) =
+            fonts.register(FontBytes::Owned(bytes.clone()), 41).unwrap();
         let face_count = fonts.fonts.load().db.faces().count();
-        let (second_families, second_generation) = fonts.register(bytes, 42).unwrap();
+        let (second_families, second_generation) =
+            fonts.register(FontBytes::Owned(bytes), 42).unwrap();
 
         assert_eq!(first_families, ["Liberation Sans"]);
         assert_eq!(second_families, first_families);
@@ -3063,7 +3893,9 @@ mod tests {
     #[test]
     fn a_registered_face_reads_the_registered_bytes_themselves() {
         let fonts = FontRegistry::new();
-        fonts.register(EMBEDDED_BOLD.to_vec(), 0).unwrap();
+        fonts
+            .register(FontBytes::Owned(EMBEDDED_BOLD.to_vec()), 0)
+            .unwrap();
         let face = fonts
             .fonts
             .load()
@@ -3075,13 +3907,42 @@ mod tests {
         assert_eq!(face.data.len(), bytes.len());
     }
 
+    /// A static registration reads the caller's slice itself: the face's
+    /// data is the slice, nothing is copied or leaked (#833). The same bytes
+    /// registered as a vector afterwards are the same registration, and a
+    /// slice with no usable face is refused.
+    #[test]
+    fn a_static_registration_reads_the_slice_in_place() {
+        let fonts = FontRegistry::new();
+        let (families, generation) = fonts.register(FontBytes::Static(EMBEDDED_BOLD), 0).unwrap();
+        assert_eq!(families, ["Liberation Sans"]);
+        assert_eq!(generation, Some(1));
+        let face = fonts
+            .fonts
+            .load()
+            .lookup("Liberation Sans", true, false)
+            .unwrap();
+        assert_eq!(face.data.as_ptr(), EMBEDDED_BOLD.as_ptr());
+        assert_eq!(face.data.len(), EMBEDDED_BOLD.len());
+        let (again, repeat) = fonts
+            .register(FontBytes::Owned(EMBEDDED_BOLD.to_vec()), 1)
+            .unwrap();
+        assert_eq!((again, repeat), (families, None));
+        assert!(matches!(
+            fonts.register(FontBytes::Static(b"not a font"), 1),
+            Err(crate::FiggyError::InvalidFont { .. })
+        ));
+    }
+
     /// Readers holding the snapshot from before a registration keep it whole,
     /// and the next read sees the new font.
     #[test]
     fn a_registration_publishes_a_new_snapshot_and_keeps_the_old_one_readable() {
         let fonts = FontRegistry::new();
         let before = fonts.fonts.load_full();
-        fonts.register(EMBEDDED_ITALIC.to_vec(), 0).unwrap();
+        fonts
+            .register(FontBytes::Owned(EMBEDDED_ITALIC.to_vec()), 0)
+            .unwrap();
         assert!(before.lookup("Liberation Sans", false, true).is_none());
         assert!(
             fonts
@@ -3513,6 +4374,59 @@ mod tests {
             (31..=33).contains(&span),
             "rule ink must span the whole 32 px field, got {span}"
         );
+    }
+
+    /// Every legend sign of a marker shape draws from a bundled face, not
+    /// as `.notdef`: the open triangles, which Liberation Sans lacks, fall
+    /// back to the bundled math face (#824), and an open triangle inks less
+    /// than the filled one.
+    #[cfg(all(feature = "font-sans", feature = "font-math"))]
+    #[test]
+    fn legend_marker_signs_draw_from_a_bundled_face() {
+        use model::data_config::ScatterShape;
+        let math = math_font::bundled_math_font().unwrap();
+        let ink = |ch: char| {
+            let mut canvas = Canvas::new(32, 32).unwrap();
+            draw_plain_text(
+                &mut canvas,
+                &ch.to_string(),
+                (4.0, 24.0),
+                Color::BLACK,
+                "",
+                20.0,
+                false,
+                false,
+                FontPolicy::Standard,
+            )
+            .unwrap();
+            canvas
+                .into_rgba()
+                .chunks_exact(4)
+                .map(|px| u32::from(px[3]))
+                .sum::<u32>()
+        };
+        for (open, filled) in [
+            (ScatterShape::Triangle, ScatterShape::TriangleFilled),
+            (ScatterShape::TriangleDown, ScatterShape::TriangleDownFilled),
+            (ScatterShape::TriangleLeft, ScatterShape::TriangleLeftFilled),
+            (
+                ScatterShape::TriangleRight,
+                ScatterShape::TriangleRightFilled,
+            ),
+        ] {
+            let (o, f) = (
+                model::legend::scatter_shape_char(&open),
+                model::legend::scatter_shape_char(&filled),
+            );
+            let face = glyph_font(FontPolicy::Standard, "", false, false, o).unwrap();
+            assert!(draws(face, o), "{o} draws");
+            // Liberation Sans lacks the open sign and the math face has it,
+            // so with no registered face covering it (other tests in this
+            // process may register one) the chain ends at the math face.
+            assert!(!draws(embedded_font(false, false).unwrap(), o), "{o}");
+            assert!(draws(math, o), "{o} is in the math face");
+            assert!(ink(o) > 0 && ink(o) < ink(f), "{o} is open, {f} is filled");
+        }
     }
 
     // '\t' segments are table column separators: cells after the tab start
@@ -4052,4 +4966,114 @@ RichText::new(rich_segments_from_text("10³"), Color::BLACK, 18.0, String::new()
             }
         }
     }
+}
+
+/// Quadratic and cubic outline pieces are flattened into this many
+/// straight segments each: at a 64 px letter the chord of a piece's arc
+/// stays well under a tenth of a pixel from it.
+#[cfg(feature = "sequence")]
+const LETTER_CURVE_STEPS: usize = 8;
+
+/// The outline of `ch` in the bundled bold sans face (#671, #672),
+/// flattened to straight segments: each passed to `sink` as
+/// `[x0, y0, x1, y1]` in the letter's ink box mapped to `0..=1` on both
+/// axes, y up. Returns the segment count and the ink box's aspect
+/// (width / height), or `None` when the face has no outline for `ch`.
+/// Nothing is kept: a caller that sizes a buffer first calls it with a sink
+/// that only counts, then again to write.
+#[cfg(feature = "sequence")]
+pub(crate) fn letter_outline(ch: char, sink: &mut dyn FnMut([f32; 4])) -> Option<(usize, f32)> {
+    use swash::zeno::Verb;
+    let font = embedded_font(true, false)?;
+    let glyph = font.charmap().map(ch);
+    if glyph == 0 {
+        return None;
+    }
+    SCALE_CTX.with(|cx| {
+        let mut cx = cx.borrow_mut();
+        let mut scaler = cx.builder(font).size(1000.0).hint(false).build();
+        let outline = scaler.scale_outline(glyph)?;
+        let b = outline.bounds();
+        let (w, h) = (b.max.x - b.min.x, b.max.y - b.min.y);
+        if !(w > 0.0 && h > 0.0) {
+            return None;
+        }
+        let unit = |p: swash::zeno::Point| [(p.x - b.min.x) / w, (p.y - b.min.y) / h];
+        let points = outline.points();
+        let mut count = 0usize;
+        let mut emit = |a: [f32; 2], c: [f32; 2]| {
+            if a != c {
+                sink([a[0], a[1], c[0], c[1]]);
+                count += 1;
+            }
+        };
+        let (mut at, mut start) = ([0.0f32; 2], [0.0f32; 2]);
+        let mut next = 0usize;
+        for verb in outline.verbs() {
+            match verb {
+                Verb::MoveTo => {
+                    if at != start {
+                        emit(at, start);
+                    }
+                    at = unit(*points.get(next)?);
+                    start = at;
+                    next += 1;
+                }
+                Verb::LineTo => {
+                    let p = unit(*points.get(next)?);
+                    emit(at, p);
+                    at = p;
+                    next += 1;
+                }
+                Verb::QuadTo => {
+                    let (c, p) = (unit(*points.get(next)?), unit(*points.get(next + 1)?));
+                    let mut prev = at;
+                    for step in 1..=LETTER_CURVE_STEPS {
+                        let t = step as f32 / LETTER_CURVE_STEPS as f32;
+                        let u = 1.0 - t;
+                        let q = [
+                            u * u * at[0] + 2.0 * u * t * c[0] + t * t * p[0],
+                            u * u * at[1] + 2.0 * u * t * c[1] + t * t * p[1],
+                        ];
+                        emit(prev, q);
+                        prev = q;
+                    }
+                    at = p;
+                    next += 2;
+                }
+                Verb::CurveTo => {
+                    let (c0, c1, p) = (
+                        unit(*points.get(next)?),
+                        unit(*points.get(next + 1)?),
+                        unit(*points.get(next + 2)?),
+                    );
+                    let mut prev = at;
+                    for step in 1..=LETTER_CURVE_STEPS {
+                        let t = step as f32 / LETTER_CURVE_STEPS as f32;
+                        let u = 1.0 - t;
+                        let q = [
+                            u * u * u * at[0]
+                                + 3.0 * u * u * t * c0[0]
+                                + 3.0 * u * t * t * c1[0]
+                                + t * t * t * p[0],
+                            u * u * u * at[1]
+                                + 3.0 * u * u * t * c0[1]
+                                + 3.0 * u * t * t * c1[1]
+                                + t * t * t * p[1],
+                        ];
+                        emit(prev, q);
+                        prev = q;
+                    }
+                    at = p;
+                    next += 3;
+                }
+                Verb::Close => {
+                    emit(at, start);
+                    at = start;
+                }
+            }
+        }
+        emit(at, start);
+        Some((count, w / h))
+    })
 }

@@ -1309,6 +1309,7 @@ fn lollipop(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             .with_width(1.2)
             .with_style(LineStylePreset::Solid),
         label: None,
+        below: false,
     })];
     // The category names are long beside the axis title: lay the chrome
     // out so neither covers the other.
@@ -2340,6 +2341,7 @@ fn annotations(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
                 .with_width(1.5)
                 .with_style(LineStylePreset::Dash),
             label: Some(RichText::plain("63 % (τ)", red, 14.0, "")),
+            below: false,
         }),
         Annotation::new(AnnotationKind::Text {
             anchor: Anchor::Ratio { x: 0.55, y: 0.35 },
@@ -2352,6 +2354,7 @@ fn annotations(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
             .expect("valid TeX"),
             box_style: Some(Default::default()),
             align: Default::default(),
+            angle_degrees: None,
         }),
         Annotation::new(AnnotationKind::Arrow {
             from: Anchor::Ratio { x: 0.55, y: 0.45 },
@@ -2511,6 +2514,7 @@ fn offset_spectra(r: &mut Renderer) -> Result<CartesianScene, FiggyError> {
                 text: RichText::plain(&format!("{} K", 300 + 25 * k), Color::BLACK, 12.0, ""),
                 box_style: None,
                 align: Default::default(),
+                angle_degrees: None,
             })
         })
         .collect();
@@ -4834,6 +4838,7 @@ fn feynman(_: &mut Renderer) -> Result<CartesianScene, FiggyError> {
                 text: tex(text, 20.0),
                 box_style: None,
                 align: Default::default(),
+                angle_degrees: None,
             }));
     }
     let config = with_math_title(config, "Feynman diagrams");

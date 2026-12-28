@@ -406,6 +406,15 @@ const EXCLUSIONS: &[Exclusion] = &[
     Exclusion {
         scene: "Annotations",
         layer: "annotations",
+        element: "annotation_0",
+        inv: Inv::I2,
+        detail: "*hit another element that has no ink there*annotation_1*",
+        reason: "the dashed reference line over the span is grabbed along its gaps, which are longer than the grab reach once its dashes follow the export scale (#861)",
+        issue: "#47",
+    },
+    Exclusion {
+        scene: "Annotations",
+        layer: "annotations",
         element: "annotation_3",
         inv: Inv::I2,
         detail: "* points of stroke outlines are farther than the grab reach from ink*",
@@ -590,10 +599,10 @@ const EXCLUSIONS: &[Exclusion] = &[
     Exclusion {
         scene: "Quiver3d",
         layer: "document",
-        element: "tick_labels_top",
+        element: "tick_labels_top*",
         inv: Inv::I5,
         detail: "*of its * ink pixels*differ by more than*box-filtered*",
-        reason: "the x and z axis lines' corner blend, as in I7: no 2x glyphs to compare",
+        reason: "the x and z axis lines' corner blend, as in I7, in the full and the strokes-only palette: no 2x glyphs to compare",
         issue: "#211",
     },
     Exclusion {
@@ -613,6 +622,42 @@ const EXCLUSIONS: &[Exclusion] = &[
         detail: "ink extent * at 2x (halved) is * px off *",
         reason: "the corner pixels decode as the x axis at 2x and as another code at 1x (I7)",
         issue: "#211",
+    },
+    Exclusion {
+        scene: "Surface",
+        layer: "document",
+        element: "colorbar_axis",
+        inv: Inv::I5,
+        detail: "*of its * ink pixels*differ by more than*box-filtered*",
+        reason: "a 3D chart's colour bar sits next to its box's measured chrome, at a \
+                 fractional pixel (its place at 2x is twice the 1x place within 0.01 px); \
+                 the 1 px axis line on the strip's outer edge blends with the strip's edge \
+                 pixels there, which decode as the strip at one scale and the axis at the other",
+        issue: "#578",
+    },
+    Exclusion {
+        scene: "TriSurface",
+        layer: "document",
+        element: "colorbar_axis",
+        inv: Inv::I5,
+        detail: "*of its * ink pixels*differ by more than*box-filtered*",
+        reason: "a 3D chart's colour bar sits next to its box's measured chrome, at a \
+                 fractional pixel (its place at 2x is twice the 1x place within 0.01 px); \
+                 the 1 px axis line on the strip's outer edge blends with the strip's edge \
+                 pixels there, which decode as the strip at one scale and the axis at the other",
+        issue: "#578",
+    },
+    Exclusion {
+        scene: "Quiver3d",
+        layer: "document",
+        element: "colorbar_axis",
+        inv: Inv::I5,
+        detail: "*of its * ink pixels*differ by more than*box-filtered*",
+        reason: "a 3D chart's colour bar sits next to its box's measured chrome, at a \
+                 fractional pixel (its place at 2x is twice the 1x place within 0.01 px); \
+                 the 1 px axis line on the strip's outer edge blends with the strip's edge \
+                 pixels there, which decode as the strip at one scale and the axis at the other",
+        issue: "#578",
     },
     // The radar scene is a polar chart: the outer ring row above (its ray
     // line is hidden, so it has no ray drag row), and its ring labels.
@@ -1508,6 +1553,7 @@ fn cartesian_scene(
 ) -> usize {
     let layers = layer_cases(config);
     let (palette_config, codes) = palette(config);
+    let (strokes_config, _) = palette_of(config, true);
     // What I5 compares across the scales.
     let mut runs: Vec<ScaleRun> = Vec::with_capacity(SCALES.len());
     for scale in SCALES {
@@ -1529,7 +1575,20 @@ fn cartesian_scene(
                 continue;
             }
         };
+        let strokes_doc = if scale == 1.0 {
+            strokes_config.clone()
+        } else {
+            strokes_config.scaled(scale)
+        };
+        let strokes = match SceneInk::new(&strokes_doc, &codes, scale) {
+            Ok(ink) => Some(ink),
+            Err(e) => {
+                report.check(&document, "<raster>", Inv::I7, false, || e);
+                None
+            }
+        };
         report.time("Cartesian palette rasters", phase);
+        let mut annotation_ink = None;
         let phase = Instant::now();
         check_export(
             report,
@@ -1598,9 +1657,10 @@ fn cartesian_scene(
             );
             report.time("Cartesian hit regions (I2)", phase);
             if layer == LayerRef::Annotations {
-                let geometry_items = check_annotations(
+                let (geometry_items, items_ink) = check_annotations(
                     report, &at, r, config, series, monotonic, &cfg, &measured, &ink,
                 );
+                annotation_ink = items_ink;
                 for (item, bounds) in geometry_items {
                     geometry.insert((name.clone(), item), (bounds, 0));
                 }
@@ -1616,7 +1676,12 @@ fn cartesian_scene(
         }
         check_owners(report, &document, &ink, &registered);
         check_i4(report, &document, &doc, &drawn);
-        runs.push(ScaleRun { ink, geometry });
+        runs.push(ScaleRun {
+            ink,
+            strokes,
+            annotations: annotation_ink,
+            geometry,
+        });
     }
     if let [one, two] = &runs[..] {
         let phase = Instant::now();
@@ -1776,6 +1841,11 @@ struct Code {
 struct Painter {
     colors: Vec<[u8; 3]>,
     codes: Vec<Code>,
+    /// Draw only the strokes of text elements (I5): every glyph and the
+    /// legend's fill transparent, the codes handed out as in the full
+    /// palette, so a legend's border or a text box's frame is judged as a
+    /// stroke.
+    strokes_only: bool,
 }
 
 impl Painter {
@@ -1798,6 +1868,7 @@ impl Painter {
         Self {
             colors,
             codes: Vec::new(),
+            strokes_only: false,
         }
     }
 
@@ -1807,8 +1878,19 @@ impl Painter {
         Color::from_rgb8(rgb[0], rgb[1], rgb[2])
     }
 
+    /// The colour of glyph ink in code `c`: transparent in a strokes-only
+    /// palette.
+    fn glyphs(&self, c: Color) -> Color {
+        if self.strokes_only {
+            Color::from_rgba(0.0, 0.0, 0.0, 0.0)
+        } else {
+            c
+        }
+    }
+
     fn text(&mut self, text: &mut RichText, name: String, panel: LayerRef) {
         let c = self.code(name, panel);
+        let c = self.glyphs(c);
         text.color = c;
         for segment in &mut text.segments {
             if segment.color.is_some() {
@@ -1816,6 +1898,15 @@ impl Painter {
             }
             if segment.rule_band.is_some() {
                 segment.rule_band = Some(c);
+            }
+            // A swatch's outline (#825) is the text's ink: in its series'
+            // colour it would decode as whichever code lies nearest.
+            if let Some(outline) = segment.swatch_outline.as_mut() {
+                outline.color = c;
+            }
+            // So is an open marker's ground (#921).
+            if segment.swatch_ground.is_some() {
+                segment.swatch_ground = Some(c);
             }
         }
     }
@@ -1827,7 +1918,7 @@ impl Painter {
             self.codes.last().map_or(0, |c| c.rgb[1]),
             self.codes.last().map_or(0, |c| c.rgb[2]),
         );
-        legend.bg_color = c;
+        legend.bg_color = self.glyphs(c);
         legend.border_color = c;
     }
 
@@ -1856,7 +1947,8 @@ impl Painter {
                 )
             };
             axis.line_color = self.code(line, panel);
-            axis.label_style.color = self.code(labels, panel);
+            let labels = self.code(labels, panel);
+            axis.label_style.color = self.glyphs(labels);
             // A rich category label (#203) is tick label ink too.
             let label_code = axis.label_style.color;
             for category in axis
@@ -1877,6 +1969,9 @@ impl Painter {
             // element, in the headers' colour.
             if let Some(groups) = axis.category_groups.as_mut() {
                 let c = self.code(format!("{prefix}category_groups_{side}"), panel);
+                // The brackets share the headers' colour: a strokes-only
+                // palette draws neither.
+                let c = self.glyphs(c);
                 for group in &mut groups.groups {
                     group.label.color = c;
                     for segment in &mut group.label.segments {
@@ -1901,7 +1996,8 @@ impl Painter {
             bar.colormap = ColorMap::Custom { stops: vec![c, c] };
             bar.border_color = c;
             bar.axis.line_color = self.code(format!("{prefix}colorbar_axis"), panel);
-            bar.axis.label_style.color = self.code(format!("{prefix}colorbar_tick_labels"), panel);
+            let labels = self.code(format!("{prefix}colorbar_tick_labels"), panel);
+            bar.axis.label_style.color = self.glyphs(labels);
             self.text(
                 &mut bar.axis.title_option.text,
                 format!("{prefix}colorbar_title"),
@@ -1917,7 +2013,8 @@ impl Painter {
         if !overlay.link_x {
             let axis = &mut overlay.x_axis;
             axis.line_color = self.code(format!("{prefix}axis_top"), panel);
-            axis.label_style.color = self.code(format!("{prefix}tick_labels_top"), panel);
+            let labels = self.code(format!("{prefix}tick_labels_top"), panel);
+            axis.label_style.color = self.glyphs(labels);
             self.text(
                 &mut axis.title_option.text,
                 format!("{prefix}axis_title_top"),
@@ -1927,7 +2024,8 @@ impl Painter {
         if !overlay.link_y {
             let axis = &mut overlay.y_axis;
             axis.line_color = self.code(format!("{prefix}axis_right"), panel);
-            axis.label_style.color = self.code(format!("{prefix}tick_labels_right"), panel);
+            let labels = self.code(format!("{prefix}tick_labels_right"), panel);
+            axis.label_style.color = self.glyphs(labels);
             self.text(
                 &mut axis.title_option.text,
                 format!("{prefix}axis_title_right"),
@@ -1944,7 +2042,14 @@ impl Painter {
 /// codes. Colours feed no layout, so every hit map, bound and selection box
 /// of the palette document is the scene's own.
 fn palette(config: &Config) -> (Config, Vec<Code>) {
+    palette_of(config, false)
+}
+
+/// [`palette`] with every glyph and legend fill transparent: the strokes
+/// of the text elements alone, in the same codes (I5).
+fn palette_of(config: &Config, strokes_only: bool) -> (Config, Vec<Code>) {
     let mut painter = Painter::new();
+    painter.strokes_only = strokes_only;
     let mut cfg = config.clone();
     painter.chart(&mut cfg, "", LayerRef::Base);
     for (i, overlay) in cfg.overlays.iter_mut().enumerate() {
@@ -3268,7 +3373,22 @@ fn check_i4(
 /// bounds and the number of text parts drawn.
 struct ScaleRun {
     ink: SceneInk,
+    /// The strokes-only palette's ink ([`palette_of`]): a text element's
+    /// strokes, judged as strokes (#860).
+    strokes: Option<SceneInk>,
+    /// The annotation items' ink, when the scene has a layer (#861).
+    annotations: Option<AnnotationInk>,
     geometry: BTreeMap<(String, String), (Option<RectF>, usize)>,
+}
+
+/// The annotation items' ink at one scale, from the product's exports: in
+/// full, and with every glyph, fill and pattern transparent, so an item's
+/// lines, dashes, arrow heads and box frames are judged as strokes (#861).
+struct AnnotationInk {
+    items: SceneInk,
+    strokes: SceneInk,
+    /// Whether each item draws text.
+    texts: Vec<bool>,
 }
 
 /// A pixel whose box-filtered 2x ink differs from its 1x ink by more than
@@ -3287,6 +3407,12 @@ const SCALE_EXTENT: f32 = 1.5;
 /// shift of more than a pixel. The limit is per element class, as fuzzy
 /// reference tests bound each case from its measured difference.
 const TEXT_SCALE_SHARE: f64 = 0.65;
+/// The same share for an annotation item that draws text (#861): its
+/// text block is baked into a cell whose baseline sits on a whole device
+/// pixel, so a label lies up to half a logical pixel apart at the two
+/// scales; measured up to 76 % (the `OffsetSpectra` trace labels). Its
+/// lines and frames are held to [`STROKE_SCALE_SHARE`] on their own.
+const ANNOTATION_TEXT_SCALE_SHARE: f64 = 0.8;
 /// The same share for a stroke element (axis lines and ticks, the colourbar
 /// ramp and its axis): anti-aliasing along its edges only, measured at most
 /// 3 % over the catalogue (the field and value-map colourbars at 2x).
@@ -3358,8 +3484,55 @@ fn check_i5(report: &mut Report, scene: &'static str, one: &ScaleRun, two: &Scal
         layer: "document",
         scale: 2.0,
     };
-    let (i1, i2) = (&one.ink, &two.ink);
+    compare_ink(report, &at, &one.ink, &two.ink, "", |name| {
+        Some(scale_share_limit(name))
+    });
+    // A text element's strokes (a legend's border) are strokes (#860).
+    if let (Some(s1), Some(s2)) = (&one.strokes, &two.strokes) {
+        compare_ink(report, &at, s1, s2, " (strokes)", |name| {
+            (scale_share_limit(name) == TEXT_SCALE_SHARE).then_some(STROKE_SCALE_SHARE)
+        });
+    }
+    // The annotation items' ink (#861): an item with text as text, and
+    // every item's strokes alone as strokes.
+    if let (Some(a1), Some(a2)) = (&one.annotations, &two.annotations) {
+        let at = At {
+            scene,
+            layer: "annotations",
+            scale: 2.0,
+        };
+        compare_ink(report, &at, &a1.items, &a2.items, "", |name| {
+            let text = (0..a1.texts.len())
+                .find(|&k| annotation_name(k) == name)
+                .is_some_and(|k| a1.texts[k]);
+            Some(if text {
+                ANNOTATION_TEXT_SCALE_SHARE
+            } else {
+                STROKE_SCALE_SHARE
+            })
+        });
+        compare_ink(report, &at, &a1.strokes, &a2.strokes, " (strokes)", |_| {
+            Some(STROKE_SCALE_SHARE)
+        });
+    }
+}
+
+/// I5 on ink: each code's 2x ink, box-filtered to 1x, against its 1x ink,
+/// within the share `limit` gives the element (`None` skips it); `what`
+/// tells the rows of a partial ink apart.
+fn compare_ink(
+    report: &mut Report,
+    at: &At<'_>,
+    i1: &SceneInk,
+    i2: &SceneInk,
+    what: &str,
+    limit: impl Fn(&str) -> Option<f64>,
+) {
     for (code, (_, name, _)) in i1.codes.iter().enumerate() {
+        let Some(limit) = limit(name) else {
+            continue;
+        };
+        let name = &format!("{name}{what}");
         let n1 = i1.by_code[code].len();
         let n2 = i2.by_code[code].len();
         if n1 == 0 && n2 == 0 {
@@ -3402,14 +3575,13 @@ fn check_i5(report: &mut Report, scene: &'static str, one: &ScaleRun, two: &Scal
             .into_iter()
             .map(f32::abs)
             .fold(0.0, f32::max);
-            report.check(&at, name, Inv::I5, worst <= SCALE_EXTENT, || {
+            report.check(at, name, Inv::I5, worst <= SCALE_EXTENT, || {
                 format!("ink extent {e2:?} at 2x (halved) is {worst:.1} px off {e1:?} at 1x")
             });
         }
         let share = differ as f64 / n1.max(1) as f64;
-        report.count(&at, "I5 compared ink pixels", n1);
-        let limit = scale_share_limit(name);
-        report.check(&at, name, Inv::I5, share <= limit, || {
+        report.count(at, "I5 compared ink pixels", n1);
+        report.check(at, name, Inv::I5, share <= limit, || {
             format!(
                 "{differ} of its {n1} ink pixels ({:.0} %) differ by more than {SCALE_DIFF} from its 2x ink box-filtered ({n2} px); the limit is {:.0} %",
                 share * 100.0,
@@ -4496,14 +4668,14 @@ fn check_annotations(
     cfg: &Config,
     decorations: &[Measured],
     palette_ink: &SceneInk,
-) -> AnnotationGeometry {
+) -> (AnnotationGeometry, Option<AnnotationInk>) {
     let phase = Instant::now();
     let items = config.annotations.items.len();
     let view = match annotation_view(r, cfg) {
         Ok(view) => view,
         Err(e) => {
             report.check(at, "<annotations>", Inv::I7, false, || e);
-            return Vec::new();
+            return (Vec::new(), None);
         }
     };
     let map = view.annotation_map();
@@ -4561,7 +4733,7 @@ fn check_annotations(
         Ok(e) => e,
         Err(e) => {
             report.check(at, "<annotations>", Inv::I7, false, || e);
-            return Vec::new();
+            return (Vec::new(), None);
         }
     };
     report.count(at, "annotation exports", exports.len());
@@ -4656,10 +4828,98 @@ fn check_annotations(
         );
         report.time("annotation drags (I6)", phase);
     }
-    measured
+    // The items' strokes alone, for I5 (#861).
+    let phase = Instant::now();
+    let mut bare = config.clone();
+    // Over an opaque page: a faint edge pixel of a transparent export keeps
+    // its straight colour, which `pixel_diff` would read as full ink.
+    bare.background = Some(Color::WHITE);
+    for item in &mut bare.annotations.items {
+        strokes_only(item);
+    }
+    let strokes: Result<Vec<RasterImage>, String> = std::iter::once(None)
+        .chain((0..items).map(Some))
+        .map(|hidden| export_annotations(r, &bare, series, monotonic, at.scale, hidden))
+        .collect();
+    let ink = match strokes {
+        Ok(strokes) => {
+            let pairs: Vec<(&RasterImage, &RasterImage)> =
+                strokes[1..].iter().map(|w| (&strokes[0], w)).collect();
+            let texts = config.annotations.items.iter().map(draws_text).collect();
+            Some(AnnotationInk {
+                items: ink,
+                strokes: items_ink(cfg, &pairs),
+                texts,
+            })
+        }
+        Err(e) => {
+            report.check(at, "<annotations>", Inv::I7, false, || e);
+            None
+        }
+    };
+    report.time("annotation strokes (I5)", phase);
+    let geometry = measured
         .iter()
         .map(|m| (m.name.clone(), m.bounds))
-        .collect()
+        .collect();
+    (geometry, ink)
+}
+
+/// Whether annotation `item` draws text: its label, note or table.
+fn draws_text(item: &renderer::Annotation) -> bool {
+    use renderer::AnnotationKind as K;
+    match &item.kind {
+        K::ReferenceLine { label, .. } => label.is_some(),
+        K::Text { .. } | K::Table(_) => true,
+        K::Arrow { text, .. } => text.is_some(),
+        _ => false,
+    }
+}
+
+/// `item` with every glyph, fill and pattern transparent: its lines, dashes,
+/// arrow heads and box frames alone, laid out as before (colours feed no
+/// layout).
+fn strokes_only(item: &mut renderer::Annotation) {
+    use renderer::AnnotationKind as K;
+    let clear = Color::from_rgba(0.0, 0.0, 0.0, 0.0);
+    let hide = |text: &mut RichText| {
+        text.color = clear;
+        for segment in &mut text.segments {
+            if segment.color.is_some() {
+                segment.color = Some(clear);
+            }
+            if segment.rule_band.is_some() {
+                segment.rule_band = Some(clear);
+            }
+        }
+    };
+    match &mut item.kind {
+        K::ReferenceLine { label, .. } => {
+            if let Some(label) = label {
+                hide(label);
+            }
+        }
+        K::Span { fill, .. } => *fill = clear,
+        K::Text {
+            text, box_style, ..
+        } => {
+            hide(text);
+            if let Some(b) = box_style {
+                b.fill = clear;
+            }
+        }
+        K::Arrow { text, .. } => {
+            if let Some(text) = text {
+                hide(text);
+            }
+        }
+        K::Rect { style, .. } | K::Ellipse { style, .. } | K::Polygon { style, .. } => {
+            style.fill = None;
+            style.pattern = None;
+        }
+        K::Table(table) => table.style.color = clear,
+        _ => {}
+    }
 }
 
 /// Paint `chart`'s view (no series) with annotation `selected` highlighted

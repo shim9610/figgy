@@ -5,8 +5,8 @@
 //! registered), drawn, hit and exported; a malformed tree is refused before
 //! the chart changes.
 
-use figgy::FiggyChart;
 use renderer::Config;
+use support::PageChart;
 use wasm_bindgen_test::*;
 
 mod support;
@@ -16,7 +16,7 @@ wasm_bindgen_test_configure!(run_in_browser);
 
 #[wasm_bindgen_test(async)]
 async fn a_math_title_draws_hits_and_exports_with_the_bundled_font() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     let mut config: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     let title = support::tex(
         r"$\sum_{i=1}^{n} \frac{x_i^2}{\sigma}$",
@@ -68,7 +68,7 @@ async fn a_math_title_draws_hits_and_exports_with_the_bundled_font() {
 /// parse is shown as written.
 #[wasm_bindgen_test(async)]
 async fn the_text_setters_read_dollar_spans_as_tex() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     let has_math =
         |text: &renderer::text::RichText| text.segments.iter().any(|s| s.math_node.is_some());
     chart.set_title(r"$\sum_i x_i$").unwrap();

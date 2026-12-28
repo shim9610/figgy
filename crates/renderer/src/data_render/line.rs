@@ -10,21 +10,88 @@ pub(crate) const LINE_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cr
     "data_render/common/projection.wgsl",
     "data_render/common/sample_validity.wgsl",
     "data_render/common/project_3d.wgsl",
+    "data_render/common/view_depth.wgsl",
+    "data_render/common/depth_cue.wgsl",
     "data_render/common/ramp.wgsl",
     "data_render/common/sketch_noise.wgsl",
     "data_render/common/arc_pair.wgsl",
+    "data_render/common/dash_pattern.wgsl",
     "data_render/common/line_stroke.wgsl",
     "data_render/common/line_step.wgsl",
     "data_render/common/area_piece.wgsl",
+    "data_render/common/column_lanes.wgsl",
     "data_render/common/arc_walk.wgsl",
     "data_render/common/data_pick.wgsl",
+    "data_render/common/fill_pattern.wgsl",
     "data_render/line_columnar.wgsl",
+    "data_render/line_entry.wgsl",
     "data_render/parallel_columnar.wgsl",
+);
+/// The genomic line module (#645): the line module's functions without
+/// its draw entries (`line_entry.wgsl`) and the parallel coordinates it
+/// also holds, and the genomic stroke and fill entries
+/// (`line_genomic_entry.wgsl`) over the start table (`common/genomic.wgsl`).
+/// Its own module, so a renderer that draws no genomic line never compiles
+/// it.
+#[cfg(feature = "genomic")]
+pub(crate) const LINE_GENOMIC_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
+    "data_render/common/transform.wgsl",
+    "data_render/common/style.wgsl",
+    set,
+    "data_render/common/projection.wgsl",
+    "data_render/common/sample_validity.wgsl",
+    "data_render/common/project_3d.wgsl",
+    "data_render/common/view_depth.wgsl",
+    "data_render/common/depth_cue.wgsl",
+    "data_render/common/ramp.wgsl",
+    "data_render/common/sketch_noise.wgsl",
+    "data_render/common/arc_pair.wgsl",
+    "data_render/common/dash_pattern.wgsl",
+    "data_render/common/line_stroke.wgsl",
+    "data_render/common/line_step.wgsl",
+    "data_render/common/area_piece.wgsl",
+    "data_render/common/column_lanes.wgsl",
+    "data_render/common/arc_walk.wgsl",
+    "data_render/common/data_pick.wgsl",
+    "data_render/common/fill_pattern.wgsl",
+    "data_render/line_columnar.wgsl",
+    "data_render/common/genomic.wgsl",
+    "data_render/common/genomic_draw_binding.wgsl",
+    "data_render/line_genomic_entry.wgsl",
+);
+/// The vector export's line module (#752): the line module's functions
+/// without its draw entries (`line_entry.wgsl`) and the parallel
+/// coordinates it also holds, and the emit entries (`line_emit.wgsl`), so
+/// the export places each stroke and fill piece with the draw's own
+/// functions.
+pub(crate) const LINE_EMIT_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
+    "data_render/common/transform.wgsl",
+    "data_render/common/style.wgsl",
+    set,
+    "data_render/common/projection.wgsl",
+    "data_render/common/sample_validity.wgsl",
+    "data_render/common/project_3d.wgsl",
+    "data_render/common/view_depth.wgsl",
+    "data_render/common/depth_cue.wgsl",
+    "data_render/common/ramp.wgsl",
+    "data_render/common/sketch_noise.wgsl",
+    "data_render/common/arc_pair.wgsl",
+    "data_render/common/dash_pattern.wgsl",
+    "data_render/common/line_stroke.wgsl",
+    "data_render/common/line_step.wgsl",
+    "data_render/common/area_piece.wgsl",
+    "data_render/common/column_lanes.wgsl",
+    "data_render/common/arc_walk.wgsl",
+    "data_render/common/data_pick.wgsl",
+    "data_render/common/fill_pattern.wgsl",
+    "data_render/line_columnar.wgsl",
+    "data_render/common/vector_emit.wgsl",
+    "data_render/line_emit.wgsl",
 );
 /// The full assembly of [`LINE_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
-pub(crate) const LINE_SHADER: crate::shader_assembly::Assembled = LINE_SHADER_BY_SET.full;
+pub(crate) const LINE_SHADER: crate::shader_assembly::Assembled = LINE_SHADER_BY_SET.mercator;
 
 /// Strip vertices per instance (one straight segment) for the precise
 /// `vs_main` line entry and the `vs_area` fill entry: one quad.
@@ -48,39 +115,81 @@ pub(crate) fn create_line_area_pipeline_with_sample_count(
     style_bgl: &wgpu::BindGroupLayout,
     target_format: wgpu::TextureFormat,
     sample_count: u32,
+    lanes: SlotLanes,
+) -> wgpu::RenderPipeline {
+    create_area_pipeline(
+        device,
+        cache,
+        shader,
+        [transform_bgl, style_bgl],
+        AREA_SLOTS,
+        target_format,
+        sample_count,
+        ("vs_area", "fs_area", "figgy line area pipeline"),
+        lanes,
+        &[],
+    )
+}
+
+/// Vertex slots of the area fill: x, y and the base at A and B.
+const AREA_SLOTS: usize = 6;
+
+/// The area fill's slots, each a column at `(hi, lo)` pairs: the fill's
+/// six, then a genomic fill's segment column at A and B (#645).
+const AREA_ATTRIBUTES: [[wgpu::VertexAttribute; 1]; LINE_MAPPED_SLOTS] = {
+    let mut attrs = [[wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x2,
+        offset: 0,
+        shader_location: 0,
+    }]; LINE_MAPPED_SLOTS];
+    let mut i = 0;
+    while i < LINE_MAPPED_SLOTS {
+        attrs[i][0].shader_location = i as u32;
+        i += 1;
+    }
+    attrs
+};
+const AREA_SINGLE_ATTRIBUTES: [[wgpu::VertexAttribute; 1]; LINE_MAPPED_SLOTS] =
+    single_lane_attributes(AREA_ATTRIBUTES);
+
+/// An area pipeline over the first `slots` of [`AREA_ATTRIBUTES`] and
+/// `[transform, style]`, with `(vertex entry, fragment entry, label)`.
+#[allow(clippy::too_many_arguments)]
+fn create_area_pipeline(
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    shader: &wgpu::ShaderModule,
+    [transform_bgl, style_bgl]: [&wgpu::BindGroupLayout; 2],
+    slots: usize,
+    target_format: wgpu::TextureFormat,
+    sample_count: u32,
+    (vs_entry, fs_entry, label): (&str, &str, &str),
+    lanes: SlotLanes,
+    constants: &[(&str, f64)],
 ) -> wgpu::RenderPipeline {
     let layout = RenderPipelineSpec::layout(
         device,
         "figgy line area layout",
         &[Some(transform_bgl), Some(style_bgl)],
     );
-    let column_stride = crate::data::COLUMN_VALUE_BYTES as wgpu::BufferAddress;
-    const ATTRS: [[wgpu::VertexAttribute; 1]; 6] = {
-        let mut attrs = [[wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x2,
-            offset: 0,
-            shader_location: 0,
-        }]; 6];
-        let mut i = 0;
-        while i < 6 {
-            attrs[i][0].shader_location = i as u32;
-            i += 1;
-        }
-        attrs
-    };
-    let buffers: [Option<wgpu::VertexBufferLayout<'_>>; 6] = std::array::from_fn(|slot| {
-        Some(wgpu::VertexBufferLayout {
-            array_stride: column_stride,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &ATTRS[slot],
-        })
-    });
+    let buffers: [Option<wgpu::VertexBufferLayout<'_>>; LINE_MAPPED_SLOTS] =
+        std::array::from_fn(|slot| {
+            Some(wgpu::VertexBufferLayout {
+                array_stride: lanes.stride(slot),
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: if lanes.single(slot) {
+                    &AREA_SINGLE_ATTRIBUTES[slot]
+                } else {
+                    &AREA_ATTRIBUTES[slot]
+                },
+            })
+        });
     RenderPipelineSpec {
-        label: "figgy line area pipeline",
+        label,
         layout: &layout,
         shader,
-        entries: ("vs_area", "fs_area"),
-        buffers: &buffers,
+        entries: (vs_entry, fs_entry),
+        buffers: &buffers[..slots],
         topology: wgpu::PrimitiveTopology::TriangleStrip,
         depth_stencil: None,
         multisample: multisample_state(sample_count),
@@ -89,7 +198,37 @@ pub(crate) fn create_line_area_pipeline_with_sample_count(
             wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
         ),
     }
-    .create(device, cache)
+    .create_with(device, cache, constants)
+}
+
+/// The genomic area fill (#645): `vs_area_genomic_x` or `_y` over the
+/// fill's slots and the segment column at 6 and 7, with group 0 the
+/// genomic transform.
+#[cfg(feature = "genomic")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn create_line_area_genomic_pipeline(
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    shader: &wgpu::ShaderModule,
+    layouts: [&wgpu::BindGroupLayout; 2],
+    target_format: wgpu::TextureFormat,
+    sample_count: u32,
+    entries: (&str, &str, &str),
+    lanes: SlotLanes,
+    constants: &[(&str, f64)],
+) -> wgpu::RenderPipeline {
+    create_area_pipeline(
+        device,
+        cache,
+        shader,
+        layouts,
+        LINE_MAPPED_SLOTS,
+        target_format,
+        sample_count,
+        entries,
+        lanes,
+        constants,
+    )
 }
 
 /// Vertex slots of the line entries: x_a, y_a, x_b, y_b and the arc prefix
@@ -127,6 +266,13 @@ const LINE_SLOT_ATTRIBUTES: [[wgpu::VertexAttribute; 1]; LINE_MAPPED_SLOTS] = {
     attrs
 };
 
+/// [`LINE_SLOT_ATTRIBUTES`] as single lanes (#630).
+const LINE_SLOT_SINGLE_ATTRIBUTES: [[wgpu::VertexAttribute; 1]; LINE_MAPPED_SLOTS] =
+    single_lane_attributes(LINE_SLOT_ATTRIBUTES);
+
+/// The arc prefix slots of the line entries, at A and B.
+pub(crate) const LINE_ARC_SLOTS: (usize, usize) = (4, 5);
+
 /// A line pipeline over the first `slots` vertex slots of
 /// [`LINE_SLOT_ATTRIBUTES`] and the bind group `layouts`, with `(vertex
 /// entry, fragment entry, label)`.
@@ -153,24 +299,70 @@ pub(crate) fn create_line_pipeline(
     slots: usize,
     target_format: wgpu::TextureFormat,
     sample_count: u32,
+    entries: (&str, &str, &str),
+    blend: wgpu::BlendState,
+    topology: wgpu::PrimitiveTopology,
+    three_d: Option<super::View3dPass>,
+    lanes: SlotLanes,
+) -> wgpu::RenderPipeline {
+    create_line_pipeline_with(
+        device,
+        cache,
+        shader,
+        layouts,
+        slots,
+        target_format,
+        sample_count,
+        entries,
+        blend,
+        topology,
+        three_d,
+        lanes,
+        &[],
+    )
+}
+
+/// [`create_line_pipeline`] with the module's override `constants` (a
+/// compressed genomic axis' stroke, #670).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn create_line_pipeline_with(
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    shader: &wgpu::ShaderModule,
+    layouts: &[Option<&wgpu::BindGroupLayout>],
+    slots: usize,
+    target_format: wgpu::TextureFormat,
+    sample_count: u32,
     (vs_entry, fs_entry, label): (&str, &str, &str),
     blend: wgpu::BlendState,
     topology: wgpu::PrimitiveTopology,
     three_d: Option<super::View3dPass>,
+    lanes: SlotLanes,
+    constants: &[(&str, f64)],
 ) -> wgpu::RenderPipeline {
     let layout = RenderPipelineSpec::layout(device, "figgy line columnar layout", layouts);
     const _: () = assert!(
         crate::data_render::line_arc::ARC_PAIR_BYTES == crate::data::COLUMN_VALUE_BYTES as u64
     );
-    let column_stride = crate::data::COLUMN_VALUE_BYTES as wgpu::BufferAddress;
     let buffers: [Option<wgpu::VertexBufferLayout<'_>>; LINE_MAPPED_SLOTS] =
         std::array::from_fn(|slot| {
+            let arc = slot == LINE_ARC_SLOTS.0 || slot == LINE_ARC_SLOTS.1;
             Some(wgpu::VertexBufferLayout {
-                // Every slot is 8 bytes per value: (hi, lo) column pairs, and
-                // the arc prefix's 4/5 are arc pairs.
-                array_stride: column_stride,
+                // A column slot is 8 bytes per value as `(hi, lo)` pairs, 4
+                // as a single lane (#630). The arc prefix's 4/5 are arc
+                // pairs; their bits set mean the solid line's filler, read
+                // at stride 0 so that one value of any column fills them.
+                array_stride: match (arc, lanes.single(slot)) {
+                    (true, true) => 0,
+                    (true, false) => crate::data_render::line_arc::ARC_PAIR_BYTES,
+                    (false, _) => lanes.stride(slot),
+                },
                 step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &LINE_SLOT_ATTRIBUTES[slot],
+                attributes: if !arc && lanes.single(slot) {
+                    &LINE_SLOT_SINGLE_ATTRIBUTES[slot]
+                } else {
+                    &LINE_SLOT_ATTRIBUTES[slot]
+                },
             })
         });
     RenderPipelineSpec {
@@ -193,7 +385,7 @@ pub(crate) fn create_line_pipeline(
             None => blended_target(target_format, blend),
         },
     }
-    .create(device, cache)
+    .create_with(device, cache, constants)
 }
 
 /// Bundle of handles for drawing one columnar line series. `pool_buffer` is
@@ -237,6 +429,46 @@ pub struct ColumnLineLayer<'a> {
     /// 3D line pipeline, drawn into the panel composite with the depth test
     /// by `issue_series_surfaces`. `None` for every other line.
     pub view3d: Option<super::surface_mesh::View3dBinding>,
+    /// A series on a genomic axis (#645): `third` is its segment column,
+    /// `pipeline` a genomic stroke and `transform_bg` the panel's genomic
+    /// group 0. `false` for every other line.
+    pub genomic: bool,
+}
+
+/// The lanes of a stroke's slots (#630); see [`ColumnLineLayer::lanes`].
+pub(crate) fn line_lanes(
+    x: &ColumnHandle,
+    y: &ColumnHandle,
+    arc: bool,
+    third: Option<&ColumnHandle>,
+) -> super::SlotLanes {
+    let mut lanes = super::SlotLanes::PAIRS
+        .with_column(0, x)
+        .with_column(2, x)
+        .with_column(1, y)
+        .with_column(3, y);
+    if !arc {
+        lanes = lanes.with_column(4, x).with_column(5, x);
+    }
+    if let Some(column) = third {
+        lanes = lanes.with_column(6, column).with_column(7, column);
+    }
+    lanes
+}
+
+impl ColumnLineLayer<'_> {
+    /// The lanes of each vertex slot `draw_line_layer` binds (#630): x at
+    /// 0 and 2, y at 1 and 3, the inert filler at 4 and 5 (the x column,
+    /// read at stride 0 when single, for a solid line; the arc pairs
+    /// otherwise), the third or value column at 6 and 7.
+    pub(crate) fn lanes(&self) -> super::SlotLanes {
+        line_lanes(
+            &self.x,
+            &self.y,
+            self.arc.is_some(),
+            self.value_map.map(|map| map.column).or(self.third).as_ref(),
+        )
+    }
 }
 
 /// The colour value of a colour-mapped stroke (`vs_main_mapped`): the value
@@ -271,6 +503,29 @@ pub struct ColumnAreaLayer<'a> {
     /// circle): one more trapezoid under the segment from the last point
     /// back to the first.
     pub closed: bool,
+    /// A fill on a genomic axis (#645): its segment column, bound at
+    /// slots 6 and 7; `pipeline` is a genomic fill and `transform_bg` the
+    /// panel's genomic group 0. `None` for every other fill.
+    pub segment: Option<ColumnHandle>,
+}
+
+impl ColumnAreaLayer<'_> {
+    /// The lanes of each vertex slot the fill binds (#630): x at 0 and 2,
+    /// y at 1 and 3, the base at 4 and 5, a genomic fill's segment column
+    /// at 6 and 7.
+    pub(crate) fn lanes(&self) -> super::SlotLanes {
+        let lanes = super::SlotLanes::PAIRS
+            .with_column(0, &self.x)
+            .with_column(2, &self.x)
+            .with_column(1, &self.y)
+            .with_column(3, &self.y)
+            .with_column(4, &self.base)
+            .with_column(5, &self.base);
+        match &self.segment {
+            Some(segment) => lanes.with_column(6, segment).with_column(7, segment),
+            None => lanes,
+        }
+    }
 }
 
 /// Issue one line-slot draw (the shared 6-slot binding scheme). Used for the
@@ -297,13 +552,13 @@ pub(crate) fn draw_line_layer(pass: &mut wgpu::RenderPass<'_>, l: &ColumnLineLay
         pass.set_bind_group(2, map.neutral_bg, &[]);
         pass.set_bind_group(3, map.value_map_bg, &[]);
         let value = map.column.byte_range();
-        let value_next = (value.start + crate::data::COLUMN_VALUE_BYTES as u64)..value.end;
+        let value_next = (value.start + map.column.value_bytes())..value.end;
         pass.set_vertex_buffer(6, l.pool_buffer.slice(value));
         pass.set_vertex_buffer(7, l.pool_buffer.slice(value_next));
     }
-    if let Some(c) = l.third {
-        let c = c.byte_range();
-        let c_next = (c.start + crate::data::COLUMN_VALUE_BYTES as u64)..c.end;
+    if let Some(third) = l.third {
+        let c = third.byte_range();
+        let c_next = (c.start + third.value_bytes())..c.end;
         pass.set_vertex_buffer(6, l.pool_buffer.slice(c));
         pass.set_vertex_buffer(7, l.pool_buffer.slice(c_next));
     }
@@ -312,8 +567,8 @@ pub(crate) fn draw_line_layer(pass: &mut wgpu::RenderPass<'_>, l: &ColumnLineLay
     }
     let x_full = l.x.byte_range();
     let y_full = l.y.byte_range();
-    let x_next = (x_full.start + crate::data::COLUMN_VALUE_BYTES as u64)..x_full.end;
-    let y_next = (y_full.start + crate::data::COLUMN_VALUE_BYTES as u64)..y_full.end;
+    let x_next = (x_full.start + l.x.value_bytes())..x_full.end;
+    let y_next = (y_full.start + l.y.value_bytes())..y_full.end;
     pass.set_vertex_buffer(0, l.pool_buffer.slice(x_full.clone()));
     pass.set_vertex_buffer(1, l.pool_buffer.slice(y_full.clone()));
     pass.set_vertex_buffer(2, l.pool_buffer.slice(x_next.clone()));
@@ -326,6 +581,9 @@ pub(crate) fn draw_line_layer(pass: &mut wgpu::RenderPass<'_>, l: &ColumnLineLay
             pass.set_vertex_buffer(4, buf.slice(0..*len_bytes));
             pass.set_vertex_buffer(5, buf.slice(pair..*len_bytes));
         }
+        // A single-lane X is too short for the arc slots' 8-byte stride:
+        // its pipeline reads them at stride 0 (`SlotLanes`, #630), so its
+        // first value fills them.
         None => {
             pass.set_vertex_buffer(4, l.pool_buffer.slice(x_full.clone()));
             pass.set_vertex_buffer(5, l.pool_buffer.slice(x_next));
@@ -341,16 +599,15 @@ pub(crate) fn draw_line_layer(pass: &mut wgpu::RenderPass<'_>, l: &ColumnLineLay
         // its arc slots hold the inert filler; a bound prefix gives the
         // segment the last point's arc at both ends.
         let last = u64::from(count - 1);
-        let value = crate::data::COLUMN_VALUE_BYTES as u64;
         pass.set_vertex_buffer(
             0,
             l.pool_buffer
-                .slice((x_full.start + last * value)..x_full.end),
+                .slice((x_full.start + last * l.x.value_bytes())..x_full.end),
         );
         pass.set_vertex_buffer(
             1,
             l.pool_buffer
-                .slice((y_full.start + last * value)..y_full.end),
+                .slice((y_full.start + last * l.y.value_bytes())..y_full.end),
         );
         pass.set_vertex_buffer(2, l.pool_buffer.slice(x_full.clone()));
         pass.set_vertex_buffer(3, l.pool_buffer.slice(y_full.clone()));
@@ -372,15 +629,21 @@ pub(super) fn draw_area_closing(
     count: u32,
 ) {
     let last = u64::from(count.saturating_sub(1));
-    let value = crate::data::COLUMN_VALUE_BYTES as u64;
-    let at_last = |range: std::ops::Range<u64>| (range.start + last * value)..range.end;
+    let at_last = |column: &ColumnHandle| {
+        let range = column.byte_range();
+        (range.start + last * column.value_bytes())..range.end
+    };
     let (x, y, base) = (a.x.byte_range(), a.y.byte_range(), a.base.byte_range());
-    pass.set_vertex_buffer(0, a.pool_buffer.slice(at_last(x.clone())));
-    pass.set_vertex_buffer(1, a.pool_buffer.slice(at_last(y.clone())));
+    pass.set_vertex_buffer(0, a.pool_buffer.slice(at_last(&a.x)));
+    pass.set_vertex_buffer(1, a.pool_buffer.slice(at_last(&a.y)));
     pass.set_vertex_buffer(2, a.pool_buffer.slice(x));
     pass.set_vertex_buffer(3, a.pool_buffer.slice(y));
-    pass.set_vertex_buffer(4, a.pool_buffer.slice(at_last(base.clone())));
+    pass.set_vertex_buffer(4, a.pool_buffer.slice(at_last(&a.base)));
     pass.set_vertex_buffer(5, a.pool_buffer.slice(base));
+    if let Some(segment) = &a.segment {
+        pass.set_vertex_buffer(6, a.pool_buffer.slice(at_last(segment)));
+        pass.set_vertex_buffer(7, a.pool_buffer.slice(segment.byte_range()));
+    }
     pass.draw(0..a.verts_per_instance, 0..1);
 }
 
@@ -657,7 +920,9 @@ pub fn create_parallel_data_bind_group(
 }
 
 /// The picked row of a parallel coordinates series, redrawn over every
-/// series body in the selection's colour and width.
+/// series body in the selection's colour and width. In
+/// [`ColumnParallelLayer::highlighted`], `row` is the length of the row set
+/// the style marks (`SELECTION_ROWS_SHAPE`, #651).
 pub struct ParallelSelection<'a> {
     pub pipeline: &'a wgpu::RenderPipeline,
     pub style_bg: wgpu::BindGroup,
@@ -671,6 +936,9 @@ pub struct ColumnParallelLayer<'a> {
     pub style_bg: &'a wgpu::BindGroup,
     pub data: ParallelData,
     pub selected: Option<ParallelSelection<'a>>,
+    /// The rows of the row set the series highlights (#651), drawn under
+    /// the picked row.
+    pub highlighted: Option<ParallelSelection<'a>>,
 }
 
 /// Issue the rows of one parallel coordinates series: one quad per
@@ -693,6 +961,17 @@ pub(crate) fn draw_parallel_selection(
     pass: &mut wgpu::RenderPass<'_>,
     l: &ColumnParallelLayer<'_>,
 ) {
+    if let Some(highlighted) = &l.highlighted {
+        let instances = u64::from(highlighted.row) * u64::from(l.data.segments());
+        // Prepare refuses a set whose segments pass a draw's instance range.
+        if let Ok(instances) = u32::try_from(instances) {
+            pass.set_pipeline(highlighted.pipeline);
+            pass.set_bind_group(0, l.transform_bg, &[]);
+            pass.set_bind_group(1, &highlighted.style_bg, &[]);
+            pass.set_bind_group(3, &l.data.bind_group, &[]);
+            pass.draw(0..LINE_PRECISE_VERTICES_PER_INSTANCE, 0..instances);
+        }
+    }
     let Some(selected) = &l.selected else {
         return;
     };
@@ -715,19 +994,24 @@ pub(crate) fn draw_parallel_selection(
 mod arc_walk_tests {
     /// The star pass's slot search moved, unchanged, into the shared
     /// `common/arc_walk.wgsl`: the line module splices it once, before the
-    /// line shader, and the line shader declares no group-3 binding and no
-    /// search of its own.
+    /// line shader and its entries (`line_entry.wgsl`, #752), and neither
+    /// declares a group-3 binding or a search of its own; the star entry
+    /// calls the shared walk.
     #[test]
     fn star_pass_walks_the_shared_arc_slots() {
         let walk = include_str!("common/arc_walk.wgsl");
         let line = include_str!("line_columnar.wgsl");
+        let entries = include_str!("line_entry.wgsl");
         let module = super::LINE_SHADER;
-        assert_eq!(module.source.matches(walk).count(), 1);
+        assert_eq!(module.source().matches(walk).count(), 1);
         let at = |name: &str| module.fragments.iter().position(|f| f.ends_with(name));
         assert!(at("common/arc_walk.wgsl") < at("line_columnar.wgsl"));
+        assert!(at("line_columnar.wgsl") < at("line_entry.wgsl"));
         assert!(walk.contains("fn arc_walk_segment(n: u32, arc_here: vec2<u32>) -> u32"));
-        assert!(line.contains("let lo = arc_walk_segment(n, arc_here);"));
-        assert!(!line.contains("var<storage, read> star_arc"));
-        assert!(!line.contains("loop {\n        if (hi - lo <= 1u)"));
+        assert!(entries.contains("let lo = arc_walk_segment(n, arc_here);"));
+        for source in [line, entries] {
+            assert!(!source.contains("var<storage, read> star_arc"));
+            assert!(!source.contains("loop {\n        if (hi - lo <= 1u)"));
+        }
     }
 }

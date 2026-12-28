@@ -160,6 +160,9 @@ pub(super) enum StyleSet {
         /// The sketch stem (#206): `vs_stem_sketch` into `fs_stem`.
         stem: wgpu::RenderPipeline,
         line_verts: u32,
+        /// The single-lane variants (#630) of the members, in
+        /// [`SketchMember`] order.
+        lanes: [data_render::LaneVariants; 4],
     },
     Milkyway(data_render::MilkywaySet),
     Constellation(data_render::PointConstellationSet),
@@ -179,54 +182,29 @@ pub(super) fn create_style_set(
     sample_count: u32,
 ) -> StyleSet {
     match key {
-        StyleKey::Sketch => StyleSet::Sketch {
-            line: data_render::create_line_pipeline(
-                device,
-                cache,
-                shaders.line(),
-                &[Some(transform_bgl), Some(style_bgl)],
-                data_render::LINE_SLOTS,
-                surface_format,
-                sample_count,
-                ("vs_sketch", "fs_main", "figgy line styled pipeline"),
-                wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
-                wgpu::PrimitiveTopology::TriangleStrip,
-                None,
-            ),
-            scatter: data_render::create_scatter_pipeline(
-                device,
-                cache,
-                shaders.scatter(),
-                [transform_bgl, style_bgl],
-                surface_format,
-                sample_count,
-                ("vs_sketch", "fs_sketch", "figgy scatter styled pipeline"),
-                None,
-                false,
-                None,
-            ),
-            errorbar: data_render::create_errorbar_pipeline(
-                device,
-                cache,
-                shaders.errorbar(),
-                [transform_bgl, style_bgl],
-                surface_format,
-                sample_count,
-                ("vs_sketch", "fs_main", "figgy errorbar styled pipeline"),
-                wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
-            ),
-            stem: data_render::create_errorbar_pipeline(
-                device,
-                cache,
-                shaders.errorbar(),
-                [transform_bgl, style_bgl],
-                surface_format,
-                sample_count,
-                ("vs_stem_sketch", "fs_stem", "figgy stem pipeline"),
-                wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
-            ),
-            line_verts: data_render::LINE_SKETCH_VERTICES_PER_INSTANCE,
-        },
+        StyleKey::Sketch => {
+            let bgls = [transform_bgl, style_bgl];
+            let member = |shaders: &mut data_render::ShaderModules, m| {
+                sketch_member(
+                    m,
+                    device,
+                    cache,
+                    shaders,
+                    bgls,
+                    surface_format,
+                    sample_count,
+                    data_render::SlotLanes::PAIRS,
+                )
+            };
+            StyleSet::Sketch {
+                line: member(shaders, SketchMember::Line),
+                scatter: member(shaders, SketchMember::Scatter),
+                errorbar: member(shaders, SketchMember::Errorbar),
+                stem: member(shaders, SketchMember::Stem),
+                line_verts: data_render::LINE_SKETCH_VERTICES_PER_INSTANCE,
+                lanes: std::array::from_fn(|_| data_render::LaneVariants::default()),
+            }
+        }
         StyleKey::Milkyway => StyleSet::Milkyway(data_render::create_milkyway_set(
             device,
             cache,
@@ -253,6 +231,157 @@ pub(super) fn create_style_set(
     }
 }
 
+/// A sketch style member, the index of its lane variants (#630).
+#[derive(Clone, Copy)]
+pub(super) enum SketchMember {
+    Line,
+    Scatter,
+    Errorbar,
+    Stem,
+}
+
+impl SketchMember {
+    const ALL: [Self; 4] = [Self::Line, Self::Scatter, Self::Errorbar, Self::Stem];
+}
+
+/// The sketch member `member` over `lanes` (#630).
+#[allow(clippy::too_many_arguments)]
+fn sketch_member(
+    member: SketchMember,
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    shaders: &mut data_render::ShaderModules,
+    [transform_bgl, style_bgl]: [&wgpu::BindGroupLayout; 2],
+    surface_format: wgpu::TextureFormat,
+    sample_count: u32,
+    lanes: data_render::SlotLanes,
+) -> wgpu::RenderPipeline {
+    match member {
+        SketchMember::Line => data_render::create_line_pipeline(
+            device,
+            cache,
+            shaders.line(),
+            &[Some(transform_bgl), Some(style_bgl)],
+            data_render::LINE_SLOTS,
+            surface_format,
+            sample_count,
+            ("vs_sketch", "fs_main", "figgy line styled pipeline"),
+            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+            wgpu::PrimitiveTopology::TriangleStrip,
+            None,
+            lanes,
+        ),
+        SketchMember::Scatter => data_render::create_scatter_pipeline(
+            device,
+            cache,
+            shaders.scatter(),
+            [transform_bgl, style_bgl],
+            surface_format,
+            sample_count,
+            ("vs_sketch", "fs_sketch", "figgy scatter styled pipeline"),
+            None,
+            false,
+            None,
+            lanes,
+        ),
+        SketchMember::Errorbar => data_render::create_errorbar_pipeline(
+            device,
+            cache,
+            shaders.errorbar(),
+            [transform_bgl, style_bgl],
+            surface_format,
+            sample_count,
+            ("vs_sketch", "fs_main", "figgy errorbar styled pipeline"),
+            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+            lanes,
+        ),
+        SketchMember::Stem => data_render::create_errorbar_pipeline(
+            device,
+            cache,
+            shaders.errorbar(),
+            [transform_bgl, style_bgl],
+            surface_format,
+            sample_count,
+            ("vs_stem_sketch", "fs_stem", "figgy stem pipeline"),
+            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+            lanes,
+        ),
+    }
+}
+
+impl StyleSet {
+    pub(super) fn lanes(&self) -> &[data_render::LaneVariants] {
+        match self {
+            Self::Sketch { lanes, .. } => lanes,
+            Self::Milkyway(set) => &set.lanes,
+            Self::Constellation(set) => &set.lanes,
+        }
+    }
+
+    /// Whether a frame asked for a lane variant of this set that is not
+    /// created yet (#630).
+    pub(super) fn has_missed_lanes(&self) -> bool {
+        self.lanes()
+            .iter()
+            .any(data_render::LaneVariants::has_missed)
+    }
+
+    /// The lane variants created for this set (#630).
+    #[cfg(test)]
+    pub(super) fn lane_variant_count(&self) -> usize {
+        self.lanes()
+            .iter()
+            .map(data_render::LaneVariants::len)
+            .sum()
+    }
+
+    /// Create the lane variants a frame missed (#630).
+    pub(super) fn ensure_missed_lanes(
+        &mut self,
+        shaders: &mut data_render::ShaderModules,
+        layouts: &device::PreciseLayouts<'_>,
+        sample_count: u32,
+    ) {
+        let bgls = [layouts.transform_bgl, layouts.style_bgl];
+        match self {
+            Self::Sketch { lanes, .. } => {
+                for member in SketchMember::ALL {
+                    let variants = &mut lanes[member as usize];
+                    for l in variants.take_missed() {
+                        let p = sketch_member(
+                            member,
+                            layouts.device,
+                            layouts.cache,
+                            shaders,
+                            bgls,
+                            layouts.surface_format,
+                            sample_count,
+                            l,
+                        );
+                        variants.insert(l, p);
+                    }
+                }
+            }
+            Self::Milkyway(set) => set.ensure_missed_lanes(
+                layouts.device,
+                layouts.cache,
+                shaders,
+                bgls,
+                layouts.surface_format,
+                sample_count,
+            ),
+            Self::Constellation(set) => set.ensure_missed_lanes(
+                layouts.device,
+                layouts.cache,
+                shaders,
+                bgls,
+                layouts.surface_format,
+                sample_count,
+            ),
+        }
+    }
+}
+
 pub(super) fn premul_rgba(c: Color) -> [f32; 4] {
     let a = c.a.clamp(0.0, 1.0);
     [c.r * a, c.g * a, c.b * a, a]
@@ -269,6 +398,9 @@ pub(super) fn scatter_style_slot_gpu(
         point_color,
         point_shape,
         point_size,
+        outline_color,
+        outline_width,
+        ground,
     } = model::internal::fields::data_scatter_point_style_config(slot);
     let mut mask = 0u32;
     let mut color_premul = [0.0; 4];
@@ -286,10 +418,59 @@ pub(super) fn scatter_style_slot_gpu(
         mask |= mask_shape;
         shape_id = data_render::shape_id(shape) as f32;
     }
+    // The outline and the ground (#821): the width at `scale`, as the
+    // radius is.
+    let mut outline_premul = [0.0; 4];
+    let mut ground_premul = [0.0; 4];
+    let mut half_px = 0.0;
+    if let Some(c) = *outline_color {
+        mask |= data_render::STYLE_MASK_OUTLINE_COLOR;
+        outline_premul = premul_rgba(c);
+    }
+    if let Some(width) = *outline_width {
+        mask |= data_render::STYLE_MASK_OUTLINE_WIDTH;
+        half_px = width.max(0.0) * 0.5 * scale;
+    }
+    if let Some(c) = *ground {
+        mask |= data_render::STYLE_MASK_GROUND;
+        ground_premul = premul_rgba(c);
+    }
     data_render::ScatterStyleSlotGpu {
         color_premul,
-        meta: [radius_px, shape_id, mask as f32, 0.0],
+        meta: [radius_px, shape_id, mask as f32, half_px],
+        outline_premul,
+        ground_premul,
     }
+}
+
+/// A scatter series' marker paint at `scale` (#821, #822), in the
+/// precise marker's `Style` lanes (`scatter_columnar.wgsl`): the stroke's
+/// half-width in `cap_width_px`, the outline colour in `dash[0]`, the
+/// ground in `dash[1]` and the `MARKER_*` bits in `primitive_flags`.
+pub(super) fn apply_marker_paint(
+    s: &mut PrimitiveStyle,
+    outline_color: Option<Color>,
+    outline_width: Option<f32>,
+    ground: Option<Color>,
+    scale: f32,
+) {
+    s.cap_width_px = marker_stroke_half_px(outline_width, scale);
+    let mut flags = 0;
+    if outline_width.is_some() {
+        flags |= data_render::MARKER_OUTLINED;
+    }
+    if let Some(c) = outline_color {
+        s.dash[0] = premul_rgba(c);
+        flags |= data_render::MARKER_OUTLINED | data_render::MARKER_OUTLINE_COLOR;
+    }
+    s.dash[1] = ground.map_or([0.0; 4], premul_rgba);
+    s.primitive_flags = flags;
+}
+
+/// A marker's stroke half-width in pixels at `scale`: half the series'
+/// `outline_width`, 1.5 logical pixels by default (#822).
+pub(crate) fn marker_stroke_half_px(outline_width: Option<f32>, scale: f32) -> f32 {
+    outline_width.map_or(data_render::MARKER_STROKE_HALF_PX, |w| w.max(0.0) * 0.5) * scale
 }
 
 pub(super) fn errorbar_style_slot_gpu(
@@ -390,6 +571,8 @@ pub(super) fn bar_style_slot_gpu(
         params: [border_width_px, gap_px, width_ratio, mask as f32],
         material: [0.0; 4],
         finish: [0.0; 4],
+        pattern: [0.0; 4],
+        pattern_color: [0.0; 4],
     }
 }
 
@@ -399,6 +582,7 @@ pub(super) fn bar_style_slot_gpu(
 /// fill and its style the outline, the material, the corner radius and the
 /// emphasis. An override whose category is not on the axis is skipped (the
 /// gate rejects it). An empty list binds the empty table.
+#[cfg(feature = "bar")]
 pub(super) fn category_bar_style_map(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -406,9 +590,6 @@ pub(super) fn category_bar_style_map(
     bars: &crate::data_config::CategoryBarSeries,
     scale: f32,
 ) -> Result<data_render::BarStyleMap> {
-    const MASK_FILL: u32 = 1;
-    const MASK_BORDER_COLOR: u32 = 2;
-    const MASK_BORDER_WIDTH: u32 = 4;
     let overrides: Vec<data_render::BarStyleOverrideGpu> = bars
         .overrides
         .iter()
@@ -417,37 +598,62 @@ pub(super) fn category_bar_style_map(
             let row = categories
                 .iter()
                 .position(|c| c.id == o.target.category_id)?;
-            let mut record = data_render::BarStyleOverrideGpu {
-                bin_index: u32::try_from(row).ok()?,
-                ..bytemuck::Zeroable::zeroed()
-            };
-            let mut mask = 0;
-            if let Some(color) = o.color {
-                mask |= MASK_FILL;
-                record.fill_color_premul = premul_rgba(color);
-            }
-            if let Some(style) = &o.style {
-                mask |=
-                    MASK_BORDER_COLOR | MASK_BORDER_WIDTH | data_render::BAR_STYLE_MASK_MATERIAL;
-                record.border_color_premul = premul_rgba(style.outline_color);
-                record.params[0] = if style.outline {
-                    style.outline_width.max(0.0) * scale
-                } else {
-                    0.0
-                };
-                record.material = data_render::category_bar_material(style);
-                record.finish = [
-                    style.corner_radius.max(0.0) * scale,
-                    style.emphasis_brightness,
-                    0.0,
-                    0.0,
-                ];
-            }
-            record.params[3] = mask as f32;
-            Some(record)
+            Some(bar_override_record(
+                u32::try_from(row).ok()?,
+                o.color,
+                o.style.as_ref(),
+                scale,
+            ))
         })
         .collect();
     data_render::create_bar_style_map_with_slots(device, layout, &[], &overrides)
+}
+
+/// One bar's override row: `color` sets the fill, `style` the outline, the
+/// material, the corner radius and the emphasis. A category bar override
+/// and a range bar override (#796) write the same row.
+#[cfg(feature = "bar")]
+fn bar_override_record(
+    bin_index: u32,
+    color: Option<Color>,
+    style: Option<&crate::data_config::CategoryBarStyle>,
+    scale: f32,
+) -> data_render::BarStyleOverrideGpu {
+    use data_render::{
+        BAR_STYLE_MASK_BORDER_COLOR, BAR_STYLE_MASK_BORDER_WIDTH, BAR_STYLE_MASK_FILL,
+    };
+    let mut record = data_render::BarStyleOverrideGpu {
+        bin_index,
+        ..bytemuck::Zeroable::zeroed()
+    };
+    let mut mask = 0;
+    if let Some(color) = color {
+        mask |= BAR_STYLE_MASK_FILL;
+        record.fill_color_premul = premul_rgba(color);
+    }
+    if let Some(style) = style {
+        mask |= BAR_STYLE_MASK_BORDER_COLOR
+            | BAR_STYLE_MASK_BORDER_WIDTH
+            | data_render::BAR_STYLE_MASK_MATERIAL
+            | data_render::BAR_STYLE_MASK_PATTERN;
+        [record.pattern, record.pattern_color] =
+            data_render::fill_pattern_lanes(style.pattern.as_ref());
+        record.border_color_premul = premul_rgba(style.outline_color);
+        record.params[0] = if style.outline {
+            style.outline_width.max(0.0) * scale
+        } else {
+            0.0
+        };
+        record.material = data_render::category_bar_material(style);
+        record.finish = [
+            style.corner_radius.max(0.0) * scale,
+            style.emphasis_brightness,
+            0.0,
+            0.0,
+        ];
+    }
+    record.params[3] = mask as f32;
+    record
 }
 
 /// The part styles and per-box overrides of a box plot series as the bar
@@ -462,6 +668,7 @@ pub(super) fn category_bar_style_map(
 /// straight into the mapped override buffer, sized by the series'
 /// overrides (at most `BOX_PLOT_PARTS` rows each), so any number of
 /// categories carries overrides (#107) and nothing is staged on the CPU.
+#[cfg(feature = "bar")]
 pub(super) fn box_plot_style_map(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -475,11 +682,7 @@ pub(super) fn box_plot_style_map(
     let capacity = overrides.len().saturating_mul(BOX_PLOT_PARTS as usize);
     let write = |push: &mut dyn FnMut(&BarStyleOverrideGpu)| {
         for o in overrides {
-            let Some(row) = categories
-                .iter()
-                .position(|c| c.id == o.target.category_id)
-                .and_then(|row| u32::try_from(row).ok())
-            else {
+            let Some(row) = box_override_row(o, categories) else {
                 continue;
             };
             let parts = o
@@ -502,7 +705,8 @@ pub(super) fn box_plot_style_map(
                         };
                         slot.params[3] = (data_render::BAR_STYLE_MASK_BORDER_COLOR
                             | data_render::BAR_STYLE_MASK_BORDER_WIDTH
-                            | data_render::BAR_STYLE_MASK_MATERIAL)
+                            | data_render::BAR_STYLE_MASK_MATERIAL
+                            | data_render::BAR_STYLE_MASK_PATTERN)
                             as f32;
                     }
                     if let Some(color) = o.color {
@@ -522,11 +726,96 @@ pub(super) fn box_plot_style_map(
                     params: slot.params,
                     material: slot.material,
                     finish: slot.finish,
+                    pattern: slot.pattern,
+                    pattern_color: slot.pattern_color,
                 });
             }
         }
     };
     data_render::create_bar_style_map_writing(device, layout, &slots, capacity, write)
+}
+
+/// A tile matrix series' glyph table as the bar style map its draw, pick
+/// and highlight read (#648, SHADER_COMMON.md §5.28): one slot per glyph
+/// (its premultiplied fill and outline, the outline width in render pixels
+/// at `scale`, its marker shape and kind, and its box fractions), then one
+/// slot per control point of `stops`, the colour bar's ramp, when the
+/// series is colour mapped. The slots are written straight into the mapped
+/// slot buffer, sized by the table, so any number of glyphs stages nothing
+/// on the CPU; there are no per-entry overrides.
+#[cfg(feature = "tile_matrix")]
+pub(super) fn tile_matrix_style_map(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    tiles: &crate::data_config::TileMatrixSeries,
+    stops: &[Color],
+    scale: f32,
+) -> Result<data_render::BarStyleMap> {
+    use crate::data_config::TileShape;
+    use data_render::BarStyleSlotGpu;
+    use data_render::tile_matrix::{TILE_KIND_MARKER, TILE_KIND_RECT};
+    // A letter glyph's outline (#672) follows the lane table's header
+    // (`series.rs::tile_matrix_data`), which the fragment stage reads:
+    // `params.y` is its first word and `params.z` its segment count, four
+    // words each.
+    let slot_count = tiles.glyphs.len().saturating_add(stops.len());
+    data_render::create_bar_style_map_written(
+        device,
+        layout,
+        slot_count,
+        |push| {
+            #[cfg_attr(not(feature = "sequence"), allow(unused_mut, unused_variables))]
+            let mut next_word = data_render::tile_matrix::TILE_HEADER;
+            for glyph in tiles.glyphs.iter() {
+                let (kind, shape, segments, aspect) = match &glyph.shape {
+                    TileShape::Rect => (TILE_KIND_RECT, 0.0, 0.0, 0.0),
+                    TileShape::Marker(shape) => (
+                        TILE_KIND_MARKER,
+                        data_render::shape_id(shape) as f32,
+                        0.0,
+                        0.0,
+                    ),
+                    #[cfg(feature = "sequence")]
+                    TileShape::Letter(letter) => {
+                        let (count, aspect) =
+                            crate::text_render::letter_outline(*letter, &mut |_| {})
+                                .unwrap_or((0, 0.0));
+                        let first = next_word as f32;
+                        next_word = next_word.saturating_add(count.saturating_mul(4));
+                        (
+                            data_render::tile_matrix::TILE_KIND_LETTER,
+                            first,
+                            count as f32,
+                            aspect,
+                        )
+                    }
+                    // #551: a shape this renderer does not know (or a
+                    // letter without the `sequence` feature, which the model
+                    // refuses) draws its box; covered by `TileShape::ALL`.
+                    _ => (TILE_KIND_RECT, 0.0, 0.0, 0.0),
+                };
+                let (outline, width) = glyph.outline.as_ref().map_or(([0.0; 4], 0.0), |o| {
+                    (premul_rgba(o.color), o.width.max(0.0) * scale)
+                });
+                push(&BarStyleSlotGpu {
+                    fill_color_premul: premul_rgba(glyph.color),
+                    border_color_premul: outline,
+                    params: [width, shape, segments, kind],
+                    material: glyph.bounds,
+                    finish: [aspect, 0.0, 0.0, 0.0],
+                    ..bytemuck::Zeroable::zeroed()
+                });
+            }
+            for stop in stops {
+                push(&BarStyleSlotGpu {
+                    fill_color_premul: [stop.r, stop.g, stop.b, stop.a],
+                    ..bytemuck::Zeroable::zeroed()
+                });
+            }
+        },
+        0,
+        |_| {},
+    )
 }
 
 /// The part colours of a range bar series as the bar style map its draw,
@@ -538,8 +827,9 @@ pub(super) fn box_plot_style_map(
 /// of [`RangeColor::ByRow`](crate::data_config::RangeColor). A part the
 /// series does not draw has a zero mask. The slots are written straight
 /// into the mapped slot buffer, sized by the series' states or row colours,
-/// so any number of them stages nothing on the CPU; range bars have no
-/// per-bar overrides.
+/// so any number of them stages nothing on the CPU. The series' overrides
+/// (#796) follow as override rows keyed by their bar's row.
+#[cfg(feature = "bar")]
 pub(super) fn range_bar_style_map(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -628,17 +918,39 @@ pub(super) fn range_bar_style_map(
             push(&fill(*color));
         }
     };
-    data_render::create_bar_style_map_written(device, layout, slot_count, write_slots, 0, |_| {})
+    // One override row per range bar override (#796), keyed by its row,
+    // written straight into the mapped table; a row past `u32` names no
+    // bar the draw reaches.
+    let overrides = bars.overrides.as_deref().unwrap_or_default();
+    let write_overrides = |push: &mut dyn FnMut(&data_render::BarStyleOverrideGpu)| {
+        for o in overrides {
+            let Ok(row) = u32::try_from(o.row) else {
+                continue;
+            };
+            push(&bar_override_record(row, o.color, o.style.as_ref(), scale));
+        }
+    };
+    data_render::create_bar_style_map_written(
+        device,
+        layout,
+        slot_count,
+        write_slots,
+        overrides.len(),
+        write_overrides,
+    )
 }
 
 /// The halves of a box plot's violin as the bar style map its draw, pick
 /// and highlight read (SHADER_COMMON.md §5.19): one slot per half in
 /// [`Violin::halves`](crate::data_config::Violin::halves) order with its
-/// fill (the series colour without one), outline colour and width, and one
-/// override row per box override, keyed by its category's row, with the
-/// override's colour as the fill and its style's outline (D7). The rows
+/// fill (the series colour without one), outline colour and width and fill
+/// pattern (#901), and one override row per box override, keyed by its
+/// category's row: the fill of its violin style, else its colour, and the
+/// outline and pattern of its violin style (#796, #901), else the outline
+/// of its box style (D7). The rows
 /// are written straight into the mapped buffers, so nothing is staged on
 /// the CPU.
+#[cfg(feature = "bar")]
 pub(super) fn violin_style_map(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -652,17 +964,24 @@ pub(super) fn violin_style_map(
         BarStyleOverrideGpu, BarStyleSlotGpu,
     };
     let outline_width = |on: bool, width: f32| if on { width.max(0.0) * scale } else { 0.0 };
-    let half_slot = |half: &crate::data_config::ViolinHalf| BarStyleSlotGpu {
-        fill_color_premul: premul_rgba(half.style.fill.unwrap_or(boxes.color)),
-        border_color_premul: premul_rgba(half.style.outline_color),
-        params: [
-            outline_width(half.style.outline, half.style.outline_width),
-            0.0,
-            0.0,
-            (BAR_STYLE_MASK_FILL | BAR_STYLE_MASK_BORDER_COLOR | BAR_STYLE_MASK_BORDER_WIDTH)
-                as f32,
-        ],
-        ..bytemuck::Zeroable::zeroed()
+    let half_slot = |half: &crate::data_config::ViolinHalf| {
+        let [pattern, pattern_color] = data_render::fill_pattern_lanes(half.style.pattern.as_ref());
+        BarStyleSlotGpu {
+            fill_color_premul: premul_rgba(half.style.fill.unwrap_or(boxes.color)),
+            border_color_premul: premul_rgba(half.style.outline_color),
+            params: [
+                outline_width(half.style.outline, half.style.outline_width),
+                0.0,
+                0.0,
+                (BAR_STYLE_MASK_FILL
+                    | BAR_STYLE_MASK_BORDER_COLOR
+                    | BAR_STYLE_MASK_BORDER_WIDTH
+                    | data_render::BAR_STYLE_MASK_PATTERN) as f32,
+            ],
+            pattern,
+            pattern_color,
+            ..bytemuck::Zeroable::zeroed()
+        }
     };
     let write_slots = |push: &mut dyn FnMut(&BarStyleSlotGpu)| {
         for (_, half) in violin.halves() {
@@ -672,21 +991,28 @@ pub(super) fn violin_style_map(
     let overrides = boxes.overrides.as_deref().unwrap_or_default();
     let write = |push: &mut dyn FnMut(&BarStyleOverrideGpu)| {
         for o in overrides {
-            let Some(row) = categories
-                .iter()
-                .position(|c| c.id == o.target.category_id)
-                .and_then(|row| u32::try_from(row).ok())
-            else {
+            let Some(row) = box_override_row(o, categories) else {
                 continue;
             };
             let mut row_style: BarStyleOverrideGpu = bytemuck::Zeroable::zeroed();
             row_style.bin_index = row;
             let mut mask = 0;
-            if let Some(color) = o.color {
+            // The override's own violin style first (#796): its fill, then
+            // the override's colour; its outline replaces the box style's.
+            if let Some(color) = o.violin.as_ref().and_then(|v| v.fill).or(o.color) {
                 row_style.fill_color_premul = premul_rgba(color);
                 mask |= BAR_STYLE_MASK_FILL;
             }
-            if let Some(style) = &o.style {
+            if let Some(violin) = &o.violin {
+                row_style.border_color_premul = premul_rgba(violin.outline_color);
+                row_style.params[0] = outline_width(violin.outline, violin.outline_width);
+                // Its pattern too (#901), none included.
+                [row_style.pattern, row_style.pattern_color] =
+                    data_render::fill_pattern_lanes(violin.pattern.as_ref());
+                mask |= BAR_STYLE_MASK_BORDER_COLOR
+                    | BAR_STYLE_MASK_BORDER_WIDTH
+                    | data_render::BAR_STYLE_MASK_PATTERN;
+            } else if let Some(style) = &o.style {
                 row_style.border_color_premul = premul_rgba(style.outline_color);
                 row_style.params[0] = outline_width(style.outline, style.outline_width);
                 mask |= BAR_STYLE_MASK_BORDER_COLOR | BAR_STYLE_MASK_BORDER_WIDTH;
@@ -712,6 +1038,7 @@ pub(super) fn violin_style_map(
 /// the radius in render pixels, the jitter and offset shares and the shape
 /// code (`marker.wgsl` base shape id, plus `BOX_POINTS_FILLED` when filled)
 /// in its finish.
+#[cfg(feature = "bar")]
 pub(super) fn box_points_style_map(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -730,7 +1057,13 @@ pub(super) fn box_points_style_map(
     } + if style.filled { BOX_POINTS_FILLED } else { 0 };
     let slot = BarStyleSlotGpu {
         fill_color_premul: premul_rgba(style.color),
-        params: [0.0, 0.0, 0.0, BAR_STYLE_MASK_FILL as f32],
+        // An open point's stroke half-width at `scale` (#822).
+        params: [
+            data_render::MARKER_STROKE_HALF_PX * scale,
+            0.0,
+            0.0,
+            BAR_STYLE_MASK_FILL as f32,
+        ],
         finish: [
             style.size.max(0.0) * 0.5 * scale,
             style.jitter,
@@ -747,6 +1080,7 @@ pub(super) fn box_points_style_map(
 /// strokes (median colour and width, whisker colour and width, cap length
 /// share) and the markers (mean colour, outlier colour; mean size px,
 /// outlier size px, square, filled). A hidden part has zero sizes.
+#[cfg(feature = "bar")]
 pub(super) fn box_plot_part_slots(
     style: &crate::data_config::BoxPlotStyle,
     scale: f32,
@@ -764,6 +1098,7 @@ pub(super) fn box_plot_part_slots(
         outline_color: _,
         median_width,
         median_color,
+        median_line_style,
         whisker_width,
         whisker_color,
         caps,
@@ -782,12 +1117,21 @@ pub(super) fn box_plot_part_slots(
         texture_scale,
         gloss,
         emphasis_brightness,
+        pattern,
     } = model::internal::fields::box_plot_style(style);
     let shown = |on: bool, size: f32| if on { size.max(0.0) * scale } else { 0.0 };
+    let [pattern, pattern_color] = data_render::fill_pattern_lanes(pattern.as_ref());
     let body = BarStyleSlotGpu {
         fill_color_premul: [0.0; 4],
         border_color_premul: [0.0; 4],
-        params: [0.0, 0.0, 0.0, BAR_STYLE_MASK_MATERIAL as f32],
+        params: [
+            0.0,
+            0.0,
+            0.0,
+            (BAR_STYLE_MASK_MATERIAL | data_render::BAR_STYLE_MASK_PATTERN) as f32,
+        ],
+        pattern,
+        pattern_color,
         material: data_render::flat_body_material(
             *material,
             *texture_strength,
@@ -801,6 +1145,13 @@ pub(super) fn box_plot_part_slots(
             0.0,
         ],
     };
+    // The median's dash spans at `scale` (#901) in the strokes slot's
+    // pattern lanes, which no stroke reads as a fill pattern: eight lengths
+    // as `Style.dash` holds them, zero past the preset's.
+    let mut dash = [[0.0f32; 4]; 2];
+    for (slot, length) in dash.iter_mut().flatten().zip(median_line_style.pattern()) {
+        *slot = length * scale;
+    }
     let strokes = BarStyleSlotGpu {
         fill_color_premul: premul_rgba(*median_color),
         border_color_premul: premul_rgba(*whisker_color),
@@ -816,19 +1167,26 @@ pub(super) fn box_plot_part_slots(
                 | BAR_STYLE_MASK_BORDER_COLOR
                 | BAR_STYLE_MASK_BORDER_WIDTH
                 | BAR_STYLE_MASK_GAP
-                | BAR_STYLE_MASK_WIDTH_RATIO) as f32,
+                | BAR_STYLE_MASK_WIDTH_RATIO
+                | data_render::BAR_STYLE_MASK_PATTERN) as f32,
         ],
         material: [0.0; 4],
         finish: [0.0; 4],
+        pattern: dash[0],
+        pattern_color: dash[1],
     };
+    // The border width is an open outlier's stroke at `scale` (#822).
     let markers = BarStyleSlotGpu {
         fill_color_premul: premul_rgba(*mean_color),
         border_color_premul: premul_rgba(*outlier_color),
         params: [
+            2.0 * data_render::MARKER_STROKE_HALF_PX * scale,
             0.0,
             0.0,
-            0.0,
-            (BAR_STYLE_MASK_FILL | BAR_STYLE_MASK_BORDER_COLOR | BAR_STYLE_MASK_MATERIAL) as f32,
+            (BAR_STYLE_MASK_FILL
+                | BAR_STYLE_MASK_BORDER_COLOR
+                | BAR_STYLE_MASK_BORDER_WIDTH
+                | BAR_STYLE_MASK_MATERIAL) as f32,
         ],
         material: [
             shown(*show_mean, *mean_size),
@@ -843,6 +1201,8 @@ pub(super) fn box_plot_part_slots(
             if *outlier_filled { 1.0 } else { 0.0 },
         ],
         finish: [0.0; 4],
+        pattern: [0.0; 4],
+        pattern_color: [0.0; 4],
     };
     [body, strokes, markers]
 }
@@ -864,6 +1224,7 @@ pub struct ChartStyle {
     /// A stem series' `Style` (stem colour, width, dash, direction and
     /// baseline, #206), only when the series declares stems.
     pub(super) stem_bg: Option<wgpu::BindGroup>,
+    #[cfg_attr(not(feature = "bar"), allow(dead_code))]
     pub(super) bar_bg: wgpu::BindGroup,
     pub(super) scatter_map: Option<data_render::ScatterStyleMap>,
     pub(super) errorbar_map: Option<data_render::ErrorBarStyleMap>,
@@ -898,6 +1259,9 @@ pub(super) struct EffectiveSeriesPrimitives {
     /// A range link series' links (#357). Precise mode only, like the bars
     /// they join.
     pub(super) range_links: bool,
+    /// A ribbon series' links (#649). Precise mode only, like the bars: a
+    /// stylized mode has no ribbon entry.
+    pub(super) ribbon: bool,
     /// A box plot series' violins, with its boxes.
     pub(super) violin: bool,
     /// A box plot series' raw points, with its boxes.
@@ -907,11 +1271,20 @@ pub(super) struct EffectiveSeriesPrimitives {
     /// A parallel coordinates series' rows (#141). Precise mode only, like
     /// fields: its stroke has no stylized entry.
     pub(super) parallel: bool,
+    /// A tree series' edges, markers and wedges (#646). Precise mode only,
+    /// like parallel rows.
+    pub(super) tree: bool,
     /// A triangle mesh series' fill (#210). Precise mode only, like fields:
     /// a stylized mode has no mesh entry.
     pub(super) mesh: bool,
     /// A triangle mesh series' contour strokes, precise like the fill.
     pub(super) mesh_contour: bool,
+    /// A polygon series' polygons (#650). Precise mode only, like fields:
+    /// a stylized mode has no polygon entry.
+    pub(super) polygon: bool,
+    /// A tile matrix series' cells and glyphs (#648). Precise mode only,
+    /// like category bars.
+    pub(super) tile_matrix: bool,
 }
 
 pub(super) fn effective_series_primitives(
@@ -929,12 +1302,16 @@ pub(super) fn effective_series_primitives(
             box_plot: false,
             range_bars: false,
             range_links: false,
+            ribbon: false,
             violin: false,
             box_points: false,
             vector: false,
             parallel: false,
+            tree: false,
             mesh: false,
             mesh_contour: false,
+            polygon: false,
+            tile_matrix: false,
         };
     }
     EffectiveSeriesPrimitives {
@@ -971,6 +1348,10 @@ pub(super) fn effective_series_primitives(
         // Links are precise like the bars they join.
         range_links: matches!(draw_style, DrawStyle::Precise)
             && render_type.range_links().is_some(),
+        // Ribbons are precise like bars (#649).
+        ribbon: cfg!(feature = "ribbon")
+            && matches!(draw_style, DrawStyle::Precise)
+            && render_type.ribbon().is_some(),
         // A box plot's violins and raw points are drawn with its boxes.
         violin: matches!(draw_style, DrawStyle::Precise)
             && render_type.box_plot().is_some_and(|b| b.violin.is_some()),
@@ -982,12 +1363,22 @@ pub(super) fn effective_series_primitives(
         vector: matches!(draw_style, DrawStyle::Precise) && has_vector(render_type),
         // A parallel series' rows are precise for the same reason.
         parallel: matches!(draw_style, DrawStyle::Precise) && render_type.parallel().is_some(),
+        // A tree's edges are precise for the same reason.
+        tree: matches!(draw_style, DrawStyle::Precise) && tree_series(render_type).is_some(),
         // A triangle mesh is a field over triangles: precise for the
         // field's reason (#210).
         mesh: matches!(draw_style, DrawStyle::Precise)
             && matches!(render_type, DataRenderType::TriMesh(mesh) if mesh.fill.is_some()),
         mesh_contour: matches!(draw_style, DrawStyle::Precise)
             && matches!(render_type, DataRenderType::TriMesh(mesh) if mesh.contour.is_some()),
+        // Polygons are filled areas: precise for the field's reason (#650).
+        // A fish series draws its bands through the polygon entries (#674).
+        polygon: matches!(draw_style, DrawStyle::Precise)
+            && (render_type.polygons().is_some() || render_type.fish().is_some()),
+        // Tile matrices are precise like category bars, for the same reason.
+        tile_matrix: cfg!(feature = "tile_matrix")
+            && matches!(draw_style, DrawStyle::Precise)
+            && render_type.tile_matrix().is_some(),
     }
 }
 
@@ -1057,22 +1448,34 @@ pub(super) fn constellation_supports(rt: &DataRenderType) -> bool {
         DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Vector(_)
         | DataRenderType::CategoryBars(_)
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
         | DataRenderType::RangeLinks(_)
+        | DataRenderType::Ribbon(_)
         | DataRenderType::Radar(_)
         | DataRenderType::Streamlines(_)
         | DataRenderType::Ternary(_)
         | DataRenderType::Parallel(_)
         | DataRenderType::EnergyLevels(_)
         | DataRenderType::TriMesh(_)
+        | DataRenderType::Polygons(_)
+        | DataRenderType::Fish(_)
+        | DataRenderType::Edges(_)
         | DataRenderType::Feynman(_)
         // Stylized modes need every sample of a line (#271).
         | DataRenderType::MonotonicLine(_) => false,
         _ => false,
     }
+}
+
+/// The tree series of `rt` (#646): `None` for every other kind, and for
+/// every series without the `hierarchy` feature, whose validation refuses a
+/// tree.
+pub(super) fn tree_series(rt: &DataRenderType) -> Option<&model::hierarchy::TreeSeries> {
+    rt.tree()
 }
 
 /// How [`Renderer::create_style_for_series`] sizes a style (#498).
@@ -1128,7 +1531,7 @@ impl Renderer {
         cfg: &SeriesConfig,
         scale: f32,
     ) -> Result<ChartStyle> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         self.create_style_for_series_scaled_inner(cfg, scale)
     }
 
@@ -1166,6 +1569,13 @@ impl Renderer {
             x_column: _,
             y_column: _,
             z_column: _,
+            x_segment_column: _,
+            y_segment_column: _,
+            // The highlight draws with the chart's selection look (#651).
+            highlight_rows: _,
+            // Where the series is drawn, not how (#903): its own transform
+            // (`PrepareContext::series_transforms`).
+            pixel_offset: _,
             render_type,
         } = model::internal::fields::series_config(cfg);
         let series_salt = crate::sketch::fnv1a(series_id);
@@ -1173,7 +1583,8 @@ impl Renderer {
         // `extract_line` answers none for it, since its rows are not the
         // polyline through `(x_column, y_column)`.
         let line_style = extract_line(render_type)
-            .or_else(|| render_type.parallel().map(|p| Cow::Borrowed(&p.line)));
+            .or_else(|| render_type.parallel().map(|p| Cow::Borrowed(&p.line)))
+            .or_else(|| tree_series(render_type).map(|t| Cow::Borrowed(&t.line)));
         let line = match line_style
             .as_deref()
             .map(model::internal::fields::data_line_style_config)
@@ -1185,6 +1596,7 @@ impl Renderer {
                 // The fill has its own `Style` (`area` below).
                 fill: _,
                 fill_color: _,
+                fill_pattern: _,
                 interpolation,
             }) => {
                 let mut s = PrimitiveStyle::from_color_with_width(*line_color, line_width * scale);
@@ -1212,10 +1624,15 @@ impl Renderer {
                     fill_color: _,
                     // Matched above.
                     fill: _,
+                    fill_pattern,
                     interpolation,
                 } = model::internal::fields::data_line_style_config(l);
                 let mut s = PrimitiveStyle::from_color(l.effective_fill_color());
                 s.primitive_flags = crate::line_step::step_flag_bits(*interpolation);
+                // The fill pattern (#901): `dash[0]` at the render scale and
+                // its straight colour packed in `shape_id`.
+                (s.dash[0], s.shape_id) =
+                    data_render::area_fill_pattern_lanes(fill_pattern.as_ref(), scale);
                 match fill {
                     LineFill::ToBaseline(baseline) => {
                         let (hi, lo) = crate::data::split_f64_to_f32_pair(*baseline);
@@ -1247,10 +1664,14 @@ impl Renderer {
                 point_style_overrides: _,
                 point_color_map: _,
                 point_size_map: _,
+                outline_color,
+                outline_width,
+                ground,
             }) => {
                 let mut s = PrimitiveStyle::from_color(*point_color);
                 s.point_radius_px = point_size * scale;
                 s.shape_id = data_render::shape_id(point_shape);
+                apply_marker_paint(&mut s, *outline_color, *outline_width, *ground, scale);
                 s
             }
             None => PrimitiveStyle::from_color(Color::BLACK),
@@ -1332,11 +1753,20 @@ impl Renderer {
             (None, None, None, Some(ranges)) => {
                 PrimitiveStyle::from_category_bars(ranges.color, &ranges.style, scale)
             }
-            (None, None, None, None) => match render_type.range_links() {
+            (None, None, None, None) => match (render_type.range_links(), render_type.ribbon()) {
                 // A range link series' colour (#357, SHADER_COMMON.md §5.18);
                 // its width, head and inset are lanes of its group 3.
-                Some(links) => PrimitiveStyle::from_color(links.color),
-                None => PrimitiveStyle::from_color(Color::BLACK),
+                (Some(links), _) => PrimitiveStyle::from_color(links.color),
+                // A ribbon's colour and its stroke's dash pattern in render
+                // pixels (#649, §5.36); its widths are lanes of its group 3,
+                // which the pick reads too.
+                (None, Some(ribbon)) => {
+                    let mut s =
+                        PrimitiveStyle::from_color_with_width(ribbon.color, ribbon.width * scale);
+                    s.pack_dash_pattern(ribbon.line_style.pattern(), scale);
+                    s
+                }
+                (None, None) => PrimitiveStyle::from_color(Color::BLACK),
             },
         };
         let (mut line, mut scatter, mut bar) = (line, scatter, bar);
@@ -1563,6 +1993,8 @@ impl Renderer {
                     _pad: [0; 3],
                     color_premul: slot.color_premul,
                     meta: slot.meta,
+                    outline_premul: slot.outline_premul,
+                    ground_premul: slot.ground_premul,
                 })
             })
             .collect();
@@ -1678,6 +2110,8 @@ impl Renderer {
                     params: slot.params,
                     material: slot.material,
                     finish: slot.finish,
+                    pattern: slot.pattern,
+                    pattern_color: slot.pattern_color,
                 })
             })
             .collect();
@@ -1691,5 +2125,23 @@ impl Renderer {
             &overrides,
         )
         .map(Some)
+    }
+}
+
+/// The row a box plot override restyles: its `row` on a numeric position
+/// axis (#900), else its category's place among `categories` (the axis'
+/// categories). `None` for a category not on the axis (the gate rejects
+/// it).
+#[cfg(feature = "bar")]
+fn box_override_row(
+    o: &crate::data_config::BoxPlotOverride,
+    categories: &[crate::config::Category],
+) -> Option<u32> {
+    match o.row {
+        Some(row) => u32::try_from(row).ok(),
+        None => categories
+            .iter()
+            .position(|c| c.id == o.target.category_id)
+            .and_then(|row| u32::try_from(row).ok()),
     }
 }

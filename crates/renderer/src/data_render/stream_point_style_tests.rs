@@ -44,6 +44,7 @@ mod tests {
             breaks: crate::data_render::NO_BREAKS,
             break_info: crate::data_render::NO_BREAK_INFO,
             scale_prob: crate::data_render::NO_PROBABILITY,
+            marker_window: crate::data_render::NO_MARKER_WINDOW,
         }
     }
 
@@ -138,8 +139,8 @@ fn probe_identity(@builtin(global_invocation_id) gid: vec3<u32>) {
             bases.len() as u64 * STREAM_POINT_TRANSFORM_BYTES
         );
         for source in [
-            crate::data_render::SCATTER_SHADER.source,
-            crate::data_render::ERRORBAR_SHADER.source,
+            crate::data_render::SCATTER_SHADER.source(),
+            crate::data_render::ERRORBAR_SHADER.source(),
         ] {
             let shader = crate::gpu_compile::shader_module(
                 &device,
@@ -351,7 +352,7 @@ fn probe_identity(@builtin(global_invocation_id) gid: vec3<u32>) {
         let transform_bgl = create_scatter_transform_bind_group_layout(&device);
         let style_bgl = create_style_bind_group_layout(&device);
         let star_bgl = create_star_data_bind_group_layout(&device);
-        let mut shaders = ShaderModules::new(&device, crate::shader_assembly::ShaderSet::Full);
+        let mut shaders = ShaderModules::new(&device, crate::shader_assembly::AssemblySet::Full);
         let mut style = PrimitiveStyle::from_color_with_width(
             Color {
                 r: 0.3,
@@ -388,6 +389,7 @@ fn probe_identity(@builtin(global_invocation_id) gid: vec3<u32>) {
                 None,
                 false,
                 None,
+                SlotLanes::PAIRS,
             );
             let errorbar = create_errorbar_pipeline(
                 &device,
@@ -398,6 +400,7 @@ fn probe_identity(@builtin(global_invocation_id) gid: vec3<u32>) {
                 samples,
                 ("vs_sketch", "fs_main", "stream sketch errorbar"),
                 wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+                SlotLanes::PAIRS,
             );
             let milky = create_milkyway_set(
                 &device,

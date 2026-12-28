@@ -113,6 +113,61 @@ images are actual native renderer output. GIFs show exported animation frames.
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#probability-paper"><img src="crates/renderer/assets/thumbs/gallery-probability.png" alt="Probability paper" width="160"></a><br><sub>Probability paper</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#parallel-coordinates"><img src="crates/renderer/assets/thumbs/gallery-parallel.png" alt="Parallel coordinates of a hyperparameter sweep" width="160"></a><br><sub>Parallel coordinates</sub></td>
 </tr>
+<tr>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#manhattan-plot"><img src="crates/renderer/assets/thumbs/gallery-manhattan.png" alt="Manhattan plot of a genome-wide association study" width="160"></a><br><sub>Manhattan plot</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#qq-plot"><img src="crates/renderer/assets/thumbs/gallery-qq.png" alt="QQ plot of the association p-values" width="160"></a><br><sub>QQ plot</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#genome-browser-tracks"><img src="crates/renderer/assets/thumbs/gallery-genome-tracks.png" alt="Gene models over RNA-seq coverage in a 400 kb window of chromosome 7" width="160"></a><br><sub>Genome browser tracks</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#volcano-plot"><img src="crates/renderer/assets/thumbs/gallery-volcano.png" alt="Volcano plot of a differential expression study" width="160"></a><br><sub>Volcano plot</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#ma-plot"><img src="crates/renderer/assets/thumbs/gallery-ma.png" alt="MA plot of the same study" width="160"></a><br><sub>MA plot</sub></td>
+</tr>
+<tr>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#single-cell-embedding-by-cluster"><img src="crates/renderer/assets/thumbs/gallery-umap-clusters.png" alt="One million cells of a single-cell embedding coloured by cluster" width="160"></a><br><sub>Single-cell clusters</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#single-cell-embedding-by-expression"><img src="crates/renderer/assets/thumbs/gallery-umap-expression.png" alt="The same cells coloured by one gene's expression" width="160"></a><br><sub>Single-cell expression</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#oncoprint"><img src="crates/renderer/assets/thumbs/gallery-oncoprint.png" alt="Oncoprint of alterations in 12 genes across 48 tumours" width="160"></a><br><sub>Oncoprint</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#upset-plot"><img src="crates/renderer/assets/thumbs/gallery-upset.png" alt="UpSet plot of four gene lists" width="160"></a><br><sub>UpSet plot</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#single-cell-dot-plot"><img src="crates/renderer/assets/thumbs/gallery-dotplot.png" alt="Dot plot of marker genes by cell type" width="160"></a><br><sub>Single-cell dot plot</sub></td>
+</tr>
+<tr>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#circular-synteny-plot"><img src="crates/renderer/assets/thumbs/gallery-synteny-circos.png" alt="Circular synteny plot of two genomes" width="160"></a><br><sub>Circular synteny</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#genome-dot-plot"><img src="crates/renderer/assets/thumbs/gallery-genome-dot-plot.png" alt="Whole-genome dot plot of genome A against genome B" width="160"></a><br><sub>Genome dot plot</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#sashimi-plot"><img src="crates/renderer/assets/thumbs/gallery-sashimi.png" alt="Sashimi plot of a gene in two conditions" width="160"></a><br><sub>Sashimi plot</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#sankey-diagram"><img src="crates/renderer/assets/thumbs/gallery-sankey.png" alt="Sankey diagram of haematopoietic differentiation" width="160"></a><br><sub>Sankey diagram</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#chord-diagram"><img src="crates/renderer/assets/thumbs/gallery-chord.png" alt="Chord diagram of ligand-receptor interactions between cell types" width="160"></a><br><sub>Chord diagram</sub></td>
+</tr>
+<tr>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#linear-synteny-plot"><img src="crates/renderer/assets/thumbs/gallery-linear-synteny.png" alt="Three genomes stacked as rows with syntenic blocks between them" width="160"></a><br><sub>Linear synteny</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#sashimi-plot-with-compressed-introns"><img src="crates/renderer/assets/thumbs/gallery-sashimi-compressed.png" alt="Sashimi plot of a gene with its introns compressed" width="160"></a><br><sub>Compressed sashimi</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#ridgeline-plot"><img src="crates/renderer/assets/thumbs/gallery-ridgeline.png" alt="Ridgeline plot of one gene's expression across eight cell types" width="160"></a><br><sub>Ridgeline plot</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#pca-biplot"><img src="crates/renderer/assets/thumbs/gallery-biplot.png" alt="PCA biplot of 150 samples with gene loadings" width="160"></a><br><sub>PCA biplot</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#swimmer-plot"><img src="crates/renderer/assets/thumbs/gallery-swimmer.png" alt="Swimmer plot of 28 patients' time on treatment" width="160"></a><br><sub>Swimmer plot</sub></td>
+</tr>
+<tr>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#spider-plot"><img src="crates/renderer/assets/thumbs/gallery-spider.png" alt="Spider plot of the same patients' change in target lesions" width="160"></a><br><sub>Spider plot</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#phylogeny-with-annotation-tracks"><img src="crates/renderer/assets/thumbs/gallery-phylo-tracks.png" alt="Dated phylogeny of 48 genomes with region and mutation tracks" width="160"></a><br><sub>Phylogeny with tracks</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#circular-phylogeny"><img src="crates/renderer/assets/thumbs/gallery-phylo-circular.png" alt="The same tree drawn as a circular tree" width="160"></a><br><sub>Circular phylogeny</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#clustered-heatmap"><img src="crates/renderer/assets/thumbs/gallery-clustered-heatmap.png" alt="Clustered heatmap of 30 genes in 16 samples with dendrograms and sample strips" width="160"></a><br><sub>Clustered heatmap</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#sbs96-mutational-spectrum"><img src="crates/renderer/assets/thumbs/gallery-sbs96.png" alt="SBS96 mutational spectrum of one tumour" width="160"></a><br><sub>SBS96 spectrum</sub></td>
+</tr>
+<tr>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#multiple-sequence-alignment"><img src="crates/renderer/assets/thumbs/gallery-msa.png" alt="Multiple sequence alignment of 24 protein sequences coloured by residue with a conservation track" width="160"></a><br><sub>Sequence alignment</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#kaplan-meier-survival"><img src="crates/renderer/assets/thumbs/gallery-kaplan-meier.png" alt="Kaplan-Meier survival of two trial arms with a number-at-risk table" width="160"></a><br><sub>Kaplan-Meier survival</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#forest-plot"><img src="crates/renderer/assets/thumbs/gallery-forest.png" alt="Forest plot of nine studies' hazard ratios with estimate and weight columns" width="160"></a><br><sub>Forest plot</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#sequence-logo"><img src="crates/renderer/assets/thumbs/gallery-sequence-logo.png" alt="Sequence logo of a 16-position transcription factor binding motif" width="160"></a><br><sub>Sequence logo</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#mutation-lollipop-plot"><img src="crates/renderer/assets/thumbs/gallery-mutation-lollipop.png" alt="Mutation lollipop plot of a protein with its domains" width="160"></a><br><sub>Mutation lollipop</sub></td>
+</tr>
+<tr>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#annotated-msms-spectrum"><img src="crates/renderer/assets/thumbs/gallery-msms.png" alt="Annotated MS/MS spectrum over a mirrored library spectrum" width="160"></a><br><sub>MS/MS spectrum</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#single-cell-trajectory"><img src="crates/renderer/assets/thumbs/gallery-trajectory.png" alt="Cells of a branching differentiation coloured by pseudotime under the fitted trajectory" width="160"></a><br><sub>Cell trajectory</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#gene-trends-along-pseudotime"><img src="crates/renderer/assets/thumbs/gallery-pseudotime.png" alt="Three genes' expression against pseudotime with smoothed trends" width="160"></a><br><sub>Pseudotime trends</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#clonal-evolution-fish-plot"><img src="crates/renderer/assets/thumbs/gallery-fish.png" alt="A tumour's clones over 100 weeks as a fish plot, a resistant subclone taking over after therapy" width="160"></a><br><sub>Fish plot</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#clonal-evolution-muller-plot"><img src="crates/renderer/assets/thumbs/gallery-muller.png" alt="The same clones stacked from their parents' bottom edge as a Muller plot" width="160"></a><br><sub>Muller plot</sub></td>
+</tr>
+<tr>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#circos-plot"><img src="crates/renderer/assets/thumbs/gallery-circos.png" alt="Circos plot of a synthetic human genome: cytoband ideogram, copy-number, heatmap and coverage rings, and structural-variant links" width="160"></a><br><sub>Circos plot</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#spatial-omics-cells-by-type"><img src="crates/renderer/assets/thumbs/gallery-spatial-cells.png" alt="A synthetic tissue section with segmented cells coloured by cell type" width="160"></a><br><sub>Spatial omics cells</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#spatial-omics-transcripts"><img src="crates/renderer/assets/thumbs/gallery-spatial-transcripts.png" alt="Transcripts coloured by gene over the cell outlines" width="160"></a><br><sub>Spatial omics transcripts</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#karyotype-ideogram"><img src="crates/renderer/assets/thumbs/gallery-karyotype.png" alt="The 24 human chromosomes with their cytogenetic bands" width="160"></a><br><sub>Karyotype ideogram</sub></td>
+</tr>
 </table>
 
 ### [Layouts and annotations](crates/renderer/gallery/layouts.md)
@@ -174,7 +229,11 @@ give the reproduction commands.
 | Polar plots | (angle, radius) columns and `Config.polar`; heatmaps and contours draw as annular cells | [Polar](crates/renderer/POLAR.md) · [Heatmaps](crates/renderer/POLAR.md#heatmaps-and-contours) |
 | Ternary plots | Three component columns per `Ternary` series and `Config.ternary`; region fills of the polygons a series outlines | [Ternary](crates/renderer/TERNARY.md) |
 | Triangle meshes (tripcolor, tricontour, trisurf) | Vertex coordinate and value columns and a triangle index column (`TriMesh`, `Renderer::upsert_triangles`): the host's triangulation, a colour field and contour lines over it; with `Config.view_3d` and a `z_column` a surface in the box | [Triangle meshes](crates/renderer/TRIMESH.md) |
+| Filled polygons (cell boundaries, regions) | A ragged vertex x column and a y column (`Polygons`, `Renderer::upsert_ragged`): many polygons with holes (even-odd), in painter's order, coloured singly, by value through the colourbar or by category, with an optional outline | [Polygon series](crates/model/src/polygon.rs) |
+| Networks (pathways, interaction maps) | Edges between the rows of a scatter series (`Edges`): source and target row columns, cut at the node markers, with arrow or bar heads, bends, and colour and width columns | [Edge series](crates/model/src/network.rs) · [Example](crates/renderer/examples/pathway_network.rs) |
 | 3D surfaces | A heatmap's grid or a triangle mesh drawn as a surface in a box with `Config.view_3d`, with points and trajectories from a `z_column`, and vector fields as arrows along `(u, v, w)` | [Surface](crates/renderer/SURFACE.md) |
+| Molecules (ball-and-stick, spacefill, licorice) | Atom coordinate, element and optional radius, chain, residue and value columns, and the host's bonds as two atom index columns (`Molecule`), in the box of a 3D chart; atoms and bonds are ray-cast sphere and cylinder impostors | [Molecules](crates/renderer/MOLECULE.md) · [molecule_dna.rs](crates/renderer/examples/molecule_dna.rs) |
+| Cartoons (coil, helices, strands, nucleic acids) | One trace atom per residue, the host's secondary-structure codes and an optional chain column (`Cartoon`), in the box of a 3D chart; tubes, ribbons, cylinders and arrows built in the vertex shader from the trace | [Cartoons](crates/renderer/MOLECULE.md#cartoon) · [cartoon_complex.rs](crates/renderer/examples/cartoon_complex.rs) |
 | Categorical bars | A categorical axis, category positions and one value column per bar series (`CategoryBars`); legacy `CategoricalChart` documents open through `Config::from_categorical`; on a polar chart the bars are a rose | [Bars](crates/renderer/CATEGORICAL.md) · [Roses](crates/renderer/POLAR.md#roses-polar-bars) |
 | Box plots, violins, rainclouds | A categorical axis, category positions, one record of supplied box statistics and one ragged outlier column per box series (`BoxPlot`), with the host's density curves as ragged columns for violins and two point columns for raw points; legacy `BoxPlotChart` documents open through `Config::from_boxplot` | [Boxes](crates/renderer/BOXPLOT.md) |
 | Waterfalls, candlesticks, Gantt charts | A position column and start and end columns per range bar series (`RangeBars`), with optional low/high, total-flag or state and progress columns | [Range bars](crates/renderer/RANGEBARS.md) |
@@ -292,6 +351,25 @@ Vulkan the bundle can also save and reload its
 For your own data, replace the `x`/`y` vectors or implement
 [`ColumnSource`](crates/renderer/USAGE.md#columnsource--the-data-adapter-trait).
 
+### Bio charts in one call
+
+With the default `bio` feature, `figgy_renderer::bio` builds the common
+biology charts from columns you have registered: volcano and MA plots,
+Manhattan and QQ plots, PAE and pLDDT, Kaplan-Meier, forest, swimmer and
+spider plots, embeddings, ridgelines, PCA biplots, mutation lollipops, MS/MS
+mirror spectra, SBS96 and sequence logos. You compute the values (p values,
+densities, survival steps); the builder only lays them out.
+
+```rust,ignore
+let (chart, series) = figgy_renderer::bio::Volcano::new("fold", "logp")
+    .with_class("class")
+    .build(&renderer, 1000, 800)?;
+let id = renderer.register_chart(chart.config().clone(), series)?;
+```
+
+In the browser (build the wasm package with `--features bio`) the same builders are page calls:
+`page.setVolcano("a", { fold: "fold", log_p: "logp", class: "class" })`.
+
 ### Polar plots and radar charts in a few lines
 
 A polar plot is a Cartesian chart with `Config.polar` set. `x_column` holds the
@@ -386,7 +464,7 @@ animations and interactive examples.
 |---|---|
 | Draw in a native window | [winit_simple.rs](crates/renderer/examples/winit_simple.rs) |
 | Draw in a window and pick what is clicked | [winit_pick.rs](crates/renderer/examples/winit_pick.rs) |
-| Embed in egui | [egui_embed.rs](examples/egui/examples/egui_embed.rs) in the [egui example crate](examples/egui/README.md) |
+| Embed in egui | The [egui_figure](crates/egui/README.md) widgets: live monotonic plots, line, scatter, bar, box, candle and heatmap charts with annotations, polar plots, radar charts, pies and 3D plots, styles from `egui::Visuals`; [egui_embed.rs](examples/egui/examples/egui_embed.rs) in the [egui example crate](examples/egui/README.md) |
 | Edit pies or donuts | [Native editors](crates/renderer/examples/README.md#interactive-examples) |
 | Connect picking, dragging and plot-area resizing | [Interaction guide](crates/renderer/INTERACTION.md) |
 | Fit margins, title offsets and label formats so labels and titles do not overlap | `layout::auto_layout` in the [convenience helpers](crates/renderer/API.md#direct-ssot-edits-and-convenience-helpers); `autoLayout(config)` in the browser |
@@ -403,10 +481,11 @@ WebGPU. [`crates/web`](crates/web/README.md) is figgy's **browser product**: the
 wasm-bindgen wrapper and the `<figgy-chart>` custom element, which connect a
 canvas, events and async calls. It is developed alongside the renderer and has
 wrapper methods for every renderer feature. Its JavaScript API is its own,
-separate from the Rust library's API. The `FiggyChart` export and the
-`<figgy-chart>` element cover Cartesian charts (categorical bars and box plots
+separate from the Rust library's API. One `FiggyPage` owns the device, the
+renderer and the columns of every chart on a page (#722). Its charts
+(`page.chart(id)`) and the `<figgy-chart>` element cover Cartesian charts (categorical bars and box plots
 included) and polar charts (radar charts included, through
-`setRadarDocument`). `FiggyBoundedChart`, the radial chart host, covers pies
+`setRadarDocument`). Its radial charts (`page.radial(id)`) cover pies
 and donuts; your page handles their canvas events. Every export uses
 camelCase names, takes and returns objects, and ships TypeScript
 declarations. The wrapper is the Cargo package `figgy`, built from
@@ -424,7 +503,7 @@ part of the `figgy-renderer` crate or the browser product.
 | Native setup, data adapters, embedding and export | [Usage](crates/renderer/USAGE.md) |
 | Axes, labels, legends, series and color maps | [Configuration reference](crates/renderer/CONFIG.md) |
 | Pies/donuts · categorical bars · box plots · range bars · radar · polar · histograms | [Radial](crates/renderer/RADIAL.md) · [Bars](crates/renderer/CATEGORICAL.md) · [Boxes](crates/renderer/BOXPLOT.md) · [Range bars](crates/renderer/RANGEBARS.md) · [Radar](crates/renderer/RADAR.md) · [Polar](crates/renderer/POLAR.md) · [Histograms](crates/renderer/HISTOGRAM.md) |
-| Ternary plots · 3D surfaces · triangle meshes · Feynman diagrams · monotonic-x lines | [Ternary](crates/renderer/TERNARY.md) · [Surface](crates/renderer/SURFACE.md) · [Triangle meshes](crates/renderer/TRIMESH.md) · [Feynman](crates/renderer/FEYNMAN.md) · [Monotonic-x lines](crates/model/MONOTONIC.md) |
+| Ternary plots · 3D surfaces · triangle meshes · molecules · Feynman diagrams · monotonic-x lines | [Ternary](crates/renderer/TERNARY.md) · [Surface](crates/renderer/SURFACE.md) · [Triangle meshes](crates/renderer/TRIMESH.md) · [Molecules and cartoons](crates/renderer/MOLECULE.md) · [Feynman](crates/renderer/FEYNMAN.md) · [Monotonic-x lines](crates/model/MONOTONIC.md) |
 | Ownership, prepared frames and API compatibility | [API contracts](crates/renderer/API.md) |
 | Memory flow, caching, streaming and shader details | [Architecture](crates/renderer/ARCHITECTURE.md) |
 | Source versions and migration notes | [Changelog](CHANGELOG.md) |

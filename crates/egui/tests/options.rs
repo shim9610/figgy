@@ -330,8 +330,8 @@ fn a_refused_upload_is_drawn_in_the_plot_and_attempted_once_per_revision() {
     let capacity = figgy.capacity().expect("capacity");
     assert_eq!(
         capacity.values,
-        BYTES / 8,
-        "the device's binding over 8 bytes"
+        BYTES / 4,
+        "the device's binding over 4 bytes, an f32 value"
     );
     let id = h.state().id.expect("id");
     assert!(h.state().refused, "refused: {:?}", h.state().error);

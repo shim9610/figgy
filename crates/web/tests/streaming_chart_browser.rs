@@ -2,7 +2,7 @@
 
 mod support;
 
-use figgy::FiggyChart;
+use support::PageChart;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_test::*;
 
@@ -63,7 +63,7 @@ async fn yield_to_browser() {
 }
 
 /// The chart's plot area as the document stores it.
-fn plot_area(chart: &FiggyChart) -> renderer::layout::Rect {
+fn plot_area(chart: &mut PageChart) -> renderer::layout::Rect {
     let config: renderer::Config =
         serde_json::from_str(&chart.get_config_json().expect("get config")).expect("config json");
     config.data_area().expect("data area").0
@@ -71,9 +71,7 @@ fn plot_area(chart: &FiggyChart) -> renderer::layout::Rect {
 
 #[wasm_bindgen_test(async)]
 async fn decoration_change_preserves_wasm_stream_cursor_and_mixed_typed_sources() {
-    let mut chart = FiggyChart::create(canvas())
-        .await
-        .expect("FiggyChart.create");
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
     // A new chart is created with its layout fitted (#357): with no title
     // the title band is fitted away, and the first title grows it back,
     // moving the plot area. That is a geometry change and restarts the
@@ -118,11 +116,11 @@ async fn decoration_change_preserves_wasm_stream_cursor_and_mixed_typed_sources(
     chart.frame().expect("present first partial frame");
 
     let before = first.submitted_primitives();
-    let area = plot_area(&chart);
+    let area = plot_area(&mut chart);
     chart
         .set_title("decoration changed during streaming")
         .expect("decoration-only config change");
-    assert_eq!(plot_area(&chart), area, "the title is decoration only");
+    assert_eq!(plot_area(&mut chart), area, "the title is decoration only");
     chart.frame().expect("recompose decoration over prefix");
 
     let second = chart
@@ -161,9 +159,9 @@ async fn decoration_change_preserves_wasm_stream_cursor_and_mixed_typed_sources(
 #[wasm_bindgen_test(async)]
 async fn automatic_streaming_collects_progressive_fit_and_completes_through_public_api() {
     let canvas = canvas();
-    let mut chart = FiggyChart::create(canvas.clone())
+    let mut chart = PageChart::create(canvas.clone())
         .await
-        .expect("FiggyChart.create");
+        .expect("PageChart.create");
     let presentations = watch_presentations(&canvas);
     chart
         .configure_streaming(support::limits(
@@ -265,9 +263,7 @@ async fn automatic_streaming_collects_progressive_fit_and_completes_through_publ
 
 #[wasm_bindgen_test(async)]
 async fn automatic_range_api_requests_only_exact_typed_array_slices() {
-    let mut chart = FiggyChart::create(canvas())
-        .await
-        .expect("FiggyChart.create");
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
     chart
         .configure_streaming(support::limits(
             1,
@@ -390,9 +386,7 @@ async fn automatic_range_api_requests_only_exact_typed_array_slices() {
 
 #[wasm_bindgen_test(async)]
 async fn packed_view_pages_reach_gpu_during_stream_and_narrow_view_reuses_them() {
-    let mut chart = FiggyChart::create(canvas())
-        .await
-        .expect("FiggyChart.create");
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
     chart
         .configure_streaming(support::limits(
             1,
@@ -527,9 +521,7 @@ async fn packed_view_pages_reach_gpu_during_stream_and_narrow_view_reuses_them()
 #[wasm_bindgen_test(async)]
 async fn external_view_limits_disable_or_refuse_cache_without_stopping_exact_stream() {
     for (limit, reason) in [(0.0, "disabled"), (1.0, "working_set_exceeded")] {
-        let mut chart = FiggyChart::create(canvas())
-            .await
-            .expect("FiggyChart.create");
+        let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
         chart
             .configure_streaming(support::limits(
                 1,
@@ -601,9 +593,7 @@ async fn external_view_limits_disable_or_refuse_cache_without_stopping_exact_str
 
 #[wasm_bindgen_test(async)]
 async fn cancelling_after_gpu_page_upload_releases_unpublished_view_candidate() {
-    let mut chart = FiggyChart::create(canvas())
-        .await
-        .expect("FiggyChart.create");
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
     chart
         .configure_streaming(support::limits(
             1,
@@ -685,9 +675,7 @@ async fn large_single_phase_stream_flushes_bounded_page_before_completion() {
     // XY pairs occupy 16 bytes per row; exceed one 8 MiB GPU page even
     // without the removed per-row original-index map.
     const ROWS: u32 = 600_000;
-    let mut chart = FiggyChart::create(canvas())
-        .await
-        .expect("FiggyChart.create");
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
     chart
         .configure_streaming(support::limits(
             1,

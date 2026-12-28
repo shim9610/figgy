@@ -870,10 +870,14 @@ impl Config {
         };
 
         config.bar_groups = Some(BarGroups {
+            stack_order: crate::data_config::StackOrder::Series,
             mode: chart.mode,
             direction: chart.direction,
             group_width: chart.group_width,
             bar_gap: chart.bar_gap,
+            across_layers: false,
+            baseline: None,
+            bar_gap_fraction: None,
         });
 
         let mut series = Vec::with_capacity(chart.series.len());
@@ -896,7 +900,12 @@ impl Config {
                 x_column: ColumnId::new(),
                 y_column: ColumnId::new(),
                 z_column: None,
+                x_segment_column: None,
+                y_segment_column: None,
+                highlight_rows: None,
+                pixel_offset: [0.0, 0.0],
                 render_type: DataRenderType::CategoryBars(CategoryBarSeries {
+                    letter: None,
                     color: s.color,
                     style: s.style.clone().unwrap_or_else(|| chart.style.clone()),
                     labels: CategoryBarSeriesLabels {
@@ -909,6 +918,7 @@ impl Config {
                     },
                     label_format: chart.label_format,
                     overrides: (!overrides.is_empty()).then_some(overrides),
+                    errors: None,
                 }),
             };
             let column = category_values_column(&s.id);
@@ -1018,6 +1028,7 @@ fn legacy_config(chrome: &LegacyChrome<'_>) -> Config {
             visible: !title.is_empty(),
             offset_x: 0.0,
             offset_y: 0.0,
+            angle_degrees: None,
         };
         axis.line_color = chrome.text_color;
         axis.line_width = 1.0;
@@ -1327,6 +1338,7 @@ impl Config {
             twin.minor_count = fitted.minor_count;
         }
         config.bar_groups = Some(BarGroups {
+            stack_order: crate::data_config::StackOrder::Series,
             mode: CategoryBarMode::Grouped,
             direction: if horizontal {
                 CategoryBarDirection::Horizontal
@@ -1335,6 +1347,9 @@ impl Config {
             },
             group_width: chart.group_width,
             bar_gap: chart.box_gap,
+            across_layers: false,
+            baseline: None,
+            bar_gap_fraction: None,
         });
         let sizes = chart.resolved_text_sizes();
         let text = |s: &str| {
@@ -1369,6 +1384,10 @@ impl Config {
                 x_column: BOX_PLOT_POSITIONS_COLUMN.into(),
                 y_column: record.clone(),
                 z_column: None,
+                x_segment_column: None,
+                y_segment_column: None,
+                highlight_rows: None,
+                pixel_offset: [0.0, 0.0],
                 render_type: DataRenderType::BoxPlot(BoxSeries {
                     color: s.color,
                     style: s.style.clone().unwrap_or_else(|| chart.style.clone()),
@@ -1383,6 +1402,8 @@ impl Config {
                     overrides: (!overrides.is_empty()).then_some(overrides),
                     violin: None,
                     points: None,
+                    slot_width: None,
+                    slot_decades: None,
                 }),
             });
             uploads.push(SeriesUpload {
@@ -1543,6 +1564,7 @@ impl Config {
                 visible: false,
                 offset_x: 0.0,
                 offset_y: 0.0,
+                angle_degrees: None,
             };
             axis.line_width = 1.0;
         };
@@ -1643,6 +1665,10 @@ impl Config {
                 x_column: RADAR_POSITIONS_COLUMN.into(),
                 y_column: column.clone(),
                 z_column: None,
+                x_segment_column: None,
+                y_segment_column: None,
+                highlight_rows: None,
+                pixel_offset: [0.0, 0.0],
                 render_type: DataRenderType::Radar(RadarPolygonSeries {
                     color: s.color,
                     style: s
@@ -2016,10 +2042,14 @@ mod tests {
         assert_eq!(
             config.bar_groups,
             Some(BarGroups {
+                stack_order: crate::data_config::StackOrder::Series,
                 mode: CategoryBarMode::Stacked,
                 direction: CategoryBarDirection::Horizontal,
                 group_width: 0.5,
                 bar_gap: 6.0,
+                across_layers: false,
+                baseline: None,
+                bar_gap_fraction: None,
             })
         );
     }
@@ -2462,10 +2492,14 @@ mod box_tests {
         assert_eq!(
             config.bar_groups,
             Some(BarGroups {
+                stack_order: crate::data_config::StackOrder::Series,
                 mode: CategoryBarMode::Grouped,
                 direction: CategoryBarDirection::Horizontal,
                 group_width: 0.5,
                 bar_gap: 6.0,
+                across_layers: false,
+                baseline: None,
+                bar_gap_fraction: None,
             })
         );
     }

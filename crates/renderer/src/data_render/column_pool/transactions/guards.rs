@@ -137,6 +137,10 @@ impl ColumnBatchCandidate<'_> {
             records: _,
             raggeds: _,
             triangles: _,
+            row_sets: _,
+            trees: _,
+            flows: _,
+            order_tables: _,
             free,
             generation,
             allocation_epochs,
@@ -146,7 +150,8 @@ impl ColumnBatchCandidate<'_> {
             backup: _,
             defrag_policy: _,
             growth_policy: _,
-            expand: _,
+            #[cfg(target_arch = "wasm32")]
+                pending_growth: _,
         } = candidate;
         let old_primary = std::mem::replace(&mut pool.primary, primary);
         let old_capacity = pool.capacity;
@@ -211,12 +216,39 @@ impl Drop for ColumnUpsert<'_> {
             return;
         };
 
-        std::mem::swap(&mut self.pool.slots, &mut rollback.slots);
+        match &mut rollback.tables {
+            // The entry goes back in place, or out again: its key is in
+            // both tables, so neither write allocates.
+            UpsertTablesRollback::Entry {
+                id,
+                slot,
+                allocation_epoch,
+            } => {
+                match (slot.take(), self.pool.slots.get_mut(id.as_str())) {
+                    (Some(old), Some(live)) => *live = old,
+                    _ => {
+                        self.pool.slots.remove(id.as_str());
+                    }
+                }
+                match (
+                    allocation_epoch.take(),
+                    self.pool.allocation_epochs.get_mut(id.as_str()),
+                ) {
+                    (Some(old), Some(live)) => *live = old,
+                    _ => {
+                        self.pool.allocation_epochs.remove(id.as_str());
+                    }
+                }
+            }
+            UpsertTablesRollback::Snapshot {
+                slots,
+                allocation_epochs,
+            } => {
+                std::mem::swap(&mut self.pool.slots, slots);
+                std::mem::swap(&mut self.pool.allocation_epochs, allocation_epochs);
+            }
+        }
         std::mem::swap(&mut self.pool.free, &mut rollback.free);
-        std::mem::swap(
-            &mut self.pool.allocation_epochs,
-            &mut rollback.allocation_epochs,
-        );
         self.pool.generation = rollback.generation;
         self.pool.allocation_epoch_counter = rollback.allocation_epoch_counter;
         self.pool.layout_generation = rollback.layout_generation;
@@ -247,6 +279,11 @@ impl Drop for ColumnUpsert<'_> {
 pub(crate) struct ColumnSourcesBatch<'a> {
     pub(in crate::data_render::column_pool) pool: &'a mut ColumnPool,
     pub(in crate::data_render::column_pool) candidate: ColumnPool,
+    /// In a browser, the checks of the candidate slab when it starts a
+    /// pending growth chain: the commit keeps the slab it replaces (#869).
+    #[cfg(target_arch = "wasm32")]
+    pub(in crate::data_render::column_pool) growth_checks:
+        Option<super::super::alloc::GrowthCheckSlot>,
 }
 
 impl ColumnSourcesBatch<'_> {
@@ -263,10 +300,12 @@ impl ColumnSourcesBatch<'_> {
         let mut missing = false;
         let handles = std::array::from_fn(|k| match self.candidate.slots.get(ids[k]) {
             Some(slot) => ColumnHandle {
-                generation: slot.generation,
-                offset: slot.offset,
-                byte_size: slot.byte_size,
+                generation: self.candidate.generation,
+                offset: slot.offset + COLUMN_HEADER_BYTES,
+                byte_size: slot.byte_size - COLUMN_HEADER_BYTES,
                 len_values: slot.len_values,
+                lanes: slot.lanes,
+                first: 0,
             },
             None => {
                 missing = true;
@@ -275,6 +314,8 @@ impl ColumnSourcesBatch<'_> {
                     offset: 0,
                     byte_size: 0,
                     len_values: 0,
+                    lanes: crate::ColumnLanes::Pair,
+                    first: 0,
                 }
             }
         });
@@ -288,6 +329,13 @@ impl ColumnSourcesBatch<'_> {
 
     /// Publish the candidate: slab, layout, registries and counters.
     pub(crate) fn commit(self) {
+        #[cfg(target_arch = "wasm32")]
+        let Self {
+            pool,
+            candidate,
+            growth_checks,
+        } = self;
+        #[cfg(not(target_arch = "wasm32"))]
         let Self { pool, candidate } = self;
         let ColumnPool {
             identity: _,
@@ -297,6 +345,11 @@ impl ColumnSourcesBatch<'_> {
             records,
             raggeds,
             triangles,
+            row_sets,
+            trees,
+            flows,
+            // Order table columns survive a relayout; the live registry stays.
+            order_tables: _,
             free,
             generation,
             allocation_epochs,
@@ -306,19 +359,59 @@ impl ColumnSourcesBatch<'_> {
             backup: _,
             defrag_policy: _,
             growth_policy: _,
-            expand: _,
+            #[cfg(target_arch = "wasm32")]
+                pending_growth: _,
         } = candidate;
         let old_primary = std::mem::replace(&mut pool.primary, primary);
         let old_capacity = std::mem::replace(&mut pool.capacity, capacity);
-        pool.slots = slots;
-        pool.records = records;
-        pool.raggeds = raggeds;
-        pool.triangles = triangles;
-        pool.free = free;
+        let old_slots = std::mem::replace(&mut pool.slots, slots);
+        let old_records = std::mem::replace(&mut pool.records, records);
+        let old_raggeds = std::mem::replace(&mut pool.raggeds, raggeds);
+        let old_triangles = std::mem::replace(&mut pool.triangles, triangles);
+        let old_row_sets = std::mem::replace(&mut pool.row_sets, row_sets);
+        let old_trees = std::mem::replace(&mut pool.trees, trees);
+        let old_flows = std::mem::replace(&mut pool.flows, flows);
+        let old_free = std::mem::replace(&mut pool.free, free);
         pool.generation = generation;
-        pool.allocation_epochs = allocation_epochs;
+        let old_allocation_epochs =
+            std::mem::replace(&mut pool.allocation_epochs, allocation_epochs);
         pool.allocation_epoch_counter = allocation_epoch_counter;
         pool.layout_generation = layout_generation;
+        // In a browser the first candidate of a pending chain keeps the slab
+        // it replaces, with its layout, until the candidate is known to be
+        // valid (#869).
+        #[cfg(target_arch = "wasm32")]
+        if let Some(checks) = growth_checks {
+            pool.backup = None;
+            pool.pending_growth = Some(super::super::alloc::PendingGrowth {
+                checks,
+                primary: old_primary,
+                capacity: old_capacity,
+                slots: old_slots,
+                free: old_free,
+                allocation_epochs: old_allocation_epochs,
+                records: old_records,
+                raggeds: old_raggeds,
+                triangles: old_triangles,
+                row_sets: old_row_sets,
+                trees: old_trees,
+                flows: old_flows,
+                order_tables: pool.order_tables.clone(),
+            });
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        drop((
+            old_slots,
+            old_records,
+            old_raggeds,
+            old_triangles,
+            old_row_sets,
+            old_trees,
+            old_flows,
+            old_free,
+            old_allocation_epochs,
+        ));
         // The superseded slab is the backup when it has the capacity; the
         // former backup, or a slab of another size, retires in the ledger
         // when it drops.

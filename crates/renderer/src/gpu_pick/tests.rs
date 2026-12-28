@@ -229,9 +229,12 @@ fn scatter_descriptor(
             base_shape_id: 5,
             style_map: None,
             size_map: None,
+            outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+            outlined: false,
         }),
         line_width_px: None,
         line_closed: false,
+        pixel_offset: [0.0, 0.0],
         path_arrows: None,
         line_interpolation: crate::data_config::LineInterpolation::Linear,
         line_style: crate::line::LineStylePreset::Solid,
@@ -264,6 +267,7 @@ fn test_query(canvas_position_px: [f32; 2]) -> GpuPickQuery {
             breaks: crate::data_render::NO_BREAKS,
             break_info: crate::data_render::NO_BREAK_INFO,
             scale_prob: crate::data_render::NO_PROBABILITY,
+            marker_window: crate::data_render::NO_MARKER_WINDOW,
         },
         chart_rect_px: [0.0, 0.0, 100.0, 100.0],
         data_area_px: Some([0.0, 0.0, 100.0, 100.0]),
@@ -519,7 +523,7 @@ fn shared_bundle_creates_pipelines_once_for_multiple_engines() {
         Arc::new(GpuLedger::new()),
         crate::renderer::DeviceHealth::polled_for_test(&device),
         None,
-        crate::shader_assembly::ShaderSet::Full,
+        crate::shader_assembly::AssemblySet::Full,
         &mut |event| events.push(event),
     )
     .unwrap();
@@ -557,12 +561,16 @@ fn streamed_exact_matches_resident_at_seams_with_global_styles_and_ties() {
     let slots = [ScatterStyleSlotGpu {
         color_premul: [0.0; 4],
         meta: [2.0, 1.0, 6.0, 0.0],
+        outline_premul: [0.0; 4],
+        ground_premul: [0.0; 4],
     }];
     let overrides = [ScatterStyleOverrideGpu {
         point_index: 5,
         _pad: [0; 3],
         color_premul: [0.0; 4],
         meta: [8.0, 2.0, 6.0, 0.0],
+        outline_premul: [0.0; 4],
+        ground_premul: [0.0; 4],
     }];
     let descriptor = |order: usize, scatter: bool| GpuPickSeriesDescriptor {
         source_id: Some("stream-source".into()),
@@ -584,9 +592,12 @@ fn streamed_exact_matches_resident_at_seams_with_global_styles_and_ties() {
                 },
             }),
             size_map: None,
+            outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+            outlined: false,
         }),
         line_width_px: Some(2.0),
         line_closed: false,
+        pixel_offset: [0.0, 0.0],
         path_arrows: None,
         line_interpolation: crate::data_config::LineInterpolation::Linear,
         line_style: crate::line::LineStylePreset::Solid,
@@ -672,15 +683,21 @@ fn streamed_exact_matches_resident_at_seams_with_global_styles_and_ties() {
                             let owned = chunk_size.min(xs.len() - start);
                             let end = (start + owned + 1).min(xs.len());
                             let len = end - start;
+                            // Each column is `[header][pairs]` (#630).
+                            let header =
+                                [[f32::from_bits(2), 0.0], [f32::from_bits(len as u32), 0.0]];
                             let mut pairs = Vec::new();
+                            pairs.extend_from_slice(&header);
                             for value in &xs[start..end] {
                                 let (hi, lo) = split_f64_to_f32_pair(*value);
                                 pairs.push([hi, lo]);
                             }
+                            pairs.extend_from_slice(&header);
                             for value in &ys[start..end] {
                                 let (hi, lo) = split_f64_to_f32_pair(*value);
                                 pairs.push([hi, lo]);
                             }
+                            pairs.extend_from_slice(&header);
                             for value in &style[start..end] {
                                 pairs.push([*value, 0.0]);
                             }
@@ -696,9 +713,11 @@ fn streamed_exact_matches_resident_at_seams_with_global_styles_and_ties() {
                             .unwrap();
                             let handle = |column| ColumnHandle {
                                 generation: 0,
-                                offset: (column * len * 8) as u64,
+                                offset: (column * (len * 8 + 16) + 16) as u64,
                                 byte_size: (len * 8) as u64,
                                 len_values: len,
+                                lanes: crate::ColumnLanes::Pair,
+                                first: 0,
                             };
                             let mut encoder = device.create_command_encoder(&Default::default());
                             if let Some(charge) = stream
@@ -759,11 +778,19 @@ fn streamed_gates_keep_boundary_segment_and_exclude_unowned_halo() {
         return;
     };
     let count = GPU_PICK_DIRECT_SCAN_POINTS as usize + 2;
-    let mut pairs = vec![[f32::NAN, 0.0]; count * 2];
-    pairs[count - 2] = [1.0, 0.0];
-    pairs[count - 1] = [9.0, 0.0];
-    pairs[2 * count - 2] = [5.0, 0.0];
-    pairs[2 * count - 1] = [5.0, 0.0];
+    // Two columns, each `[header][pairs]` (#630): x values at pair 2, y
+    // values at pair `count + 4`.
+    let header = [
+        [f32::from_bits(2), 0.0],
+        [f32::from_bits(count as u32), 0.0],
+    ];
+    let mut pairs = vec![[f32::NAN, 0.0]; count * 2 + 4];
+    pairs[..2].copy_from_slice(&header);
+    pairs[count + 2..count + 4].copy_from_slice(&header);
+    pairs[count] = [1.0, 0.0];
+    pairs[count + 1] = [9.0, 0.0];
+    pairs[2 * count + 2] = [5.0, 0.0];
+    pairs[2 * count + 3] = [5.0, 0.0];
     let buffer = charged_buffer_init(
         &ChargeTally::new(),
         &device,
@@ -777,15 +804,19 @@ fn streamed_gates_keep_boundary_segment_and_exclude_unowned_halo() {
     let columns = GpuStreamPickColumns {
         x: ColumnHandle {
             generation: 0,
-            offset: 0,
+            offset: 16,
             byte_size: count as u64 * 8,
             len_values: count,
+            lanes: crate::ColumnLanes::Pair,
+            first: 0,
         },
         y: ColumnHandle {
             generation: 0,
-            offset: count as u64 * 8,
+            offset: count as u64 * 8 + 32,
             byte_size: count as u64 * 8,
             len_values: count,
+            lanes: crate::ColumnLanes::Pair,
+            first: 0,
         },
         style_index: None,
         size_value: None,
@@ -797,7 +828,7 @@ fn streamed_gates_keep_boundary_segment_and_exclude_unowned_halo() {
         Arc::new(GpuLedger::new()),
         crate::renderer::DeviceHealth::polled_for_test(&device),
         None,
-        crate::shader_assembly::ShaderSet::Full,
+        crate::shader_assembly::AssemblySet::Full,
         &mut |_| {},
     )
     .unwrap();
@@ -827,9 +858,12 @@ fn streamed_gates_keep_boundary_segment_and_exclude_unowned_halo() {
                 base_shape_id: 5,
                 style_map: None,
                 size_map: None,
+                outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                outlined: false,
             }),
             line_width_px: line.then_some(0.0),
             line_closed: false,
+            pixel_offset: [0.0, 0.0],
             path_arrows: None,
             line_interpolation: crate::data_config::LineInterpolation::Linear,
             line_style: crate::line::LineStylePreset::Solid,
@@ -1201,6 +1235,8 @@ fn exact_gpu_scatter_style_mapping_matches_cpu_exhaustive_picker() {
                 (STYLE_MASK_RADIUS | STYLE_MASK_SHAPE) as f32,
                 0.0,
             ],
+            outline_premul: [0.0; 4],
+            ground_premul: [0.0; 4],
         },
         ScatterStyleSlotGpu {
             color_premul: [0.0; 4],
@@ -1210,6 +1246,8 @@ fn exact_gpu_scatter_style_mapping_matches_cpu_exhaustive_picker() {
                 (STYLE_MASK_RADIUS | STYLE_MASK_SHAPE) as f32,
                 0.0,
             ],
+            outline_premul: [0.0; 4],
+            ground_premul: [0.0; 4],
         },
     ];
     let overrides = [ScatterStyleOverrideGpu {
@@ -1222,6 +1260,8 @@ fn exact_gpu_scatter_style_mapping_matches_cpu_exhaustive_picker() {
             (STYLE_MASK_RADIUS | STYLE_MASK_SHAPE) as f32,
             0.0,
         ],
+        outline_premul: [0.0; 4],
+        ground_premul: [0.0; 4],
     }];
     let mut engine = GpuPickEngine::new(device, queue).unwrap();
     engine
@@ -1247,9 +1287,12 @@ fn exact_gpu_scatter_style_mapping_matches_cpu_exhaustive_picker() {
                         },
                     }),
                     size_map: None,
+                    outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                    outlined: false,
                 }),
                 line_width_px: None,
                 line_closed: false,
+                pixel_offset: [0.0, 0.0],
                 path_arrows: None,
                 line_interpolation: crate::data_config::LineInterpolation::Linear,
                 line_style: crate::line::LineStylePreset::Solid,
@@ -1359,9 +1402,12 @@ fn size_map_radius_parity_between_cpu_and_gpu_pickers() {
                         max_px: size_map.max_px,
                         area: false,
                     }),
+                    outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                    outlined: false,
                 }),
                 line_width_px: None,
                 line_closed: false,
+                pixel_offset: [0.0, 0.0],
                 path_arrows: None,
                 line_interpolation: crate::data_config::LineInterpolation::Linear,
                 line_style: crate::line::LineStylePreset::Solid,
@@ -1442,6 +1488,8 @@ fn display_scale_applies_once_to_pick_geometry_but_not_pick_distance() {
     let mapped_slots = [ScatterStyleSlotGpu {
         color_premul: [0.0; 4],
         meta: [6.0, 0.0, STYLE_MASK_RADIUS as f32, 0.0],
+        outline_premul: [0.0; 4],
+        ground_premul: [0.0; 4],
     }];
     let mapped_overrides = [ScatterStyleOverrideGpu {
         point_index: 0,
@@ -1453,6 +1501,8 @@ fn display_scale_applies_once_to_pick_geometry_but_not_pick_distance() {
             STYLE_MASK_SHAPE as f32,
             0.0,
         ],
+        outline_premul: [0.0; 4],
+        ground_premul: [0.0; 4],
     }];
     let mut engine = GpuPickEngine::new(device, queue).unwrap();
     engine
@@ -1468,9 +1518,12 @@ fn display_scale_applies_once_to_pick_geometry_but_not_pick_distance() {
                     base_shape_id: crate::data_render::shape_id(&ScatterShape::Circle),
                     style_map: None,
                     size_map: None,
+                    outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                    outlined: false,
                 }),
                 line_width_px: None,
                 line_closed: false,
+                pixel_offset: [0.0, 0.0],
                 path_arrows: None,
                 line_interpolation: crate::data_config::LineInterpolation::Linear,
                 line_style: crate::line::LineStylePreset::Solid,
@@ -1507,9 +1560,12 @@ fn display_scale_applies_once_to_pick_geometry_but_not_pick_distance() {
                         },
                     }),
                     size_map: None,
+                    outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                    outlined: false,
                 }),
                 line_width_px: None,
                 line_closed: false,
+                pixel_offset: [0.0, 0.0],
                 path_arrows: None,
                 line_interpolation: crate::data_config::LineInterpolation::Linear,
                 line_style: crate::line::LineStylePreset::Solid,
@@ -1534,6 +1590,7 @@ fn display_scale_applies_once_to_pick_geometry_but_not_pick_distance() {
                 scatter: None,
                 line_width_px: Some(6.0),
                 line_closed: false,
+                pixel_offset: [0.0, 0.0],
                 path_arrows: None,
                 line_interpolation: crate::data_config::LineInterpolation::Linear,
                 line_style: crate::line::LineStylePreset::Solid,
@@ -1550,22 +1607,23 @@ fn display_scale_applies_once_to_pick_geometry_but_not_pick_distance() {
 
     for display_scale in [0.5, 1.0, 2.0] {
         // The base marker is an outline circle: a stroke of half-width
-        // `STROKE_HALF` (physical pixels, unscaled) centred on the scaled
-        // radius, hollow inside.
+        // `STROKE_HALF` logical pixels, scaled by the display like the
+        // radius (#822), centred on the scaled radius, hollow inside.
+        let stroke_half = STROKE_HALF * display_scale;
         let base_radius = 4.0 * display_scale;
         let on_stroke_inside = query_from_config(
             &config,
-            [20.0 + base_radius - STROKE_HALF + 0.25, 50.0],
+            [20.0 + base_radius - stroke_half + 0.25, 50.0],
             0.0,
         );
         let on_stroke_outside = query_from_config(
             &config,
-            [20.0 + base_radius + STROKE_HALF - 0.25, 50.0],
+            [20.0 + base_radius + stroke_half - 0.25, 50.0],
             0.0,
         );
         let base_outside = query_from_config(
             &config,
-            [20.0 + base_radius + STROKE_HALF + 0.25, 50.0],
+            [20.0 + base_radius + stroke_half + 0.25, 50.0],
             0.0,
         );
         for hit in [on_stroke_inside, on_stroke_outside] {
@@ -1577,7 +1635,7 @@ fn display_scale_applies_once_to_pick_geometry_but_not_pick_distance() {
             );
         }
         assert!(resolve_pick_scaled(&engine, &pool, base_outside, display_scale).is_none());
-        if base_radius > STROKE_HALF + 0.5 {
+        if base_radius > stroke_half + 0.5 {
             let hollow = query_from_config(&config, [20.0, 50.0], 0.0);
             assert!(
                 resolve_pick_scaled(&engine, &pool, hollow, display_scale).is_none(),
@@ -1592,7 +1650,7 @@ fn display_scale_applies_once_to_pick_geometry_but_not_pick_distance() {
         let mapped_inside = query_from_config(&config, [100.0, 50.0 - mapped_radius + 0.25], 0.0);
         let mapped_outside = query_from_config(
             &config,
-            [100.0, 50.0 - mapped_radius - STROKE_HALF - 0.25],
+            [100.0, 50.0 - mapped_radius - stroke_half - 0.25],
             0.0,
         );
         assert_eq!(
@@ -1615,7 +1673,7 @@ fn display_scale_applies_once_to_pick_geometry_but_not_pick_distance() {
         assert!(resolve_pick_scaled(&engine, &pool, line_outside, display_scale).is_none());
 
         let physical_gap = 2.5;
-        let edge = base_radius + STROKE_HALF;
+        let edge = base_radius + stroke_half;
         let max_distance_miss = query_from_config(&config, [20.0 + edge + physical_gap, 50.0], 2.0);
         let max_distance_hit = query_from_config(&config, [20.0 + edge + physical_gap, 50.0], 3.0);
         assert!(resolve_pick_scaled(&engine, &pool, max_distance_miss, display_scale).is_none());
@@ -1712,6 +1770,7 @@ fn exact_gpu_line_boundary_endpoint_matches_cpu_exhaustive_picker() {
                 scatter: None,
                 line_width_px: Some(0.0),
                 line_closed: false,
+                pixel_offset: [0.0, 0.0],
                 path_arrows: None,
                 line_interpolation: crate::data_config::LineInterpolation::Linear,
                 line_style: crate::line::LineStylePreset::Solid,
@@ -1792,6 +1851,7 @@ fn exact_gpu_line_gate_keeps_a_segment_whose_endpoints_are_both_outside() {
                 scatter: None,
                 line_width_px: Some(0.0),
                 line_closed: false,
+                pixel_offset: [0.0, 0.0],
                 path_arrows: None,
                 line_interpolation: crate::data_config::LineInterpolation::Linear,
                 line_style: crate::line::LineStylePreset::Solid,
@@ -1862,9 +1922,12 @@ fn two_dimensional_gate_dispatch_returns_the_original_index() {
                     base_shape_id: 5,
                     style_map: None,
                     size_map: None,
+                    outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                    outlined: false,
                 }),
                 line_width_px: None,
                 line_closed: false,
+                pixel_offset: [0.0, 0.0],
                 path_arrows: None,
                 line_interpolation: crate::data_config::LineInterpolation::Linear,
                 line_style: crate::line::LineStylePreset::Solid,
@@ -1908,6 +1971,7 @@ fn two_dimensional_gate_dispatch_returns_the_original_index() {
                 breaks: crate::data_render::NO_BREAKS,
                 break_info: crate::data_render::NO_BREAK_INFO,
                 scale_prob: crate::data_render::NO_PROBABILITY,
+                marker_window: crate::data_render::NO_MARKER_WINDOW,
             },
             chart_rect_px: [0.0, 0.0, 100.0, 100.0],
             data_area_px: Some([0.0, 0.0, 100.0, 100.0]),
@@ -1960,9 +2024,12 @@ fn overlapping_tickets_resolve_after_registry_engine_and_pool_drop() {
                     base_shape_id: 5,
                     style_map: None,
                     size_map: None,
+                    outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                    outlined: false,
                 }),
                 line_width_px: None,
                 line_closed: false,
+                pixel_offset: [0.0, 0.0],
                 path_arrows: None,
                 line_interpolation: crate::data_config::LineInterpolation::Linear,
                 line_style: crate::line::LineStylePreset::Solid,
@@ -1996,6 +2063,7 @@ fn overlapping_tickets_resolve_after_registry_engine_and_pool_drop() {
             breaks: crate::data_render::NO_BREAKS,
             break_info: crate::data_render::NO_BREAK_INFO,
             scale_prob: crate::data_render::NO_PROBABILITY,
+            marker_window: crate::data_render::NO_MARKER_WINDOW,
         },
         chart_rect_px: [0.0, 0.0, 100.0, 100.0],
         data_area_px: Some([0.0, 0.0, 100.0, 100.0]),
@@ -2082,9 +2150,12 @@ fn exact_gpu_log_inverted_and_nonfinite_semantics_match_cpu_picker() {
                     base_shape_id: crate::data_render::shape_id(&ScatterShape::CircleFilled),
                     style_map: None,
                     size_map: None,
+                    outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                    outlined: false,
                 }),
                 line_width_px: None,
                 line_closed: false,
+                pixel_offset: [0.0, 0.0],
                 path_arrows: None,
                 line_interpolation: crate::data_config::LineInterpolation::Linear,
                 line_style: crate::line::LineStylePreset::Solid,
@@ -2230,6 +2301,7 @@ fn exact_gpu_step_lines_match_cpu_picker_on_runs_risers_and_corners() {
                         scatter: None,
                         line_width_px: Some(3.0),
                         line_closed: false,
+                        pixel_offset: [0.0, 0.0],
                         path_arrows: None,
                         line_interpolation: mode,
                         line_style: crate::line::LineStylePreset::Solid,
@@ -2429,9 +2501,12 @@ fn exact_gpu_equal_distance_ties_match_cpu_series_and_primitive_order() {
                     base_shape_id: crate::data_render::shape_id(&ScatterShape::CircleFilled),
                     style_map: None,
                     size_map: None,
+                    outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                    outlined: false,
                 }),
                 line_width_px: Some(0.0),
                 line_closed: false,
+                pixel_offset: [0.0, 0.0],
                 path_arrows: None,
                 line_interpolation: crate::data_config::LineInterpolation::Linear,
                 line_style: crate::line::LineStylePreset::Solid,
@@ -2475,9 +2550,12 @@ fn exact_gpu_equal_distance_ties_match_cpu_series_and_primitive_order() {
                     base_shape_id: crate::data_render::shape_id(&ScatterShape::CircleFilled),
                     style_map: None,
                     size_map: None,
+                    outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                    outlined: false,
                 }),
                 line_width_px: None,
                 line_closed: false,
+                pixel_offset: [0.0, 0.0],
                 path_arrows: None,
                 line_interpolation: crate::data_config::LineInterpolation::Linear,
                 line_style: crate::line::LineStylePreset::Solid,
@@ -2544,9 +2622,12 @@ fn exact_gpu_f64_residual_selects_point_index() {
                     base_shape_id: crate::data_render::shape_id(&ScatterShape::CircleFilled),
                     style_map: None,
                     size_map: None,
+                    outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                    outlined: false,
                 }),
                 line_width_px: None,
                 line_closed: false,
+                pixel_offset: [0.0, 0.0],
                 path_arrows: None,
                 line_interpolation: crate::data_config::LineInterpolation::Linear,
                 line_style: crate::line::LineStylePreset::Solid,
@@ -3144,10 +3225,14 @@ fn relocation_rebind_keeps_gate_storage_and_refreshes_all_column_bases() {
         ScatterStyleSlotGpu {
             color_premul: [0.0; 4],
             meta: [0.0, 0.0, STYLE_MASK_RADIUS as f32, 0.0],
+            outline_premul: [0.0; 4],
+            ground_premul: [0.0; 4],
         },
         ScatterStyleSlotGpu {
             color_premul: [0.0; 4],
             meta: [3.0, 0.0, STYLE_MASK_RADIUS as f32, 0.0],
+            outline_premul: [0.0; 4],
+            ground_premul: [0.0; 4],
         },
     ];
     let mut engine = GpuPickEngine::new(device.clone(), queue.clone()).unwrap();
@@ -3174,9 +3259,12 @@ fn relocation_rebind_keeps_gate_storage_and_refreshes_all_column_bases() {
                         },
                     }),
                     size_map: None,
+                    outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                    outlined: false,
                 }),
                 line_width_px: None,
                 line_closed: false,
+                pixel_offset: [0.0, 0.0],
                 path_arrows: None,
                 line_interpolation: crate::data_config::LineInterpolation::Linear,
                 line_style: crate::line::LineStylePreset::Solid,
@@ -3348,12 +3436,16 @@ fn style_cross_product_extent_is_conservative() {
             style_slots: &[ScatterStyleSlotGpu {
                 color_premul: [0.0; 4],
                 meta: [10.0, 0.0, STYLE_MASK_RADIUS as f32, 0.0],
+                outline_premul: [0.0; 4],
+                ground_premul: [0.0; 4],
             }],
             style_overrides: &[ScatterStyleOverrideGpu {
                 point_index: 7,
                 _pad: [0; 3],
                 color_premul: [0.0; 4],
                 meta: [0.0, 2.0, STYLE_MASK_SHAPE as f32, 0.0],
+                outline_premul: [0.0; 4],
+                ground_premul: [0.0; 4],
             }],
             style_meta: ScatterStyleMapMeta {
                 style_count: 1,
@@ -3363,6 +3455,8 @@ fn style_cross_product_extent_is_conservative() {
             },
         }),
         size_map: None,
+        outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+        outlined: false,
     };
     let extent = style_max_extent("s", &scatter).unwrap();
     assert_eq!(extent, 10.0 * MAX_SHAPE_SCALE);
@@ -3487,9 +3581,14 @@ fn assembled_pick_shaders_start_with_the_core_and_use_every_fragment() {
             assert_eq!(last, "gpu_pick/exact_entry.wgsl", "{shader:?}");
         }
     }
-    // The nearest-datum modules (#381) start with the core too and end with
-    // the kernel.
-    for (label, by_set) in [super::NEAREST_PICK_MODULE, super::NEAREST_PICK_3D_MODULE] {
+    // The nearest-datum modules (#381, the molecule bonds' #560) start with
+    // the core too and end with the kernel.
+    for (label, by_set) in [
+        super::NEAREST_PICK_MODULE,
+        super::NEAREST_PICK_3D_MODULE,
+        super::NEAREST_PICK_BOND_3D_MODULE,
+        super::NEAREST_PICK_GENOMIC_MODULE,
+    ] {
         let fragments = by_set.full.fragments;
         assert_eq!(fragments[0], "gpu_pick/core.wgsl", "{label}");
         assert_eq!(
@@ -3499,10 +3598,49 @@ fn assembled_pick_shaders_start_with_the_core_and_use_every_fragment() {
         );
         used.extend(fragments.iter().copied());
     }
+    // The region selection module (#684) places points as the flat
+    // nearest-datum pick does and ends with its own kernel.
+    #[cfg(feature = "region_select")]
+    {
+        let (label, by_set) = super::REGION_SELECT_MODULE;
+        let fragments = by_set.full.fragments;
+        assert_eq!(fragments[0], "gpu_pick/core.wgsl", "{label}");
+        assert!(
+            fragments.contains(&"gpu_pick/nearest_project_2d.wgsl"),
+            "{label}"
+        );
+        assert_eq!(
+            *fragments.last().unwrap(),
+            "gpu_pick/region_entry.wgsl",
+            "{label}"
+        );
+        used.extend(fragments.iter().copied());
+    }
+    // A series on a genomic axis (#645) selects through the genomic
+    // nearest pick's placement with the same kernel.
+    #[cfg(all(feature = "region_select", feature = "genomic"))]
+    {
+        let (label, by_set) = super::REGION_SELECT_GENOMIC_MODULE;
+        let fragments = by_set.full.fragments;
+        assert_eq!(fragments[0], "gpu_pick/core.wgsl", "{label}");
+        assert!(
+            fragments.contains(&"gpu_pick/nearest_project_genomic.wgsl"),
+            "{label}"
+        );
+        assert_eq!(
+            *fragments.last().unwrap(),
+            "gpu_pick/region_entry.wgsl",
+            "{label}"
+        );
+    }
     for entry in std::fs::read_dir(&dir).unwrap() {
         let name = entry.unwrap().file_name().into_string().unwrap();
         // The pick modules' Rust files share this directory with the fragments.
         if !name.ends_with(".wgsl") {
+            continue;
+        }
+        // Without its feature the region kernel is built into no module.
+        if cfg!(not(feature = "region_select")) && name == "region_entry.wgsl" {
             continue;
         }
         assert!(
@@ -3520,9 +3658,10 @@ fn assembled_pick_shaders_start_with_the_core_and_use_every_fragment() {
 /// (its uniform takes the binding the pick's pool holds), `style.wgsl` (the
 /// pick reads its own style rows), `arc_walk.wgsl` (the arc-driven passes'
 /// group 3), `project_3d.wgsl` (the camera of a 3D chart, whose marks
-/// the 1×1 ID pick answers, #132) and `data_pick.wgsl` (the typed data
-/// pick's query, which the line module's parallel row pick reads, #141)
-/// are the draw's alone.
+/// the 1×1 ID pick answers, #132), `data_pick.wgsl` (the typed data
+/// pick's query, which the line module's parallel row pick reads, #141),
+/// and `view_depth.wgsl` and `depth_cue.wgsl` (the 3D composite's depth
+/// cue, #564) are the draw's alone.
 #[test]
 fn pick_modules_splice_their_draw_modules_common_fragments() {
     use std::collections::BTreeSet;
@@ -3532,13 +3671,19 @@ fn pick_modules_splice_their_draw_modules_common_fragments() {
     // markers and strokes are picked by `surface_pick` through the draw's
     // own 3D entries, never by this scan. And `data_pick.wgsl`: the line
     // module's `pick_parallel` is a typed data pick (`gpu_data_pick`), and
-    // a parallel row is never a point of this scan.
-    const DRAW_ONLY: [&str; 5] = [
+    // a parallel row is never a point of this scan. The depth cue and its
+    // linear depth (#564) colour the 3D composite only. A fill pattern
+    // (#901) only decides which pixels of a fill take ink: the pick answers
+    // for the whole filled shape, as the bar pick does for hatched bars.
+    const DRAW_ONLY: [&str; 8] = [
         "data_render/common/transform.wgsl",
         "data_render/common/style.wgsl",
         "data_render/common/arc_walk.wgsl",
         "data_render/common/project_3d.wgsl",
         "data_render/common/data_pick.wgsl",
+        "data_render/common/view_depth.wgsl",
+        "data_render/common/depth_cue.wgsl",
+        "data_render/common/fill_pattern.wgsl",
     ];
     let common = |fragments: &[&'static str]| -> BTreeSet<&'static str> {
         fragments
@@ -3571,6 +3716,9 @@ fn pick_modules_splice_their_draw_modules_common_fragments() {
             assert!(draw("bar").contains("data_render/common/category_jitter.wgsl"));
             expected.insert("data_render/common/category_jitter.wgsl");
         }
+        // Every pick shader reads its columns from the pool through their
+        // headers (#630); a vertex-buffer draw module binds them instead.
+        expected.insert("data_render/common/column_lanes.wgsl");
         assert!(!expected.is_empty(), "{shader:?}");
         assert_eq!(
             common(shader.fragments()),
@@ -3591,7 +3739,7 @@ fn device_limit_check_covers_the_exact_pass_bindings() {
     assert_eq!(EXACT_LAYOUT.len(), 3);
     for shader in PickShader::EXACT {
         let source = shader.source();
-        let module = wgpu::naga::front::wgsl::parse_str(source).unwrap();
+        let module = wgpu::naga::front::wgsl::parse_str(&source).unwrap();
         let info = Validator::new(ValidationFlags::all(), Capabilities::all())
             .validate(&module)
             .unwrap();

@@ -1276,3 +1276,68 @@ fn a_colour_mapped_parallel_subplot_reads_its_own_colorbar() {
         "{error}"
     );
 }
+
+/// A row set redraws its rows (#651) exactly as the same row picked, at 1x
+/// and 2x; a set of several rows draws each, and a row past the series
+/// draws nothing.
+#[test]
+fn highlighted_rows_redraw_as_the_picked_row() {
+    let mut r = renderer();
+    let chart = renderer::Chart::new(bare_config());
+    let columns = upload(&mut r, "rows", &ROWS);
+    let series = vec![series("rows", &columns, RED, None)];
+    harness::assert_highlight_draws_as_picked(
+        &mut r,
+        &chart,
+        &series,
+        "rows",
+        &[2],
+        harness::RowRefs::Points,
+    );
+    let draw = |r: &mut Renderer, rows: &[u32]| {
+        r.upsert_row_set(
+            "set",
+            &renderer::RowSetSource {
+                rows: &rows.to_vec(),
+            },
+        )
+        .unwrap();
+        let linked = [series[0].clone().with_highlight_rows(Some("set".into()))];
+        r.export_rgba(
+            renderer::ExportSource::chart(&chart, &linked),
+            renderer::ExportOptions::panel(1.0),
+        )
+        .block_on()
+        .unwrap()
+        .rgba
+    };
+    let both = draw(&mut r, &[0, 2, 7]);
+    assert!(both != draw(&mut r, &[2]), "row 0 draws too");
+    assert!(both != draw(&mut r, &[0]), "row 2 draws too");
+    assert!(
+        both == draw(&mut r, &[2, 0]),
+        "the set's order changes nothing"
+    );
+}
+
+/// A picked row's outline and a row set's outlines are as wide in logical
+/// pixels in a 2x export as at 1x: `picked_data` widths arrive scaled with
+/// the config and are not scaled again.
+#[test]
+fn row_highlights_keep_their_width_at_2x() {
+    let mut r = renderer();
+    let columns = upload(&mut r, "rows", &ROWS);
+    harness::check_highlight_scales(
+        "parallel",
+        &mut r,
+        &bare_config(),
+        &series("rows", &columns, RED, None),
+        &[],
+        PickedDataRef::Point {
+            source_id: None,
+            series_id: "rows".into(),
+            point_index: 0,
+        },
+        Some(&[0, 1]),
+    );
+}

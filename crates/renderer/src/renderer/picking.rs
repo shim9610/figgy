@@ -12,6 +12,8 @@ mod entry;
 mod nearest;
 mod picker;
 mod plan;
+#[cfg(feature = "region_select")]
+mod region;
 
 pub(super) use descriptors::*;
 pub(super) use energy_levels::*;
@@ -74,6 +76,69 @@ impl GpuPickRequest {
             ..self
         }
     }
+}
+
+/// The piece of a broken data area whose markers a cursor at `[x, y]`
+/// picks when the panel draws markers whole past the plot edge (#895): the
+/// piece it is in, else the nearest one (the gaps and the axis bands show
+/// only the markers that reach there from a piece).
+fn whole_marker_piece(pieces: &super::composite::DataPieces, [x, y]: [f32; 2]) -> usize {
+    let distance = |r: &Rect| {
+        let dx = (r.x as f32 - x).max(x - (r.x + r.width) as f32).max(0.0);
+        let dy = (r.y as f32 - y).max(y - (r.y + r.height) as f32).max(0.0);
+        dx * dx + dy * dy
+    };
+    pieces
+        .rects()
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| distance(a).total_cmp(&distance(b)))
+        .map_or(0, |(k, _)| k)
+}
+
+/// The marker window (#895) the point pick of `panel` reads for `request`
+/// (before [`pick_request_outside_gaps`] moves it): on a broken axis the
+/// band of the piece the cursor picks in, moved back by that piece's
+/// shift as the cursor is; else `transform`'s own.
+fn pick_marker_window(
+    panel: &Config,
+    request: &GpuPickRequest,
+    transform: &crate::data_render::ScatterTransform,
+) -> [f32; 4] {
+    let Ok(area) = panel.data_area() else {
+        return transform.marker_window;
+    };
+    let pieces = super::composite::DataPieces::of(panel, area.0);
+    if !pieces.whole_markers() || pieces.rects().len() <= 1 {
+        return transform.marker_window;
+    }
+    let k = whole_marker_piece(&pieces, request.canvas_position_px);
+    let [sx, sy] = pieces.shifts()[k];
+    let [x0, x1, y0, y1] = pieces.bands()[k];
+    transform.marker_window_of([x0 - sx, x1 - sx, y0 - sy, y1 - sy])
+}
+
+/// [`pick_request_outside_gaps`] for the point pick: when `panel` draws
+/// markers whole past the plot edge on a broken axis (#895), they reach
+/// into the gaps and past the data area, so a cursor there picks as in the
+/// nearest piece, whose markers are the only ones drawn there; the ink
+/// read keeps any other mark from answering there.
+fn pick_request_for_markers(panel: &Config, request: GpuPickRequest) -> GpuPickRequest {
+    if let Ok(area) = panel.data_area() {
+        let pieces = super::composite::DataPieces::of(panel, area.0);
+        if pieces.whole_markers() && pieces.rects().len() > 1 {
+            let [x, y] = request.canvas_position_px;
+            let shift = pieces.shifts()[whole_marker_piece(&pieces, [x, y])];
+            return GpuPickRequest {
+                canvas_position_px: [
+                    x - (shift[0] * f64::from(area.0.width)) as f32,
+                    y + (shift[1] * f64::from(area.0.height)) as f32,
+                ],
+                ..request
+            };
+        }
+    }
+    pick_request_outside_gaps(panel, request).0
 }
 
 /// `request` as the pick of `panel` (the active layer's panel as displayed)

@@ -884,9 +884,10 @@ enum Case {
     One,
     Equal,
     NanInf,
-    /// 1e300: past the f32 range the column pool's value pairs hold.
+    /// 1e300: past the f32 range the column pool's value pairs hold, so
+    /// the upload is refused (#609).
     Huge,
-    /// 1e-300: below it.
+    /// 1e-300: below it, refused the same way.
     Tiny,
     /// 1e30 and 1e-30: large and small, inside it.
     Large,
@@ -1167,10 +1168,10 @@ fn edge_case(h: &mut Harness<'_, Edge>, case: Case) -> Result<Vec<String>, Strin
         h.state().kind,
         EdgeKind::Line | EdgeKind::Points | EdgeKind::Band | EdgeKind::Candles
     );
-    // The pool holds each value as an f32 pair (`split_f64_to_f32_pair`):
-    // magnitudes past f32 read as infinite or zero, a renderer limit
-    // reported with this test, so `Huge` and `Tiny` check only that
-    // nothing panics and the bounds stay valid.
+    // The pool holds each value as an f32 pair (`split_f64_to_f32_pair`)
+    // and refuses magnitudes past f32 (#609), so `Huge` and `Tiny` check
+    // only that nothing panics, the bounds stay valid and the widget
+    // reports the refusal.
     let representable = !matches!(case, Case::Huge | Case::Tiny);
     if has_x
         && representable
@@ -1253,6 +1254,10 @@ fn edge_case(h: &mut Harness<'_, Edge>, case: Case) -> Result<Vec<String>, Strin
 /// finite, nonnegative values, a DataLess limit), and a radar polygon holds
 /// one value per category the host named.
 fn expected_error(kind: EdgeKind, case: Case, error: &str) -> bool {
+    // A value outside f32's range is refused at upload (#609).
+    if matches!(case, Case::Huge | Case::Tiny) && error.contains("outside the f32 range") {
+        return true;
+    }
     match kind {
         EdgeKind::Pie => error.contains("radial chart"),
         EdgeKind::Radar => {

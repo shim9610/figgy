@@ -673,6 +673,112 @@ fn value_labels_sit_past_the_arc_or_at_the_middle_radius() {
     }
 }
 
+/// An automatic label of a grouped wedge that reaches the ring would stand
+/// on the angular category labels past it (#714): it goes inside the wedge
+/// where it fits and its colour (the tick label colour) reads on a light
+/// fill, and is hidden over a dark one. Shorter wedges keep it past the
+/// arc, an explicit `Outside` keeps it there, and a dragged automatic label
+/// keeps the place its offset was measured from.
+#[test]
+fn automatic_labels_of_wedges_at_the_ring_stay_off_the_category_ring() {
+    const LIGHT: Color = Color::from_rgb8(254, 183, 85);
+    let mut r = renderer(&[("one", &ONE), ("two", &TWO)]);
+    let chart = chart(CategoryBarMode::Grouped, 4, (0.0, 20.0));
+    let (centre, _, _) = geometry(&chart, 1.0);
+    let labelled = |placement: CategoryBarLabels, offset: [f32; 2], colors: [Color; 2]| {
+        let mut s = [bars("one", colors[0]), bars("two", colors[1])];
+        for series in &mut s {
+            let DataRenderType::CategoryBars(CategoryBarSeries { labels, .. }) =
+                &mut series.render_type
+            else {
+                unreachable!()
+            };
+            labels.placement = placement;
+            labels.text = (0..4).map(|k| format!("{}", 10 * (k + 1))).collect();
+            labels.offsets = vec![offset; 4];
+        }
+        s
+    };
+    let auto = |r: &mut Renderer, colors| {
+        export(
+            r,
+            &chart,
+            &labelled(CategoryBarLabels::Auto, [0.0; 2], colors),
+            1.0,
+        )
+    };
+    let dark = auto(&mut r, [RED, BLUE]);
+    save("rose-labels-auto-at-ring-dark", &dark);
+    let light = auto(&mut r, [LIGHT, LIGHT]);
+    save("rose-labels-auto-at-ring-light", &light);
+    let outside = export(
+        &mut r,
+        &chart,
+        &labelled(CategoryBarLabels::Outside, [0.0; 2], [RED, BLUE]),
+        1.0,
+    );
+    let dragged = export(
+        &mut r,
+        &chart,
+        &labelled(CategoryBarLabels::Auto, [0.0, 0.5], [RED, BLUE]),
+        1.0,
+    );
+    for k in 0..4 {
+        for (m, value) in [(0, ONE[k]), (1, TWO[k])] {
+            let mid = mid_angle(&chart, 1.0, k, m, 2);
+            let r_end = radius_px(&chart, 1.0, value);
+            let past = at(centre, mid, r_end + 14.0);
+            let middle = at(centre, mid, r_end * 0.5);
+            let what = format!("category {k} member {m}");
+            if value >= 20.0 {
+                for img in [&dark, &light] {
+                    assert!(
+                        !any_within(img, past, 8.0, is_dark),
+                        "{what}: no automatic label past the ring"
+                    );
+                }
+                assert!(
+                    !any_within(&dark, middle, 12.0, is_light)
+                        && !any_within(&dark, middle, 12.0, is_dark),
+                    "{what}: no automatic label moved inside a dark wedge"
+                );
+                // At its middle radius, or just inside the arc where the
+                // edge of the data area already turned it back.
+                assert!(
+                    any_within(&light, middle, 12.0, is_dark)
+                        || any_within(&light, at(centre, mid, r_end - 24.0), 12.0, is_dark),
+                    "{what}: the automatic label inside a light wedge"
+                );
+                // Past the ring, or just inside the arc where the edge of
+                // the data area turns it back, as before #714.
+                let at_the_end = |img: &RasterImage| {
+                    any_within(img, past, 14.0, is_dark)
+                        || any_within(img, at(centre, mid, r_end - 24.0), 12.0, is_dark)
+                };
+                assert!(
+                    at_the_end(&outside),
+                    "{what}: an explicit outside label stays at the ring"
+                );
+                assert!(
+                    at_the_end(&dragged),
+                    "{what}: a dragged label stays where it was dragged from"
+                );
+            } else {
+                for img in [&dark, &light] {
+                    assert!(
+                        any_within(img, past, 14.0, is_dark),
+                        "{what}: a shorter wedge keeps its label past the arc"
+                    );
+                    assert!(
+                        !any_within(img, middle, 6.0, is_dark),
+                        "{what}: no label inside a shorter wedge"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// A polar subplot draws its own rose where the subplot is, and nothing
 /// of it in the parent's panel.
 #[test]
@@ -880,4 +986,47 @@ fn a_four_thousand_category_rose_of_four_stacked_series_draws_and_picks() {
         "rose of {N} categories x 4 series at {SIDE}x{SIDE}: draw {:?}, pick {:?}",
         drawn, picked
     );
+}
+
+/// Wedges that meet tile the circle at any width (#666): a rose of a
+/// quarter million full-slot categories, no gap, leaves no pixel of its
+/// disc empty. Each wedge's coverage tests a sample's angle half-open
+/// against the wedge's exact ends, the same bits as its neighbour's; the
+/// sector's edge lines, from each wedge's own sines and cosines, disagreed
+/// at the shared end by the sine's error, which DX12 allows up to 0.0008
+/// and WARP reaches: there such a rose drew speckled, though lavapipe's
+/// exact sines hid it.
+#[test]
+fn meeting_wedges_tile_the_disc_at_any_width() {
+    const N: usize = 1 << 18;
+    let values = vec![10.0; N];
+    let mut r = renderer(&[("one", &values)]);
+    let mut chart = chart(CategoryBarMode::Grouped, N, (0.0, 10.0));
+    {
+        let config = chart.config_mut();
+        config.bottom_x.label_style.visible = false;
+        let groups = config.bar_groups_mut();
+        groups.group_width = 1.0;
+        groups.bar_gap = 0.0;
+    }
+    let img = export(&mut r, &chart, &[bars("one", RED)], 1.0);
+    save("rose-meeting-wedges", &img);
+    let (centre, ring, _) = geometry(&chart, 1.0);
+    // Every sample of a pixel belongs to one wedge, but several wedges
+    // share a pixel there and blend their coverage over one another: four
+    // wedges of one sample each leave 1 − 0.75⁴ of the pixel, alpha 174.
+    // An empty sample (the old speckle) leaves less, an empty pixel none.
+    let covered = |p: [u8; 4]| p[0] > 200 && p[1] < 60 && p[2] < 60 && p[3] >= 170;
+    for k in 0..720 {
+        let a = (k as f64 * 0.5 + 0.25).to_radians();
+        for f in [0.3, 0.5, 0.7, 0.9] {
+            let p = at(centre, a, ring * f);
+            assert!(
+                covered(pixel(&img, p)),
+                "{:?} at {p:?}, {} degrees, {f} of the ring",
+                pixel(&img, p),
+                k as f64 * 0.5 + 0.25
+            );
+        }
+    }
 }

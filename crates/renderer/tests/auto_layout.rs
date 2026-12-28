@@ -1078,3 +1078,61 @@ fn a_scaled_subplots_decorations_are_hit_and_dragged_where_they_are_drawn() {
     let smaller = bounds(&doc, "subplot_0:chart_title");
     assert!(larger.height > smaller.height, "{larger:?} {smaller:?}");
 }
+
+/// Room below the bottom axis title of `c`, in pixels.
+fn room_below_x_title(c: &Config) -> f32 {
+    use renderer::SelectionGeometry as _;
+    let measure = renderer::CpuTextMeasure::for_style(&c.draw_style);
+    let title = renderer::AxisTitleElement { side: Side::Bottom }
+        .bounds(c, &measure)
+        .expect("x title");
+    c.chart_area.0.height as f32 - title.y - title.height
+}
+
+fn treatment_chart(width: u32) -> renderer::Chart {
+    let mut chart = renderer::Chart::sized(width, 480)
+        .with_x_title("Treatment")
+        .with_y_title("Response");
+    chart.with_decoration_change(|c| {
+        let names = [
+            "Vehicle",
+            "Low dose",
+            "High dose",
+            "Recovery",
+            "Washout",
+            "Control",
+        ];
+        c.bottom_x.categories = Some(
+            names
+                .iter()
+                .enumerate()
+                .map(|(i, name)| renderer::config::Category::new(i.to_string(), *name))
+                .collect(),
+        );
+    });
+    chart
+}
+
+/// The fit places an axis title from what the chart is, not from what it
+/// was (#897): category labels that take two rows at 500 px and in a first
+/// pass at 620 px, and one row at 700 px, leave the title's edge padding
+/// below it in every case, as a chart fitted at 700 px from the start.
+#[test]
+fn a_title_placed_beside_taller_labels_is_placed_again() {
+    let fitted = |mut chart: renderer::Chart| {
+        chart.fit_layout();
+        chart
+    };
+    let fresh = room_below_x_title(fitted(treatment_chart(700)).config());
+    assert!(fresh > 5.0, "the padding below a fresh fit: {fresh}");
+    let one_call = room_below_x_title(fitted(treatment_chart(620)).config());
+    let mut wider = fitted(treatment_chart(500));
+    wider.with_decoration_change(|c| c.chart_area.0.width = 700);
+    let widened = room_below_x_title(fitted(wider).config());
+    for (what, room) in [("620 px", one_call), ("500 px made 700 px wide", widened)] {
+        assert!(
+            (room - fresh).abs() < 1.0,
+            "{what}: {room:.2} px below the title, {fresh:.2} at 700 px"
+        );
+    }
+}

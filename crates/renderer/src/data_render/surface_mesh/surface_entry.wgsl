@@ -26,6 +26,8 @@ struct SurfaceOut {
     /// `(index, 0)`.
     @location(2) @interpolate(flat) quad: vec2<u32>,
     @location(3) normal: vec3<f32>,
+    /// The picked patch's sample (a grid's `(i, j)`) for `vs_selected`.
+    @location(4) @interpolate(flat) picked: vec2<u32>,
 };
 
 fn surface_hidden() -> SurfaceOut {
@@ -35,6 +37,7 @@ fn surface_hidden() -> SurfaceOut {
     out.frac = vec3<f32>(0.0);
     out.quad = vec2<u32>(0u);
     out.normal = vec3<f32>(0.0, 0.0, 1.0);
+    out.picked = vec2<u32>(0u);
     return out;
 }
 
@@ -45,6 +48,7 @@ fn surface_out(v: SurfaceVertex, pos: vec4<f32>) -> SurfaceOut {
     out.frac = v.frac;
     out.quad = v.quad;
     out.normal = v.normal;
+    out.picked = v.picked;
     return out;
 }
 
@@ -72,7 +76,8 @@ fn surface_color(in: SurfaceOut, emphasis: f32) -> vec4<f32> {
         let p = box_space_point(in.t);
         let tangent = normalize(vec3<f32>(1.0, 0.0, 0.0) - n * n.x + vec3<f32>(0.0, 1e-6, 0.0));
         rgb = material_surface(surface.material, rgb, p, n, view3d.eye.xyz,
-            view3d.light.xyz, tangent, vec2<f32>(p.y, p.x), view3d.flags.z);
+            view3d.light.xyz, tangent, vec2<f32>(p.y, p.x), view3d.flags.z,
+            surface.display_scale);
     }
     rgb = min(rgb + vec3<f32>(emphasis), vec3<f32>(1.0));
     var color = vec4<f32>(rgb * alpha, alpha);
@@ -92,7 +97,7 @@ fn fs_main(in: SurfaceOut) -> @location(0) vec4<f32> {
     if (!box_visible(in.t)) {
         discard;
     }
-    return surface_color(in, 0.0);
+    return depth_cue(surface_color(in, 0.0), in.pos.z);
 }
 
 /// The ID pick: what the input names for the pixel's fragment (the series,
@@ -106,7 +111,9 @@ fn fs_pick(in: SurfaceOut) -> @location(0) vec4<u32> {
 }
 
 /// The picked patch's instances: the input's `surface_selected_vertex`
-/// places instance `k`'s vertex, or hides it.
+/// places instance `k`'s vertex, or hides it. A highlight's style
+/// (`SELECTION_ROWS_SHAPE`, #651) draws the patch of every row of its row
+/// set instead, the set read in place (`surface_selected_vertex`).
 @vertex
 fn vs_selected(@builtin(instance_index) k: u32, @builtin(vertex_index) vertex: u32) -> SurfaceOut {
     let v = surface_selected_vertex(k, vertex);

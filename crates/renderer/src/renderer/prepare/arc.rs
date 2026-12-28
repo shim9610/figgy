@@ -46,8 +46,13 @@ pub(in crate::renderer) struct ArcResultKey {
     /// A ternary line's third component or a 3D line's height: its element
     /// base and allocation epoch (the chord lengths are measured through it).
     pub(in crate::renderer) c: Option<(u32, u64)>,
+    /// A genomic line's axis and the issued stamp of the start table it was
+    /// measured through (#645): an order, hide, gap or length edit
+    /// rewrites the table and moves every sample.
+    pub(in crate::renderer) genomic: Option<(u32, u64)>,
     /// A 3D line's camera (#132): the projected chords change with it.
-    pub(in crate::renderer) view3d_bits: Option<[u32; 52]>,
+    pub(in crate::renderer) view3d_bits:
+        Option<[u32; std::mem::size_of::<data_render::surface_mesh::View3dGpu>() / 4]>,
     pub(in crate::renderer) star_pitch_bits: Option<u32>,
     /// Step interpolation mode: a stepped path has a different arc length.
     pub(in crate::renderer) step_mode: u32,
@@ -59,19 +64,37 @@ pub(in crate::renderer) struct ArcResultKey {
 pub(in crate::renderer) enum ArcThird<'a> {
     Ternary(&'a str),
     Height(&'a str, &'a data_render::surface_mesh::View3dGpu),
+    /// A genomic line's segment column, its axis (0 = x, 1 = y) and the
+    /// panel's start table: its stamp and buffer (#645).
+    #[cfg_attr(not(feature = "genomic"), allow(dead_code))]
+    /// Its last field: whether an axis of the table compresses (#670).
+    Genomic(&'a str, u32, u64, &'a wgpu::Buffer, bool),
 }
 
 impl<'a> ArcThird<'a> {
     fn column(self) -> &'a str {
         match self {
-            ArcThird::Ternary(id) | ArcThird::Height(id, _) => id,
+            ArcThird::Ternary(id) | ArcThird::Height(id, _) | ArcThird::Genomic(id, ..) => id,
         }
     }
 
     fn camera(self) -> Option<&'a data_render::surface_mesh::View3dGpu> {
         match self {
             ArcThird::Height(_, camera) => Some(camera),
-            ArcThird::Ternary(_) => None,
+            ArcThird::Ternary(_) | ArcThird::Genomic(..) => None,
+        }
+    }
+
+    fn genomic(self) -> Option<data_render::line_arc::ArcGenomic<'a>> {
+        match self {
+            ArcThird::Genomic(_, axis, _, starts, compressed) => {
+                Some(data_render::line_arc::ArcGenomic {
+                    starts,
+                    axis,
+                    compressed,
+                })
+            }
+            ArcThird::Ternary(_) | ArcThird::Height(..) => None,
         }
     }
 }
@@ -103,6 +126,35 @@ pub(in crate::renderer) fn series_arc_need(
         || arrow_pitch.is_some()
         || (style_variant(style).is_some_and(|v| v.needs_arc_prefix) && line);
     (wanted, line, arrow_pitch)
+}
+
+/// A genomic line's arc input (#645): its segment column, its axis and the
+/// panel's start table. `None` for a line on no genomic axis, and without
+/// the `genomic` feature.
+#[cfg_attr(not(feature = "genomic"), allow(unused_variables))]
+fn genomic_arc_third<'a>(cfg: &'a SeriesConfig, item: &'a PanelDraw<'_>) -> Option<ArcThird<'a>> {
+    #[cfg(feature = "genomic")]
+    {
+        let starts = item
+            .view
+            .genomic
+            .as_ref()
+            .filter(|starts| starts.matches(item.chart_config))?;
+        let (column, axis) = match (&cfg.x_segment_column, &cfg.y_segment_column) {
+            (Some(x), None) => (x.as_str(), 0),
+            (None, Some(y)) => (y.as_str(), 1),
+            _ => return None,
+        };
+        Some(ArcThird::Genomic(
+            column,
+            axis,
+            starts.stamp(),
+            starts.buffer(),
+            data_render::genomic_compressed(item.chart_config),
+        ))
+    }
+    #[cfg(not(feature = "genomic"))]
+    None
 }
 
 impl PrepareContext<'_> {
@@ -159,7 +211,9 @@ impl PrepareContext<'_> {
                                 _,
                             ) => Some(ArcThird::Ternary(c_column.as_str())),
                             (_, Some(z), Some(camera)) => Some(ArcThird::Height(z, camera)),
-                            _ => None,
+                            // A genomic line is measured on its genomic
+                            // axis (#645).
+                            _ => genomic_arc_third(cfg, item),
                         },
                         &t,
                         if line {
@@ -194,8 +248,8 @@ impl PrepareContext<'_> {
         let (Some(x), Some(y)) = (self.pool.slot(x_id), self.pool.slot(y_id)) else {
             return Ok(None);
         };
-        let (x_offset, x_len) = (x.offset, x.len_values);
-        let (y_offset, y_len) = (y.offset, y.len_values);
+        let (x_offset, x_len) = (x.values_offset(), x.len_values);
+        let (y_offset, y_len) = (y.values_offset(), y.len_values);
         let n = x_len.min(y_len);
         if n < 2 {
             return Ok(None);
@@ -209,17 +263,18 @@ impl PrepareContext<'_> {
         Ok(Some((x_base, y_base, n)))
     }
 
-    /// A transform that holds axis cuts, a probability scale or polar
-    /// coordinates is read by the full modules only (#299). Every entry admits its charts before it reaches a scan
-    /// (`Renderer::admit_full_shaders`); one that did not fails here instead of
+    /// A transform that holds axis cuts, a probability or Web Mercator scale
+    /// or polar coordinates is read by a set that holds them only (#299).
+    /// Every entry admits its charts before it reaches a scan
+    /// (`Renderer::admit_shaders`); one that did not fails here instead of
     /// measuring the path without them.
     pub(in crate::renderer) fn require_full_shaders(
         &self,
         transform: &data_render::ScatterTransform,
     ) -> Result<()> {
-        if transform.needs_full_shaders() && self.pipelines.shaders.set == ShaderSet::Basic {
+        if self.pipelines.shaders.set < transform.shader_set_needed() {
             return Err(FiggyError::internal(
-                "a transform with axis cuts, a probability scale or polar coordinates is read with the full shaders",
+                "a transform with axis cuts, a probability or Web Mercator scale or polar coordinates is read with a shader set that holds them",
             ));
         }
         Ok(())
@@ -277,7 +332,7 @@ impl PrepareContext<'_> {
                     return Ok(None);
                 }
                 Some((
-                    lane_u32(slot.offset / 4, "line arc third column lane")?,
+                    lane_u32(slot.values_offset() / 4, "line arc third column lane")?,
                     epoch,
                 ))
             }
@@ -315,6 +370,10 @@ impl PrepareContext<'_> {
             break_transform_bits,
             probability_transform_bits,
             c,
+            genomic: match third {
+                Some(ArcThird::Genomic(_, axis, stamp, ..)) => Some((axis, stamp)),
+                _ => None,
+            },
             view3d_bits: third
                 .and_then(|third| third.camera())
                 .map(|camera| bytemuck::cast(*camera)),
@@ -369,6 +428,16 @@ impl PrepareContext<'_> {
                 &mut |_| {},
             );
         }
+        // Only a genomic line measures through the start table (#645).
+        #[cfg(feature = "genomic")]
+        if let Some(genomic) = third.and_then(|third| third.genomic()) {
+            arc_pipelines.ensure_seg_init_genomic(
+                &self.device,
+                self.pipeline_cache.as_ref(),
+                &mut |_| {},
+                genomic.compressed,
+            );
+        }
         let arc_pipelines: &data_render::line_arc::ArcScanPipelines = arc_pipelines;
         let scratch = data_render::line_arc::ArcScratch::build(
             &self.device,
@@ -384,6 +453,7 @@ impl PrepareContext<'_> {
             step_mode,
             c.map_or(0, |(base, _)| base),
             camera,
+            third.and_then(|third| third.genomic()),
         )?
         .ok_or(FiggyError::internal(
             "the arc scan has a dispatch grid (try_new rejects zero-limit adapters)",
@@ -451,7 +521,7 @@ impl Renderer {
         interpolation: LineInterpolation,
     ) -> Option<Result<PreparedArc>> {
         // As the frame, export and pick entries do for their charts (#299).
-        self.admit_full_shaders(t.needs_full_shaders());
+        self.admit_shaders(t.shader_set_needed());
         self.preparation_parts()
             .1
             .ensure_arc_prefix(series_id, x_id, y_id, None, t, star_pitch, interpolation)

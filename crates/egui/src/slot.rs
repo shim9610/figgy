@@ -57,6 +57,33 @@ impl Target {
         }
     }
 
+    pub(crate) fn size_legend_selection(
+        self,
+        renderer: &Renderer,
+    ) -> renderer::Result<Option<renderer::size_legend::SizeLegendRef>> {
+        match self {
+            Self::Chart(id) => renderer
+                .chart(id)
+                .map(|chart| chart.size_legend_selection()),
+            Self::Monotonic(id) => renderer
+                .monotonic_chart_ref(id)
+                .map(|chart| chart.size_legend_selection()),
+        }
+    }
+
+    pub(crate) fn set_size_legend_selection(
+        self,
+        renderer: &mut Renderer,
+        part: Option<renderer::size_legend::SizeLegendRef>,
+    ) -> renderer::Result<()> {
+        match self {
+            Self::Chart(id) => renderer.chart_mut(id)?.set_size_legend_selection(part),
+            Self::Monotonic(id) => renderer
+                .monotonic_chart(id)?
+                .set_size_legend_selection(part),
+        }
+    }
+
     pub(crate) fn set_snap_guides(
         self,
         renderer: &mut Renderer,
@@ -213,6 +240,13 @@ pub(crate) struct WidgetSlot {
     pub(crate) full_reductions: u64,
     /// The picks the plot asked the renderer for (hover and press).
     pub(crate) picks: u64,
+    /// The rows a lasso or box selected, by series id (#684): the mask
+    /// the renderer read back, one bit per row, the only copy. Each
+    /// non-empty one is also uploaded as the row set the series
+    /// highlights (`region_row_set`).
+    pub(crate) regions: HashMap<String, renderer::RowSelection>,
+    /// The region selection changed this frame: reported once.
+    pub(crate) region_changed: bool,
     /// The viewport and frame the plot was last shown in.
     pub(crate) shown: crate::context::ShownAt,
     /// `.keep_alive(true)`: never evicted to make room.
@@ -250,13 +284,6 @@ pub(crate) struct WidgetSlot {
     pub(crate) annotations: Option<u64>,
     /// A 3D plot's builder camera last written (the user orbits from it).
     pub(crate) camera: Option<[f64; 3]>,
-    /// How far a 3D plot moved its colour bar toward the box
-    /// (`plot3d::fit_box_inset`), the camera it was measured at, and the
-    /// bar's offset it left: a different offset is the user's drag, which
-    /// stays.
-    pub(crate) box_inset: f32,
-    pub(crate) box_camera: Option<[f64; 3]>,
-    pub(crate) bar_offset: Option<f32>,
 }
 
 /// What a column was last uploaded from.
@@ -285,6 +312,8 @@ impl WidgetSlot {
             fits: 0,
             full_reductions: 0,
             picks: 0,
+            regions: HashMap::new(),
+            region_changed: false,
             shown: crate::context::ShownAt {
                 viewport: egui::ViewportId::ROOT,
                 frame: 0,
@@ -317,9 +346,6 @@ impl WidgetSlot {
             groups: HashMap::new(),
             annotations: None,
             camera: None,
-            box_inset: 0.0,
-            box_camera: None,
-            bar_offset: None,
         }
     }
 
@@ -350,6 +376,12 @@ impl WidgetSlot {
                 .and_then(|chart| chart.remove())
                 .map_err(Error::from),
         };
+        for series in self.regions.keys() {
+            let removed = renderer.remove_row_set(&region_row_set(self.target, series));
+            if first.is_ok() {
+                first = removed.map(drop).map_err(Error::from);
+            }
+        }
         for (column, generation) in &self.columns {
             let removed = if generation.record {
                 renderer.remove_record(column)
@@ -362,6 +394,17 @@ impl WidgetSlot {
         }
         first
     }
+}
+
+/// The row set column a lasso or box selection of `series` uploads, which
+/// the series highlights (`SeriesConfig::highlight_rows`): named by the
+/// chart, so it never meets a host column or another plot's set.
+pub(crate) fn region_row_set(target: Target, series: &str) -> String {
+    let chart = match target {
+        Target::Chart(id) => format!("{id:?}"),
+        Target::Monotonic(id) => format!("{id:?}"),
+    };
+    format!("egui_figure/region/{chart}/{series}")
 }
 
 /// The gesture a press started.
@@ -384,6 +427,8 @@ pub(crate) enum Gesture {
     },
     /// A bar's (or box's, range bar's, radar vertex's) value label.
     ValueLabel,
+    /// A part of the size legend (#798), which reads its series.
+    SizeLegend(renderer::size_legend::SizeLegendRef),
     /// A drag on the plot that pans the view.
     Pan,
     /// A press on the plot: a drag moves the plot area (`data_area`), a

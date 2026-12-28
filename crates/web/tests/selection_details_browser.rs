@@ -1,6 +1,5 @@
 #![cfg(target_arch = "wasm32")]
 
-use figgy::FiggyChart;
 use renderer::{
     Color, DataRenderType, HistogramSeries, SeriesConfig, VectorSeries,
     config::{DataSelectionsConfig, PickedDataRef},
@@ -8,6 +7,7 @@ use renderer::{
         BarOrientation, DataBarStyleConfig, VectorComponents, VectorPivot, VectorScale, VectorStyle,
     },
 };
+use support::PageChart;
 use wasm_bindgen_test::*;
 
 mod support;
@@ -42,7 +42,7 @@ fn histogram(id: &str, edges: &str, values: &str, orientation: BarOrientation) -
     .with_source_id(Some(format!("source-{id}")))
 }
 
-fn select(chart: &mut FiggyChart, reference: PickedDataRef) {
+fn select(chart: &mut PageChart, reference: PickedDataRef) {
     let mut config: renderer::Config =
         serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     config.picked_data = Some(DataSelectionsConfig::new().with_refs(vec![reference]));
@@ -53,8 +53,8 @@ fn select(chart: &mut FiggyChart, reference: PickedDataRef) {
 
 #[wasm_bindgen_test(async)]
 async fn histogram_selection_reads_live_gpu_bins_and_steps_in_both_orientations() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
-    assert!(details(&chart).await.is_null());
+    let mut chart = PageChart::create(canvas()).await.unwrap();
+    assert!(details(&mut chart).await.is_null());
     // Nonuniform edges and fractional heights distinguish bin values from
     // source sample counts. f64 edges exercise both halves of GPU hi/lo pairs.
     let origin = 1_000_000_000.125;
@@ -103,7 +103,7 @@ async fn histogram_selection_reads_live_gpu_bins_and_steps_in_both_orientations(
                 half: None,
             },
         );
-        let selected = details(&chart).await;
+        let selected = details(&mut chart).await;
         assert_eq!(selected["bin_start"], origin + 0.25);
         assert_eq!(selected["bin_end"], origin + 1.5);
         assert_eq!(selected["value"], 1.25);
@@ -111,10 +111,10 @@ async fn histogram_selection_reads_live_gpu_bins_and_steps_in_both_orientations(
         assert_eq!(selected["identity"]["kind"], "histogram_bin");
         assert_eq!(selected["identity"]["bin_index"], 1);
         assert!(chart.step_selection(bin_move.0, bin_move.1).unwrap());
-        assert_eq!(details(&chart).await["index"], 2);
+        assert_eq!(details(&mut chart).await["index"], 2);
         assert!(!chart.step_selection(bin_move.0, bin_move.1).unwrap());
         assert!(chart.step_selection(series_move.0, series_move.1).unwrap());
-        let selected = details(&chart).await;
+        let selected = details(&mut chart).await;
         assert_eq!(selected["series_id"], format!("short-{id}"));
         assert_eq!(selected["index"], 0);
         assert_eq!(selected["bin_start"], 0.0);
@@ -129,12 +129,12 @@ async fn histogram_selection_reads_live_gpu_bins_and_steps_in_both_orientations(
     chart
         .update_register_column_f64("short-heights", &[6.25])
         .unwrap();
-    assert_eq!(details(&chart).await["value"], 6.25);
+    assert_eq!(details(&mut chart).await["value"], 6.25);
 }
 
 #[wasm_bindgen_test(async)]
 async fn point_vector_selection_steps_along_its_anchors() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     // The u column is one value shorter, so the series draws three arrows.
     chart
         .register_column_f32("vx", &[0.0, 1.0, 2.0, 3.0])
@@ -184,20 +184,20 @@ async fn point_vector_selection_steps_along_its_anchors() {
             point_index: 0,
         },
     );
-    let point_index = |chart: &FiggyChart| -> serde_json::Value {
+    let point_index = |chart: &mut PageChart| -> serde_json::Value {
         let config: serde_json::Value =
             serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
         config["picked_data"]["refs"][0]["point_index"].clone()
     };
     assert!(chart.step_selection(1, 0).unwrap());
-    assert_eq!(point_index(&chart), 1);
+    assert_eq!(point_index(&mut chart), 1);
     assert!(chart.step_selection(1, 0).unwrap());
-    assert_eq!(point_index(&chart), 2);
+    assert_eq!(point_index(&mut chart), 2);
     // The last arrow is the last index every column has.
     assert!(!chart.step_selection(1, 0).unwrap());
-    assert_eq!(point_index(&chart), 2);
+    assert_eq!(point_index(&mut chart), 2);
     assert!(chart.step_selection(-1, 0).unwrap());
-    assert_eq!(point_index(&chart), 1);
+    assert_eq!(point_index(&mut chart), 1);
 }
 
 fn trace(id: &str) -> SeriesConfig {
@@ -220,7 +220,7 @@ fn trace(id: &str) -> SeriesConfig {
 #[wasm_bindgen_test(async)]
 async fn offset_lines_round_trip_hit_test_and_report_unshifted_values() {
     use renderer::data_config::LineOffsets;
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     chart
         .register_column_f64("ox", &[1.0, 3.0, 5.0, 7.0, 9.0])
         .unwrap();
@@ -292,12 +292,12 @@ async fn offset_lines_round_trip_hit_test_and_report_unshifted_values() {
             point_index: 3,
         },
     );
-    let selected = details(&chart).await;
+    let selected = details(&mut chart).await;
     assert_eq!(selected["x"], 7.0);
     assert_eq!(selected["y"], 4.0);
     // Stepping walks the source indices, unshifted.
     assert!(chart.step_selection(-1, 0).unwrap());
-    let selected = details(&chart).await;
+    let selected = details(&mut chart).await;
     assert_eq!(
         (selected["index"].clone(), selected["y"].clone()),
         (2.into(), 2.5.into())

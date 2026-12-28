@@ -6,7 +6,7 @@
 //! panel, [`emit_annotation_layer`] for the annotation layer, the radial
 //! chart's [`emit_decoration`](crate::radial) for its labels and title. The
 //! emits run on the same scaled, placed document as the PNG export
-//! ([`Renderer::prepare_export`]), and [`VectorSink`] hands each part to a
+//! ([`Renderer::prepare_export_frame`]), and [`VectorSink`] hands each part to a
 //! [`VectorOut`], the SVG or PDF writer, instead of painting it. So the
 //! decorations in the file are the drawn ones by construction.
 //!
@@ -40,7 +40,7 @@ use std::ops::Range;
 
 use swash::FontRef;
 
-use crate::annotation::{RasterRequest, emit_annotation_layer, pixel_space_for_config};
+use crate::annotation::{RasterRequest, emit_annotation_layer};
 use crate::axis_render::{draw_space_background, emit_chart_chrome};
 use crate::color::Color;
 use crate::config::{ColorBarOptions, Config, DrawStyle};
@@ -50,13 +50,24 @@ use crate::decoration_render::draw_colorbar_strip;
 use crate::error::{FiggyError, Result};
 use crate::layout::{Rect, RectF};
 use crate::raster::Canvas;
-use crate::renderer::{DataSteps, ExportFrame, RasterImage, Renderer};
+use crate::renderer::{DataSteps, ExportFrame, RasterImage, Renderer, VectorText};
 use crate::sink::{Border, PlacedText, Sink, Slot, StrokeStyle, TextRef};
 use crate::sketch::{DecoStroker, PathSegment};
 use crate::text_render::{FontPolicy, GlyphSink, place_plain_text, place_rich_text};
 
+mod marks;
 mod pdf;
 mod svg;
+#[cfg(feature = "vector-text")]
+mod text_fonts;
+
+pub use marks::VECTOR_MARKS_CHUNK_BYTES;
+#[cfg(feature = "radial")]
+pub(crate) use marks::straight;
+pub(crate) use marks::{
+    CHUNK_RECORDS, ChunkKind, HEADER_BYTES, HighlightPart, MarksViewport, RECORD_BYTES,
+    check_marks_series, write_chunk,
+};
 
 pub(crate) use pdf::PdfOut;
 pub(crate) use svg::SvgOut;
@@ -72,9 +83,74 @@ fn segment_is_finite(segment: &PathSegment) -> bool {
     }
 }
 
-/// The page size in points of a `logical` pixel size: 1 px = 0.75 pt.
-pub(crate) fn page_points(logical: (u32, u32)) -> [f32; 2] {
-    [logical.0 as f32 * 0.75, logical.1 as f32 * 0.75]
+/// A vector export's page in points (#904): its size and the rectangle
+/// the export's pixels fill on it, `[x, y, width, height]` with `y` from
+/// the top.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Page {
+    pub(crate) size: [f32; 2],
+    pub(crate) content: [f32; 4],
+}
+
+impl Page {
+    /// The page of an export of `logical` pixels on `paper`: the logical
+    /// size at 1 px = 0.75 pt without one, else the paper with the chart
+    /// scaled uniformly to fit and centred ([`crate::PaperSize`]).
+    pub(crate) fn on_paper(logical: (u32, u32), paper: Option<crate::PaperSize>) -> Result<Self> {
+        let Some(paper) = paper else {
+            return Ok(page_points(logical));
+        };
+        let (width, height) = (paper.width(), paper.height());
+        let valid = |side: f32| side.is_finite() && side > 0.0;
+        if !valid(width) || !height.is_none_or(valid) {
+            return Err(FiggyError::InvalidPaperSize { width, height });
+        }
+        let natural = page_points((logical.0.max(1), logical.1.max(1))).size;
+        let Some(height) = height else {
+            // As tall as the chart's aspect makes it: the chart fills it.
+            let size = [width, width * natural[1] / natural[0]];
+            if !valid(size[1]) {
+                return Err(FiggyError::InvalidPaperSize {
+                    width,
+                    height: Some(size[1]),
+                });
+            }
+            return Ok(Self {
+                size,
+                content: [0.0, 0.0, size[0], size[1]],
+            });
+        };
+        let fit = (width / natural[0]).min(height / natural[1]);
+        let drawn = [natural[0] * fit, natural[1] * fit];
+        Ok(Self {
+            size: [width, height],
+            content: [
+                (width - drawn[0]) * 0.5,
+                (height - drawn[1]) * 0.5,
+                drawn[0],
+                drawn[1],
+            ],
+        })
+    }
+
+    /// Points per physical pixel of an export of `size` pixels, along x
+    /// and y.
+    pub(crate) fn pixel_scale(&self, size: (u32, u32)) -> [f32; 2] {
+        [
+            self.content[2] / size.0.max(1) as f32,
+            self.content[3] / size.1.max(1) as f32,
+        ]
+    }
+}
+
+/// The page in points of a `logical` pixel size: 1 px = 0.75 pt, the
+/// drawing filling it.
+pub(crate) fn page_points(logical: (u32, u32)) -> Page {
+    let size = [logical.0 as f32 * 0.75, logical.1 as f32 * 0.75];
+    Page {
+        size,
+        content: [0.0, 0.0, size[0], size[1]],
+    }
 }
 
 /// How a path is painted. Strokes have butt caps, miter joins with limit 4
@@ -86,8 +162,394 @@ pub(crate) enum PathPaint<'a> {
         color: Color,
         width: f32,
         dash: &'a [f32],
+        /// Where along the dash pattern the path starts (SVG's
+        /// `stroke-dashoffset`, PDF's dash phase).
+        dash_offset: f32,
+        /// Round caps and joins, so the stroke covers every point within
+        /// half its width of the path: a distance band of the draw (#752).
+        /// Butt caps and miter joins otherwise.
+        round: bool,
     },
+    /// A fill pattern's lines or dots over the fill under it (#790): SVG
+    /// `<pattern>`, a PDF tiling pattern.
+    Pattern(FillTile),
 }
+
+/// A fill pattern (#790) as a tiling paint, in export pixels: what
+/// `fill_pattern_apply` (`fill_pattern.wgsl`) draws over a flat fill,
+/// as geometry. Lines run where the shader's coverage peaks: `Diagonal`
+/// along `x - y` constant and `AntiDiagonal` along `x + y` constant, one
+/// every `spacing` across them, through the render pixel origin.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FillTile {
+    /// The pattern's kind: `FillPatternKind` in declaration order from 1
+    /// (`fill_pattern_lanes`).
+    pub(crate) kind: u32,
+    /// The spacing across the lines and the line width (a dot's diameter).
+    pub(crate) spacing: f32,
+    pub(crate) width: f32,
+    /// The export pixel of render pixel 0, where a line and a dot lie.
+    pub(crate) origin: [f32; 2],
+    /// The lines' colour.
+    pub(crate) color: Color,
+}
+
+impl FillTile {
+    /// The tile's width and height: the spacing, or the spacing times √2
+    /// along the axes for diagonal lines.
+    pub(crate) fn size(&self) -> f32 {
+        if matches!(self.kind, 1 | 2 | 6) {
+            self.spacing * std::f32::consts::SQRT_2
+        } else {
+            self.spacing
+        }
+    }
+
+    /// Whether the tile draws anything a viewer can tile.
+    pub(crate) fn is_drawn(&self) -> bool {
+        (1..=7).contains(&self.kind)
+            && self.spacing.is_finite()
+            && self.spacing >= 1.0
+            && self.width.is_finite()
+            && self.width > 0.0
+            && self.origin.iter().all(|v| v.is_finite())
+            && self.color.a > 0.0
+    }
+
+    /// The tile's shapes in tile coordinates (`0..size` both ways, the
+    /// tile's corner on a line), one closed subpath each, filled by the
+    /// non-zero rule: what reaches past the tile is cut by its edge and
+    /// drawn again from the next tile.
+    pub(crate) fn path(&self, sink: &mut dyn FnMut(PathSegment)) {
+        let d = self.size();
+        let h = self.width * 0.5;
+        let quad = |sink: &mut dyn FnMut(PathSegment), q: [(f32, f32); 4]| {
+            sink(PathSegment::Move(q[0]));
+            for p in &q[1..] {
+                sink(PathSegment::Line(*p));
+            }
+            sink(PathSegment::Close);
+        };
+        let vertical = |sink: &mut dyn FnMut(PathSegment)| {
+            for c in [0.0, d] {
+                quad(
+                    sink,
+                    [
+                        (c - h, -1.0),
+                        (c + h, -1.0),
+                        (c + h, d + 1.0),
+                        (c - h, d + 1.0),
+                    ],
+                );
+            }
+        };
+        let horizontal = |sink: &mut dyn FnMut(PathSegment)| {
+            for c in [0.0, d] {
+                quad(
+                    sink,
+                    [
+                        (-1.0, c - h),
+                        (d + 1.0, c - h),
+                        (d + 1.0, c + h),
+                        (-1.0, c + h),
+                    ],
+                );
+            }
+        };
+        // Half the band's width along x: the band's half width over cos 45°.
+        let hx = h * std::f32::consts::SQRT_2;
+        let (lo, hi) = (-1.0, d + 1.0);
+        let diagonal = |sink: &mut dyn FnMut(PathSegment)| {
+            // x - y = c.
+            for c in [-d, 0.0, d] {
+                quad(
+                    sink,
+                    [
+                        (lo + c - hx, lo),
+                        (lo + c + hx, lo),
+                        (hi + c + hx, hi),
+                        (hi + c - hx, hi),
+                    ],
+                );
+            }
+        };
+        let anti = |sink: &mut dyn FnMut(PathSegment)| {
+            // x + y = c.
+            for c in [0.0, d, 2.0 * d] {
+                quad(
+                    sink,
+                    [
+                        (c - lo - hx, lo),
+                        (c - lo + hx, lo),
+                        (c - hi + hx, hi),
+                        (c - hi - hx, hi),
+                    ],
+                );
+            }
+        };
+        match self.kind {
+            1 => diagonal(sink),
+            2 => anti(sink),
+            3 => horizontal(sink),
+            4 => vertical(sink),
+            5 => {
+                vertical(sink);
+                horizontal(sink);
+            }
+            6 => {
+                diagonal(sink);
+                anti(sink);
+            }
+            7 => {
+                for c in [[0.0, 0.0], [d, 0.0], [0.0, d], [d, d]] {
+                    marks::circle_path(c, h, sink);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The tile's identity in a file: its kind, sizes, origin and colour
+    /// as written.
+    pub(crate) fn key(&self) -> [u32; 9] {
+        let c = self.color;
+        [
+            self.kind,
+            self.spacing.to_bits(),
+            self.width.to_bits(),
+            self.origin[0].to_bits(),
+            self.origin[1].to_bits(),
+            c.r.to_bits(),
+            c.g.to_bits(),
+            c.b.to_bits(),
+            c.a.to_bits(),
+        ]
+    }
+}
+
+/// A picked bar's emphasis (#752): the draw adds `add` to every colour
+/// under the bar's inside, so the export writes what lies there again,
+/// clipped to it, with each colour brightened by `add`. A colour's alpha is
+/// kept: a translucent mark brightened over a brightened backdrop blends to
+/// the backdrop's blend brightened, as the draw's sum does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Emphasis {
+    /// What is added to each colour channel.
+    pub(crate) add: f32,
+    /// The region's bounds in export pixels, `(x0, y0, x1, y1)`: a path or
+    /// marker wholly outside them is left out.
+    pub(crate) bounds: [f32; 4],
+}
+
+impl Emphasis {
+    /// Whether anything is written under it.
+    pub(crate) fn writes(&self) -> bool {
+        self.add > 0.0 && self.bounds[2] > self.bounds[0] && self.bounds[3] > self.bounds[1]
+    }
+
+    /// `color` brightened.
+    pub(crate) fn color(&self, color: Color) -> Color {
+        Color::new(
+            (color.r + self.add).min(1.0),
+            (color.g + self.add).min(1.0),
+            (color.b + self.add).min(1.0),
+            color.a,
+        )
+    }
+
+    /// Whether the box `b` (`(x0, y0, x1, y1)`) meets the bounds.
+    pub(crate) fn meets(&self, b: [f32; 4]) -> bool {
+        b[0] <= self.bounds[2]
+            && b[2] >= self.bounds[0]
+            && b[1] <= self.bounds[3]
+            && b[3] >= self.bounds[1]
+    }
+
+    /// `paint` brightened.
+    pub(crate) fn paint<'a>(&self, paint: PathPaint<'a>) -> PathPaint<'a> {
+        match paint {
+            PathPaint::Fill(c) => PathPaint::Fill(self.color(c)),
+            PathPaint::Stroke {
+                color,
+                width,
+                dash,
+                dash_offset,
+                round,
+            } => PathPaint::Stroke {
+                color: self.color(color),
+                width,
+                dash,
+                dash_offset,
+                round,
+            },
+            PathPaint::Pattern(tile) => PathPaint::Pattern(FillTile {
+                color: self.color(tile.color),
+                ..tile
+            }),
+        }
+    }
+}
+
+/// The emphases of one export (#752), with the clip each region was
+/// written as, `C` in the writer's own form. The draw adds every picked
+/// bar's emphasis to what lies under it, so where two regions overlap it
+/// adds both: the export writes a region's layers again once per subset of
+/// the earlier regions that can overlap it all at once (a pass: the
+/// subset's bounds and the region's meet), clipped to those regions too and
+/// brightened by their sum, the smaller subsets first, so each point ends
+/// brightened by the emphases of every region that holds it. Subsets whose
+/// bounds do not meet are never written; where many picks overlap one
+/// another the passes grow with the subsets that do, a cost the host
+/// chooses with its picks (rule 10: never capped).
+pub(crate) struct Emphases<C> {
+    /// The closed regions: clip, emphasis.
+    regions: Vec<(C, Emphasis)>,
+    /// The open region's emphasis and clip.
+    open: Option<(Emphasis, C)>,
+    /// The open region's passes: each subset's earlier regions, one after
+    /// another in `members`, the subset starting at `starts[pass]`.
+    members: Vec<usize>,
+    starts: Vec<usize>,
+}
+
+impl<C: Clone> Emphases<C> {
+    pub(crate) fn new() -> Self {
+        Self {
+            regions: Vec::new(),
+            open: None,
+            members: Vec::new(),
+            starts: Vec::new(),
+        }
+    }
+
+    /// Open `emphasis`, written as clip `clip`: its first pass.
+    pub(crate) fn push(&mut self, emphasis: Emphasis, clip: C) -> Emphasis {
+        self.members.clear();
+        self.starts.clear();
+        // The empty subset first, then subsets by size, each extended only
+        // by a later region whose bounds still meet the subset's.
+        self.starts.push(0);
+        if emphasis.writes() {
+            let mut level = 0..1;
+            loop {
+                let end = self.starts.len();
+                for pass in level.clone() {
+                    let (from, to) = self.subset_range(pass);
+                    let mut bounds = emphasis.bounds;
+                    for &i in &self.members[from..to] {
+                        bounds = intersect_bounds(bounds, self.regions[i].1.bounds);
+                    }
+                    let after = self.members[from..to].last().map_or(0, |&i| i + 1);
+                    for i in after..self.regions.len() {
+                        let earlier = self.regions[i].1;
+                        let common = intersect_bounds(bounds, earlier.bounds);
+                        if earlier.writes() && common[2] >= common[0] && common[3] >= common[1] {
+                            self.starts.push(self.members.len());
+                            self.members.extend_from_within(from..to);
+                            self.members.push(i);
+                        }
+                    }
+                }
+                if self.starts.len() == end {
+                    break;
+                }
+                level = end..self.starts.len();
+            }
+        }
+        self.open = Some((emphasis, clip));
+        emphasis
+    }
+
+    /// The members of pass `pass` in `members`.
+    fn subset_range(&self, pass: usize) -> (usize, usize) {
+        let from = self.starts[pass];
+        let to = self
+            .starts
+            .get(pass + 1)
+            .copied()
+            .unwrap_or(self.members.len());
+        (from, to)
+    }
+
+    /// The passes the open emphasis is written in.
+    pub(crate) fn passes(&self) -> usize {
+        if self.open.is_some() {
+            self.starts.len()
+        } else {
+            1
+        }
+    }
+
+    /// Pass `pass` of the open emphasis: its emphasis, and each clip of an
+    /// earlier region it is written inside of too.
+    pub(crate) fn pass(&self, pass: usize, clip: &mut dyn FnMut(&C)) -> Option<Emphasis> {
+        self.open.as_ref()?;
+        let (from, to) = self.subset_range(pass);
+        for &i in &self.members[from..to] {
+            clip(&self.regions[i].0);
+        }
+        self.since(pass, usize::MAX)
+    }
+
+    /// The emphasis of pass `pass` for what was written before the `latest`
+    /// regions closed last only: the draw brightens a mark by the regions
+    /// drawn after it, not by those before it.
+    pub(crate) fn since(&self, pass: usize, latest: usize) -> Option<Emphasis> {
+        let (base, _) = self.open.as_ref()?;
+        let first = self.regions.len().saturating_sub(latest);
+        let (from, to) = self.subset_range(pass);
+        let mut emphasis = *base;
+        for &i in &self.members[from..to] {
+            if i >= first {
+                emphasis.add = (emphasis.add + self.regions[i].1.add).min(1.0);
+            }
+        }
+        Some(emphasis)
+    }
+
+    /// Close the open emphasis. Every region is kept, one that adds
+    /// nothing too, so [`Self::since`] counts regions as the draw does.
+    pub(crate) fn pop(&mut self) {
+        if let Some((emphasis, clip)) = self.open.take() {
+            self.regions.push((clip, emphasis));
+        }
+        self.members.clear();
+        self.starts.clear();
+    }
+}
+
+/// The intersection of two `(x0, y0, x1, y1)` boxes, empty (x1 < x0 or
+/// y1 < y0) where they do not meet.
+fn intersect_bounds(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [
+        a[0].max(b[0]),
+        a[1].max(b[1]),
+        a[2].min(b[2]),
+        a[3].min(b[3]),
+    ]
+}
+
+/// The bounds of `segment`'s points grown into `bounds`.
+pub(crate) fn grow_bounds(bounds: &mut [f32; 4], segment: &PathSegment) {
+    let mut grow = |p: (f32, f32)| {
+        bounds[0] = bounds[0].min(p.0);
+        bounds[1] = bounds[1].min(p.1);
+        bounds[2] = bounds[2].max(p.0);
+        bounds[3] = bounds[3].max(p.1);
+    };
+    match *segment {
+        PathSegment::Move(p) | PathSegment::Line(p) => grow(p),
+        PathSegment::Cubic(a, b, p) => {
+            grow(a);
+            grow(b);
+            grow(p);
+        }
+        PathSegment::Close => {}
+    }
+}
+
+/// No bounds yet: [`grow_bounds`] starts from it.
+pub(crate) const EMPTY_BOUNDS: [f32; 4] = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
 
 /// A vector file being written: the SVG or PDF writer. Coordinates are in
 /// the export's physical pixels, y down. Paths are written segment by
@@ -107,11 +569,15 @@ pub(crate) trait VectorOut {
     ///
     /// With `outline` (#357, its colour and stroke width in output units),
     /// the glyph is stroked that wide along its outline under its fill.
+    ///
+    /// `text` is the character the glyph draws, when a text placement gave
+    /// one (#793): a writer in text mode writes the glyph as that text.
     #[allow(clippy::too_many_arguments)]
     fn glyph(
         &mut self,
         font: FontRef<'static>,
         glyph: u16,
+        text: Option<char>,
         size: f32,
         hint: bool,
         pen: [f32; 2],
@@ -121,10 +587,36 @@ pub(crate) trait VectorOut {
     fn end_text(&mut self);
     /// Clip what follows, until [`Self::pop_clip`], to `rect`.
     fn push_clip(&mut self, rect: Rect);
+    /// Clip what follows, until [`Self::pop_clip`], to `rect`, which need
+    /// not fall on whole pixels: a range bar's progress split (#752).
+    fn push_clip_rect(&mut self, rect: RectF);
+    /// Clip what follows, until [`Self::pop_clip`], to the path `path`
+    /// writes into its sink, filled by the even-odd rule when `even_odd`
+    /// and the non-zero rule otherwise: a box's notched outline (#752).
+    fn push_clip_path(&mut self, even_odd: bool, path: &mut dyn FnMut(&mut dyn FnMut(PathSegment)));
     fn pop_clip(&mut self);
+    /// Write every path and marker until [`Self::pop_emphasis`] as
+    /// `emphasis` says: brightened, and only where it meets the emphasis'
+    /// bounds; nothing at all for an emphasis that adds nothing (#752).
+    fn push_emphasis(&mut self, emphasis: Emphasis);
+    /// The passes the open emphasis is written in ([`Emphases`]).
+    fn emphasis_passes(&self) -> usize;
+    /// Write what follows as pass `pass` of the open emphasis, the first
+    /// being written from [`Self::push_emphasis`] on.
+    fn emphasis_pass(&mut self, pass: usize);
+    /// Brighten what follows, in the current pass, by the `latest` regions
+    /// closed last only ([`Emphases::since`]): a highlight written again
+    /// under a later region.
+    fn emphasis_since(&mut self, latest: usize);
+    fn pop_emphasis(&mut self);
     /// A straight-alpha image with its top-left pixel at `origin`, one image
     /// pixel per user unit.
     fn image(&mut self, origin: [i32; 2], image: &RasterImage) -> Result<()>;
+    /// A data marker of a vector export with data marks (#752). Written as
+    /// paths unless the writer has a smaller form.
+    fn marker(&mut self, marker: &marks::Marker<'_>) {
+        marks::marker_as_paths(self, marker);
+    }
 }
 
 /// Write the axis-aligned rectangle `r` as a closed subpath.
@@ -206,6 +698,11 @@ impl Sink for SlotFilter<'_> {
             self.inner.ramp(slot, rect, bar);
         }
     }
+    fn image(&mut self, slot: Slot, rect: RectF, clip: RectF, png: &std::sync::Arc<[u8]>) {
+        if slot == self.slot {
+            self.inner.image(slot, rect, clip, png);
+        }
+    }
 }
 
 /// Counts the parts that paint something: the group probe.
@@ -243,6 +740,9 @@ impl Sink for PaintCount {
     fn ramp(&mut self, _: Slot, _: RectF, _: &ColorBarOptions) {
         self.0 += 1;
     }
+    fn image(&mut self, _: Slot, _: RectF, _: RectF, _: &std::sync::Arc<[u8]>) {
+        self.0 += 1;
+    }
 }
 
 /// A raster canvas as a straight-alpha image: the canvas is premultiplied,
@@ -259,10 +759,109 @@ pub(crate) fn canvas_image(canvas: Canvas) -> RasterImage {
             }
         }
     }
-    RasterImage {
+    let mut image = RasterImage {
         width,
         height,
         rgba,
+    };
+    bleed_transparent(&mut image);
+    image
+}
+
+/// Give every fully transparent pixel of a straight-alpha `image` the
+/// colour of a near opaque one, keeping its alpha at zero (#828). A viewer
+/// that smooths an image with a separate alpha (a PDF `/SMask`, an SVG
+/// `<image>`) mixes a pixel's colour into its neighbours whatever its
+/// alpha: a transparent rim of black showed as a pale hairline beside a
+/// heat map. Nothing visible at the image's own pixels changes.
+///
+/// Each row's transparent runs take the colour of the nearer end of the
+/// run that is not transparent (left or right), then each row with no
+/// such pixel takes the whole of the nearer row that has one (above or
+/// below). Two passes over the pixels, in place, nothing allocated.
+pub(crate) fn bleed_transparent(image: &mut RasterImage) {
+    let (w, h) = (image.width as usize, image.height as usize);
+    if w == 0 || h == 0 {
+        return;
+    }
+    let rgba = &mut image.rgba[..w * h * 4];
+    let clear = |rgba: &[u8], i: usize| rgba[i * 4 + 3] == 0;
+    // Fill pixels `from..to` (indices in pixels), the first half from
+    // pixel `lo` and the rest from `hi`, either of which may be absent.
+    let fill = |rgba: &mut [u8],
+                from: usize,
+                to: usize,
+                lo: Option<usize>,
+                hi: Option<usize>,
+                step: usize| {
+        let n = (to - from) / step;
+        for k in 0..n {
+            let src = match (lo, hi) {
+                (Some(lo), Some(hi)) => {
+                    if k < n.div_ceil(2) {
+                        lo
+                    } else {
+                        hi
+                    }
+                }
+                (Some(lo), None) => lo,
+                (None, Some(hi)) => hi,
+                (None, None) => return,
+            };
+            let dst = from + k * step;
+            rgba.copy_within(src * 4..src * 4 + 3, dst * 4);
+        }
+    };
+    // Rows: transparent runs between kept pixels.
+    let mut empty_rows = 0usize;
+    for y in 0..h {
+        let row = y * w;
+        let mut last: Option<usize> = None;
+        let mut x = 0;
+        while x < w {
+            if !clear(rgba, row + x) {
+                last = Some(row + x);
+                x += 1;
+                continue;
+            }
+            let start = x;
+            while x < w && clear(rgba, row + x) {
+                x += 1;
+            }
+            let next = (x < w).then_some(row + x);
+            fill(rgba, row + start, row + x, last, next, 1);
+        }
+        empty_rows += usize::from(last.is_none());
+    }
+    if empty_rows == 0 || empty_rows == h {
+        return;
+    }
+    // Columns of whole rows: a row with no kept pixel takes the nearer
+    // row that has one, pixel by pixel.
+    let empty = |rgba: &[u8], y: usize| (0..w).all(|x| clear(rgba, y * w + x));
+    let mut last: Option<usize> = None;
+    let mut y = 0;
+    while y < h {
+        if !empty(rgba, y) {
+            last = Some(y);
+            y += 1;
+            continue;
+        }
+        let start = y;
+        while y < h && empty(rgba, y) {
+            y += 1;
+        }
+        let next = (y < h).then_some(y);
+        for x in 0..w {
+            fill(
+                rgba,
+                start * w + x,
+                y * w + x,
+                last.map(|r| r * w + x),
+                next.map(|r| r * w + x),
+                w,
+            );
+        }
     }
 }
 
@@ -337,6 +936,8 @@ pub(crate) struct VectorSink<'a> {
     /// The outline of the text being written (#357): its colour and its
     /// reach past the glyph edges, output pixels.
     text_outline: Option<(Color, f32)>,
+    /// The character the next glyph draws, from the text placement (#793).
+    source: Option<char>,
     /// The first image that could not be written.
     pub(crate) error: Option<FiggyError>,
 }
@@ -360,6 +961,7 @@ impl<'a> VectorSink<'a> {
             clip,
             text_origin: [0.0, 0.0],
             text_outline: None,
+            source: None,
             error: None,
         }
     }
@@ -398,21 +1000,29 @@ impl<'a> VectorSink<'a> {
     ) {
         // `Paint::stroke` raises a width under one pixel to one.
         let width = (width * self.scale).max(1.0);
+        // The dash is in logical pixels at 1x: it takes the carried scale
+        // too, which the width already holds (#829).
+        let dash_scale = self.scale * self.carried;
         let mut scaled = [0.0f32; 8];
-        let dash = if dash.is_empty() || self.scale == 1.0 {
+        let dash = if dash.is_empty() || dash_scale == 1.0 {
             dash
         } else {
             let n = dash.len().min(scaled.len());
             for (slot, value) in scaled.iter_mut().zip(dash) {
-                *slot = value * self.scale;
+                *slot = value * dash_scale;
             }
             &scaled[..n]
         };
         let dash = valid_dash(dash);
         match self.stroker {
             DecoStroker::Precise => {
-                self.out
-                    .begin_path(PathPaint::Stroke { color, width, dash });
+                self.out.begin_path(PathPaint::Stroke {
+                    color,
+                    width,
+                    dash,
+                    dash_offset: 0.0,
+                    round: false,
+                });
                 for (i, &p) in precise.iter().enumerate() {
                     self.out.segment(if i == 0 {
                         PathSegment::Move(p)
@@ -436,8 +1046,13 @@ impl<'a> VectorSink<'a> {
                     seed ^ crate::sketch::fnv1a(tag),
                 );
                 let width = width.max(crate::sketch::SKETCH_MIN_STROKE_PX);
-                self.out
-                    .begin_path(PathPaint::Stroke { color, width, dash });
+                self.out.begin_path(PathPaint::Stroke {
+                    color,
+                    width,
+                    dash,
+                    dash_offset: 0.0,
+                    round: false,
+                });
                 let out = &mut *self.out;
                 crate::sketch::smooth_cubics(&points, |segment| out.segment(segment));
                 self.out.end_path();
@@ -563,16 +1178,19 @@ impl Sink for VectorSink<'_> {
         // As the canvas: one path, a width under a pixel raised to one, the
         // dash scaled, the shape as placed in every style.
         let width = (style.width * self.scale).max(1.0);
+        let dash_scale = self.scale * self.carried;
         let mut scaled = [0.0f32; 8];
         let n = style.dash.len().min(scaled.len());
         for (slot, value) in scaled.iter_mut().zip(style.dash) {
-            *slot = value * self.scale;
+            *slot = value * dash_scale;
         }
         let dash = valid_dash(&scaled[..n]);
         self.out.begin_path(PathPaint::Stroke {
             color: style.color,
             width,
             dash,
+            dash_offset: 0.0,
+            round: false,
         });
         for segment in segments {
             let mapped = match *segment {
@@ -647,6 +1265,27 @@ impl Sink for VectorSink<'_> {
             self.error.get_or_insert(e);
         }
     }
+
+    /// A picture (#830), resampled by the raster's own painter into a
+    /// canvas of the pixels it shows, cut to `clip` and the panel, and
+    /// written as an image at the export's resolution.
+    #[cfg(feature = "annotation-image")]
+    fn image(&mut self, _slot: Slot, rect: RectF, clip: RectF, png: &std::sync::Arc<[u8]>) {
+        let (r, c) = (self.place_rect(rect), self.place_rect(clip));
+        let covered = ramp_area(r, self.clip).zip(ramp_area(c, self.clip));
+        let Some(area) = covered.and_then(|(r, c)| intersect(r, c)) else {
+            return;
+        };
+        let Some(mut canvas) = Canvas::new(area.width, area.height) else {
+            return;
+        };
+        canvas.translate(-(area.x as f32), -(area.y as f32));
+        crate::annotation_image::paint(&mut canvas, png, r, c);
+        let image = canvas_image(canvas);
+        if let Err(e) = self.out.image([area.x as i32, area.y as i32], &image) {
+            self.error.get_or_insert(e);
+        }
+    }
 }
 
 impl GlyphSink for VectorSink<'_> {
@@ -669,8 +1308,41 @@ impl GlyphSink for VectorSink<'_> {
         // The stroke is centred on the edge: twice the reach, the inner
         // half under the fill.
         let outline = self.text_outline.map(|(c, reach)| (c, 2.0 * reach));
+        let text = self.source.take();
         self.out
-            .glyph(font, glyph, size, hint, pen, *color, outline);
+            .glyph(font, glyph, text, size, hint, pen, *color, outline);
+    }
+
+    fn source_char(&mut self, ch: char) {
+        self.source = Some(ch);
+    }
+
+    /// The glyph filled and stroked `2 * reach` wide in `color`, the stroke
+    /// under the fill: the raster's stroked mask as a path (#921). It
+    /// carries no text, so the mark's character is written once.
+    fn glyph_ring(
+        &mut self,
+        font: FontRef<'static>,
+        glyph: u16,
+        size: f32,
+        script: bool,
+        pen: (f32, f32),
+        color: &Color,
+        reach: f32,
+    ) {
+        let pen = [pen.0 - self.text_origin[0], pen.1 - self.text_origin[1]];
+        let pixel_scale = self.scale * self.carried;
+        let hint = crate::text_render::glyph_hinting(font, size, pixel_scale, script);
+        self.out.glyph(
+            font,
+            glyph,
+            None,
+            size,
+            hint,
+            pen,
+            *color,
+            Some((*color, 2.0 * reach)),
+        );
     }
 
     fn rect(&mut self, r: RectF, color: &Color) {
@@ -697,6 +1369,20 @@ impl GlyphSink for VectorSink<'_> {
         }
         self.out.begin_path(PathPaint::Fill(*color));
         rect_path(self.out, r);
+        self.out.end_path();
+    }
+
+    fn polygon(&mut self, points: &[(f32, f32)], color: &Color) {
+        let Some((first, rest)) = points.split_first() else {
+            return;
+        };
+        let at = |p: &(f32, f32)| (p.0 - self.text_origin[0], p.1 - self.text_origin[1]);
+        self.out.begin_path(PathPaint::Fill(*color));
+        self.out.segment(PathSegment::Move(at(first)));
+        for p in rest {
+            self.out.segment(PathSegment::Line(at(p)));
+        }
+        self.out.segment(PathSegment::Close);
         self.out.end_path();
     }
 
@@ -758,6 +1444,7 @@ fn below_places(document: &Config, panels: &[Config], index: usize) -> bool {
     // Only the count matters here, so the frame snap's scale is unused.
     emit_chart_chrome(
         panel,
+        &[],
         &crate::text_render::CpuTextMeasure::for_style(&panel.draw_style),
         &mut SlotFilter {
             slot: Slot::Below,
@@ -951,22 +1638,15 @@ impl Passes {
     }
 }
 
-/// The annotation layer of `document` as the raster draws it
-/// (`frame::annotation_raster_for_chart`).
-fn annotation_request(document: &Config) -> RasterRequest<'_> {
-    let area = document.document_area();
-    RasterRequest {
-        layer: &document.annotations,
-        space: pixel_space_for_config(document),
-        origin: [area.x as f32, area.y as f32],
-        size: (area.width.max(1), area.height.max(1)),
-        scale: 1.0,
-        selected: None,
-        // An export draws no selection and no snap guide (#440).
-        guides: crate::layout::SnapGuides::NONE,
-        policy: FontPolicy::for_style(&document.draw_style),
-        markers: Some(document),
-    }
+/// The annotation layer of `document` as a frame draws it, without a
+/// selection or snap guides (#440).
+fn annotation_request(document: &Config, carried: f32) -> RasterRequest<'_> {
+    crate::renderer::annotation_request_for_config(
+        document,
+        None,
+        crate::layout::SnapGuides::NONE,
+        carried,
+    )
 }
 
 /// Run every non-data pass's emit into `sink`: the chrome of a panel for
@@ -975,6 +1655,7 @@ fn annotation_request(document: &Config) -> RasterRequest<'_> {
 pub(crate) fn emit_pass(
     document: &Config,
     panels: &[Config],
+    series: &[SeriesConfig],
     pass: &Pass,
     sink: &mut dyn Sink,
     scale: f32,
@@ -992,6 +1673,7 @@ pub(crate) fn emit_pass(
             }
             emit_chart_chrome(
                 panel,
+                series,
                 &crate::text_render::CpuTextMeasure::for_style(&panel.draw_style),
                 &mut SlotFilter { slot, inner: sink },
                 scale,
@@ -1004,7 +1686,7 @@ pub(crate) fn emit_pass(
                 Slot::Above
             };
             emit_annotation_layer(
-                &annotation_request(document),
+                &annotation_request(document, scale),
                 &mut SlotFilter { slot, inner: sink },
                 &mut |_| {},
             );
@@ -1030,6 +1712,7 @@ fn write_pass(
     out: &mut dyn VectorOut,
     document: &Config,
     panels: &[Config],
+    series: &[SeriesConfig],
     pass: &Pass,
     scale: f32,
 ) -> Result<()> {
@@ -1063,7 +1746,7 @@ fn write_pass(
             clip,
         )
         .carrying(scale);
-        emit_pass(document, panels, pass, &mut sink, scale);
+        emit_pass(document, panels, series, pass, &mut sink, scale);
         sink.error.map_or(Ok(()), Err)
     })();
     out.pop_clip();
@@ -1089,6 +1772,10 @@ pub(crate) struct DataLess<'a> {
     document: &'a Config,
     panels: &'a [Config],
     series: &'a [SeriesConfig],
+    /// The export writes the GPU data as vector marks (#752): every
+    /// panel's GPU step that draws a series is a vector step too, written
+    /// between the images of the steps around it.
+    marks: bool,
 }
 
 /// A run of a panel group's data steps between two CPU steps, as step
@@ -1132,7 +1819,33 @@ impl<'a> DataLess<'a> {
             document,
             panels,
             series,
+            marks: false,
         }
+    }
+
+    /// The same series, the GPU steps written as vector marks when `marks`.
+    pub(crate) fn with_marks(self, marks: bool) -> Self {
+        Self { marks, ..self }
+    }
+
+    /// Whether data step `step` is written as vector parts: a panel's CPU
+    /// step when it draws a DataLess series, and with marks its GPU step
+    /// when it draws a series on the GPU.
+    fn vector_step(&self, step: i64) -> bool {
+        let panel = (step / 3) as usize;
+        match step % 3 {
+            0 => self.marks && self.paints(panel),
+            1 => self.cuts(panel),
+            _ => false,
+        }
+    }
+
+    /// The first vector step of `range` after step `after`.
+    fn next_vector_step(&self, range: &Range<usize>, after: i64) -> Option<i64> {
+        range
+            .clone()
+            .flat_map(|panel| [3 * panel as i64, 3 * panel as i64 + 1])
+            .find(|&step| step > after && self.vector_step(step))
     }
 
     /// The series panel `panel` draws, in series order.
@@ -1155,14 +1868,9 @@ impl<'a> DataLess<'a> {
 
     /// Whether a panel of `range` draws a DataLess series.
     fn cuts_any(&self, range: &Range<usize>) -> bool {
-        range.clone().any(|panel| self.cuts(panel))
-    }
-
-    /// The first panel of `range` whose CPU step comes after step `after`.
-    fn next_cut(&self, range: &Range<usize>, after: i64) -> Option<usize> {
         range
             .clone()
-            .find(|&panel| 3 * panel as i64 + 1 > after && self.cuts(panel))
+            .any(|panel| self.cuts(panel) || (self.marks && self.paints(panel)))
     }
 
     /// Whether `run` of the group `range` draws anything on the GPU: a run
@@ -1243,8 +1951,20 @@ struct GroupRuns {
 pub(crate) struct DocumentWriter {
     passes: Passes,
     group: Option<GroupRuns>,
-    /// The panel whose DataLess series are written before the next image.
-    cut: Option<usize>,
+    /// The vector step written before the next image: a panel's DataLess
+    /// series, or with marks its GPU data.
+    cut: Option<i64>,
+    /// The GPU data is written as vector marks (#752).
+    marks: bool,
+}
+
+/// What [`DocumentWriter::next_data`] hands the driver.
+pub(crate) enum DataPart {
+    /// A data image to paint on the GPU and write.
+    Image(DataImage),
+    /// Panel `.0`'s GPU data, to write as vector marks
+    /// (`Renderer::next_marks_chunk`).
+    Marks(usize),
 }
 
 impl DocumentWriter {
@@ -1253,41 +1973,52 @@ impl DocumentWriter {
             passes: Passes::new(),
             group: None,
             cut: None,
+            marks: false,
         }
     }
 
-    /// Write passes into `out` up to the next data image, and return it;
-    /// `None` once every pass is written.
+    /// A writer that writes the GPU data as vector marks when `marks`.
+    pub(crate) fn with_marks(self, marks: bool) -> Self {
+        Self { marks, ..self }
+    }
+
+    /// Write passes into `out` up to the next data image or panel of marks,
+    /// and return it; `None` once every pass is written.
     pub(crate) fn next_data(
         &mut self,
         frame: &ExportFrame,
         series: &[SeriesConfig],
         out: &mut dyn VectorOut,
-    ) -> Result<Option<DataImage>> {
-        let dataless = DataLess::new(frame.chart.config(), frame.panels(), series);
+    ) -> Result<Option<DataPart>> {
+        let dataless =
+            DataLess::new(frame.chart.config(), frame.panels(), series).with_marks(self.marks);
         loop {
-            if let Some(panel) = self.cut.take() {
+            if let Some(step) = self.cut.take() {
+                let panel = (step / 3) as usize;
+                if step % 3 == 0 {
+                    return Ok(Some(DataPart::Marks(panel)));
+                }
                 write_dataless(out, frame, dataless, panel)?;
             }
             if let Some(group) = self.group.as_mut() {
                 let after = group.after;
-                let cut = dataless.next_cut(&group.range, after);
+                let cut = dataless.next_vector_step(&group.range, after);
                 let run = DataRun {
                     after,
-                    before: cut.map_or(i64::MAX, |panel| 3 * panel as i64 + 1),
+                    before: cut.unwrap_or(i64::MAX),
                 };
                 let (range, area) = (group.range.clone(), group.area);
                 match cut {
-                    Some(panel) => {
-                        group.after = run.before;
-                        self.cut = Some(panel);
+                    Some(step) => {
+                        group.after = step;
+                        self.cut = Some(step);
                     }
                     None => self.group = None,
                 }
                 if let Some(area) = area
                     && dataless.run_paints(&range, run)
                 {
-                    return Ok(Some(DataImage { range, area, run }));
+                    return Ok(Some(DataPart::Image(DataImage { range, area, run })));
                 }
                 continue;
             }
@@ -1303,18 +2034,23 @@ impl DocumentWriter {
                             area,
                             after: DataRun::WHOLE.after,
                         });
-                    } else if let Some(area) = area {
-                        return Ok(Some(DataImage {
+                    } else if let Some(area) = area
+                        && dataless.run_paints(&range, DataRun::WHOLE)
+                    {
+                        // A group with no series draws nothing: it writes
+                        // no image and waits for no readback (#792).
+                        return Ok(Some(DataPart::Image(DataImage {
                             range,
                             area,
                             run: DataRun::WHOLE,
-                        }));
+                        })));
                     }
                 }
                 pass => write_pass(
                     out,
                     frame.chart.config(),
                     frame.panels(),
+                    series,
                     &pass,
                     frame.scale,
                 )?,
@@ -1329,6 +2065,7 @@ impl DocumentWriter {
         mut image: RasterImage,
     ) -> Result<()> {
         crop_in_place(&mut image, area);
+        bleed_transparent(&mut image);
         out.image([area.x as i32, area.y as i32], &image)
     }
 }
@@ -1368,7 +2105,7 @@ fn write_dataless(
 
 /// The clear colour of a data group's image: transparent, so the vector
 /// content under it shows.
-const DATA_IMAGE_CLEAR: Color = Color::new(0.0, 0.0, 0.0, 0.0);
+pub(crate) const DATA_IMAGE_CLEAR: Color = Color::new(0.0, 0.0, 0.0, 0.0);
 
 /// Write the document of `frame` into `out`: every pass in order, the data
 /// images painted by the GPU one run of a panel group at a time, and the
@@ -1377,10 +2114,33 @@ pub(crate) async fn write_document(
     renderer: &Renderer,
     frame: &mut ExportFrame,
     series: &[SeriesConfig],
+    marks: bool,
     out: &mut dyn VectorOut,
 ) -> Result<()> {
-    let mut writer = DocumentWriter::new();
-    while let Some(data) = writer.next_data(frame, series, out)? {
+    let mut writer = DocumentWriter::new().with_marks(marks);
+    let mut buffers = None;
+    while let Some(part) = writer.next_data(frame, series, out)? {
+        let data = match part {
+            DataPart::Image(data) => data,
+            DataPart::Marks(panel) => {
+                let buffers = match &mut buffers {
+                    Some(buffers) => buffers,
+                    None => buffers.insert(renderer.marks_buffers()?),
+                };
+                let mut cursor = crate::renderer::MarksCursor::new(panel);
+                while let Some(mut chunk) =
+                    renderer.next_marks_chunk(frame, &mut cursor, buffers, out)?
+                {
+                    chunk
+                        .readback
+                        .wait()
+                        .await
+                        .map_err(crate::renderer::marks_readback_error)?;
+                    chunk.write(out)?;
+                }
+                continue;
+            }
+        };
         let image = renderer
             .paint_export(
                 frame,
@@ -1402,10 +2162,32 @@ pub(crate) fn write_document_blocking(
     renderer: &Renderer,
     frame: &mut ExportFrame,
     series: &[SeriesConfig],
+    marks: bool,
     out: &mut dyn VectorOut,
 ) -> Result<()> {
-    let mut writer = DocumentWriter::new();
-    while let Some(data) = writer.next_data(frame, series, out)? {
+    let mut writer = DocumentWriter::new().with_marks(marks);
+    let mut buffers = None;
+    while let Some(part) = writer.next_data(frame, series, out)? {
+        let data = match part {
+            DataPart::Image(data) => data,
+            DataPart::Marks(panel) => {
+                let buffers = match &mut buffers {
+                    Some(buffers) => buffers,
+                    None => buffers.insert(renderer.marks_buffers()?),
+                };
+                let mut cursor = crate::renderer::MarksCursor::new(panel);
+                while let Some(mut chunk) =
+                    renderer.next_marks_chunk(frame, &mut cursor, buffers, out)?
+                {
+                    chunk
+                        .readback
+                        .wait_blocking()
+                        .map_err(crate::renderer::marks_readback_error)?;
+                    chunk.write(out)?;
+                }
+                continue;
+            }
+        };
         let image = renderer.paint_export_blocking(
             frame,
             data.range.clone(),
@@ -1437,43 +2219,113 @@ pub(crate) fn write_background(out: &mut dyn VectorOut, size: (u32, u32), clear:
 }
 
 /// A vector file format: its writer, made for a page of `size` physical
-/// pixels shown at `page` points, and the file it finishes into.
+/// pixels shown on a [`Page`], and the file it finishes into.
 pub(crate) trait VectorFile: VectorOut + Sized {
     type Output;
-    fn create(size: (u32, u32), page: [f32; 2]) -> Self;
+    /// The writer, writing text as `text` says (#793), or the error that
+    /// refuses that text mode for this format or build.
+    fn create(size: (u32, u32), page: Page, text: VectorText) -> Result<Self>;
     fn finish_file(self) -> Result<Self::Output>;
 }
 
 impl VectorFile for SvgOut {
     type Output = String;
-    fn create(size: (u32, u32), page: [f32; 2]) -> Self {
-        SvgOut::new(size, page)
+    fn create(size: (u32, u32), page: Page, text: VectorText) -> Result<Self> {
+        match text {
+            VectorText::Outlines => Ok(SvgOut::new(size, page)),
+            #[cfg(feature = "vector-text")]
+            VectorText::Text { embed_fonts } => Ok(SvgOut::new(size, page).with_text(embed_fonts)),
+            #[cfg(not(feature = "vector-text"))]
+            _ => Err(FiggyError::VectorTextUnsupported {
+                reason: "this build has no `vector-text` feature",
+            }),
+        }
     }
-    fn finish_file(self) -> Result<String> {
+    fn finish_file(mut self) -> Result<String> {
+        self.finish_text()?;
         Ok(self.finish())
     }
 }
 
 impl VectorFile for PdfOut {
     type Output = Vec<u8>;
-    fn create(size: (u32, u32), page: [f32; 2]) -> Self {
-        PdfOut::new(size, page)
+    fn create(size: (u32, u32), page: Page, text: VectorText) -> Result<Self> {
+        match text {
+            VectorText::Outlines => Ok(PdfOut::new(size, page)),
+            #[cfg(feature = "vector-text")]
+            _ => Ok(PdfOut::new(size, page).with_text()),
+            #[cfg(not(feature = "vector-text"))]
+            _ => Err(FiggyError::VectorTextUnsupported {
+                reason: "this build has no `vector-text` feature",
+            }),
+        }
     }
     fn finish_file(self) -> Result<Vec<u8>> {
         self.finish()
     }
 }
 
-/// The file of `frame`'s document over `clear`, in format `F`.
+/// The file a stepped vector export (#722) writes into.
+pub(crate) enum VectorFileOut {
+    Svg(SvgOut),
+    Pdf(PdfOut),
+}
+
+impl VectorFileOut {
+    /// A writer for `frame`'s page on `paper` (#904), with `clear` under
+    /// everything.
+    pub(crate) fn create(
+        pdf: bool,
+        frame: &ExportFrame,
+        clear: Color,
+        text: VectorText,
+        paper: Option<crate::PaperSize>,
+    ) -> Result<Self> {
+        let page = Page::on_paper(frame.logical, paper)?;
+        let mut out = Self::new(pdf, frame.size, page, text)?;
+        write_background(out.out(), frame.size, clear);
+        Ok(out)
+    }
+
+    /// A writer for a page of `size` physical pixels shown on `page`, with
+    /// nothing written yet.
+    pub(crate) fn new(pdf: bool, size: (u32, u32), page: Page, text: VectorText) -> Result<Self> {
+        Ok(if pdf {
+            Self::Pdf(PdfOut::create(size, page, text)?)
+        } else {
+            Self::Svg(SvgOut::create(size, page, text)?)
+        })
+    }
+
+    pub(crate) fn out(&mut self) -> &mut dyn VectorOut {
+        match self {
+            Self::Svg(out) => out,
+            Self::Pdf(out) => out,
+        }
+    }
+
+    pub(crate) fn finish(self) -> Result<crate::renderer::VectorDocument> {
+        Ok(match self {
+            Self::Svg(out) => crate::renderer::VectorDocument::Svg(out.finish_file()?),
+            Self::Pdf(out) => crate::renderer::VectorDocument::Pdf(out.finish_file()?),
+        })
+    }
+}
+
+/// The file of `frame`'s document over `clear`, in format `F`, on `paper`
+/// (#904).
 pub(crate) async fn document_file<F: VectorFile>(
     renderer: &Renderer,
     frame: &mut ExportFrame,
     series: &[SeriesConfig],
     clear: Color,
+    marks: bool,
+    text: VectorText,
+    paper: Option<crate::PaperSize>,
 ) -> Result<F::Output> {
-    let mut out = F::create(frame.size, page_points(frame.logical));
+    let mut out = F::create(frame.size, Page::on_paper(frame.logical, paper)?, text)?;
     write_background(&mut out, frame.size, clear);
-    write_document(renderer, frame, series, &mut out).await?;
+    write_document(renderer, frame, series, marks, &mut out).await?;
     out.finish_file()
 }
 
@@ -1484,10 +2336,13 @@ pub(crate) fn document_file_blocking<F: VectorFile>(
     frame: &mut ExportFrame,
     series: &[SeriesConfig],
     clear: Color,
+    marks: bool,
+    text: VectorText,
+    paper: Option<crate::PaperSize>,
 ) -> Result<F::Output> {
-    let mut out = F::create(frame.size, page_points(frame.logical));
+    let mut out = F::create(frame.size, Page::on_paper(frame.logical, paper)?, text)?;
     write_background(&mut out, frame.size, clear);
-    write_document_blocking(renderer, frame, series, &mut out)?;
+    write_document_blocking(renderer, frame, series, marks, &mut out)?;
     out.finish_file()
 }
 
@@ -1734,6 +2589,19 @@ impl GlyphSink for PartsTwin<'_> {
         }
     }
 
+    fn glyph_ring(
+        &mut self,
+        font: FontRef<'static>,
+        glyph: u16,
+        size: f32,
+        script: bool,
+        pen: (f32, f32),
+        color: &Color,
+        _: f32,
+    ) {
+        self.glyph(font, glyph, size, script, pen, color);
+    }
+
     fn rect(&mut self, r: RectF, _: &Color) {
         let r = RectF {
             x: r.x - self.text_origin[0],
@@ -1742,6 +2610,36 @@ impl GlyphSink for PartsTwin<'_> {
         };
         if has_area(r) {
             (self.out)(WrittenPart::TextRect(r));
+        }
+    }
+
+    /// As the reader classifies a closed subpath: four corners read as a
+    /// text rectangle (their bounds), three as a triangle, more as a
+    /// polygon.
+    fn polygon(&mut self, points: &[(f32, f32)], _: &Color) {
+        let at = |p: &(f32, f32)| [p.0 - self.text_origin[0], p.1 - self.text_origin[1]];
+        match points.len() {
+            4 => {
+                let moved: [(f32, f32); 4] = std::array::from_fn(|i| {
+                    (
+                        points[i].0 - self.text_origin[0],
+                        points[i].1 - self.text_origin[1],
+                    )
+                });
+                if let Some(r) = crate::text_render::polygon_bounds(&moved) {
+                    (self.out)(WrittenPart::TextRect(r));
+                }
+            }
+            3 => (self.out)(WrittenPart::Part(crate::sink::DrawnPart::Triangle([
+                at(&points[0]),
+                at(&points[1]),
+                at(&points[2]),
+            ]))),
+            n if n >= 5 => (self.out)(WrittenPart::Part(crate::sink::DrawnPart::Polygon {
+                points: points.iter().map(at).collect(),
+                width: 0.0,
+            })),
+            _ => {}
         }
     }
 
@@ -1784,26 +2682,29 @@ pub fn written_document_parts(
             Pass::Data(range) => {
                 let area = group_image_area(&panels, range.clone(), size);
                 if !dataless.cuts_any(range) {
-                    if let Some(area) = area {
+                    if let Some(area) = area
+                        && dataless.run_paints(range, DataRun::WHOLE)
+                    {
                         out(WrittenPart::Image(area));
                     }
                     continue;
                 }
                 let mut after = DataRun::WHOLE.after;
                 loop {
-                    let cut = dataless.next_cut(range, after);
+                    let cut = dataless.next_vector_step(range, after);
                     let run = DataRun {
                         after,
-                        before: cut.map_or(i64::MAX, |panel| 3 * panel as i64 + 1),
+                        before: cut.unwrap_or(i64::MAX),
                     };
                     if let Some(area) = area
                         && dataless.run_paints(range, run)
                     {
                         out(WrittenPart::Image(area));
                     }
-                    let Some(panel) = cut else {
+                    let Some(step) = cut else {
                         break;
                     };
+                    let panel = (step / 3) as usize;
                     let config = &panels[panel];
                     let pieces = crate::renderer::DataPieces::of(
                         config,
@@ -1834,7 +2735,7 @@ pub fn written_document_parts(
                 let clip = pass_clip(&document, &panels, &pass);
                 let mut twin =
                     PartsTwin::new(out, FontPolicy::for_style(style), [0.0, 0.0], 1.0, clip);
-                emit_pass(&document, &panels, &pass, &mut twin, scale);
+                emit_pass(&document, &panels, series, &pass, &mut twin, scale);
             }
         }
     }
@@ -1845,6 +2746,78 @@ pub fn written_document_parts(
 mod tests {
     use super::*;
     use crate::default::default_config;
+
+    /// A transparent rim takes the colour of the image beside it, and its
+    /// alpha stays zero (#828): a heat map's black rim smoothed into a pale
+    /// hairline in a PDF viewer. Rows with no kept pixel take the nearer
+    /// kept row; the kept pixels are untouched.
+    #[test]
+    fn transparent_pixels_take_a_near_kept_colour() {
+        // 6 x 4: row 0 empty, rows 1-2 hold a red run at x 1..3 and a blue
+        // pixel at x 5, row 3 empty.
+        let (w, h) = (6usize, 4usize);
+        let mut rgba = vec![0u8; w * h * 4];
+        let red = [200, 10, 10, 255];
+        let blue = [10, 10, 200, 128];
+        for y in 1..3 {
+            for x in 1..3 {
+                rgba[(y * w + x) * 4..][..4].copy_from_slice(&red);
+            }
+            rgba[(y * w + 5) * 4..][..4].copy_from_slice(&blue);
+        }
+        let kept = rgba.clone();
+        let mut image = RasterImage {
+            width: w as u32,
+            height: h as u32,
+            rgba,
+        };
+        bleed_transparent(&mut image);
+        let px = |x: usize, y: usize| &image.rgba[(y * w + x) * 4..][..4];
+        for i in 0..w * h {
+            assert_eq!(image.rgba[i * 4 + 3], kept[i * 4 + 3], "alpha {i}");
+            if kept[i * 4 + 3] != 0 {
+                assert_eq!(&image.rgba[i * 4..][..4], &kept[i * 4..][..4], "kept {i}");
+            }
+        }
+        // Left of the red run, and the run between red and blue split by
+        // nearness: x 3 is red's, x 4 is blue's.
+        assert_eq!(px(0, 1)[..3], red[..3]);
+        assert_eq!(px(3, 1)[..3], red[..3]);
+        assert_eq!(px(4, 1)[..3], blue[..3]);
+        // The empty rows take the row beside them.
+        for x in 0..w {
+            assert_eq!(px(x, 0)[..3], px(x, 1)[..3], "top x {x}");
+            assert_eq!(px(x, 3)[..3], px(x, 2)[..3], "bottom x {x}");
+        }
+        // A data pass's image reaches the PDF bled (the old writer kept the
+        // black rim): the same file as writing the bled image directly.
+        let size = (w as u32, h as u32);
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: size.0,
+            height: size.1,
+        };
+        let raw = RasterImage {
+            width: size.0,
+            height: size.1,
+            rgba: kept,
+        };
+        let mut written = PdfOut::new(size, page_points(size));
+        DocumentWriter::write_image(&mut written, area, raw).unwrap();
+        let mut direct = PdfOut::new(size, page_points(size));
+        direct.image([0, 0], &image).unwrap();
+        assert_eq!(written.finish().unwrap(), direct.finish().unwrap());
+
+        // An image with no kept pixel is left as it is.
+        let mut clear = RasterImage {
+            width: 3,
+            height: 2,
+            rgba: vec![0; 24],
+        };
+        bleed_transparent(&mut clear);
+        assert!(clear.rgba.iter().all(|&b| b == 0));
+    }
 
     /// A dashed cubic from (10, 40) to (70, 40), bulging up to y 10.
     const ARC: [PathSegment; 2] = [
@@ -1945,7 +2918,7 @@ mod tests {
         let mut passes = Passes::new();
         while let Some(pass) = passes.next(config, panels) {
             if !matches!(pass, Pass::Data(_)) {
-                write_pass(&mut out, config, panels, &pass, 1.0).unwrap();
+                write_pass(&mut out, config, panels, &[], &pass, 1.0).unwrap();
             }
         }
         out.finish()
@@ -1980,7 +2953,7 @@ mod tests {
         let mut passes = Passes::new();
         while let Some(pass) = passes.next(&config, panels) {
             if !matches!(pass, Pass::Data(_)) {
-                write_pass(&mut out, &config, panels, &pass, 1.0).unwrap();
+                write_pass(&mut out, &config, panels, &[], &pass, 1.0).unwrap();
             }
         }
         let pdf = out.finish().unwrap();
@@ -2214,9 +3187,16 @@ mod tests {
                                 "the overlay covers the document"
                             );
                         }
-                        emit_pass(&placed, slice, &pass, &mut PaintCount::default(), scale);
-                        write_pass(&mut svg, &placed, slice, &pass, scale).unwrap();
-                        write_pass(&mut pdf, &placed, slice, &pass, scale).unwrap();
+                        emit_pass(
+                            &placed,
+                            slice,
+                            &[],
+                            &pass,
+                            &mut PaintCount::default(),
+                            scale,
+                        );
+                        write_pass(&mut svg, &placed, slice, &[], &pass, scale).unwrap();
+                        write_pass(&mut pdf, &placed, slice, &[], &pass, scale).unwrap();
                     }
                     assert_eq!(data_end, n);
                     assert_eq!(above, n);
@@ -2257,7 +3237,12 @@ mod tests {
             let chart = crate::chart::Chart::stored(document);
             for scale in [1.0f32, 2.0] {
                 let mut frame = renderer
-                    .prepare_export(&chart, &[], scale, crate::renderer::ExportScope::Document)
+                    .prepare_export_frame(
+                        &chart,
+                        &[],
+                        scale,
+                        crate::renderer::ExportScope::Document,
+                    )
                     .unwrap();
                 let n = frame.panels().len();
                 let size = frame.size;
@@ -2291,13 +3276,21 @@ mod tests {
                 drop(frame);
                 renderer.end_gpu_frame();
                 let mut frame = renderer
-                    .prepare_export(&chart, &[], scale, crate::renderer::ExportScope::Document)
+                    .prepare_export_frame(
+                        &chart,
+                        &[],
+                        scale,
+                        crate::renderer::ExportScope::Document,
+                    )
                     .unwrap();
                 let svg = crate::test_gpu::block_on(document_file::<SvgOut>(
                     &renderer,
                     &mut frame,
                     &[],
                     clear,
+                    false,
+                    VectorText::Outlines,
+                    None,
                 ));
                 assert!(svg.unwrap().ends_with("</svg>\n"));
                 assert_eq!(frame.panels().len(), n);
@@ -2306,6 +3299,9 @@ mod tests {
                     &mut frame,
                     &[],
                     clear,
+                    false,
+                    VectorText::Outlines,
+                    None,
                 ));
                 assert!(pdf.unwrap().ends_with(b"%%EOF\n"));
                 assert_eq!(frame.panels().len(), n);

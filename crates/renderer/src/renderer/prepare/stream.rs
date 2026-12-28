@@ -13,13 +13,35 @@ impl PrepareContext<'_> {
             series_id: series.series_id.clone(),
             kind: crate::RuleKind::StreamedContoursOrStars,
         };
-        // Streaming is not extended to images (#139): the three channel
+        // Streaming is not extended to images (#139, #662): the channel
         // grids are read from the resident pool through one table. Named
         // before the generic field gate so the reason is the image's.
-        if series.render_type.rgb_image().is_some() {
+        if series.render_type.image_grid_count() > 0 {
             return Err(FiggyError::InvalidSeriesConfig {
                 series_id: series.series_id.clone(),
                 kind: streaming_runtime::STREAMED_IMAGE_REASON.into(),
+            });
+        }
+        // Nor to markers drawn whole past the plot edge (#895, rule 8).
+        if !config.clips_markers() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedWholeMarkers,
+            });
+        }
+        // Nor to highlighted rows (rule 8, #651): a row set names rows
+        // anywhere in the series, which only the resident pool holds.
+        if series.highlight_rows.is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedHighlightRows,
+            });
+        }
+        // Nor to series drawn beside their data (rule 8, #903).
+        if series.has_pixel_offset() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::PixelOffsetStreamed,
             });
         }
         let primitives = effective_series_primitives(&config.draw_style, &series.render_type);
@@ -45,6 +67,14 @@ impl PrepareContext<'_> {
                 kind: streaming_runtime::STREAMED_PARALLEL_REASON.into(),
             });
         }
+        // Nor to trees (rule 8, #646): a node reads its parent's record
+        // and distance anywhere in the resident pool.
+        if series.render_type.tree().is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedTree,
+            });
+        }
         // Nor to stems (rule 8, #206), although the error-bar path they
         // reuse streams.
         if matches!(
@@ -56,12 +86,36 @@ impl PrepareContext<'_> {
                 kind: streaming_runtime::STREAMED_STEM_REASON.into(),
             });
         }
+        // Nor to molecules (rule 8, #560): a bond reads its two atoms
+        // anywhere in the resident columns. Named before the 3D chart's
+        // own refusal so the reason is the molecule's.
+        if series.render_type.molecule().is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: streaming_runtime::STREAMED_MOLECULE_REASON.into(),
+            });
+        }
+        // Nor to cartoons (rule 8, #562): a residue reads its neighbours.
+        if series.render_type.cartoon().is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: streaming_runtime::STREAMED_CARTOON_REASON.into(),
+            });
+        }
         // Nor to triangle meshes (rule 8, #210): a triangle reads three
         // vertices anywhere in the resident columns.
         if series.render_type.tri_mesh().is_some() {
             return Err(FiggyError::InvalidSeriesConfig {
                 series_id: series.series_id.clone(),
                 kind: streaming_runtime::STREAMED_TRI_MESH_REASON.into(),
+            });
+        }
+        // Nor to polygon series (rule 8, #650): a polygon reads its
+        // vertices anywhere in its resident ragged column.
+        if series.render_type.polygons().is_some() || series.render_type.fish().is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: streaming_runtime::STREAMED_POLYGON_REASON.into(),
             });
         }
         // Nor to energy-level series (rule 8, #203): they are DataLess.
@@ -124,6 +178,34 @@ impl PrepareContext<'_> {
                 kind: streaming_runtime::STREAMED_PROBABILITY_REASON.into(),
             });
         }
+        // Nor to Web Mercator axes (rule 8, #699).
+        if [&config.bottom_x, &config.left_y]
+            .into_iter()
+            .chain(
+                config
+                    .overlays
+                    .iter()
+                    .flat_map(|overlay| [&overlay.y_axis, &overlay.x_axis]),
+            )
+            .any(|axis| matches!(axis.scale, crate::config::AxisScale::WebMercator))
+        {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: streaming_runtime::STREAMED_WEB_MERCATOR_REASON.into(),
+            });
+        }
+        // Nor to genomic axes (rule 8, #645): a point reads its segment
+        // column and the start table beside the resident pool.
+        if config.bottom_x.genomic.is_some()
+            || config.left_y.genomic.is_some()
+            || series.x_segment_column.is_some()
+            || series.y_segment_column.is_some()
+        {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedGenomic,
+            });
+        }
         // Streaming is not extended to polar charts.
         if config.polar().is_some() {
             return Err(FiggyError::InvalidSeriesConfig {
@@ -152,6 +234,93 @@ impl PrepareContext<'_> {
                 kind: crate::RuleKind::StreamedCategoricalAxis,
             });
         }
+        // Streaming is not extended to chosen ticks (#772, rule 8).
+        if [
+            &config.top_x,
+            &config.bottom_x,
+            &config.left_y,
+            &config.right_y,
+        ]
+        .into_iter()
+        .chain(
+            config
+                .overlays
+                .iter()
+                .flat_map(|overlay| [&overlay.y_axis, &overlay.x_axis]),
+        )
+        .any(|axis| !axis.extra_ticks.is_empty())
+        {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedExtraTicks,
+            });
+        }
+        // Streaming is not extended to ticks, labels and titles on a moved
+        // axis line (#797, rule 8).
+        if [
+            &config.top_x,
+            &config.bottom_x,
+            &config.left_y,
+            &config.right_y,
+        ]
+        .into_iter()
+        .chain(
+            config
+                .overlays
+                .iter()
+                .flat_map(|overlay| [&overlay.y_axis, &overlay.x_axis]),
+        )
+        .any(|axis| {
+            axis.tick_place != crate::config::AxisPlace::Edge
+                || axis.label_place != crate::config::AxisPlace::Edge
+                || axis.title_place != crate::config::AxisTitlePlace::Edge
+                || axis.crossing_label != crate::config::CrossingLabel::Omit
+        }) {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedAxisPlace,
+            });
+        }
+        // Streaming is not extended to log bases of 2 and e or to plain
+        // number separators, signs, affixes and elapsed time on axis labels
+        // (#820, rule 8).
+        let plain_extended = |format: &crate::format::LabelFormat| {
+            matches!(format, crate::format::LabelFormat::Plain(plain)
+                if plain.thousands.is_some()
+                    || plain.decimal.is_some()
+                    || plain.prefix.is_some()
+                    || plain.suffix.is_some()
+                    || plain.duration.is_some())
+        };
+        if [
+            &config.top_x,
+            &config.bottom_x,
+            &config.left_y,
+            &config.right_y,
+        ]
+        .into_iter()
+        .chain(
+            config
+                .overlays
+                .iter()
+                .flat_map(|overlay| [&overlay.y_axis, &overlay.x_axis]),
+        )
+        .chain(config.colorbar.as_ref().map(|colorbar| &colorbar.axis))
+        .any(|axis| {
+            axis.log_base != crate::config::LogBase::Ten || plain_extended(&axis.label_style.format)
+        }) {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedTickNumbers,
+            });
+        }
+        // Streaming is not extended to the size legend (#798, rule 8).
+        if config.size_legend.is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedSizeLegend,
+            });
+        }
         // A fill between two series needs index-aligned chunks of two streams,
         // which nonresident streaming cannot guarantee, and a stepped line's
         // arc prefix is not part of the streamed canonical scan. Both are
@@ -163,6 +332,14 @@ impl PrepareContext<'_> {
             return Err(FiggyError::InvalidSeriesConfig {
                 series_id: series.series_id.clone(),
                 kind: crate::RuleKind::StreamedLineFillOrStep,
+            });
+        }
+        // Nor to edge series (#669, rule 8): their edges read the node
+        // series' resident columns.
+        if series.render_type.edges().is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedEdges,
             });
         }
         // Streaming is not extended to vector series: their shader reads the
@@ -205,11 +382,45 @@ impl PrepareContext<'_> {
                 kind: streaming_runtime::STREAMED_RANGE_BARS_REASON.into(),
             });
         }
+        // Nor to tile matrices (#648, rule 8): an entry reads its index,
+        // glyph and value columns by their pool lanes.
+        if series.render_type.tile_matrix().is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedTileMatrix,
+            });
+        }
+        // Nor to a fill pattern under a line (#901, rule 8).
+        if crate::renderer::series::extract_line(&series.render_type)
+            .is_some_and(|line| line.fill_pattern.is_some())
+        {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedFillPattern,
+            });
+        }
+        // Nor to a heat map's cell style (#827, rule 8).
+        if crate::renderer::series::extract_field_fill(&series.render_type)
+            .is_some_and(|fill| fill.has_cell_style())
+        {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedHeatmapCellStyle,
+            });
+        }
         // Nor to range links (#357, rule 8): a link reads its bars' rows.
         if series.render_type.range_links().is_some() {
             return Err(FiggyError::InvalidSeriesConfig {
                 series_id: series.series_id.clone(),
                 kind: crate::RuleKind::StreamedRangeLinks,
+            });
+        }
+        // Nor to ribbons (#649, rule 8): a link reads every column it names
+        // by its pool lane.
+        if series.render_type.ribbon().is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedRibbon,
             });
         }
         // Nor to 3D charts: a surface and its floor read their grid from the
@@ -220,14 +431,21 @@ impl PrepareContext<'_> {
                 kind: crate::RuleKind::Streamed3d,
             });
         }
-        // Nor to hexagonal grids (#134): the lattice is read from resident
-        // coordinate columns whose uniform steps the pool measured.
+        // Nor to hexagonal grids (#134): the lattice is read, and checked
+        // on the GPU (#692), from resident coordinate columns.
         if extract_matrix(&series.render_type)
             .is_some_and(|m| m.grid_layout == crate::data_config::GridLayout::Hexagonal)
         {
             return Err(FiggyError::InvalidSeriesConfig {
                 series_id: series.series_id.clone(),
                 kind: streaming_runtime::STREAMED_HEXAGONAL_REASON.into(),
+            });
+        }
+        // Nor to diagonal fields (#663): streaming is not extended to them.
+        if crate::data_render::field_is_diagonal(&series.render_type) {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedDiagonal,
             });
         }
         // Nor to ternary series: a sample reads its third component from the
@@ -246,6 +464,13 @@ impl PrepareContext<'_> {
             return Err(FiggyError::InvalidSeriesConfig {
                 series_id: series.series_id.clone(),
                 kind: crate::RuleKind::StreamedPointMaps,
+            });
+        }
+        // Nor to marker outlines, grounds and the tick (#821, rule 8).
+        if extract_scatter(&series.render_type).is_some_and(|s| uses_marker_paint(&s)) {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedMarkerPaint,
             });
         }
         Ok(())
@@ -293,6 +518,8 @@ impl PrepareContext<'_> {
             view,
             config,
             &specs,
+            // Streamed sources have no bars (rule 8).
+            BarSlotScope::Panel,
             pipelines,
             PreparedSeriesProducts {
                 arcs: &[],
@@ -310,6 +537,8 @@ impl PrepareContext<'_> {
                 }
             },
             Some(streaming_runtime::StreamDrawPhase::Line),
+            // A streamed series is never drawn beside its data (rule 8).
+            &[],
         )?;
         let mut packet = PreparedSeries::from_layers(
             layers.remove(0),
@@ -379,6 +608,8 @@ impl PrepareContext<'_> {
             view,
             config,
             &specs,
+            // Streamed sources have no bars (rule 8).
+            BarSlotScope::Panel,
             pipelines,
             PreparedSeriesProducts {
                 arcs: &[],
@@ -402,6 +633,8 @@ impl PrepareContext<'_> {
                     })
             },
             Some(phase),
+            // A streamed series is never drawn beside its data (rule 8).
+            &[],
         )?;
         let mut prepared = PreparedSeries::from_layers(
             layers.remove(0),
@@ -411,4 +644,28 @@ impl PrepareContext<'_> {
         prepared._column_charge = Some(chunk.work.shared_charge());
         Ok(prepared)
     }
+}
+
+/// Whether a scatter style uses a marker paint that streaming does not draw
+/// (#821, rule 8): an outline colour or width, a ground or the tick, on the
+/// series or any style table row or override.
+fn uses_marker_paint(style: &crate::data_config::DataScatterStyleConfig) -> bool {
+    use crate::data_config::DataScatterPointStyleConfig as Row;
+    let tick = |shape: Option<&crate::ScatterShape>| shape == Some(&crate::ScatterShape::Tick);
+    let row = |r: &Row| {
+        r.outline_color.is_some()
+            || r.outline_width.is_some()
+            || r.ground.is_some()
+            || tick(r.point_shape.as_ref())
+    };
+    style.outline_color.is_some()
+        || style.outline_width.is_some()
+        || style.ground.is_some()
+        || tick(Some(&style.point_shape))
+        || style.point_style_table.iter().flatten().any(row)
+        || style
+            .point_style_overrides
+            .iter()
+            .flatten()
+            .any(|o| row(&o.style))
 }

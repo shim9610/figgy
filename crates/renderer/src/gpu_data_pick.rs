@@ -13,7 +13,9 @@ use std::fmt;
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
-use crate::data_render::{ColumnHandle, ColumnPool, ScatterTransform};
+#[cfg(feature = "bar")]
+use crate::data_render::ColumnHandle;
+use crate::data_render::{ColumnPool, ScatterTransform};
 use crate::gpu_compile::{storage_entry, uniform_entry};
 use crate::gpu_memory::{
     ChargeTally, GpuByteCharge, GpuLedger, GpuResourceKind, SharedCharge, charged_buffer,
@@ -39,6 +41,12 @@ pub(crate) const DATA_PICK_KIND_VALUE_LABEL: u32 = 4;
 /// A triangle mesh series' triangle (`mesh_entry.wgsl::pick_tri_mesh`,
 /// #210): `index0` is the triangle, `index1` its vertex nearest the cursor.
 pub(crate) const DATA_PICK_KIND_MESH_TRIANGLE: u32 = 5;
+/// A polygon series' polygon (`polygon.wgsl::pick_polygon`, #650):
+/// `index0` is the polygon.
+pub(crate) const DATA_PICK_KIND_POLYGON: u32 = 6;
+/// An edge series' edge (`edge_entry.wgsl::pick_vector_edge`, #669):
+/// `index0` is the edge's row.
+pub(crate) const DATA_PICK_KIND_EDGE: u32 = 7;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -88,6 +96,7 @@ struct DataPickIdentity {
 }
 
 pub(crate) enum GpuDataPickGeometry {
+    #[cfg(feature = "bar")]
     Histogram {
         edges: ColumnHandle,
         values: ColumnHandle,
@@ -103,6 +112,9 @@ pub(crate) enum GpuDataPickGeometry {
         charge: SharedCharge,
         has_fill: bool,
         has_contour: bool,
+        /// The fill has a cell style (#827): its cells pick through
+        /// [`DataPickKernel::FieldCellStyle`].
+        cell_style: bool,
         contour_width_px: f32,
         /// The fill's premultiplied `nan_color` (the fill's group-1 style),
         /// so the cell pick sees the colour the fill paints.
@@ -122,16 +134,21 @@ pub(crate) enum GpuDataPickGeometry {
     /// entry (`pick_category_bar`) over the draw's group 3 and override
     /// table at the pick's display scale. A bar answers as a histogram bin
     /// whose index is its row.
+    #[cfg(feature = "bar")]
     CategoryBars {
         data: crate::data_render::CategoryBarData,
         /// The rows its kernel tests, which size its dispatch (#445).
         rows: u32,
+        /// Whether the series has error bars (#902): its bars pick through
+        /// `pick_category_bar_errors`, with their error bars.
+        errors: bool,
     },
     /// A box plot series' boxes, picked by the box plot entry
     /// (`pick_box_plot`) over the draw's group 3 and style map at the
     /// pick's display scale: every part of a box (body, whiskers, caps,
     /// median, mean, outliers) answers its box as a histogram bin whose
     /// index is its row.
+    #[cfg(feature = "bar")]
     BoxPlot {
         data: crate::data_render::CategoryBarData,
         /// The rows its kernel tests, which size its dispatch (#445).
@@ -141,24 +158,62 @@ pub(crate) enum GpuDataPickGeometry {
     /// (`pick_range_bar`) over the draw's group 3 and style map at the
     /// pick's display scale: the body, the whisker and the connector of a
     /// bar answer it as a histogram bin whose index is its row.
+    #[cfg(feature = "bar")]
     RangeBars {
         data: crate::data_render::CategoryBarData,
         /// The rows its kernel tests, which size its dispatch (#445).
+        rows: u32,
+        /// The panel's start table on a genomic value axis (#645): the
+        /// genomic range bar entry places each value at its row's segment
+        /// start, with the table beside the pick's transform in group 0.
+        genomic: Option<crate::gpu_pick::NearestStarts>,
+        /// On a polar chart the bars are sectors, picked by the polar entry
+        /// (#666).
+        polar: bool,
+        /// Whether the series has error bars (#902): its bars pick through
+        /// `pick_range_bar_errors`, with their error bars.
+        errors: bool,
+    },
+    /// A tile matrix series' entries (#648), picked by its module's entry
+    /// (`pick_tile_matrix`) over the draw's group 3 and glyph table at the
+    /// pick's display scale: an entry's glyph box answers as a point whose
+    /// index is the entry.
+    #[cfg(feature = "tile_matrix")]
+    TileMatrix {
+        data: crate::data_render::CategoryBarData,
+        /// The entries its kernel tests, which size its dispatch (#445).
         rows: u32,
     },
     /// A range link series' links (#357), picked by the range link entry
     /// (`pick_range_links`) over the group 3 of the bars they join, at the
     /// pick's display scale: a link's segments and head answer it as a
     /// histogram bin whose index is its row.
+    #[cfg(feature = "bar")]
     RangeLinks {
         data: crate::data_render::CategoryBarData,
         /// The rows its kernel tests, which size its dispatch (#445).
         rows: u32,
     },
+    /// A ribbon series' links (#649), picked by the ribbon entry
+    /// (`pick_ribbon`) over the draw's group 3 at the pick's display
+    /// scale: a band's area or a stroke answers as a histogram bin whose
+    /// index is its row.
+    #[cfg(feature = "ribbon")]
+    Ribbon {
+        data: crate::data_render::CategoryBarData,
+        /// The rows its kernel tests, which size its dispatch (#445).
+        rows: u32,
+        /// The panel's start table when the links run along a genomic
+        /// axis (#645), beside the pick's transform in group 0.
+        genomic: Option<crate::gpu_pick::NearestStarts>,
+        /// A flow series (#678): picked by the flow ribbon module.
+        flow: bool,
+    },
     /// A box plot series' violins, picked by the violin entry
     /// (`pick_violin`) over the violin draw's group 3 and style map at the
     /// pick's display scale: one test per category and half, answering the
     /// category as a histogram bin.
+    #[cfg(feature = "bar")]
     Violin {
         data: crate::data_render::CategoryBarData,
         /// The rows its kernel tests, which size its dispatch (#445).
@@ -181,6 +236,11 @@ pub(crate) enum GpuDataPickGeometry {
     Parallel {
         data: crate::data_render::ParallelData,
     },
+    /// A tree series' nodes (#646), picked by the tree module's entry
+    /// (`pick_tree`) over the draw's group 3 at the pick's display scale:
+    /// the node with the nearest edge or marker answers as a point whose
+    /// index is its row.
+    Tree { data: crate::data_render::TreeData },
     /// A triangle mesh series' triangles and contour strokes (#210), picked
     /// by the mesh module's entry (`pick_tri_mesh`) over the draw's group 2
     /// at the pick's display scale: a triangle answers as
@@ -197,6 +257,34 @@ pub(crate) enum GpuDataPickGeometry {
         contour_width_px: f32,
         /// The fill's premultiplied `nan_color`, as for a field.
         nan_color_premul: [f32; 4],
+    },
+    /// A polygon series' polygons (#650), picked by the polygon module's
+    /// entry (`pick_polygon`) over the draw's group 2 at the pick's display
+    /// scale: the fill where its even-odd coverage holds the cursor, the
+    /// outline within its ink.
+    Polygon {
+        polygon_bg: wgpu::BindGroup,
+        /// The edge index build's group 2, recorded before the kernel.
+        build_bind_group: wgpu::BindGroup,
+        charge: SharedCharge,
+        /// The polygons its kernel tests, which size its dispatch: for a
+        /// fish series its bands.
+        polygons: u32,
+        /// A fish series' bands (#674), picked by the fish module's entry
+        /// (`pick_fish`) over the same group; it builds no edge index.
+        fish: bool,
+        /// The vertices the edge index covers.
+        vertices: u32,
+    },
+    /// An edge series' edges (#669), picked by the vector module's edge
+    /// entry (`pick_vector_edge`) over the draw's group 2 at the pick's
+    /// display scale: the edge whose drawn shaft or head is nearest.
+    #[cfg_attr(not(feature = "network"), allow(dead_code))]
+    VectorEdges {
+        vector_bg: wgpu::BindGroup,
+        charge: SharedCharge,
+        /// The edges its kernel tests, which size its dispatch.
+        edges: u32,
     },
 }
 
@@ -488,7 +576,7 @@ pub(crate) struct DataPickShaders<'a> {
     pub(crate) line: &'a wgpu::ShaderModule,
     /// Which shader set the four modules were assembled as (#299):
     /// the bundle's own mesh module follows it.
-    pub(crate) set: crate::shader_assembly::ShaderSet,
+    pub(crate) set: crate::shader_assembly::AssemblySet,
 }
 
 /// The query of a category bar or box plot pick: the cursor, the pick
@@ -522,6 +610,10 @@ pub(crate) enum DataPickKernel {
     Violin,
     Parallel,
     TriMesh,
+    /// A tree series' nodes (#646), in the tree module.
+    Tree,
+    /// A tile matrix series' entries (#648), through its own module.
+    TileMatrix,
     /// The value labels of a category bar series, through their own entry
     /// (#626); [`Self::value_labels`] picks a series' kernel.
     ValueLabelsBars,
@@ -531,6 +623,8 @@ pub(crate) enum DataPickKernel {
     ValueLabelsRadar,
     /// The value labels of a range bar series (#626).
     ValueLabelsRange,
+    /// A flow node series' names (#678).
+    ValueLabelsFlow,
     /// The streamed typed pick's running reduction of a data candidate.
     StreamReduceData,
     /// The streamed typed pick's running reduction of the point answer.
@@ -548,10 +642,65 @@ pub(crate) enum DataPickKernel {
     /// The second pass of a triangle mesh pick (#445), with its contour
     /// test.
     ReduceTriMesh,
+    /// The second pass of a tree pick (#646).
+    ReduceTree,
+    /// The second pass of a tile matrix pick (#648).
+    ReduceTileMatrix,
+    /// The bars of a range bar series on a genomic value axis (#645): the
+    /// range bar entry of the genomic range bar module, over the category
+    /// layout with the start table beside the transform in group 0.
+    RangeBarGenomic,
+    /// `RangeBarGenomic` on a compressed axis (#670): `GENOMIC_COMPRESSED`
+    /// on, created only by a pick of a series on one.
+    RangeBarGenomicCompressed,
+    /// A ribbon series' links (#649): the ribbon module's entry over the
+    /// category layout.
+    Ribbon,
+    /// A ribbon series' links along a genomic axis (#649, #645): the
+    /// genomic ribbon module's entry, with the start table beside the
+    /// transform in group 0.
+    RibbonGenomic,
+    /// `RibbonGenomic` on a compressed axis (#670).
+    RibbonGenomicCompressed,
+    /// A flow series' links or nodes (#678): the flow ribbon module's
+    /// entry over the category layout.
+    RibbonFlow,
+    /// The polygons of a polygon series (#650), over the polygon layout:
+    /// every edge walked.
+    Polygon,
+    /// The same through the edge index, for a series with a polygon that
+    /// can hold a run.
+    PolygonIndexed,
+    /// The second pass of a polygon pick (#650).
+    ReducePolygon,
+    /// The bands of a fish series (#674), over the polygon layout.
+    Fish,
+    /// The second pass of a fish pick (#674).
+    ReduceFish,
+    /// An edge series' edges (#669), in the vector module's edge form.
+    VectorEdge,
+    /// The second pass of an edge pick (#669).
+    ReduceVectorEdge,
+    /// The bars of a range bar series on a polar chart (#666): the polar
+    /// range bar entry, its sector, over the category layout.
+    RangeBarPolar,
+    /// Polar range bars on a genomic value axis (#666, #645): the polar
+    /// entry of the genomic range bar module.
+    RangeBarPolarGenomic,
+    /// The cells of a heat map with a cell style (#827): `pick_field_cell`
+    /// with the gap test, so a plain heat map's kernel compiles none of it.
+    FieldCellStyle,
+    /// `RangeBarPolarGenomic` on a compressed axis (#670).
+    RangeBarPolarGenomicCompressed,
+    /// The bars of a category bar series with error bars (#902), with
+    /// their error bars, so a plain series' kernel compiles none of them.
+    CategoryBarErrors,
+    /// The bars of a range bar series with error bars (#902).
+    RangeBarErrors,
 }
 
 impl DataPickKernel {
-    pub(crate) const ALL: [Self; 22] = [
+    pub(crate) const ALL: [Self; 46] = [
         Self::Histogram,
         Self::FieldContour,
         Self::FieldCell,
@@ -563,10 +712,12 @@ impl DataPickKernel {
         Self::Violin,
         Self::Parallel,
         Self::TriMesh,
+        Self::TileMatrix,
         Self::ValueLabelsBars,
         Self::ValueLabelsBoxes,
         Self::ValueLabelsRadar,
         Self::ValueLabelsRange,
+        Self::ValueLabelsFlow,
         Self::StreamReduceData,
         Self::StreamReducePoint,
         Self::ReduceHistogram,
@@ -574,6 +725,28 @@ impl DataPickKernel {
         Self::ReduceValueLabels,
         Self::ReduceParallel,
         Self::ReduceTriMesh,
+        Self::Tree,
+        Self::ReduceTree,
+        Self::ReduceTileMatrix,
+        Self::RangeBarGenomic,
+        Self::Ribbon,
+        Self::RibbonGenomic,
+        Self::RibbonFlow,
+        Self::Polygon,
+        Self::PolygonIndexed,
+        Self::ReducePolygon,
+        Self::RangeBarGenomicCompressed,
+        Self::RibbonGenomicCompressed,
+        Self::Fish,
+        Self::ReduceFish,
+        Self::VectorEdge,
+        Self::ReduceVectorEdge,
+        Self::RangeBarPolar,
+        Self::RangeBarPolarGenomic,
+        Self::FieldCellStyle,
+        Self::RangeBarPolarGenomicCompressed,
+        Self::CategoryBarErrors,
+        Self::RangeBarErrors,
     ];
 
     /// The second pass that folds this body kernel's workgroup partials
@@ -581,15 +754,34 @@ impl DataPickKernel {
     pub(crate) const fn reducer(self) -> Option<Self> {
         match self {
             Self::Histogram => Some(Self::ReduceHistogram),
-            Self::CategoryBar | Self::BoxPlot | Self::RangeBar | Self::RangeLink | Self::Violin => {
-                Some(Self::ReduceCategory)
-            }
+            Self::CategoryBar
+            | Self::CategoryBarErrors
+            | Self::RangeBarErrors
+            | Self::BoxPlot
+            | Self::RangeBar
+            | Self::RangeBarGenomic
+            | Self::RangeBarGenomicCompressed
+            | Self::RangeBarPolar
+            | Self::RangeBarPolarGenomic
+            | Self::RangeBarPolarGenomicCompressed
+            | Self::RangeLink
+            | Self::Ribbon
+            | Self::RibbonGenomic
+            | Self::RibbonGenomicCompressed
+            | Self::RibbonFlow
+            | Self::Violin => Some(Self::ReduceCategory),
             Self::ValueLabelsBars
             | Self::ValueLabelsBoxes
             | Self::ValueLabelsRadar
-            | Self::ValueLabelsRange => Some(Self::ReduceValueLabels),
+            | Self::ValueLabelsRange
+            | Self::ValueLabelsFlow => Some(Self::ReduceValueLabels),
             Self::Parallel => Some(Self::ReduceParallel),
             Self::TriMesh => Some(Self::ReduceTriMesh),
+            Self::Polygon | Self::PolygonIndexed => Some(Self::ReducePolygon),
+            Self::Fish => Some(Self::ReduceFish),
+            Self::Tree => Some(Self::ReduceTree),
+            Self::TileMatrix => Some(Self::ReduceTileMatrix),
+            Self::VectorEdge => Some(Self::ReduceVectorEdge),
             _ => None,
         }
     }
@@ -612,6 +804,7 @@ impl DataPickKernel {
             crate::data_render::VALUE_LABEL_KIND_BOXES => Some(Self::ValueLabelsBoxes),
             crate::data_render::VALUE_LABEL_KIND_RADAR => Some(Self::ValueLabelsRadar),
             crate::data_render::VALUE_LABEL_KIND_RANGE => Some(Self::ValueLabelsRange),
+            crate::data_render::VALUE_LABEL_KIND_FLOW => Some(Self::ValueLabelsFlow),
             _ => None,
         }
     }
@@ -627,18 +820,32 @@ impl DataPickKernel {
             Self::Histogram => "pick_histogram_bin",
             Self::FieldContour => "pick_field_contour",
             Self::FieldCell => "pick_field_cell",
+            Self::FieldCellStyle => "pick_field_cell_style",
             Self::VectorCell => "pick_vector_cell",
             Self::CategoryBar => "pick_category_bar",
+            Self::CategoryBarErrors => "pick_category_bar_errors",
+            Self::RangeBarErrors => "pick_range_bar_errors",
             Self::BoxPlot => "pick_box_plot",
-            Self::RangeBar => "pick_range_bar",
+            Self::RangeBar | Self::RangeBarGenomic | Self::RangeBarGenomicCompressed => {
+                "pick_range_bar"
+            }
+            Self::RangeBarPolar
+            | Self::RangeBarPolarGenomic
+            | Self::RangeBarPolarGenomicCompressed => "pick_range_bar_polar",
             Self::RangeLink => "pick_range_links",
+            Self::Ribbon
+            | Self::RibbonGenomic
+            | Self::RibbonGenomicCompressed
+            | Self::RibbonFlow => "pick_ribbon",
             Self::Violin => "pick_violin",
             Self::Parallel => "pick_parallel",
             Self::TriMesh => "pick_tri_mesh",
+            Self::TileMatrix => "pick_tile_matrix",
             Self::ValueLabelsBars => "pick_value_labels_bars",
             Self::ValueLabelsBoxes => "pick_value_labels_boxes",
             Self::ValueLabelsRadar => "pick_value_labels_radar",
             Self::ValueLabelsRange => "pick_value_labels_range",
+            Self::ValueLabelsFlow => "pick_value_labels_flow",
             Self::StreamReduceData => "accumulate_data",
             Self::StreamReducePoint => "accumulate_point",
             Self::ReduceHistogram | Self::ReduceCategory | Self::ReduceValueLabels => {
@@ -646,6 +853,16 @@ impl DataPickKernel {
             }
             Self::ReduceParallel => "pick_reduce_parallel",
             Self::ReduceTriMesh => "pick_reduce_tri_mesh",
+            Self::Polygon => "pick_polygon",
+            Self::PolygonIndexed => "pick_polygon_indexed",
+            Self::ReducePolygon => "pick_reduce_polygon",
+            Self::Fish => "pick_fish",
+            Self::ReduceFish => "pick_reduce_fish",
+            Self::Tree => "pick_tree",
+            Self::ReduceTree => "pick_reduce_tree",
+            Self::ReduceTileMatrix => "pick_reduce_tile_matrix",
+            Self::VectorEdge => "pick_vector_edge",
+            Self::ReduceVectorEdge => "pick_reduce_vector_edge",
         }
     }
 
@@ -655,18 +872,36 @@ impl DataPickKernel {
             Self::Histogram => "figgy histogram data pick pipeline",
             Self::FieldContour => "figgy field contour data pick pipeline",
             Self::FieldCell => "figgy field cell data pick pipeline",
+            Self::FieldCellStyle => "figgy field cell style data pick pipeline",
             Self::VectorCell => "figgy vector grid data pick pipeline",
             Self::CategoryBar => "figgy category bar data pick pipeline",
+            Self::CategoryBarErrors => "figgy category bar error data pick pipeline",
+            Self::RangeBarErrors => "figgy range bar error data pick pipeline",
             Self::BoxPlot => "figgy box plot data pick pipeline",
             Self::RangeBar => "figgy range bar data pick pipeline",
+            Self::RangeBarGenomic => "figgy range bar genomic data pick pipeline",
+            Self::RangeBarGenomicCompressed => {
+                "figgy range bar compressed genomic data pick pipeline"
+            }
+            Self::RangeBarPolar => "figgy polar range bar data pick pipeline",
+            Self::RangeBarPolarGenomic => "figgy polar range bar genomic data pick pipeline",
+            Self::RangeBarPolarGenomicCompressed => {
+                "figgy polar range bar compressed genomic data pick pipeline"
+            }
             Self::RangeLink => "figgy range link data pick pipeline",
+            Self::Ribbon => "figgy ribbon data pick pipeline",
+            Self::RibbonGenomic => "figgy ribbon genomic data pick pipeline",
+            Self::RibbonGenomicCompressed => "figgy ribbon compressed genomic data pick pipeline",
+            Self::RibbonFlow => "figgy ribbon flow data pick pipeline",
             Self::Violin => "figgy violin data pick pipeline",
             Self::Parallel => "figgy parallel data pick pipeline",
             Self::TriMesh => "figgy triangle mesh data pick pipeline",
+            Self::TileMatrix => "figgy tile matrix data pick pipeline",
             Self::ValueLabelsBars => "figgy bar value label data pick pipeline",
             Self::ValueLabelsBoxes => "figgy box plot value label data pick pipeline",
             Self::ValueLabelsRadar => "figgy radar value label data pick pipeline",
             Self::ValueLabelsRange => "figgy range bar value label data pick pipeline",
+            Self::ValueLabelsFlow => "figgy flow node name data pick pipeline",
             Self::StreamReduceData => "accumulate_data",
             Self::StreamReducePoint => "accumulate_point",
             Self::ReduceHistogram => "figgy histogram data pick reduction pipeline",
@@ -674,15 +909,27 @@ impl DataPickKernel {
             Self::ReduceValueLabels => "figgy value label data pick reduction pipeline",
             Self::ReduceParallel => "figgy parallel data pick reduction pipeline",
             Self::ReduceTriMesh => "figgy triangle mesh data pick reduction pipeline",
+            Self::Polygon => "figgy polygon data pick pipeline",
+            Self::PolygonIndexed => "figgy indexed polygon data pick pipeline",
+            Self::ReducePolygon => "figgy polygon data pick reduction pipeline",
+            Self::Fish => "figgy fish data pick pipeline",
+            Self::ReduceFish => "figgy fish data pick reduction pipeline",
+            Self::Tree => "figgy tree data pick pipeline",
+            Self::ReduceTree => "figgy tree data pick reduction pipeline",
+            Self::ReduceTileMatrix => "figgy tile matrix data pick reduction pipeline",
+            Self::VectorEdge => "figgy vector edge data pick pipeline",
+            Self::ReduceVectorEdge => "figgy vector edge data pick reduction pipeline",
         }
     }
 
     /// The WGSL source its pipeline compiles, for the shader set `set`.
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn source(self, set: crate::shader_assembly::ShaderSet) -> &'static str {
+    pub(crate) fn source(self, set: crate::shader_assembly::AssemblySet) -> String {
         match self {
             Self::Histogram
             | Self::CategoryBar
+            | Self::CategoryBarErrors
+            | Self::RangeBarErrors
             | Self::BoxPlot
             | Self::RangeBar
             | Self::RangeLink
@@ -691,30 +938,134 @@ impl DataPickKernel {
             | Self::ValueLabelsBoxes
             | Self::ValueLabelsRadar
             | Self::ValueLabelsRange
+            | Self::ValueLabelsFlow
             | Self::ReduceHistogram
             | Self::ReduceCategory
-            | Self::ReduceValueLabels => crate::data_render::BAR_SHADER_BY_SET.of(set).source,
-            Self::FieldContour | Self::FieldCell => {
-                crate::data_render::FIELD_SHADER_BY_SET.of(set).source
+            | Self::ReduceValueLabels => crate::data_render::BAR_SHADER_BY_SET.of(set).source(),
+            Self::FieldContour | Self::FieldCell | Self::FieldCellStyle => {
+                crate::data_render::FIELD_SHADER_BY_SET.of(set).source()
             }
             Self::VectorCell => crate::data_render::vector::assemble_by_set(
                 crate::data_render::vector::VectorInput::Grid,
                 set,
             ),
             Self::Parallel | Self::ReduceParallel => {
-                crate::data_render::LINE_SHADER_BY_SET.of(set).source
+                crate::data_render::LINE_SHADER_BY_SET.of(set).source()
             }
             Self::TriMesh | Self::ReduceTriMesh => {
                 crate::data_render::tri_mesh::TRI_MESH_SHADER_BY_SET
                     .of(set)
-                    .source
+                    .source()
             }
-            Self::StreamReduceData | Self::StreamReducePoint => STREAM_REDUCE_SHADER,
+            #[cfg(feature = "tile_matrix")]
+            Self::TileMatrix | Self::ReduceTileMatrix => {
+                crate::data_render::tile_matrix::TILE_MATRIX_SHADER_BY_SET
+                    .of(set)
+                    .source()
+            }
+            // Without the `tile_matrix` feature no series picks a tile
+            // matrix (#648).
+            #[cfg(not(feature = "tile_matrix"))]
+            Self::TileMatrix | Self::ReduceTileMatrix => String::new(),
+            Self::StreamReduceData | Self::StreamReducePoint => STREAM_REDUCE_SHADER.to_owned(),
+            Self::Polygon | Self::PolygonIndexed | Self::ReducePolygon => {
+                crate::data_render::polygon::POLYGON_SHADER_BY_SET
+                    .of(set)
+                    .source()
+            }
+            #[cfg(feature = "hierarchy")]
+            Self::Tree | Self::ReduceTree => {
+                crate::data_render::TREE_SHADER_BY_SET.of(set).source()
+            }
+            #[cfg(not(feature = "hierarchy"))]
+            Self::Tree | Self::ReduceTree => String::new(),
+            #[cfg(feature = "hierarchy")]
+            Self::Fish | Self::ReduceFish => crate::data_render::polygon::FISH_SHADER_BY_SET
+                .of(set)
+                .source(),
+            #[cfg(not(feature = "hierarchy"))]
+            Self::Fish | Self::ReduceFish => String::new(),
+            #[cfg(feature = "genomic")]
+            Self::RangeBarGenomic | Self::RangeBarGenomicCompressed => {
+                crate::data_render::RANGE_BAR_GENOMIC_SHADER_BY_SET
+                    .of(set)
+                    .source()
+            }
+            Self::RangeBarPolar => crate::data_render::RANGE_BAR_POLAR_SHADER_BY_SET
+                .of(set)
+                .source(),
+            #[cfg(feature = "genomic")]
+            Self::RangeBarPolarGenomic | Self::RangeBarPolarGenomicCompressed => {
+                crate::data_render::RANGE_BAR_POLAR_GENOMIC_SHADER_BY_SET
+                    .of(set)
+                    .source()
+            }
+            // Never dispatched without the feature: its validation refuses
+            // a genomic axis.
+            #[cfg(not(feature = "genomic"))]
+            Self::RangeBarGenomic
+            | Self::RangeBarGenomicCompressed
+            | Self::RangeBarPolarGenomic
+            | Self::RangeBarPolarGenomicCompressed => String::new(),
+            #[cfg(feature = "ribbon")]
+            Self::Ribbon => crate::data_render::ribbon::RIBBON_SHADER_BY_SET
+                .of(set)
+                .source(),
+            #[cfg(all(feature = "ribbon", feature = "genomic"))]
+            Self::RibbonGenomic | Self::RibbonGenomicCompressed => {
+                crate::data_render::ribbon::RIBBON_GENOMIC_SHADER_BY_SET
+                    .of(set)
+                    .source()
+            }
+            #[cfg(feature = "ribbon")]
+            Self::RibbonFlow => crate::data_render::ribbon::RIBBON_FLOW_SHADER_BY_SET
+                .of(set)
+                .source(),
+            // Never dispatched without the features: validation refuses
+            // the series or its axis.
+            #[cfg(not(feature = "ribbon"))]
+            Self::Ribbon | Self::RibbonFlow => String::new(),
+            #[cfg(not(all(feature = "ribbon", feature = "genomic")))]
+            Self::RibbonGenomic | Self::RibbonGenomicCompressed => String::new(),
+            #[cfg(feature = "network")]
+            Self::VectorEdge | Self::ReduceVectorEdge => {
+                crate::data_render::vector::assemble_by_set(
+                    crate::data_render::vector::VectorInput::Edges,
+                    set,
+                )
+            }
+            // Never dispatched without the feature: no series is an edge
+            // series.
+            #[cfg(not(feature = "network"))]
+            Self::VectorEdge | Self::ReduceVectorEdge => String::new(),
         }
     }
 }
 
 const STREAM_REDUCE_SHADER: &str = include_str!("gpu_stream_data_pick.wgsl");
+
+/// The tree module for the tree pick (#646): the draw compiles its own only
+/// when a tree is drawn. Without the `hierarchy` feature no series is a
+/// tree and no tree pick is dispatched; the empty module is never used.
+fn tree_pick_module(
+    device: &wgpu::Device,
+    set: crate::shader_assembly::AssemblySet,
+) -> wgpu::ShaderModule {
+    #[cfg(feature = "hierarchy")]
+    let source = crate::data_render::TREE_SHADER_BY_SET.of(set).source();
+    #[cfg(not(feature = "hierarchy"))]
+    let source = {
+        let _ = set;
+        String::new()
+    };
+    crate::gpu_compile::shader_module(
+        device,
+        wgpu::ShaderModuleDescriptor {
+            label: Some("figgy tree pick shader"),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        },
+    )
+}
 
 /// The single-workgroup body kernels the parallel picks replaced (#445),
 /// for tests: one workgroup of 64 lanes strides over every row, then folds
@@ -724,11 +1075,11 @@ const STREAM_REDUCE_SHADER: &str = include_str!("gpu_stream_data_pick.wgsl");
 #[cfg(test)]
 mod single_workgroup_oracle {
     use super::DataPickKernel;
-    use crate::shader_assembly::ShaderSet;
+    use crate::shader_assembly::AssemblySet;
 
     /// The module source with the oracle of `kernel` appended, and the
     /// oracle's entry point.
-    pub(super) fn source(kernel: DataPickKernel, set: ShaderSet) -> (String, String) {
+    pub(super) fn source(kernel: DataPickKernel, set: AssemblySet) -> (String, String) {
         let bar = |count: &str, candidate: &str| {
             format!(
                 r#"
@@ -754,20 +1105,83 @@ fn oracle_{entry}(@builtin(local_invocation_index) local_index: u32) {{
             )
         };
         let base = match kernel {
-            DataPickKernel::Parallel => crate::data_render::LINE_SHADER_BY_SET.of(set).source,
-            DataPickKernel::TriMesh => {
-                crate::data_render::tri_mesh::TRI_MESH_SHADER_BY_SET
+            DataPickKernel::Parallel => crate::data_render::LINE_SHADER_BY_SET.of(set).source(),
+            #[cfg(feature = "genomic")]
+            DataPickKernel::RangeBarGenomic | DataPickKernel::RangeBarGenomicCompressed => {
+                crate::data_render::RANGE_BAR_GENOMIC_SHADER_BY_SET
                     .of(set)
-                    .source
+                    .source()
             }
-            _ => crate::data_render::BAR_SHADER_BY_SET.of(set).source,
+            DataPickKernel::RangeBarPolar => crate::data_render::RANGE_BAR_POLAR_SHADER_BY_SET
+                .of(set)
+                .source(),
+            #[cfg(feature = "genomic")]
+            DataPickKernel::RangeBarPolarGenomic
+            | DataPickKernel::RangeBarPolarGenomicCompressed => {
+                crate::data_render::RANGE_BAR_POLAR_GENOMIC_SHADER_BY_SET
+                    .of(set)
+                    .source()
+            }
+            DataPickKernel::TriMesh => crate::data_render::tri_mesh::TRI_MESH_SHADER_BY_SET
+                .of(set)
+                .source(),
+            #[cfg(feature = "ribbon")]
+            DataPickKernel::Ribbon => crate::data_render::ribbon::RIBBON_SHADER_BY_SET
+                .of(set)
+                .source(),
+            #[cfg(all(feature = "ribbon", feature = "genomic"))]
+            DataPickKernel::RibbonGenomic | DataPickKernel::RibbonGenomicCompressed => {
+                crate::data_render::ribbon::RIBBON_GENOMIC_SHADER_BY_SET
+                    .of(set)
+                    .source()
+            }
+            #[cfg(feature = "ribbon")]
+            DataPickKernel::RibbonFlow => crate::data_render::ribbon::RIBBON_FLOW_SHADER_BY_SET
+                .of(set)
+                .source(),
+            DataPickKernel::Polygon | DataPickKernel::PolygonIndexed => {
+                crate::data_render::polygon::POLYGON_SHADER_BY_SET
+                    .of(set)
+                    .source()
+            }
+            #[cfg(feature = "hierarchy")]
+            DataPickKernel::Tree => crate::data_render::TREE_SHADER_BY_SET.of(set).source(),
+            #[cfg(feature = "hierarchy")]
+            DataPickKernel::Fish => crate::data_render::polygon::FISH_SHADER_BY_SET
+                .of(set)
+                .source(),
+            #[cfg(feature = "network")]
+            DataPickKernel::VectorEdge => crate::data_render::vector::assemble_by_set(
+                crate::data_render::vector::VectorInput::Edges,
+                set,
+            ),
+            _ => crate::data_render::BAR_SHADER_BY_SET.of(set).source(),
         };
         let oracle = match kernel {
             DataPickKernel::Histogram => bar("data_pick_query.data.z", "data_pick_bar(row)"),
             DataPickKernel::CategoryBar => bar("category_params.count", "category_pick_bar(row)"),
+            DataPickKernel::CategoryBarErrors => {
+                bar("category_params.count", "category_bar_errors_pick_row(row)")
+            }
+            DataPickKernel::RangeBarErrors => {
+                bar("category_params.count", "range_bar_errors_pick_row(row)")
+            }
             DataPickKernel::BoxPlot => bar("category_params.count", "box_pick_row(row)"),
-            DataPickKernel::RangeBar => bar("category_params.count", "range_pick_row(row)"),
+            DataPickKernel::RangeBar
+            | DataPickKernel::RangeBarGenomic
+            | DataPickKernel::RangeBarGenomicCompressed => {
+                bar("category_params.count", "range_pick_row(row)")
+            }
+            DataPickKernel::RangeBarPolar
+            | DataPickKernel::RangeBarPolarGenomic
+            | DataPickKernel::RangeBarPolarGenomicCompressed => {
+                bar("category_params.count", "range_polar_pick_row(row)")
+            }
             DataPickKernel::RangeLink => bar("range_link_count()", "range_link_pick(row)"),
+            DataPickKernel::Ribbon
+            | DataPickKernel::RibbonGenomic
+            | DataPickKernel::RibbonGenomicCompressed
+            | DataPickKernel::RibbonFlow => bar("ribbon_count()", "ribbon_pick(row)"),
             DataPickKernel::Violin => bar("category_params.count", "violin_pick_row(row)"),
             DataPickKernel::ValueLabelsBars => bar(
                 "value_label.shape.y",
@@ -784,6 +1198,10 @@ fn oracle_{entry}(@builtin(local_invocation_index) local_index: u32) {{
             DataPickKernel::ValueLabelsRange => bar(
                 "value_label.shape.y",
                 "value_label_pick(row, value_label_place_range(row))",
+            ),
+            DataPickKernel::ValueLabelsFlow => bar(
+                "value_label.shape.y",
+                "value_label_pick(row, value_label_place_flow(row))",
             ),
             DataPickKernel::Parallel => r#"
 @compute @workgroup_size(64)
@@ -841,6 +1259,88 @@ fn oracle_pick_tri_mesh(@builtin(local_invocation_index) local_index: u32) {
 }
 "#
             .to_owned(),
+            DataPickKernel::Polygon | DataPickKernel::PolygonIndexed => r#"
+@compute @workgroup_size(64)
+fn oracle_pick_polygon(@builtin(local_invocation_index) local_index: u32) {
+    figgy_zero_workgroup(local_index);
+    let cursor = polygon_pick_cursor(transform);
+    var best = polygon_pick_invalid();
+    var p = local_index;
+    while (p < polygon.bases.w) {
+        let candidate = polygon_pick_candidate(p, cursor);
+        if (polygon_pick_better(candidate, best)) {
+            best = candidate;
+        }
+        p = p + 64u;
+    }
+    let folded = polygon_pick_fold(local_index, best);
+    if (local_index == 0u) {
+        data_pick_partials[0] = folded;
+    }
+}
+"#
+            .to_owned(),
+            DataPickKernel::Fish => r#"
+@compute @workgroup_size(64)
+fn oracle_pick_fish(@builtin(local_invocation_index) local_index: u32) {
+    figgy_zero_workgroup(local_index);
+    let cursor = polygon_pick_cursor(transform);
+    var best = polygon_pick_invalid();
+    var p = local_index;
+    while (p < polygon.bases.w) {
+        let candidate = fish_pick_candidate(p, cursor);
+        if (polygon_pick_better(candidate, best)) {
+            best = candidate;
+        }
+        p = p + 64u;
+    }
+    let folded = polygon_pick_fold(local_index, best);
+    if (local_index == 0u) {
+        data_pick_partials[0] = folded;
+    }
+}
+"#
+            .to_owned(),
+            DataPickKernel::Tree => r#"
+@compute @workgroup_size(64)
+fn oracle_pick_tree(@builtin(local_invocation_index) local_index: u32) {
+    figgy_zero_workgroup(local_index);
+    var best = tree_pick_invalid();
+    var index = local_index;
+    while (index < tree_params.nodes) {
+        let candidate = tree_pick_candidate(index);
+        if (tree_pick_better(candidate, best)) {
+            best = candidate;
+        }
+        index = index + 64u;
+    }
+    let folded = tree_pick_fold(local_index, best);
+    if (local_index == 0u) {
+        data_pick_partials[0] = folded;
+    }
+}
+"#
+            .to_owned(),
+            DataPickKernel::VectorEdge => r#"
+@compute @workgroup_size(64)
+fn oracle_pick_vector_edge(@builtin(local_invocation_index) local_index: u32) {
+    figgy_zero_workgroup(local_index);
+    var best = edge_pick_invalid();
+    var index = local_index;
+    while (index < edge_count()) {
+        let candidate = edge_pick_candidate(index);
+        if (edge_pick_better(candidate, best)) {
+            best = candidate;
+        }
+        index = index + 64u;
+    }
+    let folded = edge_pick_fold(local_index, best);
+    if (local_index == 0u) {
+        data_pick_partials[0] = folded;
+    }
+}
+"#
+            .to_owned(),
             _ => panic!("{kernel:?} has no single-workgroup oracle"),
         };
         (
@@ -853,7 +1353,10 @@ fn oracle_pick_tri_mesh(@builtin(local_invocation_index) local_index: u32) {
 /// A set of [`DataPickKernel`]s, one bit each: the kernels a pick of one
 /// chart dispatches (#327).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct DataPickKernelSet(u32);
+pub(crate) struct DataPickKernelSet(u64);
+
+// One bit per kernel.
+const _: () = assert!(DataPickKernel::ALL.len() <= u64::BITS as usize);
 
 impl DataPickKernelSet {
     pub(crate) const EMPTY: Self = Self(0);
@@ -862,10 +1365,10 @@ impl DataPickKernelSet {
     /// (#445), which every dispatch of it runs.
     pub(crate) const fn with(self, kernel: DataPickKernel) -> Self {
         let reducer = match kernel.reducer() {
-            Some(reducer) => 1 << reducer.index(),
+            Some(reducer) => 1u64 << reducer.index(),
             None => 0,
         };
-        Self(self.0 | (1 << kernel.index()) | reducer)
+        Self(self.0 | (1u64 << kernel.index()) | reducer)
     }
 
     pub(crate) const fn union(self, other: Self) -> Self {
@@ -873,7 +1376,7 @@ impl DataPickKernelSet {
     }
 
     pub(crate) const fn contains(self, kernel: DataPickKernel) -> bool {
-        self.0 & (1 << kernel.index()) != 0
+        self.0 & (1u64 << kernel.index()) != 0
     }
 
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -888,14 +1391,61 @@ impl DataPickKernelSet {
 /// the first pick that dispatches it and kept for the renderer's
 /// lifetime; owned by the renderer's picker next to its exact pipelines
 /// (`PickExactPipelines`) and passed to each pick, so no lock guards it.
+/// One slot per [`DataPickKernel`], empty until its first pick: an array
+/// past 32 entries has no derived `Default`.
+struct KernelSlots([Option<wgpu::ComputePipeline>; DataPickKernel::ALL.len()]);
+
+impl Default for KernelSlots {
+    fn default() -> Self {
+        Self(std::array::from_fn(|_| None))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct DataPickKernels {
-    pipelines: [Option<wgpu::ComputePipeline>; DataPickKernel::ALL.len()],
+    pipelines: KernelSlots,
     /// The bundle's own triangle mesh module: the draw compiles its own
     /// only when a mesh is drawn.
     tri_mesh_module: Option<wgpu::ShaderModule>,
+    /// The bundle's own polygon module (#650), compiled by the first pick
+    /// of a polygon series.
+    polygon_module: Option<wgpu::ShaderModule>,
+    /// The polygon edge index build (#650), from the same module, created
+    /// with the first polygon pick.
+    polygon_index: Option<crate::data_render::polygon::PolygonIndexPipelines>,
+    /// The bundle's own tree module (#646), compiled by the first tree
+    /// pick.
+    tree_module: Option<wgpu::ShaderModule>,
+    /// The bundle's own fish module (#674), compiled by the first pick of
+    /// a fish series.
+    fish_module: Option<wgpu::ShaderModule>,
+    /// The bundle's own vector edge module (#669), compiled by the first
+    /// edge pick.
+    #[cfg(feature = "network")]
+    edge_module: Option<wgpu::ShaderModule>,
+    /// The bundle's own tile matrix module (#648): the draw compiles its
+    /// own only when a tile matrix is drawn.
+    #[cfg(feature = "tile_matrix")]
+    tile_matrix_module: Option<wgpu::ShaderModule>,
     /// The streamed typed pick's reduction module, shared by both reducers.
     stream_module: Option<wgpu::ShaderModule>,
+    /// The bundle's own genomic range bar module (#645), compiled by the
+    /// first pick of range bars on a genomic axis.
+    #[cfg(feature = "genomic")]
+    range_bar_genomic_module: Option<wgpu::ShaderModule>,
+    /// The bundle's own polar range bar modules (#666), plain and genomic,
+    /// compiled by the first pick of range bars on a polar chart.
+    range_bar_polar_module: Option<wgpu::ShaderModule>,
+    #[cfg(feature = "genomic")]
+    range_bar_polar_genomic_module: Option<wgpu::ShaderModule>,
+    /// The bundle's own ribbon modules (#649), plain and genomic, compiled
+    /// by the first pick of a ribbon.
+    #[cfg(feature = "ribbon")]
+    ribbon_module: Option<wgpu::ShaderModule>,
+    #[cfg(all(feature = "ribbon", feature = "genomic"))]
+    ribbon_genomic_module: Option<wgpu::ShaderModule>,
+    #[cfg(feature = "ribbon")]
+    ribbon_flow_module: Option<wgpu::ShaderModule>,
     /// Tests: compile every body kernel as the single-workgroup kernel it
     /// replaced (#445), one workgroup striding over every row, to compare
     /// the parallel picks with. Set before any kernel is created.
@@ -913,6 +1463,31 @@ pub(crate) struct DataPickKernels {
 }
 
 impl DataPickKernels {
+    /// The polygon edge index build (#650), created from `bundle`'s polygon
+    /// module if it is not yet.
+    fn ensure_polygon_index(
+        &mut self,
+        bundle: &DataPickPipelineBundle,
+    ) -> &crate::data_render::polygon::PolygonIndexPipelines {
+        let Self {
+            polygon_module,
+            polygon_index,
+            ..
+        } = self;
+        polygon_index.get_or_insert_with(|| {
+            let device = &bundle.device;
+            let module = polygon_module.get_or_insert_with(|| {
+                crate::data_render::polygon::shader_module(device, bundle.set)
+            });
+            crate::data_render::polygon::create_polygon_index_pipelines(
+                device,
+                bundle.pipeline_cache.as_ref(),
+                module,
+                &bundle.transform_bgl,
+            )
+        })
+    }
+
     /// The pipeline of `kernel`, created from `bundle` if it is not yet.
     pub(crate) fn ensure(
         &mut self,
@@ -929,15 +1504,35 @@ impl DataPickKernels {
                     | DataPickKernel::ValueLabelsBoxes
                     | DataPickKernel::ValueLabelsRadar
                     | DataPickKernel::ValueLabelsRange
+                    | DataPickKernel::ValueLabelsFlow
             );
         let Self {
             pipelines,
             tri_mesh_module,
+            polygon_module,
+            tree_module,
+            fish_module,
+            #[cfg(feature = "network")]
+            edge_module,
+            #[cfg(feature = "tile_matrix")]
+            tile_matrix_module,
             stream_module,
+            #[cfg(feature = "genomic")]
+            range_bar_genomic_module,
+            range_bar_polar_module,
+            #[cfg(feature = "genomic")]
+            range_bar_polar_genomic_module,
+            #[cfg(feature = "ribbon")]
+            ribbon_module,
+            #[cfg(all(feature = "ribbon", feature = "genomic"))]
+            ribbon_genomic_module,
+            #[cfg(feature = "ribbon")]
+            ribbon_flow_module,
             ..
         } = self;
         let slot =
             pipelines
+                .0
                 .get_mut(kernel.index())
                 .ok_or(crate::gpu_pick::GpuPickError::Internal(
                     "every data pick kernel has a slot",
@@ -952,15 +1547,53 @@ impl DataPickKernels {
             };
             let (layout, module) = match kernel {
                 DataPickKernel::Histogram => (&bundle.histogram_layout, &bundle.bar),
-                DataPickKernel::FieldContour | DataPickKernel::FieldCell => {
-                    (&bundle.field_layout, &bundle.field)
-                }
+                DataPickKernel::FieldContour
+                | DataPickKernel::FieldCell
+                | DataPickKernel::FieldCellStyle => (&bundle.field_layout, &bundle.field),
                 DataPickKernel::VectorCell => (&bundle.vector_layout, &bundle.vector_grid),
                 DataPickKernel::CategoryBar
+                | DataPickKernel::CategoryBarErrors
+                | DataPickKernel::RangeBarErrors
                 | DataPickKernel::BoxPlot
                 | DataPickKernel::RangeBar
                 | DataPickKernel::RangeLink
                 | DataPickKernel::Violin => (&bundle.category_layout, &bundle.bar),
+                DataPickKernel::RangeBarPolar => (
+                    &bundle.category_layout,
+                    &*range_bar_polar_module.get_or_insert_with(|| {
+                        crate::gpu_compile::shader_module(
+                            device,
+                            wgpu::ShaderModuleDescriptor {
+                                label: Some("figgy range bar polar pick shader"),
+                                source: wgpu::ShaderSource::Wgsl(
+                                    crate::data_render::RANGE_BAR_POLAR_SHADER_BY_SET
+                                        .of(bundle.set)
+                                        .source()
+                                        .into(),
+                                ),
+                            },
+                        )
+                    }),
+                ),
+                #[cfg(feature = "genomic")]
+                DataPickKernel::RangeBarPolarGenomic
+                | DataPickKernel::RangeBarPolarGenomicCompressed => (
+                    &bundle.genomic_category_layout,
+                    &*range_bar_polar_genomic_module.get_or_insert_with(|| {
+                        crate::gpu_compile::shader_module(
+                            device,
+                            wgpu::ShaderModuleDescriptor {
+                                label: Some("figgy range bar polar genomic pick shader"),
+                                source: wgpu::ShaderSource::Wgsl(
+                                    crate::data_render::RANGE_BAR_POLAR_GENOMIC_SHADER_BY_SET
+                                        .of(bundle.set)
+                                        .source()
+                                        .into(),
+                                ),
+                            },
+                        )
+                    }),
+                ),
                 DataPickKernel::ReduceHistogram => (&bundle.histogram_layout, &bundle.bar),
                 DataPickKernel::ReduceCategory => (&bundle.category_layout, &bundle.bar),
                 DataPickKernel::ReduceValueLabels => (&bundle.value_label_layout, &bundle.bar),
@@ -976,7 +1609,163 @@ impl DataPickKernels {
                 DataPickKernel::ValueLabelsBars
                 | DataPickKernel::ValueLabelsBoxes
                 | DataPickKernel::ValueLabelsRadar
-                | DataPickKernel::ValueLabelsRange => (&bundle.value_label_layout, &bundle.bar),
+                | DataPickKernel::ValueLabelsRange
+                | DataPickKernel::ValueLabelsFlow => (&bundle.value_label_layout, &bundle.bar),
+                DataPickKernel::Polygon
+                | DataPickKernel::PolygonIndexed
+                | DataPickKernel::ReducePolygon => (
+                    &bundle.polygon_layout,
+                    &*polygon_module.get_or_insert_with(|| {
+                        crate::data_render::polygon::shader_module(device, bundle.set)
+                    }),
+                ),
+                DataPickKernel::Tree | DataPickKernel::ReduceTree => (
+                    &bundle.tree_layout,
+                    &*tree_module.get_or_insert_with(|| tree_pick_module(device, bundle.set)),
+                ),
+                #[cfg(feature = "hierarchy")]
+                DataPickKernel::Fish | DataPickKernel::ReduceFish => (
+                    &bundle.polygon_layout,
+                    &*fish_module.get_or_insert_with(|| {
+                        crate::data_render::polygon::fish_shader_module(device, bundle.set)
+                    }),
+                ),
+                // Without the `hierarchy` feature no series picks a fish
+                // band (#674).
+                #[cfg(not(feature = "hierarchy"))]
+                DataPickKernel::Fish | DataPickKernel::ReduceFish => {
+                    let _ = fish_module;
+                    return Err(crate::gpu_pick::GpuPickError::Internal(
+                        "a fish pick without the hierarchy feature",
+                    ));
+                }
+                #[cfg(feature = "network")]
+                DataPickKernel::VectorEdge | DataPickKernel::ReduceVectorEdge => (
+                    &bundle.vector_edge_layout,
+                    &*edge_module.get_or_insert_with(|| {
+                        crate::data_render::vector::shader_module(
+                            device,
+                            crate::data_render::vector::VectorInput::Edges,
+                            bundle.set,
+                        )
+                    }),
+                ),
+                // Without the `network` feature no series picks an edge
+                // (#669).
+                #[cfg(not(feature = "network"))]
+                DataPickKernel::VectorEdge | DataPickKernel::ReduceVectorEdge => {
+                    return Err(crate::gpu_pick::GpuPickError::Internal(
+                        "an edge pick without the network feature",
+                    ));
+                }
+                #[cfg(feature = "tile_matrix")]
+                DataPickKernel::TileMatrix | DataPickKernel::ReduceTileMatrix => (
+                    &bundle.category_layout,
+                    &*tile_matrix_module.get_or_insert_with(|| {
+                        crate::data_render::tile_matrix::shader_module(device, bundle.set)
+                    }),
+                ),
+                // Without the `tile_matrix` feature no series picks a tile
+                // matrix (#648).
+                #[cfg(not(feature = "tile_matrix"))]
+                DataPickKernel::TileMatrix | DataPickKernel::ReduceTileMatrix => {
+                    return Err(crate::gpu_pick::GpuPickError::Internal(
+                        "a tile matrix pick without the tile_matrix feature",
+                    ));
+                }
+                #[cfg(feature = "genomic")]
+                DataPickKernel::RangeBarGenomic | DataPickKernel::RangeBarGenomicCompressed => (
+                    &bundle.genomic_category_layout,
+                    &*range_bar_genomic_module.get_or_insert_with(|| {
+                        crate::gpu_compile::shader_module(
+                            device,
+                            wgpu::ShaderModuleDescriptor {
+                                label: Some("figgy range bar genomic pick shader"),
+                                source: wgpu::ShaderSource::Wgsl(
+                                    crate::data_render::RANGE_BAR_GENOMIC_SHADER_BY_SET
+                                        .of(bundle.set)
+                                        .source()
+                                        .into(),
+                                ),
+                            },
+                        )
+                    }),
+                ),
+                #[cfg(not(feature = "genomic"))]
+                DataPickKernel::RangeBarGenomic
+                | DataPickKernel::RangeBarGenomicCompressed
+                | DataPickKernel::RangeBarPolarGenomic
+                | DataPickKernel::RangeBarPolarGenomicCompressed => {
+                    return Err(crate::gpu_pick::GpuPickError::Internal(
+                        "a genomic range bar pick needs the genomic feature",
+                    ));
+                }
+                #[cfg(feature = "ribbon")]
+                DataPickKernel::Ribbon => (
+                    &bundle.category_layout,
+                    &*ribbon_module.get_or_insert_with(|| {
+                        crate::gpu_compile::shader_module(
+                            device,
+                            wgpu::ShaderModuleDescriptor {
+                                label: Some("figgy ribbon pick shader"),
+                                source: wgpu::ShaderSource::Wgsl(
+                                    crate::data_render::ribbon::RIBBON_SHADER_BY_SET
+                                        .of(bundle.set)
+                                        .source()
+                                        .into(),
+                                ),
+                            },
+                        )
+                    }),
+                ),
+                #[cfg(all(feature = "ribbon", feature = "genomic"))]
+                DataPickKernel::RibbonGenomic | DataPickKernel::RibbonGenomicCompressed => (
+                    &bundle.genomic_category_layout,
+                    &*ribbon_genomic_module.get_or_insert_with(|| {
+                        crate::gpu_compile::shader_module(
+                            device,
+                            wgpu::ShaderModuleDescriptor {
+                                label: Some("figgy ribbon genomic pick shader"),
+                                source: wgpu::ShaderSource::Wgsl(
+                                    crate::data_render::ribbon::RIBBON_GENOMIC_SHADER_BY_SET
+                                        .of(bundle.set)
+                                        .source()
+                                        .into(),
+                                ),
+                            },
+                        )
+                    }),
+                ),
+                #[cfg(feature = "ribbon")]
+                DataPickKernel::RibbonFlow => (
+                    &bundle.category_layout,
+                    &*ribbon_flow_module.get_or_insert_with(|| {
+                        crate::gpu_compile::shader_module(
+                            device,
+                            wgpu::ShaderModuleDescriptor {
+                                label: Some("figgy ribbon flow pick shader"),
+                                source: wgpu::ShaderSource::Wgsl(
+                                    crate::data_render::ribbon::RIBBON_FLOW_SHADER_BY_SET
+                                        .of(bundle.set)
+                                        .source()
+                                        .into(),
+                                ),
+                            },
+                        )
+                    }),
+                ),
+                #[cfg(not(feature = "ribbon"))]
+                DataPickKernel::Ribbon | DataPickKernel::RibbonFlow => {
+                    return Err(crate::gpu_pick::GpuPickError::Internal(
+                        "a ribbon pick needs the ribbon feature",
+                    ));
+                }
+                #[cfg(not(all(feature = "ribbon", feature = "genomic")))]
+                DataPickKernel::RibbonGenomic | DataPickKernel::RibbonGenomicCompressed => {
+                    return Err(crate::gpu_pick::GpuPickError::Internal(
+                        "a genomic ribbon pick needs the ribbon and genomic features",
+                    ));
+                }
                 DataPickKernel::StreamReduceData | DataPickKernel::StreamReducePoint => (
                     &bundle.stream_reduce_layout,
                     &*stream_module.get_or_insert_with(|| {
@@ -996,9 +1785,15 @@ impl DataPickKernels {
             let compilation_options = match kernel {
                 DataPickKernel::FieldContour
                 | DataPickKernel::FieldCell
+                | DataPickKernel::FieldCellStyle
                 | DataPickKernel::VectorCell
                 | DataPickKernel::StreamReduceData
                 | DataPickKernel::StreamReducePoint => wgpu::PipelineCompilationOptions::default(),
+                DataPickKernel::RangeBarGenomicCompressed
+                | DataPickKernel::RangeBarPolarGenomicCompressed
+                | DataPickKernel::RibbonGenomicCompressed => {
+                    crate::gpu_compile::genomic_workgroup_options(device, true)
+                }
                 _ => crate::gpu_compile::workgroup_options(device),
             };
             #[cfg(test)]
@@ -1071,14 +1866,14 @@ impl DataPickKernels {
     /// The pipeline of `kernel` when it has been created.
     #[cfg_attr(not(any(test, target_arch = "wasm32")), allow(dead_code))]
     pub(crate) fn get(&self, kernel: DataPickKernel) -> Option<&wgpu::ComputePipeline> {
-        self.pipelines.get(kernel.index())?.as_ref()
+        self.pipelines.0.get(kernel.index())?.as_ref()
     }
 
     /// Drop each kernel `keep` leaves out (#363); the shared modules stay.
     pub(crate) fn retain(&mut self, keep: DataPickKernelSet) {
         for kernel in DataPickKernel::ALL {
             if !keep.contains(kernel)
-                && let Some(slot) = self.pipelines.get_mut(kernel.index())
+                && let Some(slot) = self.pipelines.0.get_mut(kernel.index())
             {
                 *slot = None;
             }
@@ -1092,7 +1887,7 @@ impl DataPickKernels {
 pub(crate) struct DataPickPipelineBundle {
     /// Which shader set every module of the bundle was assembled as
     /// (#299).
-    pub(crate) set: crate::shader_assembly::ShaderSet,
+    pub(crate) set: crate::shader_assembly::AssemblySet,
     device: wgpu::Device,
     queue: wgpu::Queue,
     ledger: Arc<GpuLedger>,
@@ -1121,15 +1916,31 @@ pub(crate) struct DataPickPipelineBundle {
     vector_layout: wgpu::PipelineLayout,
     /// Category bars, box plots, range bars and violins.
     category_layout: wgpu::PipelineLayout,
+    /// Range bars on a genomic value axis (#645): the category layout with
+    /// the start table beside the transform in group 0.
+    #[cfg(feature = "genomic")]
+    #[cfg_attr(not(feature = "bar"), allow(dead_code))]
+    genomic_transform_bgl: wgpu::BindGroupLayout,
+    #[cfg(feature = "genomic")]
+    genomic_category_layout: wgpu::PipelineLayout,
     /// The parallel row pick over the parallel data layout as group 3.
     parallel_layout: wgpu::PipelineLayout,
     /// The triangle mesh pick over the field's layout as group 2 (#210).
     tri_mesh_layout: wgpu::PipelineLayout,
+    /// The polygon pick over the polygon layout as group 2 (#650).
+    polygon_layout: wgpu::PipelineLayout,
+    /// The tree pick over the tree data layout as group 3 (#646).
+    tree_layout: wgpu::PipelineLayout,
+    /// The edge pick (#669): the vector layout as group 2 with the
+    /// partials query as group 1.
+    #[cfg_attr(not(feature = "network"), allow(dead_code))]
+    vector_edge_layout: wgpu::PipelineLayout,
     /// Group 1 of the value label pick: the query (1, 2), its workgroup
     /// partials (3), the series' label uniform (4), its label cells (7)
     /// and its answer (8).
     value_label_query_bgl: wgpu::BindGroupLayout,
     value_label_layout: wgpu::PipelineLayout,
+    #[cfg_attr(not(feature = "bar"), allow(dead_code))]
     empty_bar_style_map: wgpu::BindGroup,
     /// Group 3 of the field pick for a contour without labels.
     empty_label_gap: wgpu::BindGroup,
@@ -1155,6 +1966,7 @@ impl DataPickPipelineBundle {
         vector_bgl: &wgpu::BindGroupLayout,
         category_bgl: &wgpu::BindGroupLayout,
         parallel_bgl: &wgpu::BindGroupLayout,
+        polygon_bgl: &wgpu::BindGroupLayout,
         observer: &mut dyn FnMut(InitEvent),
     ) -> Result<Arc<Self>, crate::gpu_pick::GpuPickError> {
         let DataPickShaders {
@@ -1239,6 +2051,23 @@ impl DataPickPipelineBundle {
                 immediate_size: 0,
             },
         );
+        #[cfg(feature = "genomic")]
+        let genomic_transform_bgl =
+            crate::data_render::create_genomic_transform_bind_group_layout(&device);
+        #[cfg(feature = "genomic")]
+        let genomic_category_layout = crate::gpu_compile::pipeline_layout(
+            &device,
+            &wgpu::PipelineLayoutDescriptor {
+                label: Some("figgy genomic range bar data pick layout"),
+                bind_group_layouts: &[
+                    Some(&genomic_transform_bgl),
+                    Some(&partials_query_bgl),
+                    Some(bar_style_bgl),
+                    Some(category_bgl),
+                ],
+                immediate_size: 0,
+            },
+        );
         let parallel_layout = crate::gpu_compile::pipeline_layout(
             &device,
             &wgpu::PipelineLayoutDescriptor {
@@ -1252,6 +2081,23 @@ impl DataPickPipelineBundle {
                 immediate_size: 0,
             },
         );
+        // wgpu keeps one layout per set of entries (and WebGPU compares
+        // layouts by their entries), so this layout is the one the series'
+        // tree data groups are made with.
+        let tree_bgl = crate::data_render::create_tree_data_bind_group_layout(&device);
+        let tree_layout = crate::gpu_compile::pipeline_layout(
+            &device,
+            &wgpu::PipelineLayoutDescriptor {
+                label: Some("figgy tree data pick layout"),
+                bind_group_layouts: &[
+                    Some(transform_bgl),
+                    Some(&partials_query_bgl),
+                    None,
+                    Some(&tree_bgl),
+                ],
+                immediate_size: 0,
+            },
+        );
         let tri_mesh_layout = crate::gpu_compile::pipeline_layout(
             &device,
             &wgpu::PipelineLayoutDescriptor {
@@ -1260,6 +2106,30 @@ impl DataPickPipelineBundle {
                     Some(transform_bgl),
                     Some(&partials_query_bgl),
                     Some(field_bgl),
+                ],
+                immediate_size: 0,
+            },
+        );
+        let vector_edge_layout = crate::gpu_compile::pipeline_layout(
+            &device,
+            &wgpu::PipelineLayoutDescriptor {
+                label: Some("figgy vector edge data pick layout"),
+                bind_group_layouts: &[
+                    Some(transform_bgl),
+                    Some(&partials_query_bgl),
+                    Some(vector_bgl),
+                ],
+                immediate_size: 0,
+            },
+        );
+        let polygon_layout = crate::gpu_compile::pipeline_layout(
+            &device,
+            &wgpu::PipelineLayoutDescriptor {
+                label: Some("figgy polygon data pick layout"),
+                bind_group_layouts: &[
+                    Some(transform_bgl),
+                    Some(&partials_query_bgl),
+                    Some(polygon_bgl),
                 ],
                 immediate_size: 0,
             },
@@ -1329,8 +2199,15 @@ impl DataPickPipelineBundle {
             field_layout,
             vector_layout,
             category_layout,
+            #[cfg(feature = "genomic")]
+            genomic_transform_bgl,
+            #[cfg(feature = "genomic")]
+            genomic_category_layout,
             parallel_layout,
+            tree_layout,
+            vector_edge_layout,
             tri_mesh_layout,
+            polygon_layout,
             value_label_query_bgl,
             value_label_layout,
             empty_bar_style_map,
@@ -1575,9 +2452,32 @@ impl DataPickPipelineBundle {
                 }),
             };
             params.push(item.params);
+            let kind = match item.kind {
+                #[cfg(all(feature = "bar", feature = "genomic"))]
+                PreparedKind::GenomicRangeBars(data, starts, _, polar) => {
+                    let group0 = crate::data_render::create_genomic_transform_bind_group(
+                        &self.device,
+                        &self.genomic_transform_bgl,
+                        &transform_buffer,
+                        starts.buffer(),
+                    );
+                    PreparedKind::GenomicRangeBars(data, starts, Some(group0), polar)
+                }
+                #[cfg(all(feature = "ribbon", feature = "genomic"))]
+                PreparedKind::GenomicRibbon(data, starts, _) => {
+                    let group0 = crate::data_render::create_genomic_transform_bind_group(
+                        &self.device,
+                        &self.genomic_transform_bgl,
+                        &transform_buffer,
+                        starts.buffer(),
+                    );
+                    PreparedKind::GenomicRibbon(data, starts, Some(group0))
+                }
+                kind => kind,
+            };
             prepared.push(PreparedSeries {
                 query_bg,
-                kind: item.kind,
+                kind,
                 pipeline: item.pipeline,
                 reduce: item.reduce,
                 dispatch: item.dispatch,
@@ -1731,14 +2631,20 @@ impl DataPickPipelineBundle {
             // A value label pick binds the series' label uniform beside the
             // query in group 1.
             let mut label_params = None;
+            #[cfg(feature = "bar")]
             let violin = matches!(item.geometry, GpuDataPickGeometry::Violin { .. });
+            #[cfg(feature = "bar")]
             let extent = matches!(
                 item.geometry,
                 GpuDataPickGeometry::RangeBars { .. } | GpuDataPickGeometry::RangeLinks { .. }
             );
+            // Without the `bar` feature (#620) no geometry is a bar kind.
+            #[cfg(not(feature = "bar"))]
+            let (violin, extent) = (false, false);
             // The rows a body kernel spreads over its workgroups (#445).
             let mut rows = 0u32;
             let (params, kind) = match item.geometry {
+                #[cfg(feature = "bar")]
                 GpuDataPickGeometry::Histogram {
                     edges,
                     values,
@@ -1768,6 +2674,7 @@ impl DataPickPipelineBundle {
                     charge,
                     has_fill,
                     has_contour,
+                    cell_style,
                     contour_width_px,
                     nan_color_premul,
                     label,
@@ -1799,6 +2706,7 @@ impl DataPickPipelineBundle {
                             field_bg,
                             label_gap,
                             kernels.ensure(self, DataPickKernel::FieldContour)?.clone(),
+                            cell_style,
                         ),
                     )
                 }
@@ -1818,7 +2726,12 @@ impl DataPickPipelineBundle {
                         PreparedKind::VectorGrid(vector_bg),
                     )
                 }
-                GpuDataPickGeometry::CategoryBars { data, rows: count } => {
+                #[cfg(feature = "bar")]
+                GpuDataPickGeometry::CategoryBars {
+                    data,
+                    rows: count,
+                    errors,
+                } => {
                     rows = count;
                     field_charges.push(FieldPickHold {
                         _charge: Arc::clone(&data.charge),
@@ -1826,9 +2739,10 @@ impl DataPickPipelineBundle {
                     });
                     (
                         category_axis_pick_query(cursor, max_distance_px, item.paint_order),
-                        PreparedKind::CategoryBars(data),
+                        PreparedKind::CategoryBars(data, errors),
                     )
                 }
+                #[cfg(feature = "bar")]
                 GpuDataPickGeometry::BoxPlot { data, rows: count } => {
                     rows = count;
                     field_charges.push(FieldPickHold {
@@ -1840,7 +2754,31 @@ impl DataPickPipelineBundle {
                         PreparedKind::BoxPlot(data),
                     )
                 }
-                GpuDataPickGeometry::RangeBars { data, rows: count } => {
+                #[cfg(feature = "bar")]
+                GpuDataPickGeometry::RangeBars {
+                    data,
+                    rows: count,
+                    genomic,
+                    polar,
+                    errors,
+                } => {
+                    rows = count;
+                    field_charges.push(FieldPickHold {
+                        _charge: Arc::clone(&data.charge),
+                        _label: None,
+                    });
+                    let kind = match genomic {
+                        // Its group 0 is written with the pick's transform.
+                        Some(starts) => PreparedKind::GenomicRangeBars(data, starts, None, polar),
+                        None => PreparedKind::RangeBars(data, polar, errors),
+                    };
+                    (
+                        category_axis_pick_query(cursor, max_distance_px, item.paint_order),
+                        kind,
+                    )
+                }
+                #[cfg(feature = "tile_matrix")]
+                GpuDataPickGeometry::TileMatrix { data, rows: count } => {
                     rows = count;
                     field_charges.push(FieldPickHold {
                         _charge: Arc::clone(&data.charge),
@@ -1848,9 +2786,10 @@ impl DataPickPipelineBundle {
                     });
                     (
                         category_axis_pick_query(cursor, max_distance_px, item.paint_order),
-                        PreparedKind::RangeBars(data),
+                        PreparedKind::TileMatrix(data),
                     )
                 }
+                #[cfg(feature = "bar")]
                 GpuDataPickGeometry::RangeLinks { data, rows: count } => {
                     rows = count;
                     field_charges.push(FieldPickHold {
@@ -1862,6 +2801,30 @@ impl DataPickPipelineBundle {
                         PreparedKind::RangeLinks(data),
                     )
                 }
+                #[cfg(feature = "ribbon")]
+                GpuDataPickGeometry::Ribbon {
+                    data,
+                    rows: count,
+                    genomic,
+                    flow,
+                } => {
+                    rows = count;
+                    field_charges.push(FieldPickHold {
+                        _charge: Arc::clone(&data.charge),
+                        _label: None,
+                    });
+                    let kind = match genomic {
+                        // Its group 0 is written with the pick's transform.
+                        Some(starts) => PreparedKind::GenomicRibbon(data, starts, None),
+                        None if flow => PreparedKind::FlowRibbon(data),
+                        None => PreparedKind::Ribbon(data),
+                    };
+                    (
+                        category_axis_pick_query(cursor, max_distance_px, item.paint_order),
+                        kind,
+                    )
+                }
+                #[cfg(feature = "bar")]
                 GpuDataPickGeometry::Violin { data, rows: count } => {
                     rows = count;
                     field_charges.push(FieldPickHold {
@@ -1882,6 +2845,17 @@ impl DataPickPipelineBundle {
                     (
                         category_axis_pick_query(cursor, max_distance_px, item.paint_order),
                         PreparedKind::Parallel(data),
+                    )
+                }
+                GpuDataPickGeometry::Tree { data } => {
+                    rows = data.nodes;
+                    field_charges.push(FieldPickHold {
+                        _charge: Arc::clone(&data.charge),
+                        _label: None,
+                    });
+                    (
+                        category_axis_pick_query(cursor, max_distance_px, item.paint_order),
+                        PreparedKind::Tree(data),
                     )
                 }
                 GpuDataPickGeometry::TriMesh {
@@ -1916,6 +2890,61 @@ impl DataPickPipelineBundle {
                         PreparedKind::TriMesh(field_bg),
                     )
                 }
+                GpuDataPickGeometry::Polygon {
+                    polygon_bg,
+                    build_bind_group,
+                    charge,
+                    polygons,
+                    fish,
+                    vertices,
+                } => {
+                    rows = polygons;
+                    field_charges.push(FieldPickHold {
+                        _charge: charge,
+                        _label: None,
+                    });
+                    (
+                        DataPickQueryGpu {
+                            cursor_ndc_t: cursor,
+                            limits: [max_distance_px, 0.0, 0.0, 0.0],
+                            data: [0, item.paint_order, 0, 0],
+                            bases: [0; 4],
+                            baseline: [0.0; 4],
+                        },
+                        PreparedKind::Polygon(PolygonPick {
+                            fish,
+                            polygon_bg,
+                            build_bind_group,
+                            // A series whose polygons hold no run builds
+                            // no index and compiles no build.
+                            index: (vertices > 0)
+                                .then(|| kernels.ensure_polygon_index(self).clone()),
+                            vertices,
+                            max_groups,
+                        }),
+                    )
+                }
+                GpuDataPickGeometry::VectorEdges {
+                    vector_bg,
+                    charge,
+                    edges,
+                } => {
+                    rows = edges;
+                    field_charges.push(FieldPickHold {
+                        _charge: charge,
+                        _label: None,
+                    });
+                    (
+                        DataPickQueryGpu {
+                            cursor_ndc_t: cursor,
+                            limits: [max_distance_px, 0.0, 0.0, 0.0],
+                            data: [0, item.paint_order, 0, 0],
+                            bases: [0; 4],
+                            baseline: [0.0; 4],
+                        },
+                        PreparedKind::VectorEdges(vector_bg),
+                    )
+                }
                 GpuDataPickGeometry::ValueLabels {
                     data,
                     labels,
@@ -1945,17 +2974,65 @@ impl DataPickPipelineBundle {
                 extent,
             });
             let kernel = match &kind {
+                #[cfg(feature = "bar")]
                 PreparedKind::Histogram(_) => DataPickKernel::Histogram,
+                PreparedKind::Field(.., true) => DataPickKernel::FieldCellStyle,
                 PreparedKind::Field(..) => DataPickKernel::FieldCell,
                 PreparedKind::VectorGrid(_) => DataPickKernel::VectorCell,
-                PreparedKind::CategoryBars(_) => DataPickKernel::CategoryBar,
+                #[cfg(feature = "bar")]
+                PreparedKind::CategoryBars(_, false) => DataPickKernel::CategoryBar,
+                #[cfg(feature = "bar")]
+                PreparedKind::CategoryBars(_, true) => DataPickKernel::CategoryBarErrors,
+                #[cfg(feature = "bar")]
                 PreparedKind::BoxPlot(_) => DataPickKernel::BoxPlot,
-                PreparedKind::RangeBars(_) => DataPickKernel::RangeBar,
+                #[cfg(feature = "bar")]
+                PreparedKind::RangeBars(_, false, false) => DataPickKernel::RangeBar,
+                // Error bars only on rectangular charts (#902).
+                #[cfg(feature = "bar")]
+                PreparedKind::RangeBars(_, false, true) => DataPickKernel::RangeBarErrors,
+                #[cfg(feature = "bar")]
+                PreparedKind::RangeBars(_, true, _) => DataPickKernel::RangeBarPolar,
+                // A compressed axis' kernels (#670) only for a series on one.
+                #[cfg(feature = "bar")]
+                PreparedKind::GenomicRangeBars(_, starts, _, polar) if starts.compressed() => {
+                    if *polar {
+                        DataPickKernel::RangeBarPolarGenomicCompressed
+                    } else {
+                        DataPickKernel::RangeBarGenomicCompressed
+                    }
+                }
+                #[cfg(feature = "bar")]
+                PreparedKind::GenomicRangeBars(_, _, _, false) => DataPickKernel::RangeBarGenomic,
+                #[cfg(feature = "bar")]
+                PreparedKind::GenomicRangeBars(_, _, _, true) => {
+                    DataPickKernel::RangeBarPolarGenomic
+                }
+                #[cfg(feature = "bar")]
                 PreparedKind::RangeLinks(_) => DataPickKernel::RangeLink,
+                #[cfg(feature = "ribbon")]
+                PreparedKind::Ribbon(_) => DataPickKernel::Ribbon,
+                #[cfg(feature = "ribbon")]
+                PreparedKind::FlowRibbon(_) => DataPickKernel::RibbonFlow,
+                #[cfg(feature = "ribbon")]
+                PreparedKind::GenomicRibbon(_, starts, _) if starts.compressed() => {
+                    DataPickKernel::RibbonGenomicCompressed
+                }
+                #[cfg(feature = "ribbon")]
+                PreparedKind::GenomicRibbon(..) => DataPickKernel::RibbonGenomic,
+                #[cfg(feature = "tile_matrix")]
+                PreparedKind::TileMatrix(_) => DataPickKernel::TileMatrix,
+                #[cfg(feature = "bar")]
                 PreparedKind::Violin(_) => DataPickKernel::Violin,
                 PreparedKind::ValueLabels(_, kernel) => *kernel,
                 PreparedKind::Parallel(_) => DataPickKernel::Parallel,
                 PreparedKind::TriMesh(_) => DataPickKernel::TriMesh,
+                PreparedKind::Polygon(pick) if pick.fish => DataPickKernel::Fish,
+                PreparedKind::Polygon(pick) if pick.index.is_some() => {
+                    DataPickKernel::PolygonIndexed
+                }
+                PreparedKind::Polygon(..) => DataPickKernel::Polygon,
+                PreparedKind::Tree(_) => DataPickKernel::Tree,
+                PreparedKind::VectorEdges(_) => DataPickKernel::VectorEdge,
             };
             let pipeline = kernels.ensure(self, kernel)?.clone();
             let (reduce, dispatch) = match kernel.reducer() {
@@ -1997,10 +3074,11 @@ impl DataPickPipelineBundle {
             pass.set_bind_group(0, &prepared.transform_bg, &[]);
             for item in &prepared.series {
                 match &item.kind {
+                    #[cfg(feature = "bar")]
                     PreparedKind::Histogram(style_map) => {
                         pass.set_bind_group(2, style_map, &[]);
                     }
-                    PreparedKind::Field(field_bg, label_gap, contour) => {
+                    PreparedKind::Field(field_bg, label_gap, contour, _) => {
                         // The contour first; the cell dispatch below reads
                         // its candidate and keeps it when it is valid.
                         pass.set_pipeline(contour);
@@ -2012,25 +3090,90 @@ impl DataPickPipelineBundle {
                     PreparedKind::VectorGrid(vector_bg) => {
                         pass.set_bind_group(2, vector_bg, &[]);
                     }
-                    PreparedKind::CategoryBars(data)
+                    #[cfg(feature = "bar")]
+                    PreparedKind::GenomicRangeBars(data, _, group0, _) => {
+                        if let Some(group0) = group0 {
+                            pass.set_bind_group(0, group0, &[]);
+                        }
+                        pass.set_bind_group(2, &data.style_map, &[]);
+                        pass.set_bind_group(3, &data.bind_group, &[]);
+                    }
+                    #[cfg(feature = "ribbon")]
+                    PreparedKind::GenomicRibbon(data, _, group0) => {
+                        if let Some(group0) = group0 {
+                            pass.set_bind_group(0, group0, &[]);
+                        }
+                        pass.set_bind_group(2, &data.style_map, &[]);
+                        pass.set_bind_group(3, &data.bind_group, &[]);
+                    }
+                    #[cfg(feature = "ribbon")]
+                    PreparedKind::Ribbon(data) | PreparedKind::FlowRibbon(data) => {
+                        pass.set_bind_group(2, &data.style_map, &[]);
+                        pass.set_bind_group(3, &data.bind_group, &[]);
+                    }
+                    #[cfg(feature = "bar")]
+                    PreparedKind::CategoryBars(data, _)
                     | PreparedKind::BoxPlot(data)
-                    | PreparedKind::RangeBars(data)
+                    | PreparedKind::RangeBars(data, ..)
                     | PreparedKind::RangeLinks(data)
-                    | PreparedKind::Violin(data)
-                    | PreparedKind::ValueLabels(data, _) => {
+                    | PreparedKind::Violin(data) => {
+                        pass.set_bind_group(2, &data.style_map, &[]);
+                        pass.set_bind_group(3, &data.bind_group, &[]);
+                    }
+                    #[cfg(feature = "tile_matrix")]
+                    PreparedKind::TileMatrix(data) => {
+                        pass.set_bind_group(2, &data.style_map, &[]);
+                        pass.set_bind_group(3, &data.bind_group, &[]);
+                    }
+                    PreparedKind::ValueLabels(data, _) => {
                         pass.set_bind_group(2, &data.style_map, &[]);
                         pass.set_bind_group(3, &data.bind_group, &[]);
                     }
                     PreparedKind::Parallel(data) => {
                         pass.set_bind_group(3, &data.bind_group, &[]);
                     }
+                    PreparedKind::Tree(data) => {
+                        pass.set_bind_group(3, &data.bind_group, &[]);
+                    }
                     PreparedKind::TriMesh(field_bg) => {
                         pass.set_bind_group(2, field_bg, &[]);
+                    }
+                    PreparedKind::Polygon(polygon) => {
+                        // The edge index in the pick's frame, then the
+                        // kernel over the draw's group 2. The build binds
+                        // the same transform as group 0. Every `u32`
+                        // vertex count fits the grid of any adapter
+                        // (2^21 workgroups at most), so the build is
+                        // always recorded.
+                        if let Some(index) = &polygon.index {
+                            let _recorded = crate::data_render::polygon::record_polygon_index(
+                                &mut pass,
+                                index,
+                                &prepared.transform_bg,
+                                &polygon.build_bind_group,
+                                polygon.vertices,
+                                polygon.max_groups,
+                            );
+                        }
+                        pass.set_bind_group(2, &polygon.polygon_bg, &[]);
+                    }
+                    PreparedKind::VectorEdges(vector_bg) => {
+                        pass.set_bind_group(2, vector_bg, &[]);
                     }
                 }
                 pass.set_pipeline(&item.pipeline);
                 pass.set_bind_group(1, &item.query_bg, &[]);
                 pass.dispatch_workgroups(item.dispatch.x, item.dispatch.y, 1);
+                // The genomic group 0 is this series' only: the reduction
+                // and every later series read the plain transform.
+                #[cfg(feature = "bar")]
+                if matches!(item.kind, PreparedKind::GenomicRangeBars(..)) {
+                    pass.set_bind_group(0, &prepared.transform_bg, &[]);
+                }
+                #[cfg(feature = "ribbon")]
+                if matches!(item.kind, PreparedKind::GenomicRibbon(..)) {
+                    pass.set_bind_group(0, &prepared.transform_bg, &[]);
+                }
                 if let Some(reduce) = &item.reduce {
                     pass.set_pipeline(reduce);
                     pass.dispatch_workgroups(1, 1, 1);
@@ -2313,19 +3456,74 @@ impl Drop for EncodedDataPick {
 }
 
 enum PreparedKind {
+    #[cfg(feature = "bar")]
     Histogram(wgpu::BindGroup),
     /// The field and label gap groups, and the contour kernel
     /// dispatched before the cell kernel.
-    Field(wgpu::BindGroup, wgpu::BindGroup, wgpu::ComputePipeline),
+    /// The field group, the label gap group, the contour kernel and whether
+    /// the cells pick through the cell style's kernel (#827).
+    Field(
+        wgpu::BindGroup,
+        wgpu::BindGroup,
+        wgpu::ComputePipeline,
+        bool,
+    ),
     VectorGrid(wgpu::BindGroup),
-    CategoryBars(crate::data_render::CategoryBarData),
+    /// Category bars, and whether they have error bars (#902).
+    #[cfg(feature = "bar")]
+    CategoryBars(crate::data_render::CategoryBarData, bool),
+    #[cfg(feature = "bar")]
     BoxPlot(crate::data_render::CategoryBarData),
-    RangeBars(crate::data_render::CategoryBarData),
+    /// Range bars, whether they are a polar chart's sectors (#666) and
+    /// whether they have error bars (#902).
+    #[cfg(feature = "bar")]
+    RangeBars(crate::data_render::CategoryBarData, bool, bool),
+    /// Range bars on a genomic value axis (#645): their group 3, the start
+    /// table, and group 0, the pick's transform with the table, written
+    /// once the transform buffer exists; and whether they are sectors.
+    #[cfg(feature = "bar")]
+    GenomicRangeBars(
+        crate::data_render::CategoryBarData,
+        #[cfg_attr(not(feature = "genomic"), allow(dead_code))] crate::gpu_pick::NearestStarts,
+        Option<wgpu::BindGroup>,
+        bool,
+    ),
+    #[cfg(feature = "bar")]
     RangeLinks(crate::data_render::CategoryBarData),
+    /// A ribbon series' links (#649).
+    #[cfg(feature = "ribbon")]
+    Ribbon(crate::data_render::CategoryBarData),
+    /// A flow series' links or nodes (#678).
+    #[cfg(feature = "ribbon")]
+    FlowRibbon(crate::data_render::CategoryBarData),
+    /// A ribbon's links along a genomic axis: as `GenomicRangeBars`.
+    #[cfg(feature = "ribbon")]
+    GenomicRibbon(
+        crate::data_render::CategoryBarData,
+        #[cfg_attr(not(feature = "genomic"), allow(dead_code))] crate::gpu_pick::NearestStarts,
+        Option<wgpu::BindGroup>,
+    ),
+    #[cfg(feature = "bar")]
     Violin(crate::data_render::CategoryBarData),
+    #[cfg(feature = "tile_matrix")]
+    TileMatrix(crate::data_render::CategoryBarData),
     ValueLabels(crate::data_render::CategoryBarData, DataPickKernel),
     Parallel(crate::data_render::ParallelData),
     TriMesh(wgpu::BindGroup),
+    Polygon(PolygonPick),
+    Tree(crate::data_render::TreeData),
+    VectorEdges(wgpu::BindGroup),
+}
+/// A polygon series' pick (#650): its group 2, and the edge index build
+/// recorded before its kernel.
+struct PolygonPick {
+    /// Whether it picks a fish series' bands (#674), which build no index.
+    fish: bool,
+    polygon_bg: wgpu::BindGroup,
+    build_bind_group: wgpu::BindGroup,
+    index: Option<crate::data_render::polygon::PolygonIndexPipelines>,
+    vertices: u32,
+    max_groups: u32,
 }
 struct PreparedSeries {
     query_bg: wgpu::BindGroup,
@@ -2339,6 +3537,7 @@ struct PreparedSeries {
     dispatch: BodyDispatch,
 }
 
+#[cfg(feature = "bar")]
 fn lane_base(handle: ColumnHandle) -> Result<u32, crate::gpu_pick::GpuPickError> {
     u32::try_from(handle.offset / 4).map_err(|_| crate::gpu_pick::GpuPickError::DeviceLimit {
         resource: "typed data pick column lane base",
@@ -2535,6 +3734,18 @@ fn decode_candidate(
             vertex_index: candidate.index1 as usize,
             distance_px,
         },
+        DATA_PICK_KIND_POLYGON => PickedData::Polygon {
+            source_id,
+            series_id,
+            polygon_index: candidate.index0 as usize,
+            distance_px,
+        },
+        DATA_PICK_KIND_EDGE => PickedData::Edge {
+            source_id,
+            series_id,
+            edge_index: candidate.index0 as usize,
+            distance_px,
+        },
         DATA_PICK_KIND_VALUE_LABEL => PickedData::ValueLabel {
             source_id,
             series_id,
@@ -2583,8 +3794,61 @@ enum GpuDataPickTicketState {
         follow: Option<DataPickTicket>,
     },
     Stream(DataPickTicket),
-    /// A 3D chart's 1×1 ID render (`Renderer::pick_surface`).
-    Surface(SurfacePickTicket),
+    /// A 3D chart's 1×1 ID render (`Renderer::pick_surface`), and, when the
+    /// chart draws molecules (#560), its inked nearest-datum pick: a
+    /// molecule that owns the ink at the cursor answers with its nearest
+    /// atom or bond, which the ID render does not draw.
+    Surface(SurfacePickTicket, Option<Box<SurfaceMoleculePick>>),
+}
+
+/// The molecule half of a 3D chart's typed pick (#560): the chart's inked
+/// nearest-datum pick and its molecule series' ids.
+pub(crate) struct SurfaceMoleculePick {
+    pub(crate) point: crate::gpu_pick::GpuPickTicket,
+    pub(crate) molecules: Vec<String>,
+}
+
+impl SurfaceMoleculePick {
+    /// The owner's nearest atom or bond when a molecule owns the ink at the
+    /// cursor; `None` otherwise.
+    fn finish(&mut self) -> Result<Option<PickedData>, crate::gpu_pick::GpuPickError> {
+        let result = self.point.finish_full()?;
+        let Some(owner) = result.owner else {
+            return Ok(None);
+        };
+        if !self.molecules.iter().any(|id| *id == owner.series_id) {
+            return Ok(None);
+        }
+        let nearest = result
+            .nearest
+            .iter()
+            .filter(|datum| datum.layer == owner.layer && datum.series_id == owner.series_id)
+            .fold(
+                None::<&crate::gpu_pick::NearestDatum>,
+                |best, datum| match best {
+                    // An exact tie goes to the atom.
+                    Some(best) if best.distance_px <= datum.distance_px => Some(best),
+                    _ => Some(datum),
+                },
+            );
+        Ok(nearest.map(|datum| {
+            if datum.bond {
+                PickedData::MoleculeBond {
+                    source_id: datum.source_id.clone(),
+                    series_id: datum.series_id.clone(),
+                    bond_index: datum.point_index,
+                    distance_px: datum.distance_px,
+                }
+            } else {
+                PickedData::Point {
+                    source_id: datum.source_id.clone(),
+                    series_id: datum.series_id.clone(),
+                    point_index: datum.point_index,
+                    distance_px: datum.distance_px,
+                }
+            }
+        }))
+    }
 }
 
 /// Who a surface ID names: ID `k` is entry `k − 1`.
@@ -2738,8 +4002,16 @@ impl GpuDataPickTicket {
     /// A ticket for a 3D chart's ID pick.
     pub(crate) fn surface(ticket: SurfacePickTicket) -> Self {
         Self {
-            state: GpuDataPickTicketState::Surface(ticket),
+            state: GpuDataPickTicketState::Surface(ticket, None),
         }
+    }
+
+    /// Add a 3D chart's molecule pick (#560) to its ID pick ticket.
+    pub(crate) fn with_molecules(mut self, molecule: SurfaceMoleculePick) -> Self {
+        if let GpuDataPickTicketState::Surface(_, slot) = &mut self.state {
+            *slot = Some(Box::new(molecule));
+        }
+        self
     }
 
     /// Wait for the pick: the bundle's poll thread completes the wait on
@@ -2787,7 +4059,12 @@ impl GpuDataPickTicket {
                 }
             }
             GpuDataPickTicketState::Stream(ticket) => ticket.wait().await?,
-            GpuDataPickTicketState::Surface(ticket) => ticket.readback.wait().await?,
+            GpuDataPickTicketState::Surface(ticket, molecule) => {
+                ticket.readback.wait().await?;
+                if let Some(molecule) = molecule {
+                    molecule.point.wait().await?;
+                }
+            }
         }
         self.finish()
     }
@@ -2815,7 +4092,12 @@ impl GpuDataPickTicket {
             GpuDataPickTicketState::Stream(_) => {
                 return Err(crate::gpu_pick::GpuPickError::Streamed);
             }
-            GpuDataPickTicketState::Surface(ticket) => ticket.readback.wait_blocking()?,
+            GpuDataPickTicketState::Surface(ticket, molecule) => {
+                ticket.readback.wait_blocking()?;
+                if let Some(molecule) = molecule {
+                    molecule.point.wait_blocking()?;
+                }
+            }
         }
         self.finish()
     }
@@ -2852,7 +4134,13 @@ impl GpuDataPickTicket {
             GpuDataPickTicketState::Stream(_) => {
                 return Err(crate::gpu_pick::GpuPickError::Streamed);
             }
-            GpuDataPickTicketState::Surface(ticket) => ticket.readback.poll_ready()?,
+            GpuDataPickTicketState::Surface(ticket, molecule) => {
+                let ready = ticket.readback.poll_ready()?;
+                match molecule {
+                    Some(molecule) => molecule.point.poll_ready()? && ready,
+                    None => ready,
+                }
+            }
         };
         if !ready {
             return Ok(crate::TryResolve::Pending(self));
@@ -2875,7 +4163,14 @@ impl GpuDataPickTicket {
             self.follow_owner()?;
         }
         let (point, data, cpu, follow) = match &mut self.state {
-            GpuDataPickTicketState::Surface(ticket) => return ticket.finish().map(alone),
+            GpuDataPickTicketState::Surface(ticket, molecule) => {
+                let surface = ticket.finish()?;
+                let molecule = match molecule {
+                    Some(molecule) => molecule.finish()?,
+                    None => None,
+                };
+                return Ok(alone(molecule.or(surface)));
+            }
             GpuDataPickTicketState::Stream(ticket) => {
                 return ticket
                     .finish()
@@ -2973,20 +4268,20 @@ mod stream_tests {
             &device,
             wgpu::ShaderModuleDescriptor {
                 label: None,
-                source: wgpu::ShaderSource::Wgsl(crate::data_render::BAR_SHADER.source.into()),
+                source: wgpu::ShaderSource::Wgsl(crate::data_render::BAR_SHADER.source().into()),
             },
         );
         let field = crate::gpu_compile::shader_module(
             &device,
             wgpu::ShaderModuleDescriptor {
                 label: None,
-                source: wgpu::ShaderSource::Wgsl(crate::data_render::FIELD_SHADER.source.into()),
+                source: wgpu::ShaderSource::Wgsl(crate::data_render::FIELD_SHADER.source().into()),
             },
         );
         let vector_grid = data_render::vector::shader_module(
             &device,
             data_render::vector::VectorInput::Grid,
-            crate::shader_assembly::ShaderSet::Full,
+            crate::shader_assembly::AssemblySet::Full,
         );
         let transform = data_render::create_scatter_transform_bind_group_layout(&device);
         let field_bgl = data_render::create_field_data_bind_group_layout(&device);
@@ -2994,11 +4289,12 @@ mod stream_tests {
         let vector_bgl = data_render::vector::create_vector_data_bind_group_layout(&device);
         let category_bgl = data_render::create_category_bar_data_bind_group_layout(&device);
         let parallel_bgl = data_render::create_parallel_data_bind_group_layout(&device);
+        let polygon_bgl = data_render::polygon::create_polygon_bind_group_layout(&device);
         let line = crate::gpu_compile::shader_module(
             &device,
             wgpu::ShaderModuleDescriptor {
                 label: None,
-                source: wgpu::ShaderSource::Wgsl(crate::data_render::LINE_SHADER.source.into()),
+                source: wgpu::ShaderSource::Wgsl(crate::data_render::LINE_SHADER.source().into()),
             },
         );
         DataPickPipelineBundle::new_observed(
@@ -3012,7 +4308,7 @@ mod stream_tests {
                 field: &field,
                 vector_grid: &vector_grid,
                 line: &line,
-                set: crate::shader_assembly::ShaderSet::Full,
+                set: crate::shader_assembly::AssemblySet::Full,
             },
             &transform,
             &field_bgl,
@@ -3020,6 +4316,7 @@ mod stream_tests {
             &vector_bgl,
             &category_bgl,
             &parallel_bgl,
+            &polygon_bgl,
             &mut |_| {},
         )
         .unwrap()

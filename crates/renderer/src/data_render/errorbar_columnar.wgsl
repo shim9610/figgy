@@ -17,6 +17,9 @@
 //
 // `scale_log.{x,y}` = 1.0 applies log10 to both the input coords and the
 // computed err endpoints.
+//
+// The entry points are in `errorbar_entry.wgsl` (#752), so the vector export's
+// emit assembles these functions without them.
 
 struct VsIn {
     @builtin(vertex_index) vi: u32,
@@ -30,34 +33,6 @@ struct VsIn {
 
 fn errorbar_sample(in: VsIn) -> ErrorBarSample {
     return ErrorBarSample(in.x, in.y, in.err_y_lo, in.err_y_hi, in.err_x_lo, in.err_x_hi);
-}
-
-@vertex
-fn vs_main(in: VsIn) -> @builtin(position) vec4<f32> {
-    let tf = transform;
-    // segment: 0 Y-stem, 1 cap@y_lo, 2 cap@y_hi, 3 X-stem, 4 cap@x_lo,
-    // 5 cap@x_hi.
-    let seg = in.vi / 6u;
-
-    // Disabled directions collapse at the anchor, caps included.
-    if (!errorbar_segment_enabled(style.primitive_flags, seg)) {
-        let anchor = data_to_ndc(tf, in.x, in.y);
-        return vec4<f32>(anchor, 0.0, 1.0);
-    }
-
-    let g = errorbar_segment(
-        seg,
-        errorbar_sample(in),
-        errorbar_stroke(style.line_width_px, style.cap_half_px, style.cap_width_px),
-    );
-    let corner = errorbar_corner(in.vi);
-    let ndc = errorbar_corner_ndc(tf, g, corner.at_a, corner.side * g.half_stroke);
-    return vec4<f32>(ndc, 0.0, 1.0);
-}
-
-@fragment
-fn fs_main() -> @location(0) vec4<f32> {
-    return style.color_premul;
 }
 
 // Per-point errorbar style mapping. The mapped
@@ -94,10 +69,44 @@ struct ErrorBarStyleMapMeta {
 @group(2) @binding(6) var<storage, read> errorbar_style_overrides: array<ErrorBarStyleOverride>;
 @group(2) @binding(7) var<uniform> errorbar_style_meta: ErrorBarStyleMapMeta;
 
+// ───── one-pixel floor (#765) ─────
+// A stroke thinner than one device pixel is drawn one pixel wide across its
+// centre line, its colour weighed by its width (`stroke_floor`,
+// `errorbar_segment.wgsl`). The pick and the vector export measure the
+// bare quad.
+
+// A precise or sketch bar's quad corner and its colour weight (#765).
+struct ErrorBarOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) @interpolate(flat) weight: f32,
+};
+
 struct MappedOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) color_premul: vec4<f32>,
 };
+
+// Corner `vi` of quad `g` at its floored width, its ends displaced along
+// the expansion axis by `disp_a` / `disp_b` pixels (the sketch wobble; 0 for
+// Precise).
+fn errorbar_vertex(t: Transform, g: ErrorBarSegment, vi: u32, disp_a: f32, disp_b: f32) -> ErrorBarOut {
+    let corner = errorbar_corner(vi);
+    let fl = stroke_floor(2.0 * g.half_stroke);
+    let across = corner.side * 0.5 * fl.extent + select(disp_b, disp_a, corner.at_a);
+    var out: ErrorBarOut;
+    out.pos = vec4<f32>(errorbar_corner_ndc(t, g, corner.at_a, across), 0.0, 1.0);
+    out.weight = fl.weight;
+    return out;
+}
+
+// A collapsed quad (a disabled direction): every corner at the anchor, no
+// area, nothing drawn.
+fn errorbar_collapsed(t: Transform, x: vec2<f32>, y: vec2<f32>) -> ErrorBarOut {
+    var out: ErrorBarOut;
+    out.pos = vec4<f32>(data_to_ndc(t, x, y), 0.0, 1.0);
+    out.weight = 0.0;
+    return out;
+}
 
 fn resolve_errorbar_mapped_style(style_index: f32, inst: u32) -> ResolvedErrorBarStyle {
     var out = ResolvedErrorBarStyle(
@@ -124,77 +133,9 @@ fn resolve_errorbar_mapped_style(style_index: f32, inst: u32) -> ResolvedErrorBa
     return out;
 }
 
-@vertex
-fn vs_mapped(in: VsMappedIn, @builtin(instance_index) inst: u32) -> MappedOut {
-    let tf = transform;
-    let resolved = resolve_errorbar_mapped_style(in.style_index, inst);
-    let seg = in.vi / 6u;
-
-    var out: MappedOut;
-    out.color_premul = resolved.color_premul;
-
-    if (!errorbar_segment_enabled(style.primitive_flags, seg)) {
-        let anchor = data_to_ndc(tf, in.x, in.y);
-        out.pos = vec4<f32>(anchor, 0.0, 1.0);
-        return out;
-    }
-
-    let g = errorbar_segment(
-        seg,
-        ErrorBarSample(in.x, in.y, in.err_y_lo, in.err_y_hi, in.err_x_lo, in.err_x_hi),
-        errorbar_stroke(resolved.line_width_px, resolved.cap_half_px, resolved.cap_width_px),
-    );
-    let corner = errorbar_corner(in.vi);
-    let ndc = errorbar_corner_ndc(tf, g, corner.at_a, corner.side * g.half_stroke);
-    out.pos = vec4<f32>(ndc, 0.0, 1.0);
-    return out;
-}
-
-@fragment
-fn fs_mapped(in: MappedOut) -> @location(0) vec4<f32> {
-    return in.color_premul;
-}
-
 // ──────────────── sketch mode ────────────────
 // Hand-drawn entry point selected as a separate pipeline variant. The precise
 // entries above never read the sketch Transform fields.
-
-// The sketch errorbar uses the same six-quad construction as vs_main, but each
-// quad end (A/B along the bar-length parameter) is displaced perpendicular to
-// its stroke by `errorbar_sketch_offset`: amplitude · noise(2·seg + end,
-// seed + instance_index). The integer lattice input samples the noise at
-// lattice points, giving every one of the 12 quad ends an independent
-// deterministic offset; both corners of an end share it, so strokes tilt
-// without changing width. No subdivision — bars are short, corner
-// perturbation suffices. A disabled direction stays collapsed to the
-// anchor WITHOUT wobble (a displaced zero-area quad would gain area and
-// rasterize).
-@vertex
-fn vs_sketch(in: VsIn, @builtin(instance_index) inst: u32) -> @builtin(position) vec4<f32> {
-    let tf = transform;
-    // segment: 0 Y-stem, 1 cap@y_lo, 2 cap@y_hi, 3 X-stem, 4 cap@x_lo,
-    // 5 cap@x_hi.
-    let seg = in.vi / 6u;
-
-    if (!errorbar_segment_enabled(style.primitive_flags, seg)) {
-        let anchor = data_to_ndc(tf, in.x, in.y);
-        return vec4<f32>(anchor, 0.0, 1.0);
-    }
-
-    let g = errorbar_segment(
-        seg,
-        errorbar_sample(in),
-        errorbar_stroke(style.line_width_px, style.cap_half_px, style.cap_width_px),
-    );
-    let corner = errorbar_corner(in.vi);
-
-    let amp = max(transform.style_params[0].x, 0.0);
-    let seed = (u32(transform.style_params[0].z) ^ style.series_salt) + styled_point_index(inst);
-    let disp = errorbar_sketch_offset(amp, seed, seg, corner.at_a);
-
-    let ndc = errorbar_corner_ndc(tf, g, corner.at_a, corner.side * g.half_stroke + disp);
-    return vec4<f32>(ndc, 0.0, 1.0);
-}
 
 // ──────────────── stems (#206) ────────────────
 // A stem series' second error-bar draw: one quad per point (`0..6`
@@ -216,8 +157,10 @@ fn stem_baseline() -> vec2<f32> {
 }
 
 // One corner of the stem quad, its ends displaced along the expansion axis
-// by `disp_a` / `disp_b` pixels (the sketch wobble; 0 for Precise).
-fn stem_vertex(in: VsIn, half_stroke: f32, disp_a: f32, disp_b: f32) -> StemOut {
+// by `disp_a` / `disp_b` pixels (the sketch wobble; 0 for Precise), at the
+// one-pixel floor when `floored` (#765; not for the jet, whose glow has its
+// own profile). `fs_stem` weighs the colour by `stroke_floor`.
+fn stem_vertex(in: VsIn, half_stroke: f32, disp_a: f32, disp_b: f32, floored: bool) -> StemOut {
     let tf = transform;
     var out: StemOut;
     out.along_px = 0.0;
@@ -233,36 +176,10 @@ fn stem_vertex(in: VsIn, half_stroke: f32, disp_a: f32, disp_b: f32) -> StemOut 
     let corner = errorbar_corner(in.vi);
     out.along_px = select(length((b - a) / transform.pixel_to_ndc), 0.0, corner.at_a);
     let end = select(b, a, corner.at_a);
-    let across = corner.side * g.half_stroke + select(disp_b, disp_a, corner.at_a);
+    let half = select(g.half_stroke, 0.5 * stroke_floor(2.0 * g.half_stroke).extent, floored);
+    let across = corner.side * half + select(disp_b, disp_a, corner.at_a);
     out.pos = vec4<f32>(end + g.perp * across * transform.pixel_to_ndc, 0.0, 1.0);
     return out;
-}
-
-@vertex
-fn vs_stem(in: VsIn) -> StemOut {
-    return stem_vertex(in, style.line_width_px * 0.5, 0.0, 0.0);
-}
-
-// The sketch stem: the error bar's corner wobble at its two ends.
-@vertex
-fn vs_stem_sketch(in: VsIn, @builtin(instance_index) inst: u32) -> StemOut {
-    let amp = max(transform.style_params[0].x, 0.0);
-    let seed = (u32(transform.style_params[0].z) ^ style.series_salt) + styled_point_index(inst);
-    let seg = stem_quad(style.primitive_flags);
-    return stem_vertex(
-        in,
-        style.line_width_px * 0.5,
-        errorbar_sketch_offset(amp, seed, seg, true),
-        errorbar_sketch_offset(amp, seed, seg, false),
-    );
-}
-
-@fragment
-fn fs_stem(in: StemOut) -> @location(0) vec4<f32> {
-    if (!dash_pattern_on(in.along_px, style.dash, style.dash_len)) {
-        discard;
-    }
-    return style.color_premul;
 }
 
 // ────────────── Milkyway jets ───────────
@@ -294,87 +211,9 @@ fn stem_jet(in: VsIn, out_in: JetOut) -> JetOut {
     var out = out_in;
     out.kind = 0u;
     out.t_src = 1.0;
-    let v = stem_vertex(in, errorbar_jet_stroke(style.line_width_px, 0.0).stem_half, 0.0, 0.0);
+    let v = stem_vertex(in, errorbar_jet_stroke(style.line_width_px, 0.0).stem_half, 0.0, 0.0, false);
     out.pos = v.pos;
     let corner = errorbar_corner(in.vi);
     out.local = vec2<f32>(corner.side, select(1.0, 0.0, corner.at_a));
     return out;
-}
-
-@vertex
-fn vs_jet(in: VsIn, @builtin(instance_index) inst: u32) -> JetOut {
-    let tf = transform;
-    let seg = in.vi / 6u;
-
-    var out: JetOut;
-    out.seed_inst = (u32(transform.style_params[0].w) ^ style.series_salt) + styled_point_index(inst);
-    out.kind = select(1u, 0u, seg == 0u || seg == 3u);
-    out.t_src = 0.5;
-    out.local = vec2<f32>(0.0, 0.0);
-    if ((style.primitive_flags & ERRORBAR_STEM) != 0u) {
-        return stem_jet(in, out);
-    }
-
-    if (!errorbar_segment_enabled(style.primitive_flags, seg)) {
-        let anchor = data_to_ndc(tf, in.x, in.y);
-        out.pos = vec4<f32>(anchor, 0.0, 1.0);
-        return out;
-    }
-
-    let g = errorbar_segment(
-        seg,
-        errorbar_sample(in),
-        errorbar_jet_stroke(style.line_width_px, style.cap_half_px),
-    );
-    if (seg == 0u) {
-        out.t_src = pair_value(in.err_y_lo) / max(pair_value(in.err_y_lo) + pair_value(in.err_y_hi), 1e-6);
-    } else if (seg == 3u) {
-        out.t_src = pair_value(in.err_x_lo) / max(pair_value(in.err_x_lo) + pair_value(in.err_x_hi), 1e-6);
-    }
-
-    let corner = errorbar_corner(in.vi);
-    let at_a = corner.at_a;
-    let side = corner.side;
-    let ndc = errorbar_corner_ndc(tf, g, at_a, side * g.half_stroke);
-
-    out.pos = vec4<f32>(ndc, 0.0, 1.0);
-    // Beams: (cross side, longitudinal 0/1). Knots: square corner coords —
-    // the along-axis corner sign doubles as the local x.
-    let along = select(1.0, -1.0, at_a);
-    out.local = select(
-        vec2<f32>(along, side),
-        vec2<f32>(side, select(1.0, 0.0, at_a)),
-        out.kind == 0u,
-    );
-    return out;
-}
-
-@fragment
-fn fs_jet(in: JetOut) -> @location(0) vec4<f32> {
-    let tint = style.color_premul.rgb;
-    var col = vec3<f32>(0.0);
-    if (in.kind == 0u) {
-        // Beam: gaussian cross-profile (FWHM ≈ the core stroke width inside
-        // the 4× halo quad), tapering away from the jet source, with a soft
-        // wisp modulation so the plasma reads organic.
-        let cross = exp(-11.0 * in.local.x * in.local.x);
-        let dn = abs(in.local.y - in.t_src) / max(max(in.t_src, 1.0 - in.t_src), 1e-3);
-        let taper = mix(1.0, 0.30, clamp(dn, 0.0, 1.0));
-        let wisp = 0.85 + 0.30 * sketch_noise(in.local.y * 6.0, in.seed_inst);
-        let i = 0.6 * cross * taper * wisp;
-        col = tint * i + vec3<f32>(1.0) * (0.18 * cross * cross * taper);
-    } else {
-        // Terminal shock knot: hot whitened core + tinted halo, clipped at
-        // the quad edge.
-        let r = length(in.local);
-        let lim = 1.0 - smoothstep(0.85, 1.0, r);
-        let core = exp(-5.5 * r * r);
-        let halo = exp(-2.2 * r);
-        col = (tint * (1.1 * core + 0.35 * halo) + vec3<f32>(0.95) * 0.55 * core * core) * lim;
-    }
-    let a = max(col.r, max(col.g, col.b));
-    if (a <= 0.003) {
-        discard;
-    }
-    return vec4<f32>(col, a);
 }

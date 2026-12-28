@@ -192,9 +192,7 @@ impl Renderer {
         direction: crate::StepDirection,
     ) -> Option<usize> {
         let forward = matches!(direction, crate::StepDirection::Forward);
-        let draw = self
-            .stream_runtime
-            .as_ref()?
+        let draw = crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)?
             .draws
             .iter()
             .find(|draw| draw.job.chart == chart && draw.auxiliary.is_none())?;
@@ -218,11 +216,15 @@ impl Renderer {
         distance: f32,
     ) -> Result<Option<crate::PickedPoint>> {
         self.service_stream_requests();
-        let Some(draw) = self.stream_runtime.as_ref().and_then(|runtime| {
-            runtime.draws.iter().find(|draw| {
-                draw.job.chart == chart && draw.auxiliary.is_none() && draw.auto_terminal(runtime)
+        let Some(draw) = crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
+            .and_then(|runtime| {
+                runtime.draws.iter().find(|draw| {
+                    draw.job.chart == chart
+                        && draw.auxiliary.is_none()
+                        && draw.auto_terminal(runtime)
+                })
             })
-        }) else {
+        else {
             return Ok(None);
         };
         let job = draw.job;
@@ -481,9 +483,7 @@ impl Renderer {
     ) -> Result<StreamingOperation> {
         self.service_stream_requests();
         self.chart_config(chart)?;
-        let runtime = self
-            .stream_runtime
-            .as_ref()
+        let runtime = crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
             .ok_or_else(|| StreamRequestError::from(StreamError::WrongState).into_figgy())?;
         let job = runtime
             .draws
@@ -932,9 +932,7 @@ impl Renderer {
     ) -> StreamResult<StreamingOperation> {
         self.service_stream_requests();
         crate::renderer::streaming_runtime::reject_layered_streaming(self.chart_config(chart)?)?;
-        let runtime = self
-            .stream_runtime
-            .as_ref()
+        let runtime = crate::renderer::streaming_runtime::stream_runtime(&self.stream_runtime)
             .ok_or(StreamError::WrongState)?;
         let completed_job = runtime
             .draws
@@ -1282,13 +1280,10 @@ impl Renderer {
         let transfer = auxiliary.transfer.as_ref().ok_or(FiggyError::internal(
             "a stream export target keeps its transfer (checked above)",
         ))?;
-        let axis = &auxiliary
-            .pipelines
-            .as_ref()
-            .ok_or(FiggyError::internal(
-                "a stream export target keeps its pipelines",
-            ))?
-            .axis;
+        let pipelines = auxiliary.pipelines.as_ref().ok_or(FiggyError::internal(
+            "a stream export target keeps its pipelines",
+        ))?;
+        let (axis, marks) = (&pipelines.axis, pipelines.marks.as_ref());
         let mut encoder = self.device.create_command_encoder(&Default::default());
         surface
             .record_display(transfer, &mut encoder, |pass| {
@@ -1325,10 +1320,10 @@ impl Renderer {
                 if let (_, Some(overlay)) = auxiliary
                     .snapshot
                     .view
-                    .annotation_bind_groups(auxiliary.snapshot.annotations_visible())
+                    .annotation_draws(auxiliary.snapshot.annotations_visible())
+                    && let Some(marks) = marks
                 {
-                    pass.set_bind_group(0, overlay, &[]);
-                    pass.draw(0..3, 0..1);
+                    overlay.record(pass, marks);
                 }
             })
             .map_err(|error| StreamRequestError::from(error).into_figgy())?;
@@ -1348,7 +1343,9 @@ impl Renderer {
         if job.chart.renderer_identity != self.renderer_identity {
             return Err(StreamRequestError::from(StreamError::Stale).into_figgy());
         }
-        let Some(runtime) = self.stream_runtime.as_mut() else {
+        let Some(runtime) =
+            crate::renderer::streaming_runtime::stream_runtime_mut(&mut self.stream_runtime)
+        else {
             return Ok(());
         };
         runtime.scheduler.cancel(job.id);

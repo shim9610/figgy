@@ -9,14 +9,12 @@
 //!
 //! ```text
 //! Slot::Below   the grid texture (space background, grid, polar rings and spokes)
-//!               → the annotation underlay (spans)
+//!               → the annotation underlay (spans), as GPU marks (#603)
 //! Data          every fill → every body → every picked highlight
 //!               → every value label, in SSOT series order
 //!               (`data_render::composite`), scissored to the data area
 //! Slot::Above   the decoration texture (axis lines and ticks, tick labels,
 //!               titles, legend, colourbar, selection boxes)
-//!               → the annotation overlay (lines, arrows, text) of a
-//!                 single-panel host draw (`draw_chart_panel_columnar`)
 //! ```
 //!
 //! A frame of several panels (the base, overlay and subplot panels of a
@@ -27,14 +25,14 @@
 //! the base panel's axes and labels. The selection boxes are inside the
 //! decoration texture of the topmost panel. Insets follow, each drawn as one
 //! unit in their tree order. The document's annotation overlay is drawn last
-//! ([`draw_annotation_overlay`], #414): one texture the size of the
-//! document, over every panel, subplots and insets included, so its items
+//! ([`draw_annotation_overlay`], #414): one layer of GPU marks the size of
+//! the document (#603), over every panel, subplots and insets included, so its items
 //! and the inset markers stay above every layer. Its underlay keeps its
 //! place under the base panel's data, clipped to the base panel.
 //!
 //! The textures stay per layer so SSOT invalidation keeps refreshing one
 //! layer at a time: the raster of the two chrome slots is one placement pass
-//! (`axis_render::raster_panel_layers`), the annotation raster another, and
+//! (`axis_render::raster_panel_layers`), the annotation marks another, and
 //! the data slot is issued from the series layers or blitted from the
 //! resident composite that caches exactly its fills and bodies.
 
@@ -68,22 +66,31 @@ const NO_RECT: Rect = Rect {
 pub(crate) struct DataPieces {
     rects: [Rect; MAX_DATA_PIECES],
     shifts: [[f64; 2]; MAX_DATA_PIECES],
+    /// Each piece's exact band before rounding, as fractions of the data
+    /// area in the shader's `t` (`[x0, x1, y0, y1]`, left to right and
+    /// bottom to top): where its markers' centres lie (#895).
+    bands: [[f64; 4]; MAX_DATA_PIECES],
     count: usize,
+    /// Whether the panel draws its markers whole past each piece's edge
+    /// (`Config::clip_markers`, #895).
+    whole_markers: bool,
 }
+
+/// One piece of an axis: its pixel band, its `Panels` shift and its exact
+/// band as fractions of the axis' length.
+type AxisBand = ((u32, u32), f64, (f64, f64));
 
 /// One axis' pieces in the drawn direction (left to right, bottom to top,
 /// which is the shader's `t`: an inverted axis is mirrored), each as its
-/// pixel band of the area's `len` pixels and its `Panels` shift.
+/// pixel band of the area's `len` pixels, its `Panels` shift and its
+/// exact band.
 fn axis_bands(
     axis: &crate::config::AxisOptions,
     len: u32,
-) -> (
-    [((u32, u32), f64); crate::config::MAX_AXIS_BREAKS + 1],
-    usize,
-) {
+) -> ([AxisBand; crate::config::MAX_AXIS_BREAKS + 1], usize) {
     let map = crate::layout::BreakMap::of(axis, len as f32);
     let panels = crate::data_render::panels_scale(axis, len as f32);
-    let mut out = [((0u32, len), 0.0); crate::config::MAX_AXIS_BREAKS + 1];
+    let mut out = [((0u32, len), 0.0, (0.0, 1.0)); crate::config::MAX_AXIS_BREAKS + 1];
     let mut count = 0;
     let px = |t: f64| (t.clamp(0.0, 1.0) * f64::from(len)).round() as u32;
     for (drawn, raw) in map.pieces().zip(map.raw_pieces()) {
@@ -94,12 +101,12 @@ fn axis_bands(
         };
         let shift = panels.map_or(0.0, |scale| a - raw_start * scale);
         if px(b) > px(a) {
-            out[count] = ((px(a), px(b)), shift);
+            out[count] = ((px(a), px(b)), shift, (a, b));
             count += 1;
         }
     }
     // The drawn order of a mirrored axis runs the other way.
-    out[..count].sort_by_key(|((a, _), _)| *a);
+    out[..count].sort_by_key(|((a, _), _, _)| *a);
     (out, count)
 }
 
@@ -111,7 +118,9 @@ impl DataPieces {
         Self {
             rects,
             shifts: [[0.0; 2]; MAX_DATA_PIECES],
+            bands: [[0.0, 1.0, 0.0, 1.0]; MAX_DATA_PIECES],
             count: 1,
+            whole_markers: false,
         }
     }
 
@@ -121,17 +130,23 @@ impl DataPieces {
     pub(crate) fn of(config: &crate::config::Config, area: Rect) -> Self {
         let (xs, nx) = axis_bands(&config.bottom_x, area.width);
         let (ys, ny) = axis_bands(&config.left_y, area.height);
+        let whole_markers = !config.clips_markers();
         if nx <= 1 && ny <= 1 {
-            return Self::whole(area);
+            return Self {
+                whole_markers,
+                ..Self::whole(area)
+            };
         }
         let mut pieces = Self {
             rects: [NO_RECT; MAX_DATA_PIECES],
             shifts: [[0.0; 2]; MAX_DATA_PIECES],
+            bands: [[0.0; 4]; MAX_DATA_PIECES],
             count: 0,
+            whole_markers,
         };
-        for &((x0, x1), sx) in &xs[..nx] {
+        for &((x0, x1), sx, (fx0, fx1)) in &xs[..nx] {
             // A y band is measured up from the bottom of the area.
-            for &((y0, y1), sy) in &ys[..ny] {
+            for &((y0, y1), sy, (fy0, fy1)) in &ys[..ny] {
                 pieces.rects[pieces.count] = Rect {
                     x: area.x + x0,
                     y: area.y + (area.height - y1),
@@ -139,10 +154,24 @@ impl DataPieces {
                     height: y1 - y0,
                 };
                 pieces.shifts[pieces.count] = [sx, sy];
+                pieces.bands[pieces.count] = [fx0, fx1, fy0, fy1];
                 pieces.count += 1;
             }
         }
         pieces
+    }
+
+    /// Each piece's exact band, as fractions of the data area in the
+    /// shader's `t` (`[x0, x1, y0, y1]`).
+    pub(crate) fn bands(&self) -> &[[f64; 4]] {
+        &self.bands[..self.count]
+    }
+
+    /// Whether the panel draws its markers whole past each piece's edge
+    /// (#895): every piece then draws its markers at a transform of its own
+    /// whose marker window is its band, under the panel's scissor.
+    pub(crate) fn whole_markers(&self) -> bool {
+        self.whole_markers
     }
 
     pub(crate) fn rects(&self) -> &[Rect] {
@@ -243,6 +272,20 @@ impl DataSteps {
     };
 }
 
+/// One slot of the annotation layer (#603): its marks and the target's
+/// marks pipeline. Drawn at the layer's viewport, like a texture blit.
+#[derive(Clone, Copy)]
+pub(crate) struct MarkLayerDraw<'a> {
+    pub pipeline: &'a wgpu::RenderPipeline,
+    pub marks: &'a crate::annotation_marks::MarkDraw,
+}
+
+impl MarkLayerDraw<'_> {
+    pub(crate) fn record(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.marks.record(pass, self.pipeline);
+    }
+}
+
 /// A full-screen textured layer of one slot: the pipeline that blits a
 /// panel-sized texture and the texture's bind group.
 pub(crate) struct PanelChrome<'a> {
@@ -251,7 +294,7 @@ pub(crate) struct PanelChrome<'a> {
     /// image).
     pub below: Option<AxisLayer<'a>>,
     /// The annotation spans, when the layer draws any.
-    pub annotation_underlay: Option<AxisLayer<'a>>,
+    pub annotation_underlay: Option<MarkLayerDraw<'a>>,
     /// Where the annotation textures are drawn, in target pixels: the
     /// document's area (#414), which the underlay is blitted over, clipped
     /// to the panel. The panel rect for a panel without subplots.
@@ -260,7 +303,7 @@ pub(crate) struct PanelChrome<'a> {
     /// [`crate::sink::Slot::Above`]; `None` when the chrome is not drawn.
     pub above: Option<AxisLayer<'a>>,
     /// The annotation lines, arrows and text, when the layer draws any.
-    pub annotation_overlay: Option<AxisLayer<'a>>,
+    pub annotation_overlay: Option<MarkLayerDraw<'a>>,
 }
 
 /// Draw one chart panel's `slot`: [`Slot::Below`] draws the grid, the
@@ -320,6 +363,21 @@ pub(crate) fn draw_chart_panel(
             .enumerate()
             .filter_map(|(k, &piece)| target.clamp(piece).map(|rect| (rect, series.piece(k))))
     };
+    // Markers drawn whole past the plot edge (#895): each piece's markers
+    // under the panel's scissor, within the target, their transform's
+    // marker window hiding the ones centred outside the piece.
+    let markers = |piece: Rect| {
+        data.whole_markers()
+            .then_some(crate::data_render::MarkerScissor {
+                piece: [piece.x, piece.y, piece.width, piece.height],
+                markers: [
+                    panel_clamped.x,
+                    panel_clamped.y,
+                    panel_clamped.width,
+                    panel_clamped.height,
+                ],
+            })
+    };
     let blit = |pass: &mut wgpu::RenderPass<'_>, layer: &AxisLayer<'_>| {
         pass.set_pipeline(layer.pipeline);
         pass.set_bind_group(0, layer.bind_group, &[]);
@@ -334,10 +392,10 @@ pub(crate) fn draw_chart_panel(
                 blit(pass, layer);
             }
             if let Some(layer) = &chrome.annotation_underlay {
-                // The underlay texture covers the document (#414): placed
-                // over it, clipped to this panel as before.
+                // The underlay covers the document (#414): placed over it,
+                // clipped to this panel as before.
                 target.set_viewport(pass, chrome.annotation_rect);
-                blit(pass, layer);
+                layer.record(pass);
                 target.set_viewport(pass, panel_rect);
             }
 
@@ -357,7 +415,11 @@ pub(crate) fn draw_chart_panel(
                     None => {
                         for (piece, series_list) in pieces() {
                             data_scissor(pass, piece);
-                            crate::data_render::issue_series_bodies(pass, series_list);
+                            crate::data_render::issue_series_bodies(
+                                pass,
+                                series_list,
+                                markers(piece),
+                            );
                         }
                     }
                 }
@@ -366,7 +428,7 @@ pub(crate) fn draw_chart_panel(
                 data_scissor(pass, piece);
                 if steps.gpu {
                     for s in series_list {
-                        crate::data_render::issue_series_picked(pass, s);
+                        crate::data_render::issue_series_picked_with(pass, s, markers(piece));
                     }
                 }
                 // The CPU rasters of energy-level series (#203), over the
@@ -396,7 +458,9 @@ pub(crate) fn draw_chart_panel(
                 blit(pass, layer);
             }
             if let Some(layer) = &chrome.annotation_overlay {
-                blit(pass, layer);
+                target.set_viewport(pass, chrome.annotation_rect);
+                layer.record(pass);
+                target.set_viewport(pass, panel_rect);
             }
         }
     }
@@ -411,16 +475,14 @@ pub(crate) fn draw_annotation_overlay(
     pass: &mut wgpu::RenderPass<'_>,
     target: PaintTarget,
     rect: Rect,
-    layer: &AxisLayer<'_>,
+    layer: &MarkLayerDraw<'_>,
 ) {
     let Some(clip) = target.clamp(rect) else {
         return;
     };
     target.set_viewport(pass, rect);
     pass.set_scissor_rect(clip.x, clip.y, clip.width, clip.height);
-    pass.set_pipeline(layer.pipeline);
-    pass.set_bind_group(0, layer.bind_group, &[]);
-    pass.draw(0..3, 0..1);
+    layer.record(pass);
 }
 
 /// The panel draw in slot order without a cached data slot: the panel draw of a
@@ -433,18 +495,18 @@ pub fn draw_chart_panel_columnar(
     panel_rect: Rect,
     data_area: Rect,
     grid: AxisLayer<'_>,
-    annotation_underlay: Option<AxisLayer<'_>>,
     series_list: &[SeriesLayers<'_>],
     decoration: AxisLayer<'_>,
-    annotation_overlay: Option<AxisLayer<'_>>,
 ) {
     let target = PaintTarget::new(target_size);
+    // A host-issued panel draws no annotation layer: the layer is the
+    // document's (#414), drawn by the renderer's own paint.
     let chrome = PanelChrome {
         below: Some(grid),
-        annotation_underlay,
+        annotation_underlay: None,
         annotation_rect: panel_rect,
         above: Some(decoration),
-        annotation_overlay,
+        annotation_overlay: None,
     };
     for slot in FRAME_SLOTS {
         draw_chart_panel(

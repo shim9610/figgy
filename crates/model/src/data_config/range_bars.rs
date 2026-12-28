@@ -96,7 +96,7 @@ pub enum RangeColor {
     /// colour. A colour mapping by row index: it reads no column and
     /// computes no value, and the list cycles, so every row draws.
     ByRow {
-        /// The fill colours, opaque.
+        /// The fill colours, alpha allowed (#823).
         colors: Vec<Color>,
     },
 }
@@ -182,7 +182,7 @@ impl RangeTotal {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct RangeStateStyle {
-    /// The fill colour, opaque.
+    /// The fill colour, alpha allowed (#823).
     pub color: Color,
 }
 
@@ -555,8 +555,8 @@ where
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct RangeBarSeries {
-    /// The fill colour of the series' bars under [`RangeColor::Single`],
-    /// opaque, and the legend swatch.
+    /// The fill colour of the series' bars under [`RangeColor::Single`]
+    /// (alpha allowed, #823), and the legend swatch.
     pub color: Color,
     /// The look of the bars: material, corner radius, outline, texture,
     /// gloss and the brightness of a picked bar.
@@ -594,13 +594,23 @@ pub struct RangeBarSeries {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub connector: Option<RangeConnector>,
-    /// The slot of one row along a numeric position axis, in data units;
-    /// `None` on a categorical axis, where the slot is one category.
+    /// The slot of one row along a linear numeric position axis, in data
+    /// units; `None` on a categorical axis, where the slot is one category,
+    /// and on a logarithmic one, which takes [`Self::slot_decades`].
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub slot_width: Option<f64>,
+    /// The slot of one row along a logarithmic position axis, in decades
+    /// (#900): a bar at `x` spans `x·10^(−d/2)..x·10^(d/2)`, so every slot
+    /// is equally wide on screen. A slot given as a ratio `r` of its edges
+    /// is `log10(r)` decades. `None` on any other axis.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub slot_decades: Option<f64>,
     /// Where the value labels go and the drawn text of each bar. The
     /// renderer never writes the text; `decimals` and `value_suffix` are
     /// not read.
@@ -609,6 +619,77 @@ pub struct RangeBarSeries {
         serde(default = "crate::defaults::category_bar_series_labels")
     )]
     pub labels: CategoryBarSeriesLabels,
+    /// Sparse per-bar overrides (#796), each naming a bar by its row in the
+    /// series' columns. `None` (omitted from JSON) styles every bar alike.
+    /// Later overrides of one row layer over earlier ones; a row past the
+    /// data draws nothing. Any number of them.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub overrides: Option<Vec<RangeBarOverride>>,
+    /// Error bars on the bars (#902), at the middle of each bar along its
+    /// value axis, from its end value. `None` (the default, omitted from
+    /// JSON) draws none. Not on a polar chart or a genomic value axis.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub errors: Option<BarErrors>,
+}
+
+/// One range bar's own look (#796). `None` fields keep the series' value;
+/// `style` replaces the series' style whole for this bar: material (a
+/// [`crate::Material::Hatch`] pattern for print), corner radius, outline,
+/// texture, gloss and the brightness of a picked bar.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct RangeBarOverride {
+    /// The bar's row in the series' columns.
+    pub row: u64,
+    /// The bar's fill, alpha allowed (#823), under [`RangeColor::Single`]; the series is
+    /// refused with it under another mode, whose direction, state and row
+    /// colours read as data. A whisker without its own colour takes it.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub color: Option<Color>,
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub style: Option<CategoryBarStyle>,
+}
+
+impl RangeBarOverride {
+    /// An override of the bar on `row` that changes nothing yet.
+    pub fn new(row: u64) -> Self {
+        Self {
+            row,
+            color: None,
+            style: None,
+        }
+    }
+
+    /// Sets [`Self::row`], for chained construction.
+    pub fn with_row(mut self, row: u64) -> Self {
+        self.row = row;
+        self
+    }
+
+    /// Sets [`Self::color`], for chained construction.
+    pub fn with_color(mut self, color: Option<Color>) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Sets [`Self::style`], for chained construction.
+    pub fn with_style(mut self, style: Option<CategoryBarStyle>) -> Self {
+        self.style = style;
+        self
+    }
 }
 
 impl RangeBarSeries {
@@ -624,7 +705,10 @@ impl RangeBarSeries {
             progress: None,
             connector: None,
             slot_width: None,
+            slot_decades: None,
             labels: crate::defaults::category_bar_series_labels(),
+            overrides: None,
+            errors: None,
         }
     }
 
@@ -676,9 +760,27 @@ impl RangeBarSeries {
         self
     }
 
+    /// Sets [`Self::slot_decades`], for chained construction.
+    pub fn with_slot_decades(mut self, slot_decades: Option<f64>) -> Self {
+        self.slot_decades = slot_decades;
+        self
+    }
+
     /// Sets [`Self::labels`], for chained construction.
     pub fn with_labels(mut self, labels: CategoryBarSeriesLabels) -> Self {
         self.labels = labels;
+        self
+    }
+
+    /// Sets [`Self::overrides`], for chained construction.
+    pub fn with_overrides(mut self, overrides: Option<Vec<RangeBarOverride>>) -> Self {
+        self.overrides = overrides;
+        self
+    }
+
+    /// Sets [`Self::errors`], for chained construction.
+    pub fn with_errors(mut self, errors: Option<BarErrors>) -> Self {
+        self.errors = errors;
         self
     }
 }
@@ -776,10 +878,10 @@ impl RangeBarSeries {
 /// The most a range bar's whisker or connector is wide, in logical pixels.
 pub(crate) const MAX_RANGE_STROKE_WIDTH: f32 = 24.0;
 
-/// The rules one range bar series is held to: an opaque colour and valid
+/// The rules one range bar series is held to: a colour (fills may be translucent, #823) and valid
 /// style, every column id not empty and distinct, whisker and connector
-/// widths in `0..=`[`MAX_RANGE_STROKE_WIDTH`], opaque whisker, direction,
-/// state and row colours, a connector colour with channels in `0..=1`, a
+/// widths in `0..=`[`MAX_RANGE_STROKE_WIDTH`], an opaque whisker colour,
+/// direction, state and row colours (alpha allowed), a connector colour with channels in `0..=1`, a
 /// remaining opacity in `0..=1`, label decimals `0..=6` and a one-line
 /// value suffix of at most 24 characters, `labels.text` of one-line strings
 /// of at most [`MAX_CATEGORY_BAR_LABEL_CHARS`] characters, and
@@ -789,7 +891,8 @@ pub(crate) fn validate_range_bar_series(series: &SeriesConfig) -> Result<(), cra
     let Some(bars) = series.render_type.range_bars() else {
         return Ok(());
     };
-    if !valid_bar_color(bars.color, true) {
+    // Fills may be translucent (#823); strokes and inks stay opaque.
+    if !valid_bar_color(bars.color, false) {
         return Err(crate::RuleKind::RangeBarColor);
     }
     bars.style.validate_rule()?;
@@ -821,14 +924,14 @@ pub(crate) fn validate_range_bar_series(series: &SeriesConfig) -> Result<(), cra
     let opaque = match &bars.color_by {
         RangeColor::Single => true,
         RangeColor::Direction { up, down, total } => {
-            valid_bar_color(*up, true)
-                && valid_bar_color(*down, true)
+            valid_bar_color(*up, false)
+                && valid_bar_color(*down, false)
                 && total
                     .as_ref()
-                    .is_none_or(|t| valid_bar_color(t.color, true))
+                    .is_none_or(|t| valid_bar_color(t.color, false))
         }
-        RangeColor::State { styles, .. } => styles.iter().all(|s| valid_bar_color(s.color, true)),
-        RangeColor::ByRow { colors } => colors.iter().all(|c| valid_bar_color(*c, true)),
+        RangeColor::State { styles, .. } => styles.iter().all(|s| valid_bar_color(s.color, false)),
+        RangeColor::ByRow { colors } => colors.iter().all(|c| valid_bar_color(*c, false)),
     };
     if !opaque {
         return Err(crate::RuleKind::RangeBarStateColors);
@@ -840,8 +943,20 @@ pub(crate) fn validate_range_bar_series(series: &SeriesConfig) -> Result<(), cra
     {
         return Err(crate::RuleKind::RangeBarRemainingOpacity);
     }
-    if bars.slot_width.is_some_and(|w| !(w.is_finite() && w > 0.0)) {
+    if [bars.slot_width, bars.slot_decades]
+        .into_iter()
+        .flatten()
+        .any(|w| !(w.is_finite() && w > 0.0))
+    {
         return Err(crate::RuleKind::RangeBarSlotWidth);
+    }
+    if let Some(errors) = &bars.errors {
+        errors.validate_rule()?;
+        // A genomic value axis places each end by its segment (#645),
+        // which the error bars' module does not read.
+        if series.x_segment_column.is_some() || series.y_segment_column.is_some() {
+            return Err(crate::RuleKind::BarErrorsGenomic);
+        }
     }
     let labels = &bars.labels;
     if labels.decimals > 6 || !single_line_within(&labels.value_suffix, 24) {
@@ -861,6 +976,20 @@ pub(crate) fn validate_range_bar_series(series: &SeriesConfig) -> Result<(), cra
         return Err(crate::RuleKind::RangeBarContrastInk);
     }
     validate_value_label_offsets(&labels.offsets, labels.text.len())?;
+    for o in bars.overrides.as_deref().unwrap_or_default() {
+        if let Some(color) = o.color {
+            if !valid_bar_color(color, false) {
+                return Err(crate::RuleKind::RangeBarColor);
+            }
+            // The other modes' colours read as data (#796).
+            if !matches!(bars.color_by, RangeColor::Single) {
+                return Err(crate::RuleKind::RangeBarOverrideColor);
+            }
+        }
+        if let Some(style) = &o.style {
+            style.validate_rule()?;
+        }
+    }
     Ok(())
 }
 
@@ -874,8 +1003,9 @@ impl crate::config::Config {
     /// whose mode must be [`CategoryBarMode::Grouped`]. A layer draws
     /// either category bars, box plots or range bars. The position axis
     /// (`bottom_x` for vertical bars, `left_y` for horizontal ones) is
-    /// categorical, with no `slot_width`, or linear numeric, with a
-    /// `slot_width`; the value axis is numeric, linear or logarithmic. A
+    /// categorical, with no slot, linear numeric, with a `slot_width`, or
+    /// logarithmic, with a `slot_decades` (#900); the value axis is
+    /// numeric, linear or logarithmic. A
     /// connector needs its series to be the only range bar series of its
     /// layer (it would cross its neighbours). Each series passes
     /// [`validate_range_bar_series`]. Horizontal range bars cannot sit on an
@@ -892,11 +1022,10 @@ impl crate::config::Config {
                 .iter()
                 .filter(|s| s.render_type.range_bars().is_some())
         };
-        if ranges().next().is_none() {
+        // Without the `bar` feature `validate_series` has refused every
+        // range bar already (#620).
+        if !cfg!(feature = "bar") || ranges().next().is_none() {
             return Ok(());
-        }
-        if self.polar().is_some() {
-            return Err(crate::RuleKind::PolarRangeBars);
         }
         for layer in self.panel_layers() {
             let members = || ranges().filter(|s| self.layer_of_series(&s.series_id) == layer);
@@ -939,10 +1068,8 @@ impl crate::config::Config {
             if value_axis.categories.is_some() {
                 return Err(crate::RuleKind::RangeBarsValueAxis);
             }
-            let categorical = position_axis.categories.is_some();
-            if !categorical && position_axis.scale != AxisScale::Linear {
-                return Err(crate::RuleKind::RangeBarsPositionAxis);
-            }
+            let slot =
+                PositionSlot::of(position_axis).ok_or(crate::RuleKind::RangeBarsPositionAxis)?;
             let connectors = members().any(|s| {
                 s.render_type
                     .range_bars()
@@ -953,8 +1080,11 @@ impl crate::config::Config {
             }
             for item in members() {
                 validate_range_bar_series(item)?;
-                let slot = item.render_type.range_bars().and_then(|b| b.slot_width);
-                if categorical == slot.is_some() {
+                let bars = item.render_type.range_bars();
+                if !slot.fits(
+                    bars.and_then(|b| b.slot_width),
+                    bars.and_then(|b| b.slot_decades),
+                ) {
                     return Err(crate::RuleKind::RangeBarSlotWidthAxis);
                 }
             }
@@ -970,9 +1100,49 @@ impl crate::config::Config {
         &self,
         series: &[SeriesConfig],
     ) -> Result<(), crate::RuleKind> {
+        // Without the `bar` feature `validate_series` has refused every
+        // range link already (#620).
+        if !cfg!(feature = "bar") {
+            return Ok(());
+        }
         for item in series {
             validate_range_link_series(self, series, item)?;
         }
         Ok(())
+    }
+}
+
+/// The slot a box or range bar position axis takes (#900): one category,
+/// a `slot_width` on a linear numeric axis, or a `slot_decades` on a
+/// logarithmic one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PositionSlot {
+    Category,
+    Width,
+    Decades,
+}
+
+impl PositionSlot {
+    /// The slot `axis` takes as a position axis, or `None` for a scale no
+    /// box or range bar stands on (probability, Web Mercator).
+    pub(crate) fn of(axis: &crate::config::AxisOptions) -> Option<Self> {
+        if axis.categories.is_some() {
+            return Some(Self::Category);
+        }
+        match axis.scale {
+            AxisScale::Linear => Some(Self::Width),
+            AxisScale::Logarithmic => Some(Self::Decades),
+            _ => None,
+        }
+    }
+
+    /// Whether a series with `width` and `decades` set names exactly the
+    /// slot this axis takes.
+    pub(crate) fn fits(self, width: Option<f64>, decades: Option<f64>) -> bool {
+        match self {
+            Self::Category => width.is_none() && decades.is_none(),
+            Self::Width => width.is_some() && decades.is_none(),
+            Self::Decades => width.is_none() && decades.is_some(),
+        }
     }
 }

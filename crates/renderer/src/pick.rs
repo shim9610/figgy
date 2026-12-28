@@ -146,8 +146,33 @@ pub enum PickedData {
         vertex_index: usize,
         distance_px: f32,
     },
+    /// One polygon of a polygon series (#650): its group in the ragged
+    /// vertex column. `distance_px` is 0 inside its fill, otherwise the
+    /// distance to its outline's ink.
+    Polygon {
+        source_id: Option<String>,
+        series_id: String,
+        polygon_index: usize,
+        distance_px: f32,
+    },
+    /// One edge of an edge series (#669): its row in the edge columns.
+    /// `distance_px` is the distance to its drawn shaft or head, 0 on it.
+    Edge {
+        source_id: Option<String>,
+        series_id: String,
+        edge_index: usize,
+        distance_px: f32,
+    },
     /// A vertex of a Feynman series (#234): its row in `vertices`.
     /// `distance_px` is the distance to its marker, 0 on it.
+    /// One bond of a molecule series (#560): its row in the bond columns.
+    /// An atom answers as [`Self::Point`] with its atom row.
+    MoleculeBond {
+        source_id: Option<String>,
+        series_id: String,
+        bond_index: usize,
+        distance_px: f32,
+    },
     FeynmanVertex {
         source_id: Option<String>,
         series_id: String,
@@ -182,6 +207,9 @@ impl PickedData {
             | Self::ContourLevel { source_id, .. }
             | Self::ValueLabel { source_id, .. }
             | Self::MeshTriangle { source_id, .. }
+            | Self::Polygon { source_id, .. }
+            | Self::Edge { source_id, .. }
+            | Self::MoleculeBond { source_id, .. }
             | Self::FeynmanVertex { source_id, .. }
             | Self::FeynmanPropagator { source_id, .. }
             | Self::FeynmanLabel { source_id, .. } => source_id.as_deref(),
@@ -196,6 +224,9 @@ impl PickedData {
             | Self::ContourLevel { series_id, .. }
             | Self::ValueLabel { series_id, .. }
             | Self::MeshTriangle { series_id, .. }
+            | Self::Polygon { series_id, .. }
+            | Self::Edge { series_id, .. }
+            | Self::MoleculeBond { series_id, .. }
             | Self::FeynmanVertex { series_id, .. }
             | Self::FeynmanPropagator { series_id, .. }
             | Self::FeynmanLabel { series_id, .. } => series_id,
@@ -210,6 +241,9 @@ impl PickedData {
             | Self::ContourLevel { distance_px, .. }
             | Self::ValueLabel { distance_px, .. }
             | Self::MeshTriangle { distance_px, .. }
+            | Self::Polygon { distance_px, .. }
+            | Self::Edge { distance_px, .. }
+            | Self::MoleculeBond { distance_px, .. }
             | Self::FeynmanVertex { distance_px, .. }
             | Self::FeynmanPropagator { distance_px, .. }
             | Self::FeynmanLabel { distance_px, .. } => *distance_px,
@@ -266,6 +300,16 @@ impl PickedData {
                 x_index: *x_index,
                 y_index: *y_index,
             },
+            Self::MoleculeBond {
+                source_id,
+                series_id,
+                bond_index,
+                ..
+            } => crate::config::PickedDataRef::MoleculeBond {
+                source_id: source_id.clone(),
+                series_id: series_id.clone(),
+                bond_index: *bond_index,
+            },
             Self::ValueLabel {
                 source_id,
                 series_id,
@@ -287,6 +331,26 @@ impl PickedData {
                 source_id: source_id.clone(),
                 series_id: series_id.clone(),
                 triangle_index: *triangle_index,
+            },
+            Self::Polygon {
+                source_id,
+                series_id,
+                polygon_index,
+                ..
+            } => crate::config::PickedDataRef::Polygon {
+                source_id: source_id.clone(),
+                series_id: series_id.clone(),
+                polygon_index: *polygon_index,
+            },
+            Self::Edge {
+                source_id,
+                series_id,
+                edge_index,
+                ..
+            } => crate::config::PickedDataRef::Edge {
+                source_id: source_id.clone(),
+                series_id: series_id.clone(),
+                edge_index: *edge_index,
             },
             Self::FeynmanVertex {
                 source_id,

@@ -27,6 +27,7 @@ pub struct ConfigFields<'a> {
     pub legend: &'a Legend,
     pub picked_data: &'a Option<DataSelectionsConfig>,
     pub colorbar: &'a Option<ColorBarOptions>,
+    pub size_legend: &'a Option<crate::size_legend::SizeLegend>,
     pub draw_style: &'a DrawStyle,
     pub coordinates: &'a crate::coordinates::Coordinates,
     pub overlays: &'a Vec<OverlayLayer>,
@@ -36,6 +37,7 @@ pub struct ConfigFields<'a> {
     pub bar_groups: &'a Option<crate::data_config::BarGroups>,
     pub line_offsets: &'a Option<crate::data_config::LineOffsets>,
     pub plot_background: &'a Option<crate::color::Color>,
+    pub clip_markers: &'a Option<bool>,
     pub background: &'a Option<crate::color::Color>,
     pub layout_state: &'a LayoutState,
     pub snap_to_guides: &'a Option<bool>,
@@ -54,6 +56,7 @@ pub fn config(value: &crate::config::Config) -> ConfigFields<'_> {
         legend,
         picked_data,
         colorbar,
+        size_legend,
         draw_style,
         coordinates,
         overlays,
@@ -63,9 +66,12 @@ pub fn config(value: &crate::config::Config) -> ConfigFields<'_> {
         bar_groups,
         line_offsets,
         plot_background,
+        clip_markers,
         background,
         layout_state,
         snap_to_guides,
+        // Derived for resolved panels only (#647), never document state.
+        docked_bands: _,
     } = value;
     ConfigFields {
         chart_area,
@@ -78,6 +84,7 @@ pub fn config(value: &crate::config::Config) -> ConfigFields<'_> {
         legend,
         picked_data,
         colorbar,
+        size_legend,
         draw_style,
         coordinates,
         overlays,
@@ -87,6 +94,7 @@ pub fn config(value: &crate::config::Config) -> ConfigFields<'_> {
         bar_groups,
         line_offsets,
         plot_background,
+        clip_markers,
         background,
         layout_state,
         snap_to_guides,
@@ -106,6 +114,7 @@ pub struct ConfigFieldsMut<'a> {
     pub legend: &'a mut Legend,
     pub picked_data: &'a mut Option<DataSelectionsConfig>,
     pub colorbar: &'a mut Option<ColorBarOptions>,
+    pub size_legend: &'a mut Option<crate::size_legend::SizeLegend>,
     pub draw_style: &'a mut DrawStyle,
     pub coordinates: &'a mut crate::coordinates::Coordinates,
     pub overlays: &'a mut Vec<OverlayLayer>,
@@ -115,6 +124,7 @@ pub struct ConfigFieldsMut<'a> {
     pub bar_groups: &'a mut Option<crate::data_config::BarGroups>,
     pub line_offsets: &'a mut Option<crate::data_config::LineOffsets>,
     pub plot_background: &'a mut Option<crate::color::Color>,
+    pub clip_markers: &'a mut Option<bool>,
     pub background: &'a mut Option<crate::color::Color>,
     pub layout_state: &'a mut LayoutState,
     pub snap_to_guides: &'a mut Option<bool>,
@@ -133,6 +143,7 @@ pub fn config_mut(value: &mut crate::config::Config) -> ConfigFieldsMut<'_> {
         legend,
         picked_data,
         colorbar,
+        size_legend,
         draw_style,
         coordinates,
         overlays,
@@ -142,9 +153,12 @@ pub fn config_mut(value: &mut crate::config::Config) -> ConfigFieldsMut<'_> {
         bar_groups,
         line_offsets,
         plot_background,
+        clip_markers,
         background,
         layout_state,
         snap_to_guides,
+        // Derived for resolved panels only (#647), never document state.
+        docked_bands: _,
     } = value;
     ConfigFieldsMut {
         chart_area,
@@ -157,6 +171,7 @@ pub fn config_mut(value: &mut crate::config::Config) -> ConfigFieldsMut<'_> {
         legend,
         picked_data,
         colorbar,
+        size_legend,
         draw_style,
         coordinates,
         overlays,
@@ -166,6 +181,7 @@ pub fn config_mut(value: &mut crate::config::Config) -> ConfigFieldsMut<'_> {
         bar_groups,
         line_offsets,
         plot_background,
+        clip_markers,
         background,
         layout_state,
         snap_to_guides,
@@ -194,12 +210,20 @@ pub struct AxisOptionsFields<'a> {
     pub minor_tick_length: &'a f32,
     pub categories: &'a Option<std::sync::Arc<[Category]>>,
     pub category_window: &'a Option<[f64; 2]>,
+    pub category_order: &'a Option<std::sync::Arc<[u32]>>,
     pub category_groups: &'a Option<CategoryGroups>,
     pub cross_at: &'a Option<f64>,
     pub log_ticks: &'a LogTickPolicy,
+    pub log_base: &'a crate::config::LogBase,
     pub breaks: &'a Option<AxisBreaks>,
     pub unit: &'a Option<AxisUnit>,
     pub category_bands: &'a Option<CategoryBands>,
+    pub genomic: &'a Option<crate::genomic::GenomicAxis>,
+    pub extra_ticks: &'a Vec<crate::config::ExtraTick>,
+    pub tick_place: &'a crate::config::AxisPlace,
+    pub label_place: &'a crate::config::AxisPlace,
+    pub title_place: &'a crate::config::AxisTitlePlace,
+    pub crossing_label: &'a crate::config::CrossingLabel,
 }
 
 /// Borrow every field of `value`.
@@ -224,12 +248,20 @@ pub fn axis_options(value: &crate::config::AxisOptions) -> AxisOptionsFields<'_>
         minor_tick_length,
         categories,
         category_window,
+        category_order,
         category_groups,
         cross_at,
         log_ticks,
+        log_base,
         breaks,
         unit,
         category_bands,
+        genomic,
+        extra_ticks,
+        tick_place,
+        label_place,
+        title_place,
+        crossing_label,
     } = value;
     AxisOptionsFields {
         scale,
@@ -251,12 +283,20 @@ pub fn axis_options(value: &crate::config::AxisOptions) -> AxisOptionsFields<'_>
         minor_tick_length,
         categories,
         category_window,
+        category_order,
         category_groups,
         cross_at,
         log_ticks,
+        log_base,
         breaks,
         unit,
         category_bands,
+        genomic,
+        extra_ticks,
+        tick_place,
+        label_place,
+        title_place,
+        crossing_label,
     }
 }
 
@@ -282,12 +322,20 @@ pub struct AxisOptionsFieldsMut<'a> {
     pub minor_tick_length: &'a mut f32,
     pub categories: &'a mut Option<std::sync::Arc<[Category]>>,
     pub category_window: &'a mut Option<[f64; 2]>,
+    pub category_order: &'a mut Option<std::sync::Arc<[u32]>>,
     pub category_groups: &'a mut Option<CategoryGroups>,
     pub cross_at: &'a mut Option<f64>,
     pub log_ticks: &'a mut LogTickPolicy,
+    pub log_base: &'a mut crate::config::LogBase,
     pub breaks: &'a mut Option<AxisBreaks>,
     pub unit: &'a mut Option<AxisUnit>,
     pub category_bands: &'a mut Option<CategoryBands>,
+    pub genomic: &'a mut Option<crate::genomic::GenomicAxis>,
+    pub extra_ticks: &'a mut Vec<crate::config::ExtraTick>,
+    pub tick_place: &'a mut crate::config::AxisPlace,
+    pub label_place: &'a mut crate::config::AxisPlace,
+    pub title_place: &'a mut crate::config::AxisTitlePlace,
+    pub crossing_label: &'a mut crate::config::CrossingLabel,
 }
 
 /// Mutably borrow every field of `value`.
@@ -312,12 +360,20 @@ pub fn axis_options_mut(value: &mut crate::config::AxisOptions) -> AxisOptionsFi
         minor_tick_length,
         categories,
         category_window,
+        category_order,
         category_groups,
         cross_at,
         log_ticks,
+        log_base,
         breaks,
         unit,
         category_bands,
+        genomic,
+        extra_ticks,
+        tick_place,
+        label_place,
+        title_place,
+        crossing_label,
     } = value;
     AxisOptionsFieldsMut {
         scale,
@@ -339,12 +395,20 @@ pub fn axis_options_mut(value: &mut crate::config::AxisOptions) -> AxisOptionsFi
         minor_tick_length,
         categories,
         category_window,
+        category_order,
         category_groups,
         cross_at,
         log_ticks,
+        log_base,
         breaks,
         unit,
         category_bands,
+        genomic,
+        extra_ticks,
+        tick_place,
+        label_place,
+        title_place,
+        crossing_label,
     }
 }
 
@@ -646,6 +710,7 @@ pub struct DataLineStyleConfigFields<'a> {
     pub line_width: &'a f32,
     pub fill: &'a Option<LineFill>,
     pub fill_color: &'a Option<Color>,
+    pub fill_pattern: &'a Option<crate::FillPattern>,
     pub interpolation: &'a LineInterpolation,
 }
 
@@ -659,6 +724,7 @@ pub fn data_line_style_config(
         line_width,
         fill,
         fill_color,
+        fill_pattern,
         interpolation,
     } = value;
     DataLineStyleConfigFields {
@@ -667,6 +733,7 @@ pub fn data_line_style_config(
         line_width,
         fill,
         fill_color,
+        fill_pattern,
         interpolation,
     }
 }
@@ -679,6 +746,7 @@ pub struct DataLineStyleConfigFieldsMut<'a> {
     pub line_width: &'a mut f32,
     pub fill: &'a mut Option<LineFill>,
     pub fill_color: &'a mut Option<Color>,
+    pub fill_pattern: &'a mut Option<crate::FillPattern>,
     pub interpolation: &'a mut LineInterpolation,
 }
 
@@ -692,6 +760,7 @@ pub fn data_line_style_config_mut(
         line_width,
         fill,
         fill_color,
+        fill_pattern,
         interpolation,
     } = value;
     DataLineStyleConfigFieldsMut {
@@ -700,6 +769,7 @@ pub fn data_line_style_config_mut(
         line_width,
         fill,
         fill_color,
+        fill_pattern,
         interpolation,
     }
 }
@@ -715,6 +785,9 @@ pub struct DataScatterStyleConfigFields<'a> {
     pub point_style_overrides: &'a Option<Vec<DataScatterPointStyleOverride>>,
     pub point_color_map: &'a Option<PointColorMap>,
     pub point_size_map: &'a Option<PointSizeMap>,
+    pub outline_color: &'a Option<Color>,
+    pub outline_width: &'a Option<f32>,
+    pub ground: &'a Option<Color>,
 }
 
 /// Borrow every field of `value`.
@@ -730,6 +803,9 @@ pub fn data_scatter_style_config(
         point_style_overrides,
         point_color_map,
         point_size_map,
+        outline_color,
+        outline_width,
+        ground,
     } = value;
     DataScatterStyleConfigFields {
         point_color,
@@ -740,6 +816,9 @@ pub fn data_scatter_style_config(
         point_style_overrides,
         point_color_map,
         point_size_map,
+        outline_color,
+        outline_width,
+        ground,
     }
 }
 
@@ -754,6 +833,9 @@ pub struct DataScatterStyleConfigFieldsMut<'a> {
     pub point_style_overrides: &'a mut Option<Vec<DataScatterPointStyleOverride>>,
     pub point_color_map: &'a mut Option<PointColorMap>,
     pub point_size_map: &'a mut Option<PointSizeMap>,
+    pub outline_color: &'a mut Option<Color>,
+    pub outline_width: &'a mut Option<f32>,
+    pub ground: &'a mut Option<Color>,
 }
 
 /// Mutably borrow every field of `value`.
@@ -769,6 +851,9 @@ pub fn data_scatter_style_config_mut(
         point_style_overrides,
         point_color_map,
         point_size_map,
+        outline_color,
+        outline_width,
+        ground,
     } = value;
     DataScatterStyleConfigFieldsMut {
         point_color,
@@ -779,6 +864,9 @@ pub fn data_scatter_style_config_mut(
         point_style_overrides,
         point_color_map,
         point_size_map,
+        outline_color,
+        outline_width,
+        ground,
     }
 }
 
@@ -788,6 +876,9 @@ pub struct DataScatterPointStyleConfigFields<'a> {
     pub point_color: &'a Option<Color>,
     pub point_shape: &'a Option<ScatterShape>,
     pub point_size: &'a Option<f32>,
+    pub outline_color: &'a Option<Color>,
+    pub outline_width: &'a Option<f32>,
+    pub ground: &'a Option<Color>,
 }
 
 /// Borrow every field of `value`.
@@ -798,11 +889,17 @@ pub fn data_scatter_point_style_config(
         point_color,
         point_shape,
         point_size,
+        outline_color,
+        outline_width,
+        ground,
     } = value;
     DataScatterPointStyleConfigFields {
         point_color,
         point_shape,
         point_size,
+        outline_color,
+        outline_width,
+        ground,
     }
 }
 
@@ -812,6 +909,9 @@ pub struct DataScatterPointStyleConfigFieldsMut<'a> {
     pub point_color: &'a mut Option<Color>,
     pub point_shape: &'a mut Option<ScatterShape>,
     pub point_size: &'a mut Option<f32>,
+    pub outline_color: &'a mut Option<Color>,
+    pub outline_width: &'a mut Option<f32>,
+    pub ground: &'a mut Option<Color>,
 }
 
 /// Mutably borrow every field of `value`.
@@ -822,11 +922,17 @@ pub fn data_scatter_point_style_config_mut(
         point_color,
         point_shape,
         point_size,
+        outline_color,
+        outline_width,
+        ground,
     } = value;
     DataScatterPointStyleConfigFieldsMut {
         point_color,
         point_shape,
         point_size,
+        outline_color,
+        outline_width,
+        ground,
     }
 }
 
@@ -894,6 +1000,7 @@ pub struct BoxPlotStyleFields<'a> {
     pub outline_color: &'a Color,
     pub median_width: &'a f32,
     pub median_color: &'a Color,
+    pub median_line_style: &'a LineStylePreset,
     pub whisker_width: &'a f32,
     pub whisker_color: &'a Color,
     pub caps: &'a bool,
@@ -912,6 +1019,7 @@ pub struct BoxPlotStyleFields<'a> {
     pub texture_scale: &'a f32,
     pub gloss: &'a f32,
     pub emphasis_brightness: &'a f32,
+    pub pattern: &'a Option<crate::FillPattern>,
 }
 
 /// Borrow every field of `value`.
@@ -924,6 +1032,7 @@ pub fn box_plot_style(value: &crate::data_config::BoxPlotStyle) -> BoxPlotStyleF
         outline_color,
         median_width,
         median_color,
+        median_line_style,
         whisker_width,
         whisker_color,
         caps,
@@ -942,6 +1051,7 @@ pub fn box_plot_style(value: &crate::data_config::BoxPlotStyle) -> BoxPlotStyleF
         texture_scale,
         gloss,
         emphasis_brightness,
+        pattern,
     } = value;
     BoxPlotStyleFields {
         material,
@@ -951,6 +1061,7 @@ pub fn box_plot_style(value: &crate::data_config::BoxPlotStyle) -> BoxPlotStyleF
         outline_color,
         median_width,
         median_color,
+        median_line_style,
         whisker_width,
         whisker_color,
         caps,
@@ -969,6 +1080,7 @@ pub fn box_plot_style(value: &crate::data_config::BoxPlotStyle) -> BoxPlotStyleF
         texture_scale,
         gloss,
         emphasis_brightness,
+        pattern,
     }
 }
 
@@ -982,6 +1094,7 @@ pub struct BoxPlotStyleFieldsMut<'a> {
     pub outline_color: &'a mut Color,
     pub median_width: &'a mut f32,
     pub median_color: &'a mut Color,
+    pub median_line_style: &'a mut LineStylePreset,
     pub whisker_width: &'a mut f32,
     pub whisker_color: &'a mut Color,
     pub caps: &'a mut bool,
@@ -1000,6 +1113,7 @@ pub struct BoxPlotStyleFieldsMut<'a> {
     pub texture_scale: &'a mut f32,
     pub gloss: &'a mut f32,
     pub emphasis_brightness: &'a mut f32,
+    pub pattern: &'a mut Option<crate::FillPattern>,
 }
 
 /// Mutably borrow every field of `value`.
@@ -1014,6 +1128,7 @@ pub fn box_plot_style_mut(
         outline_color,
         median_width,
         median_color,
+        median_line_style,
         whisker_width,
         whisker_color,
         caps,
@@ -1032,6 +1147,7 @@ pub fn box_plot_style_mut(
         texture_scale,
         gloss,
         emphasis_brightness,
+        pattern,
     } = value;
     BoxPlotStyleFieldsMut {
         material,
@@ -1041,6 +1157,7 @@ pub fn box_plot_style_mut(
         outline_color,
         median_width,
         median_color,
+        median_line_style,
         whisker_width,
         whisker_color,
         caps,
@@ -1059,6 +1176,7 @@ pub fn box_plot_style_mut(
         texture_scale,
         gloss,
         emphasis_brightness,
+        pattern,
     }
 }
 
@@ -1071,6 +1189,10 @@ pub struct SeriesConfigFields<'a> {
     pub x_column: &'a ColumnId,
     pub y_column: &'a ColumnId,
     pub z_column: &'a Option<ColumnId>,
+    pub x_segment_column: &'a Option<ColumnId>,
+    pub y_segment_column: &'a Option<ColumnId>,
+    pub highlight_rows: &'a Option<ColumnId>,
+    pub pixel_offset: &'a [f32; 2],
     pub render_type: &'a DataRenderType,
 }
 
@@ -1083,6 +1205,10 @@ pub fn series_config(value: &crate::data_config::SeriesConfig) -> SeriesConfigFi
         x_column,
         y_column,
         z_column,
+        x_segment_column,
+        y_segment_column,
+        highlight_rows,
+        pixel_offset,
         render_type,
     } = value;
     SeriesConfigFields {
@@ -1092,6 +1218,10 @@ pub fn series_config(value: &crate::data_config::SeriesConfig) -> SeriesConfigFi
         x_column,
         y_column,
         z_column,
+        x_segment_column,
+        y_segment_column,
+        highlight_rows,
+        pixel_offset,
         render_type,
     }
 }
@@ -1312,6 +1442,7 @@ pub struct LabelStyleFields<'a> {
     pub format: &'a crate::format::LabelFormat,
     pub significant_digits: &'a u8,
     pub clearance: &'a LabelClearanceMode,
+    pub angle_degrees: &'a Option<f32>,
 }
 
 /// Borrow every field of `value`.
@@ -1327,6 +1458,7 @@ pub fn label_style(value: &crate::config::LabelStyle) -> LabelStyleFields<'_> {
         format,
         significant_digits,
         clearance,
+        angle_degrees,
     } = value;
     LabelStyleFields {
         visible,
@@ -1339,6 +1471,7 @@ pub fn label_style(value: &crate::config::LabelStyle) -> LabelStyleFields<'_> {
         format,
         significant_digits,
         clearance,
+        angle_degrees,
     }
 }
 
@@ -1349,6 +1482,7 @@ pub struct AxisTitleOptionsFields<'a> {
     pub visible: &'a bool,
     pub offset_x: &'a f32,
     pub offset_y: &'a f32,
+    pub angle_degrees: &'a Option<f32>,
 }
 
 /// Borrow every field of `value`.
@@ -1358,12 +1492,14 @@ pub fn axis_title_options(value: &crate::config::AxisTitleOptions) -> AxisTitleO
         visible,
         offset_x,
         offset_y,
+        angle_degrees,
     } = value;
     AxisTitleOptionsFields {
         text,
         visible,
         offset_x,
         offset_y,
+        angle_degrees,
     }
 }
 
@@ -1588,6 +1724,7 @@ pub struct SubplotFields<'a> {
     pub marker: &'a Option<crate::layer::InsetMarker>,
     pub text_scale: &'a crate::layer::SubplotTextScale,
     pub anchor: &'a Option<crate::layer::InsetAnchor>,
+    pub dock: &'a Option<crate::layer::TrackDock>,
 }
 
 /// Borrow every field of `value`.
@@ -1600,6 +1737,7 @@ pub fn subplot(value: &crate::layer::Subplot) -> SubplotFields<'_> {
         marker,
         text_scale,
         anchor,
+        dock,
     } = value;
     SubplotFields {
         config,
@@ -1609,6 +1747,7 @@ pub fn subplot(value: &crate::layer::Subplot) -> SubplotFields<'_> {
         marker,
         text_scale,
         anchor,
+        dock,
     }
 }
 
@@ -1634,6 +1773,7 @@ pub struct RadialChartFields<'a> {
     pub label_color: &'a Color,
     pub background: &'a Color,
     pub inner_label_fallback: &'a crate::radial::InnerLabelFallback,
+    pub legend: &'a Option<crate::legend::Legend>,
 }
 
 /// Borrow every field of `value`.
@@ -1658,6 +1798,7 @@ pub fn radial_chart(value: &crate::radial::RadialChart) -> RadialChartFields<'_>
         label_color,
         background,
         inner_label_fallback,
+        legend,
     } = value;
     RadialChartFields {
         decorations,
@@ -1679,6 +1820,7 @@ pub fn radial_chart(value: &crate::radial::RadialChart) -> RadialChartFields<'_>
         label_color,
         background,
         inner_label_fallback,
+        legend,
     }
 }
 
@@ -1723,6 +1865,7 @@ pub struct SubplotFieldsMut<'a> {
     pub marker: &'a mut Option<crate::layer::InsetMarker>,
     pub text_scale: &'a mut crate::layer::SubplotTextScale,
     pub anchor: &'a mut Option<crate::layer::InsetAnchor>,
+    pub dock: &'a mut Option<crate::layer::TrackDock>,
 }
 
 /// Mutably borrow every field of `value`.
@@ -1735,6 +1878,7 @@ pub fn subplot_mut(value: &mut crate::layer::Subplot) -> SubplotFieldsMut<'_> {
         marker,
         text_scale,
         anchor,
+        dock,
     } = value;
     SubplotFieldsMut {
         config,
@@ -1744,6 +1888,7 @@ pub fn subplot_mut(value: &mut crate::layer::Subplot) -> SubplotFieldsMut<'_> {
         marker,
         text_scale,
         anchor,
+        dock,
     }
 }
 
@@ -1768,6 +1913,7 @@ pub struct RichTextFields<'a> {
     pub font_size: &'a f32,
     pub font: &'a String,
     pub align: &'a crate::text::TextAlign,
+    pub line_height_em: &'a Option<f32>,
 }
 
 /// Borrow every field of `value`.
@@ -1778,6 +1924,7 @@ pub fn rich_text(value: &crate::text::RichText) -> RichTextFields<'_> {
         font_size,
         font,
         align,
+        line_height_em,
     } = value;
     RichTextFields {
         segments,
@@ -1785,6 +1932,7 @@ pub fn rich_text(value: &crate::text::RichText) -> RichTextFields<'_> {
         font_size,
         font,
         align,
+        line_height_em,
     }
 }
 
@@ -1808,6 +1956,7 @@ pub struct RadialStyleFields<'a> {
     pub hover_brightness: &'a f32,
     pub gloss: &'a f32,
     pub texture_angle_degrees: &'a f32,
+    pub pattern: &'a Option<crate::FillPattern>,
 }
 
 /// Borrow every field of `value`.
@@ -1830,6 +1979,7 @@ pub fn radial_style(value: &crate::radial::RadialStyle) -> RadialStyleFields<'_>
         hover_brightness,
         gloss,
         texture_angle_degrees,
+        pattern,
     } = value;
     RadialStyleFields {
         material,
@@ -1849,6 +1999,7 @@ pub fn radial_style(value: &crate::radial::RadialStyle) -> RadialStyleFields<'_>
         hover_brightness,
         gloss,
         texture_angle_degrees,
+        pattern,
     }
 }
 
@@ -1866,6 +2017,7 @@ pub struct RadialSliceFields<'a> {
     pub text: &'a Option<String>,
     pub text_generated: &'a bool,
     pub children: &'a Vec<crate::radial::RadialSlice>,
+    pub visible: &'a bool,
 }
 
 /// Borrow every field of `value`.
@@ -1882,6 +2034,7 @@ pub fn radial_slice(value: &crate::radial::RadialSlice) -> RadialSliceFields<'_>
         text,
         text_generated,
         children,
+        visible,
     } = value;
     RadialSliceFields {
         label,
@@ -1895,6 +2048,7 @@ pub fn radial_slice(value: &crate::radial::RadialSlice) -> RadialSliceFields<'_>
         text,
         text_generated,
         children,
+        visible,
     }
 }
 

@@ -14,6 +14,9 @@ mod pipeline_kinds;
 mod precise_variants;
 mod prewarm;
 mod renderer_prewarm;
+pub(in crate::renderer) use renderer_prewarm::{
+    MeshLayouts, PrewarmMeshStage, prewarm_mesh_stage_into,
+};
 mod target;
 mod target_pipelines;
 
@@ -22,8 +25,16 @@ pub(crate) use browser::*;
 pub(super) use create::*;
 pub(crate) use health::*;
 pub(super) use pipeline_kinds::*;
+#[cfg(feature = "bar")]
+pub(super) use precise_variants::bar_highlight_kind;
 #[cfg(target_arch = "wasm32")]
 pub(super) use precise_variants::series_pipeline_labels;
+// Read by the bar layers and the ribbon paths (#649), all behind `bar`.
+#[cfg(feature = "ribbon")]
+pub(super) use precise_variants::ribbon_is_flow;
+#[cfg(feature = "bar")]
+pub(super) use precise_variants::ribbon_on_genomic_axis;
+pub(super) use precise_variants::series_on_genomic_axis;
 pub(super) use prewarm::*;
 pub use target::FrameGuard;
 pub(super) use target::*;
@@ -47,7 +58,7 @@ pub struct RendererDevice {
     pub(super) ledger: Arc<GpuLedger>,
     /// The shader set a renderer built from this bundle starts on
     /// ([`Self::with_shader_set`], #299).
-    pub(super) shader_set: crate::shader_assembly::ShaderSet,
+    pub(super) shader_set: crate::shader_assembly::AssemblySet,
     /// The pipeline cache every renderer built from this bundle creates its
     /// pipelines through (#478): empty when the bundle is made on a device
     /// with `Features::PIPELINE_CACHE`, a host's saved one after
@@ -131,14 +142,14 @@ impl RendererDevice {
 
     /// Have every renderer built from this bundle start on `set` (#299).
     ///
-    /// A renderer starts on [`ShaderSet::Basic`](crate::shader_assembly::ShaderSet::Basic)
+    /// A renderer starts on [`ShaderSet::Basic`](crate::ShaderSet::Basic)
     /// and moves to the full set when it is first handed a chart that needs
     /// it, or when the host asks ([`Renderer::require_shader_set`]). A host
-    /// that knows its charts use an axis break, a probability axis or polar
-    /// coordinates passes `ShaderSet::Full` here, so the renderer never
-    /// creates or compiles a module of the basic set.
-    pub fn with_shader_set(mut self, set: crate::shader_assembly::ShaderSet) -> Self {
-        self.shader_set = set;
+    /// that knows its charts use an axis break, a probability or Web
+    /// Mercator axis or polar coordinates passes `ShaderSet::Full` here, so
+    /// the renderer never creates or compiles a module of the basic set.
+    pub fn with_shader_set(mut self, set: crate::ShaderSet) -> Self {
+        self.shader_set = set.into();
         self
     }
 
@@ -211,7 +222,7 @@ impl RendererDevice {
             health,
             // host-alloc: W1-a
             ledger: Arc::new(GpuLedger::new()),
-            shader_set: crate::shader_assembly::ShaderSet::Basic,
+            shader_set: crate::shader_assembly::AssemblySet::Basic,
             pipeline_cache,
         }
     }

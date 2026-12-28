@@ -1,15 +1,15 @@
 #![cfg(target_arch = "wasm32")]
 
 //! A legacy box plot document opens in the Cartesian wrapper
-//! (`FiggyChart::set_boxplot_document`): its boxes are `BoxPlot` series over
+//! (`PageChart::set_boxplot_document`): its boxes are `BoxPlot` series over
 //! a categorical axis, reading a record and a ragged outlier column; a
 //! selected box reports its category and statistics read back from the
 //! record's GPU columns, `step_selection` walks the categories and the
 //! series of the box group (boxes, never their outliers), and the chart
 //! exports.
 
-use figgy::FiggyChart;
 use renderer::{Config, DataRenderType, SeriesConfig};
+use support::PageChart;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::*;
 use web_sys::HtmlCanvasElement;
@@ -59,7 +59,7 @@ fn canvas() -> HtmlCanvasElement {
 
 #[wasm_bindgen_test(async)]
 async fn a_box_plot_document_opens_as_box_plot_series() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     chart
         .set_boxplot_document(support::js_text(DOCUMENT), None)
         .unwrap();
@@ -79,19 +79,19 @@ async fn a_box_plot_document_opens_as_box_plot_series() {
     chart.frame().unwrap();
 
     select(&mut chart, "a", 0);
-    let selected = details(&chart).await;
+    let selected = details(&mut chart).await;
     assert_eq!(selected["category_id"], "ctl");
     assert_eq!(selected["median"], 3.0);
     assert_eq!(selected["sample_count"], 40.0);
     // Along the categories (a missing box included), then across the group.
     assert!(chart.step_selection(1, 0).unwrap());
-    let selected = details(&chart).await;
+    let selected = details(&mut chart).await;
     assert_eq!(selected["category_id"], "low");
     assert!(selected["median"].is_null());
     assert!(chart.step_selection(1, 0).unwrap());
     assert!(!chart.step_selection(1, 0).unwrap());
     assert!(chart.step_selection(0, 1).unwrap());
-    let selected = details(&chart).await;
+    let selected = details(&mut chart).await;
     assert_eq!(selected["series_id"], "b");
     assert_eq!(selected["q3"], 4.0);
 
@@ -111,7 +111,7 @@ async fn a_box_plot_document_opens_as_box_plot_series() {
 // chart changes: the previous document stays committed (#152).
 #[wasm_bindgen_test(async)]
 async fn a_rejected_boxplot_document_keeps_the_previous_one() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     chart
         .set_boxplot_document(support::js_text(DOCUMENT), None)
         .unwrap();

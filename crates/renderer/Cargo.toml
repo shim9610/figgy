@@ -1,6 +1,6 @@
 [package]
 name = "figgy-renderer"
-version = "0.19.8"
+version = "0.20.0-beta.1"
 edition = "2024"
 rust-version = "1.99"
 description = "Native Rust chart renderer combining wgpu data rendering with CPU-rasterized axes and text."
@@ -20,12 +20,12 @@ include = [
 name = "renderer"
 
 [package.metadata.docs.rs]
-features = ["serde"]
+features = ["serde", "map"]
 default-target = "x86_64-unknown-linux-gnu"
 targets = ["wasm32-unknown-unknown"]
 
 [dependencies]
-model = { package = "figgy-model", path = "../model", version = "=0.13.4", default-features = false }
+model = { package = "figgy-model", path = "../model", version = "=0.14.0-beta.1", default-features = false }
 
 bytemuck = { version = "1.19", features = ["derive"] }
 # Atomic ownership handoff for GPU resources awaiting submission/completion.
@@ -51,6 +51,12 @@ read-fonts = { version = "0.47", default-features = false, features = ["std"] }
 # Lock-free reads of the registered-font snapshot; registration publishes a
 # successor under its own mutex (#160).
 arc-swap = "1.7"
+# Font subsets for the PDF export's text (#793): TrueType and CFF faces
+# cut to the glyphs a document uses, behind `vector-text`.
+subsetter = { version = "0.2.6", optional = true, default-features = false }
+# The `bio` builders' options as JSON (#946), behind `serde`; already in
+# the graph through the model's `serde`.
+serde = { version = "1", features = ["derive"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3"
@@ -66,8 +72,8 @@ web-sys = { version = "0.3", features = ["Window"] }
 # bundled fonts off (#525); a plain `cargo test` still enables the defaults.
 # `helpers` stays on: the model's and the renderer's unit tests build the
 # documents they test with it, as they did when this dev-dependency enabled
-# every default feature.
-figgy-renderer = { path = ".", default-features = false, features = ["test-internals", "helpers"] }
+# every default feature. `map` (#699) is off by default; its tests run.
+figgy-renderer = { path = ".", default-features = false, features = ["test-internals", "helpers", "map"] }
 winit = "0.30.13"
 serde_json = "1"
 # The cache-key mutation tests walk serialized documents through a recording
@@ -75,7 +81,75 @@ serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 
 [features]
-default = ["helpers", "bundled-fonts"]
+default = ["helpers", "bundled-fonts", "feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "hierarchy", "tile_matrix", "tracks", "annotation-image", "polygon", "ribbon", "network", "sequence", "vector-text", "region_select", "bio"]
+# Series kinds (#620), on by default. A build without one compiles none
+# of its drawing, picking or shaders and refuses its series by name
+# (`RuleKind::FeatureDisabled`); documents naming it still parse.
+# Feynman diagrams.
+feynman = ["model/feynman"]
+# Energy levels.
+energy_levels = ["model/energy_levels"]
+# Monotonic-x line charts (#271): the monotonic chart handle, its sources
+# and the M4 envelope.
+monotonic = ["model/monotonic"]
+# Histograms, category bars, box plots and violins, range bars and links,
+# and their value labels.
+bar = ["model/bar"]
+# Fields: heatmaps, contours (with their labels), RGB images, and a field
+# drawn as a 3D surface.
+field = ["model/field"]
+# The radial chart (pie, donut, sunburst) and radar series.
+radial = ["model/radial"]
+# 3D charts: `Config.view_3d`, surfaces, 3D points and lines, lighting.
+three_d = ["model/three_d"]
+# Molecule and cartoon series on a 3D chart.
+molecule = ["three_d", "model/molecule"]
+# Vector fields: quiver arrows and streamlines.
+vector = ["model/vector"]
+# Error bars on xy series.
+errorbar = ["model/errorbar"]
+# Parallel coordinates charts (#620).
+parallel = ["model/parallel"]
+# Ternary charts (#620).
+ternary = ["model/ternary"]
+# Genomic coordinate axes (#645): the start table and the genomic
+# entries of the scatter, line and range bar modules.
+genomic = ["model/genomic"]
+# Ribbons and arcs between intervals (#649): bands and strokes on
+# rectangular, polar and genomic axes, drawn through the bar data layout.
+ribbon = ["model/ribbon", "bar"]
+# Trees and dendrograms (#646): the tree column, its layout record and
+# the tree module.
+hierarchy = ["model/hierarchy"]
+# Tile matrix series (#648): oncoprints, clustered heatmaps, dot plots
+# and UpSet matrices, drawn by their own module over the bar layouts.
+tile_matrix = ["bar", "model/tile_matrix"]
+# Letter glyphs drawn from the bundled sans face's outlines (#671, #672).
+sequence = ["font-sans", "model/sequence"]
+# Annotation tracks docked beside a plot (#647).
+tracks = ["model/tracks"]
+# Picture annotations (#830): PNG decoding and the image pieces of the
+# annotation layer.
+annotation-image = ["model/annotation-image"]
+# Polygon series (#650): the polygon module, its fill, outline and pick.
+polygon = ["model/polygon"]
+# Pathway and interaction networks (#669): the edge series, drawn by the
+# vector module's edge form between the rows of a node scatter series.
+network = ["model/network"]
+# Lasso and box selection (#684): `ChartMut::select_region`, its kernel
+# and `RowSelection`.
+region_select = []
+# Streamed sources and streaming charts (#620).
+streaming = []
+# One call per chart that is built from existing parts (#946): volcano,
+# Manhattan, Kaplan-Meier and the other `bio` builders. Plain Rust that
+# writes a `Config` and its series from registered column ids; no shader.
+# Each builder also needs the features of the parts it uses.
+bio = ["helpers"]
+# The map chart (#699): vector tiles in the FGM format, drawn from a GPU
+# tile arena. Off by default until it is stable; the renderer's own tests
+# turn it on.
+map = ["model/map"]
 # The bundled fonts (#525), on by default and additive: a host that registers
 # its own fonts (`register_font_bytes`) turns the defaults off with
 # `default-features = false` and enables the subset it wants. Text no face
@@ -97,7 +171,7 @@ font-dashboard = []
 # Host conveniences re-exported from the model (#266): `Default` on the
 # document types and `renderer::default`. The library itself builds without it.
 helpers = ["model/helpers"]
-serde = ["model/serde"]
+serde = ["model/serde", "dep:serde"]
 # Unstable test support, not for applications: no semver promise covers
 # anything it exposes. It makes the renderer's machinery public for the
 # renderer's own tests and the browser wrapper's (#497): the GPU drawing
@@ -107,6 +181,10 @@ serde = ["model/serde"]
 # (`renderer::pick::cpu_twin`), the vector export's written parts, the
 # canvas text draws and the GPU ledger's constructor and tracked buffers.
 test-internals = []
+# Text written as text in the PDF export (#793, `VectorText::Text`): each
+# face embedded as a subset with a ToUnicode map, so the text can be
+# selected, searched and copied. Without it the option is refused.
+vector-text = ["dep:subsetter"]
 
 [[example]]
 name = "winit_simple"

@@ -18,8 +18,8 @@ use renderer::{
     Material, RendererDevice, ResizeHandle,
 };
 use renderer::{
-    RadialChart, RadialFrame, RadialKind, RadialLabelFormat, RadialLabels, Renderer,
-    RadialSlice, RadialTarget,
+    RadialChart, RadialFrame, RadialKind, RadialLabelFormat, RadialLabels, RadialSlice,
+    RadialTarget, Renderer,
 };
 
 use crate::HostCtx;
@@ -264,7 +264,8 @@ impl RadialHost {
                 self.drag = Drag::None;
                 return;
             }
-            None => {}
+            // A size legend (#798) is not drawn on a radial chart here.
+            Some(LayerHit::SizeLegend(_)) | None => {}
         }
         self.press = Some((Press::Data, pick(&frame, p)));
         self.drag = Drag::None;
@@ -400,6 +401,7 @@ impl RadialHost {
                             text: RichText::plain("note", Color::BLACK, 15.0, ""),
                             box_style: Some(Default::default()),
                             align: Default::default(),
+                            angle_degrees: None,
                         },
                     );
                 }
@@ -436,6 +438,7 @@ impl RadialHost {
                                 .with_width(1.5)
                                 .with_style(renderer::line::LineStylePreset::Dash),
                             label: Some(RichText::plain("target", accent, 13.0, "")),
+                            below: false,
                         },
                     );
                 }

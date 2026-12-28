@@ -33,7 +33,7 @@ impl Renderer {
         };
         let leaf_params = params(
             "stream arc leaf params",
-            bytemuck::bytes_of(&leaf.arc_params(0, (Y_OFFSET / 4) as u32)),
+            bytemuck::bytes_of(&leaf.arc_params((X_VALUES / 4) as u32, (Y_VALUES / 4) as u32)),
         )?;
         let replay_params = params(
             "stream arc leaf identity",
@@ -51,7 +51,7 @@ impl Renderer {
                         mode: 0,
                         c_base: 0,
                         flags: 0,
-                        _pad: 0,
+                        genomic_axis: 0,
                     }),
                 )
             })
@@ -68,7 +68,7 @@ impl Renderer {
                         mode: 0,
                         c_base: 0,
                         flags: 0,
-                        _pad: 0,
+                        genomic_axis: 0,
                     }),
                 )
             })
@@ -210,6 +210,8 @@ impl Renderer {
             offset,
             byte_size: u64::from(leaf.supply_len) * 8,
             len_values: leaf.supply_len as usize,
+            lanes: crate::ColumnLanes::Pair,
+            first: 0,
         };
         let packet = preparation.build_stream_arc_series(
             view,
@@ -219,8 +221,8 @@ impl Renderer {
                 style,
             },
             &buffers.pool,
-            handle(0),
-            handle(Y_OFFSET),
+            handle(X_VALUES),
+            handle(Y_VALUES),
             (
                 buffers.arc.clone(),
                 u64::from(leaf.supply_len) * data_render::line_arc::ARC_PAIR_BYTES,

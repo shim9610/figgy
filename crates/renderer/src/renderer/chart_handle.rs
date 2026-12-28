@@ -50,6 +50,19 @@ impl std::fmt::Debug for ChartMut<'_> {
 }
 
 impl Renderer {
+    /// Syncs the map links of chart `id` (#699 phase 4) before a prepare,
+    /// an export or a pick reads its document; nothing without the `map`
+    /// feature.
+    pub(in crate::renderer) fn sync_chart_map_links(&mut self, id: ChartId) -> Result<()> {
+        #[cfg(feature = "map")]
+        return self.sync_map_links(map_link::Side::Chart(id));
+        #[cfg(not(feature = "map"))]
+        {
+            let _ = id;
+            Ok(())
+        }
+    }
+
     /// The read-only calls of registered chart `id`. Refused with
     /// [`FiggyError::UnknownChart`] for a chart this renderer does not
     /// hold.
@@ -97,6 +110,11 @@ impl<'r> ChartRef<'r> {
         self.state.selected
     }
 
+    /// The selected part of the size legend (#798).
+    pub fn size_legend_selection(&self) -> Option<crate::size_legend::SizeLegendRef> {
+        self.state.size_legend_selected
+    }
+
     /// The render stamp: what changed since a host last drew the chart.
     pub fn render_stamp(&self) -> ChartRenderStamp {
         ChartRenderStamp {
@@ -139,6 +157,23 @@ impl<'r> ChartRef<'r> {
     /// with `RuleKind::SeriesNotInChart`.
     pub fn series_draw_info(&self, series_id: &str) -> Result<SeriesDrawInfo> {
         self.renderer.series_draw_info(self.id, series_id)
+    }
+
+    /// The selected rows of series `series_id`, for a host that links
+    /// charts (#651): the row of every data selection
+    /// (`Config::picked_data.refs`) that names the series, in ref order,
+    /// borrowing the config; nothing is allocated. A row is the index the
+    /// series highlights by (`SeriesConfig::highlight_rows`): a point's,
+    /// an atom's, a parallel row's, a tile matrix entry's or a tree node's
+    /// index; a bar's, a box's, a bin's or an energy level's category; a
+    /// ribbon's link; a network edge; a polygon; a triangle; a Feynman
+    /// vertex; a matrix cell's `y * x_cells + x` in canonical cell order. A selection of
+    /// another element (a molecule bond, a Feynman propagator, an
+    /// energy-level transition, a contour level or a label) is skipped:
+    /// read it from the refs. A series the chart does not have is refused
+    /// with `RuleKind::SeriesNotInChart`.
+    pub fn selected_rows(&self, series_id: &str) -> Result<impl Iterator<Item = u32> + 'r> {
+        self.renderer.selected_rows(self.id, series_id)
     }
 
     /// A token that a later [`Renderer::commit_auto_fit_all_if_current`]
@@ -213,9 +248,22 @@ impl<'r> ChartMut<'r> {
         self.renderer.set_chart_view_state(self.id, view)
     }
 
-    /// Selects a chart element (`None`: nothing).
+    /// Selects a chart element (`None`: nothing). Clears a size legend
+    /// selection.
     pub fn set_selection(&mut self, selected: Option<HitId>) -> Result<()> {
         self.renderer.set_chart_selection(self.id, selected)
+    }
+
+    /// Selects a part of the size legend (#798), which reads its series and
+    /// so has no [`HitId`]: a pointer finds it through
+    /// [`crate::ChartView::hit_test_active_layer`], and a drag moves it
+    /// through [`crate::Config::nudge_size_legend`]. Clears the element
+    /// selection; `None` clears this one.
+    pub fn set_size_legend_selection(
+        &mut self,
+        part: Option<crate::size_legend::SizeLegendRef>,
+    ) -> Result<()> {
+        self.renderer.set_chart_size_legend_selection(self.id, part)
     }
 
     /// Shows `guides`, the snap guides of the decoration drag in progress,
@@ -273,9 +321,11 @@ impl<'r> ChartMut<'r> {
         self.renderer.fit_chart_radial_labels(self.id)
     }
 
-    /// Builds the chart's GPU picker cache. A pick builds it as well; this
+    /// Builds the chart's GPU picker cache and, once the chart has been
+    /// shown, draws its ink masks (#569). A pick does both as well; this
     /// call only moves the work ahead of the first pick.
     pub fn prepare_picking(&mut self) -> Result<()> {
+        self.renderer.ensure_registered_category_orders(self.id)?;
         self.renderer.prepare_gpu_picking_for_chart(self.id)
     }
 
@@ -285,24 +335,66 @@ impl<'r> ChartMut<'r> {
     /// ([`crate::PickResult::owner`]). The hit is that series' nearest datum
     /// when it has point data; a body or fill owner answers no hit here (its
     /// typed hit is [`Self::pick_data`]'s). The ink is read from each
-    /// panel's ink mask, which the chart's on-screen prepare
-    /// ([`Renderer::prepare_registered`]) draws.
+    /// panel's ink mask, drawn here when the chart's data layer changed
+    /// since it was last drawn (#569): the first pick after a change pays
+    /// for it, and a frame nothing picks draws none. It is the ink of the
+    /// chart as it stands, at its display placement, whether or not a
+    /// frame has shown that change yet. Before the chart's first on-screen
+    /// prepare ([`Renderer::prepare_registered`]) the pick is refused with
+    /// [`FiggyError::NotPrepared`](crate::FiggyError::NotPrepared).
     /// [`crate::GpuPickTicket::resolve`] answers the hit,
     /// [`crate::GpuPickTicket::resolve_full`] the hit, the owner and every series'
     /// nearest datum.
     pub fn pick(&mut self, request: GpuPickRequest) -> Result<crate::GpuPickTicket> {
+        self.renderer.sync_chart_map_links(self.id)?;
+        self.renderer.ensure_registered_category_orders(self.id)?;
         self.renderer.pick_chart(self.id, request)
+    }
+
+    /// Submits a region selection (#684): the rows of series
+    /// `request.series_id` drawn inside `request.region` (a lasso or a box
+    /// in canvas pixels), each placed as the nearest-datum pick places it
+    /// ([`Self::pick_nearest`]), so a row is selected exactly where the draw
+    /// puts it. A row the draw does not place, or places outside its
+    /// panel's data area (where the draw clips it), is not selected. The region is routed to
+    /// the layer group under its first vertex, as a pick there is.
+    ///
+    /// [`crate::RegionSelectTicket::resolve`] answers a
+    /// [`crate::RowSelection`], a bit mask the host owns; the renderer keeps
+    /// no selection. Upload it with [`Renderer::upsert_row_set`] and name
+    /// the set in `SeriesConfig::highlight_rows` to draw it (#651), and
+    /// combine selections with [`crate::RowSelection::combine`].
+    ///
+    /// Flat xy series only: markers, lines (by their points), stems and
+    /// error bars by their anchors, point vectors, ternary series and a box
+    /// plot's raw points, on rectangular and polar panels and on genomic
+    /// axes (each row at its segment's start plus its position, #645). Any
+    /// other series (3D, every family the nearest pick does not place) is
+    /// refused with [`crate::GpuPickError::RegionNotSupported`], a non-finite
+    /// vertex with [`crate::GpuPickError::InvalidRegion`], and a chart that
+    /// reads a streamed source with `ColumnNotResident` (rule 8). The cost
+    /// grows with rows times vertices; nothing is capped (rule 10).
+    #[cfg(feature = "region_select")]
+    pub fn select_region(
+        &mut self,
+        request: crate::RegionSelectRequest<'_>,
+    ) -> Result<crate::RegionSelectTicket> {
+        self.renderer.select_chart_region(self.id, request)
     }
 
     /// The nearest-datum pick (#381): each series' datum nearest to the
     /// cursor, with no ink test.
     pub fn pick_nearest(&mut self, request: GpuPickRequest) -> Result<crate::NearestPickTicket> {
+        self.renderer.sync_chart_map_links(self.id)?;
+        self.renderer.ensure_registered_category_orders(self.id)?;
         self.renderer.pick_chart_nearest(self.id, request)
     }
 
     /// A typed data pick: the point, bar, cell or contour under the cursor,
     /// matching the drawn shape (#327).
     pub fn pick_data(&mut self, request: GpuPickRequest) -> Result<crate::GpuDataPickTicket> {
+        self.renderer.sync_chart_map_links(self.id)?;
+        self.renderer.ensure_registered_category_orders(self.id)?;
         self.renderer.pick_chart_data(self.id, request)
     }
 

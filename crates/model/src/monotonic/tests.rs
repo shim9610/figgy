@@ -1634,3 +1634,63 @@ fn a_y_range_set_through_the_editor_re_plans_its_ticks() {
     );
     assert!(axis.major_spacing < 1.0, "{}", axis.major_spacing);
 }
+
+// ---------------------------------------------------------------------------
+// A slide by an x distance shared by groups of other intervals (#618)
+
+/// A slide by `new samples × interval` given as a distance builds the same
+/// cells and range as the slide by samples; two groups of other intervals
+/// slid by one distance keep one mapping.
+#[test]
+fn a_slide_by_a_distance_keeps_groups_of_other_intervals_on_one_mapping() {
+    let data = walk(6000, 7);
+    let mapping = MonotonicMapping::linear(0.0, 4.0, 200);
+    let head = [&data[..4000]];
+    let tail = [&data[4000..4400]];
+    // By samples and by the same distance.
+    let mut by_samples = full(0.0, 1e-3, &slices(&head), &mapping);
+    let mut by_distance = by_samples.clone();
+    by_samples
+        .append_monotonic(&slices(&tail), MonotonicAppend::sliding())
+        .expect("by samples");
+    by_distance
+        .append_monotonic_by(&slices(&tail), 400.0 * 1e-3)
+        .expect("by distance");
+    assert_cells(&by_samples, &by_distance);
+    assert_eq!(
+        by_samples.mapping().map(|m| m.x_min),
+        by_distance.mapping().map(|m| m.x_min)
+    );
+
+    // A group at 10 Hz, slid by the 1 kHz group's distance.
+    let slow = walk(60, 11);
+    let slow_head = [&slow[..40]];
+    let mut a = full(0.0, 1e-3, &slices(&head), &mapping);
+    let mut b = full(0.05, 0.1, &slices(&slow_head), &mapping);
+    for k in 0..3 {
+        let fast = [&data[4000 + 400 * k..4400 + 400 * k]];
+        let slow_tail = [&slow[40 + 4 * k..44 + 4 * k]];
+        a.append_monotonic_by(&slices(&fast), 0.4).expect("a");
+        b.append_monotonic_by(&slices(&slow_tail), 0.4).expect("b");
+    }
+    assert_eq!(a.mapping(), b.mapping(), "one mapping after three slides");
+    // The slid group draws what a full call on its slid window draws.
+    let all = [&slow[..52]];
+    let mut whole = MonotonicEnvelope::empty();
+    whole
+        .build_on(
+            &At::new(0.05, 0.1, &slices(&all)),
+            *b.grid().unwrap(),
+            b.mapping().unwrap(),
+        )
+        .expect("on grid");
+    assert_cells(&b, &whole);
+
+    // A distance that is not finite and 0 or more is refused.
+    for bad in [-0.1, f64::NAN, f64::INFINITY] {
+        assert!(matches!(
+            a.append_monotonic_by(&slices(&tail), bad),
+            Err(MonotonicError::InvalidMapping { .. })
+        ));
+    }
+}

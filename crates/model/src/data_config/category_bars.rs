@@ -19,6 +19,10 @@ pub enum CategoryBarMode {
     /// whose value column's minimum is below 0 when it draws or picks the
     /// group (`InvalidSeriesConfig`, naming the series and the mode).
     PercentStacked,
+    /// Every series over the whole of the group's slot, each bar from the
+    /// baseline to its value, in series order: a later series is drawn in
+    /// front of an earlier one and wins a pick where they overlap (#826).
+    Superimposed,
 }
 
 impl CategoryBarMode {
@@ -26,7 +30,12 @@ impl CategoryBarMode {
     /// payloads: the list the renderer's tests drive through each `match`
     /// that takes a wildcard arm outside this crate. Not a host API (#551).
     #[doc(hidden)]
-    pub const ALL: &'static [Self] = &[Self::Grouped, Self::Stacked, Self::PercentStacked];
+    pub const ALL: &'static [Self] = &[
+        Self::Grouped,
+        Self::Stacked,
+        Self::PercentStacked,
+        Self::Superimposed,
+    ];
 }
 
 /// [`CategoryBarMode::ALL`] lists every variant once, in declaration order. A new
@@ -35,14 +44,56 @@ impl CategoryBarMode {
 #[cfg(test)]
 #[test]
 fn category_bar_mode_all_lists_every_variant() {
-    const ARMS: usize = 3;
+    const ARMS: usize = 4;
     let position = |value: &CategoryBarMode| match value {
         CategoryBarMode::Grouped => 0,
         CategoryBarMode::Stacked => 1,
         CategoryBarMode::PercentStacked => 2,
+        CategoryBarMode::Superimposed => 3,
     };
     let positions: Vec<usize> = CategoryBarMode::ALL.iter().map(position).collect();
     assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
+}
+
+/// The order a stacked group's bars of one category stand in (#671).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum StackOrder {
+    /// Series order, the first series nearest the zero line (the default).
+    #[default]
+    Series,
+    /// By size in each category: the bar with the smallest magnitude
+    /// nearest the zero line and the largest at the stack's end, equal
+    /// ones in series order, as a sequence logo stacks its letters. The
+    /// renderer orders the bars on every draw; the values are not moved.
+    Ascending,
+}
+
+impl StackOrder {
+    /// One value of every variant, in declaration order: the list the
+    /// renderer's tests drive through each `match` that takes a wildcard
+    /// arm outside this crate. Not a host API (#551).
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::Series, Self::Ascending];
+}
+
+/// [`StackOrder::ALL`] lists every variant once, in declaration order.
+#[cfg(test)]
+#[test]
+fn stack_order_all_lists_every_variant() {
+    const ARMS: usize = 2;
+    let position = |value: &StackOrder| match value {
+        StackOrder::Series => 0,
+        StackOrder::Ascending => 1,
+    };
+    let positions: Vec<usize> = StackOrder::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
+}
+
+#[cfg(feature = "serde")]
+fn is_series_order(order: &StackOrder) -> bool {
+    *order == StackOrder::Series
 }
 
 /// The direction bars grow in.
@@ -139,6 +190,12 @@ pub struct CategoryBarStyle {
     /// The brightness a picked bar gains. A highlight keeps the bar's data
     /// end; it never grows or lifts the bar.
     pub emphasis_brightness: f32,
+    /// A line or dot pattern over the fill and material (#790).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub pattern: Option<crate::FillPattern>,
 }
 
 impl CategoryBarStyle {
@@ -202,6 +259,12 @@ impl CategoryBarStyle {
         self.emphasis_brightness = emphasis_brightness;
         self
     }
+
+    /// Sets [`Self::pattern`], for chained construction.
+    pub fn with_pattern(mut self, pattern: Option<crate::FillPattern>) -> Self {
+        self.pattern = pattern;
+        self
+    }
 }
 
 pub(super) fn finite_in(v: f32, lo: f32, hi: f32) -> bool {
@@ -227,7 +290,7 @@ pub const MAX_VALUE_LABEL_OFFSET: f32 = 4096.0;
 
 /// The rules of a series' value label offsets: empty, or one finite offset
 /// per category of at most [`MAX_VALUE_LABEL_OFFSET`] along either axis.
-pub(super) fn validate_value_label_offsets(
+pub(crate) fn validate_value_label_offsets(
     offsets: &[[f32; 2]],
     categories: usize,
 ) -> Result<(), crate::RuleKind> {
@@ -272,6 +335,8 @@ impl SeriesConfig {
             DataRenderType::BoxPlot(BoxSeries { labels, .. }) => Some(&labels.offsets),
             DataRenderType::RangeBars(RangeBarSeries { labels, .. }) => Some(&labels.offsets),
             DataRenderType::Radar(RadarPolygonSeries { labels, .. }) => Some(&labels.offsets),
+            // A flow node series' names (#678).
+            DataRenderType::Ribbon(ribbon) => ribbon.flow_labels().map(|l| l.offsets.as_slice()),
             _ => None,
         }
     }
@@ -284,6 +349,7 @@ impl SeriesConfig {
             DataRenderType::BoxPlot(BoxSeries { labels, .. }) => Some(&labels.text),
             DataRenderType::RangeBars(RangeBarSeries { labels, .. }) => Some(&labels.text),
             DataRenderType::Radar(RadarPolygonSeries { labels, .. }) => Some(&labels.text),
+            DataRenderType::Ribbon(ribbon) => ribbon.flow_labels().map(|l| l.text.as_slice()),
             _ => None,
         }
     }
@@ -323,6 +389,10 @@ impl SeriesConfig {
             DataRenderType::BoxPlot(BoxSeries { labels, .. }) => &mut labels.offsets,
             DataRenderType::RangeBars(RangeBarSeries { labels, .. }) => &mut labels.offsets,
             DataRenderType::Radar(RadarPolygonSeries { labels, .. }) => &mut labels.offsets,
+            DataRenderType::Ribbon(ribbon) => match ribbon.flow_labels_mut() {
+                Some(labels) => &mut labels.offsets,
+                None => return reject,
+            },
             _ => return reject,
         };
         if index >= categories || !dx.is_finite() || !dy.is_finite() {
@@ -367,6 +437,10 @@ impl CategoryBarStyle {
             && finite_in(self.texture_scale, 0.1, 8.0)
             && finite_in(self.gloss, 0.0, 1.0)
             && finite_in(self.emphasis_brightness, 0.0, 0.5)
+            && self
+                .pattern
+                .as_ref()
+                .is_none_or(crate::FillPattern::is_valid)
         {
             Ok(())
         } else {
@@ -564,6 +638,46 @@ pub struct BarGroups {
     pub group_width: f32,
     /// Logical pixels between grouped bars, `0..=24`.
     pub bar_gap: f32,
+    /// Count the bars of this chart's overlay layers into the same slots as
+    /// its base layer's (#770), so bars on the left and the right Y axis
+    /// stand side by side. `false` (the default, omitted from JSON): each
+    /// layer places its bars on its own. See [`Config::bar_slot`] for the
+    /// rule; every bar keeps its own layer's value axis.
+    ///
+    /// [`Config::bar_slot`]: crate::config::Config::bar_slot
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "crate::annotation::is_false")
+    )]
+    pub across_layers: bool,
+    /// The order of a stacked or percent stacked group's bars in each
+    /// category (#671). [`StackOrder::Series`] (the default, omitted from
+    /// JSON) or [`StackOrder::Ascending`]; a grouped layer ignores it.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "is_series_order")
+    )]
+    pub stack_order: StackOrder,
+    /// The value the bars start from (#826): a grouped or superimposed bar
+    /// runs from it to its value, up or down, and a stack stacks away from
+    /// it. `None` (the default, omitted from JSON) is 0. Finite; refused on
+    /// a [`CategoryBarMode::PercentStacked`] group and on a polar chart.
+    /// The fitted value range takes it in as it takes in 0 without one.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub baseline: Option<f64>,
+    /// The gap between grouped bars as a share of a bar's slot, `0..1`
+    /// (#826): a slot is the group's width over its bars, and a bar takes
+    /// the slot less the gap, at any plot size. When set it replaces
+    /// [`Self::bar_gap`]. `None` (the default, omitted from JSON) keeps the
+    /// pixel gap.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub bar_gap_fraction: Option<f32>,
 }
 
 impl BarGroups {
@@ -597,6 +711,34 @@ impl BarGroups {
         self.bar_gap = bar_gap;
         self
     }
+
+    /// Sets [`Self::across_layers`], for chained construction.
+    pub fn with_across_layers(mut self, across_layers: bool) -> Self {
+        self.across_layers = across_layers;
+        self
+    }
+
+    /// Sets [`Self::stack_order`], for chained construction.
+    pub fn with_stack_order(mut self, stack_order: StackOrder) -> Self {
+        self.stack_order = stack_order;
+        self
+    }
+    /// Sets [`Self::baseline`], for chained construction (#826).
+    pub fn with_baseline(mut self, baseline: Option<f64>) -> Self {
+        self.baseline = baseline;
+        self
+    }
+
+    /// Sets [`Self::bar_gap_fraction`], for chained construction (#826).
+    pub fn with_bar_gap_fraction(mut self, fraction: Option<f32>) -> Self {
+        self.bar_gap_fraction = fraction;
+        self
+    }
+
+    /// The value bars start from: [`Self::baseline`], or 0.
+    pub fn effective_baseline(&self) -> f64 {
+        self.baseline.unwrap_or(0.0)
+    }
 }
 
 impl BarGroups {
@@ -607,10 +749,21 @@ impl BarGroups {
 
     /// The rule behind [`Self::validate`], as a bare [`crate::RuleKind`].
     pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
-        if finite_in(self.group_width, 0.1, 0.95) && finite_in(self.bar_gap, 0.0, 24.0) {
-            Ok(())
-        } else {
-            Err(crate::RuleKind::BarGroups)
+        if !(finite_in(self.group_width, 0.1, 0.95) && finite_in(self.bar_gap, 0.0, 24.0)) {
+            return Err(crate::RuleKind::BarGroups);
+        }
+        if self
+            .bar_gap_fraction
+            .is_some_and(|f| !(f.is_finite() && (0.0..1.0).contains(&f)))
+        {
+            return Err(crate::RuleKind::BarGapFraction);
+        }
+        match self.baseline {
+            Some(b) if !b.is_finite() => Err(crate::RuleKind::BarBaseline),
+            Some(_) if self.mode == CategoryBarMode::PercentStacked => {
+                Err(crate::RuleKind::BarBaselinePercent)
+            }
+            _ => Ok(()),
         }
     }
 }
@@ -620,7 +773,7 @@ impl BarGroups {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct CategoryBarSeries {
-    /// The fill colour of the series' bars, opaque.
+    /// The fill colour of the series' bars, alpha allowed (#823).
     pub color: Color,
     /// The look of the bars: material, corner radius, outline, texture,
     /// gloss and the brightness of a picked bar.
@@ -650,6 +803,100 @@ pub struct CategoryBarSeries {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub overrides: Option<Vec<CategoryBarOverride>>,
+    /// A letter each bar draws in place of its rectangle (#671): the
+    /// bundled bold sans face's outline of the character, stretched to
+    /// fill the bar, in the bar's fill colour. A sequence logo is one
+    /// series per letter, stacked with [`StackOrder::Ascending`]. The bar
+    /// keeps its place, pick, highlight, labels and overrides. `None` (the
+    /// default, omitted from JSON) draws bars. Needs the `sequence`
+    /// feature; not whitespace or a control character, and only on a
+    /// rectangular chart (a character the face cannot draw is refused when
+    /// the series is drawn).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub letter: Option<char>,
+    /// Error bars on the bars (#902), at the middle of each bar along its
+    /// value axis, from its value. `None` (the default, omitted from JSON)
+    /// draws none. Only on grouped or superimposed bars of a rectangular
+    /// chart.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub errors: Option<BarErrors>,
+}
+
+/// Error bars on a bar series (#902): one error column reference along the
+/// bars' value axis and the error bar style, drawn at the middle of each
+/// bar from its value (a category bar's value, a range bar's end), placed
+/// across its slot by the bars' own layout. A bar whose value equals its
+/// baseline keeps its error bar. As on every error bar, a bound that
+/// equals the value (an error of 0) has no cap.
+///
+/// The style's colour, stem width, cap size and cap width are read; the
+/// per-point style table, style index column and style overrides are
+/// refused (a bar has its own per-bar overrides).
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct BarErrors {
+    /// The error columns: one read as ± the value, or a lower and an
+    /// upper one.
+    pub values: ErrorRef,
+    /// The look of the error bars.
+    pub style: DataErrorBarStyleConfig,
+}
+
+impl BarErrors {
+    /// Error bars from `values`, drawn with `style`.
+    pub fn new(values: ErrorRef, style: DataErrorBarStyleConfig) -> Self {
+        Self { values, style }
+    }
+
+    /// Sets [`Self::values`], for chained construction.
+    pub fn with_values(mut self, values: ErrorRef) -> Self {
+        self.values = values;
+        self
+    }
+
+    /// Sets [`Self::style`], for chained construction.
+    pub fn with_style(mut self, style: DataErrorBarStyleConfig) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// The `(lower, upper)` error columns: one column twice when the error
+    /// is symmetric.
+    pub fn columns(&self) -> (&str, &str) {
+        match &self.values {
+            ErrorRef::Symmetric { column } => (column, column),
+            ErrorRef::Asymmetric { lower, upper } => (lower, upper),
+        }
+    }
+
+    /// The rules the error bars of a bar series are held to: named
+    /// columns, and one style with finite widths and cap sizes of at least
+    /// 0 (no per-point style table, index column or overrides).
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
+        let (lower, upper) = self.columns();
+        if lower.is_empty() || upper.is_empty() {
+            return Err(crate::RuleKind::BarErrorsColumns);
+        }
+        let style = &self.style;
+        let size = |v: f32| v.is_finite() && v >= 0.0;
+        if !size(style.error_bar_width)
+            || !size(style.error_bar_cap_size)
+            || !size(style.cap_width)
+            || style.error_bar_style_table.is_some()
+            || style.error_bar_style_index_column.is_some()
+            || style.error_bar_style_overrides.is_some()
+        {
+            return Err(crate::RuleKind::BarErrorsStyle);
+        }
+        Ok(())
+    }
 }
 
 impl CategoryBarSeries {
@@ -661,6 +908,8 @@ impl CategoryBarSeries {
             labels: crate::defaults::category_bar_series_labels(),
             label_format: crate::defaults::category_bar_label_format(),
             overrides: None,
+            letter: None,
+            errors: None,
         }
     }
 
@@ -693,6 +942,18 @@ impl CategoryBarSeries {
         self.overrides = overrides;
         self
     }
+
+    /// Sets [`Self::letter`], for chained construction.
+    pub fn with_letter(mut self, letter: Option<char>) -> Self {
+        self.letter = letter;
+        self
+    }
+
+    /// Sets [`Self::errors`], for chained construction.
+    pub fn with_errors(mut self, errors: Option<BarErrors>) -> Self {
+        self.errors = errors;
+        self
+    }
 }
 
 impl DataRenderType {
@@ -717,11 +978,11 @@ impl SeriesConfig {
 }
 
 /// The rules one category bar series is held to against the `categories`
-/// of its axis: an opaque colour, a valid style, label decimals `0..=6`, a
+/// of its axis: a colour (its alpha allowed, #823), a valid style, label decimals `0..=6`, a
 /// one-line value suffix of at most 24 characters, `labels.text` empty or
 /// one one-line string of at most [`MAX_CATEGORY_BAR_LABEL_CHARS`]
 /// characters per category, and overrides that name one of the categories
-/// and this series, at most one per bar, with an opaque colour and a valid
+/// and this series, at most one per bar, with a colour and a valid
 /// style.
 pub(crate) fn validate_category_bar_series(
     series: &SeriesConfig,
@@ -730,7 +991,7 @@ pub(crate) fn validate_category_bar_series(
     let Some(bars) = series.render_type.category_bars() else {
         return Ok(());
     };
-    if !valid_bar_color(bars.color, true) {
+    if !valid_bar_color(bars.color, false) {
         return Err(crate::RuleKind::BarColor);
     }
     bars.style.validate_rule()?;
@@ -760,12 +1021,15 @@ pub(crate) fn validate_category_bar_series(
         {
             return Err(crate::RuleKind::BarOverride);
         }
-        if o.color.is_some_and(|c| !valid_bar_color(c, true)) {
+        if o.color.is_some_and(|c| !valid_bar_color(c, false)) {
             return Err(crate::RuleKind::BarColor);
         }
         if let Some(style) = &o.style {
             style.validate_rule()?;
         }
+    }
+    if let Some(errors) = &bars.errors {
+        errors.validate_rule()?;
     }
     Ok(())
 }
@@ -793,6 +1057,107 @@ impl crate::config::Config {
             }
         };
         groups.copied().unwrap_or_else(crate::defaults::bar_groups)
+    }
+
+    /// The slot `series_id` takes in each category, and the slots there,
+    /// when its chart counts bars across layers ([`BarGroups::across_layers`],
+    /// #770): `Some((slot, slots))` for a category bar, box plot or range bar
+    /// series of a chart (the parent or a subplot) whose `bar_groups` has
+    /// the switch on and that has overlays; `None` otherwise, where each
+    /// layer places its own bars as before.
+    ///
+    /// `series` is the document's whole series list, in order. Each kind
+    /// keeps slots of its own: category bars, box plots (with their violins
+    /// and raw points) and range bars never share them. A series' slot is
+    /// its place among the series of its kind that the chart's layers draw,
+    /// in list order, whichever layer owns it. Stacked and percent stacked
+    /// category bars take one slot per layer that holds them, ordered by
+    /// each layer's first bar series; each layer still stacks only its own
+    /// series on its own value axis. Walks the list; stores nothing.
+    pub fn bar_slot<'s, I>(&self, series: I, series_id: &str) -> Option<(usize, usize)>
+    where
+        I: IntoIterator<Item = &'s SeriesConfig>,
+        I::IntoIter: Clone,
+    {
+        use crate::layer::LayerRef;
+        let layer = self.layer_of_series(series_id);
+        if !self.bar_groups_of(layer).across_layers {
+            return None;
+        }
+        let (subplot, overlays) = match layer {
+            LayerRef::Base | LayerRef::Overlay(_) => (None, self.overlays.len()),
+            LayerRef::Subplot(index) | LayerRef::SubplotOverlay(index, _) => {
+                (Some(index), self.subplots.get(index)?.config.overlays.len())
+            }
+            LayerRef::Annotations => return None,
+        };
+        if overlays == 0 {
+            return None;
+        }
+        let series = series.into_iter();
+        let kind = series
+            .clone()
+            .find(|s| s.series_id == series_id)
+            .and_then(SlotKind::of)?;
+        // The chart's layers: its base layer, then its overlays.
+        let layer_at = |k: usize| match (subplot, k) {
+            (None, 0) => LayerRef::Base,
+            (None, k) => LayerRef::Overlay(k - 1),
+            (Some(index), 0) => LayerRef::Subplot(index),
+            (Some(index), k) => LayerRef::SubplotOverlay(index, k - 1),
+        };
+        let members = series
+            .filter(move |s| SlotKind::of(s) == Some(kind))
+            .map(|s| (s, self.layer_of_series(&s.series_id)))
+            .filter(move |(_, l)| (0..=overlays).any(|k| layer_at(k) == *l));
+        let stacked = kind == SlotKind::CategoryBars
+            && self.bar_groups_of(layer).mode != CategoryBarMode::Grouped;
+        if stacked {
+            // One slot per layer holding bars, by its first bar series.
+            let first = |of: LayerRef| members.clone().position(|(_, l)| l == of);
+            let own = first(layer)?;
+            let (mut slot, mut slots) = (0, 0);
+            for k in 0..=overlays {
+                if let Some(at) = first(layer_at(k)) {
+                    slots += 1;
+                    slot += usize::from(at < own);
+                }
+            }
+            return Some((slot, slots));
+        }
+        let mut slot = None;
+        let mut slots = 0;
+        for (s, _) in members {
+            if slot.is_none() && s.series_id == series_id {
+                slot = Some(slots);
+            }
+            slots += 1;
+        }
+        Some((slot?, slots))
+    }
+
+    /// [`BarGroups::across_layers`] on a chart (the parent or a subplot)
+    /// with an overlay that has an X axis of its own (`link_x` off) and
+    /// holds category bars, box plots or range bars: refused, since that
+    /// layer's categories are its own and cannot share the base layer's
+    /// slots.
+    fn validate_bar_layers(&self, series: &[SeriesConfig]) -> Result<(), crate::RuleKind> {
+        let charts = std::iter::once(self).chain(self.subplots.iter().map(|s| &s.config));
+        for chart in charts {
+            if !chart.effective_bar_groups().across_layers {
+                continue;
+            }
+            let own_x = chart.overlays.iter().filter(|overlay| !overlay.link_x);
+            for overlay in own_x {
+                if series
+                    .iter()
+                    .any(|s| SlotKind::of(s).is_some() && overlay.owns_series(&s.series_id))
+                {
+                    return Err(crate::RuleKind::BarLayersOwnX);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The rules the category bar series of a chart are held to, with the
@@ -824,6 +1189,12 @@ impl crate::config::Config {
                 groups.validate_rule()?;
             }
         }
+        // Without the `bar` feature `validate_series` has refused every
+        // category bar already (#620).
+        if !cfg!(feature = "bar") {
+            return Ok(());
+        }
+        self.validate_bar_layers(series)?;
         let bars = || {
             series
                 .iter()
@@ -854,6 +1225,9 @@ impl crate::config::Config {
             if horizontal && chart.polar().is_some() {
                 return Err(crate::RuleKind::RoseDirection);
             }
+            if groups.baseline.is_some() && chart.polar().is_some() {
+                return Err(crate::RuleKind::RoseBaseline);
+            }
             // The axes the layer's series are scaled by: an overlay's own
             // or, linked, its chart's.
             let (x_axis, y_axis) = chart.scaling_axes(match layer {
@@ -873,6 +1247,33 @@ impl crate::config::Config {
             }
             for (k, item) in members().enumerate() {
                 validate_category_bar_series(item, categories)?;
+                // Error bars stand on a bar's value (#902): a stack's
+                // parts and a percent share have none of their own.
+                if item
+                    .render_type
+                    .category_bars()
+                    .is_some_and(|b| b.errors.is_some())
+                {
+                    if matches!(
+                        groups.mode,
+                        CategoryBarMode::Stacked | CategoryBarMode::PercentStacked
+                    ) {
+                        return Err(crate::RuleKind::BarErrorsStacked);
+                    }
+                    if chart.polar().is_some() {
+                        return Err(crate::RuleKind::BarErrorsPolar);
+                    }
+                }
+                if let Some(letter) = item.render_type.category_bars().and_then(|b| b.letter) {
+                    if cfg!(not(feature = "sequence")) {
+                        return Err(crate::RuleKind::FeatureDisabled {
+                            feature: "sequence".into(),
+                        });
+                    }
+                    if letter.is_whitespace() || letter.is_control() || chart.polar().is_some() {
+                        return Err(crate::RuleKind::CategoryBarLetter);
+                    }
+                }
                 let (_, values) = item.category_bar_columns(groups.direction);
                 if members()
                     .take(k)
@@ -883,6 +1284,30 @@ impl crate::config::Config {
             }
         }
         Ok(())
+    }
+}
+
+/// The kinds of series that take bar slots (#770), each with slots of its
+/// own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SlotKind {
+    CategoryBars,
+    BoxPlots,
+    RangeBars,
+}
+
+impl SlotKind {
+    fn of(series: &SeriesConfig) -> Option<Self> {
+        let rt = &series.render_type;
+        if rt.category_bars().is_some() {
+            Some(Self::CategoryBars)
+        } else if rt.box_plot().is_some() {
+            Some(Self::BoxPlots)
+        } else if rt.range_bars().is_some() {
+            Some(Self::RangeBars)
+        } else {
+            None
+        }
     }
 }
 
@@ -970,5 +1395,31 @@ pub fn format_labels(
             });
         }
         k += 1;
+    }
+}
+
+/// Without the `bar` feature every bar kind (histogram, category bars, box
+/// plot, range bars and range links) is refused by name (#620).
+#[cfg(all(test, feature = "helpers", not(feature = "bar")))]
+#[test]
+fn a_bar_series_is_refused_without_the_feature() {
+    let config = crate::defaults::config();
+    for item in [
+        SeriesConfig::histogram("h", "edges", "counts"),
+        SeriesConfig::category_bars("c", "positions", "values"),
+        SeriesConfig::box_plot("b", "positions", "records"),
+        SeriesConfig::range_bars("r", "positions", "start", "end"),
+        SeriesConfig::range_links("l", "r", [(0, 1)]),
+    ] {
+        let error = config
+            .validate_series(std::slice::from_ref(&item))
+            .unwrap_err();
+        assert_eq!(error.series_id.as_deref(), Some(item.series_id.as_str()));
+        assert_eq!(
+            error.kind,
+            crate::RuleKind::FeatureDisabled {
+                feature: "bar".into()
+            }
+        );
     }
 }

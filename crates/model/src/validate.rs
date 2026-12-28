@@ -102,6 +102,40 @@ fn validate_axis_range(field: &'static str, axis: &AxisOptions) -> Result<(), Co
     if axis.cross_at.is_some_and(|v| !v.is_finite()) {
         return fail(crate::RuleKind::AxisCrossAt);
     }
+    if let Some(genomic) = &axis.genomic {
+        // Without the `genomic` feature the renderer draws no genomic
+        // axis, so it refuses one by name (#620, #645).
+        if cfg!(not(feature = "genomic")) {
+            return fail(crate::RuleKind::FeatureDisabled {
+                feature: "genomic".into(),
+            });
+        }
+        if let Err(error) = genomic.validate() {
+            return fail(match error {
+                crate::genomic::GenomicAxisError::Empty => crate::RuleKind::GenomicAxisEmpty,
+                crate::genomic::GenomicAxisError::SegmentLength => {
+                    crate::RuleKind::GenomicSegmentLength
+                }
+                crate::genomic::GenomicAxisError::Order => crate::RuleKind::GenomicOrder,
+                crate::genomic::GenomicAxisError::GapFraction => {
+                    crate::RuleKind::GenomicGapFraction
+                }
+                crate::genomic::GenomicAxisError::Rows => crate::RuleKind::GenomicRows,
+                crate::genomic::GenomicAxisError::Compress => crate::RuleKind::GenomicCompress,
+            });
+        }
+        // A genomic axis is linear in the drawn genome coordinate (#645).
+        if !matches!(axis.scale, AxisScale::Linear)
+            || axis.categories.is_some()
+            || axis.breaks.is_some()
+            || axis.unit.is_some()
+        {
+            return fail(crate::RuleKind::GenomicAxisScale);
+        }
+    }
+    if let Err(reason) = axis.validate_extra_ticks_rule() {
+        return fail(reason);
+    }
     if let crate::format::LabelFormat::Timestamp(format) = &axis.label_style.format
         && let Err(reason) = format.validate_rule()
     {
@@ -137,6 +171,12 @@ fn validate_axis_range(field: &'static str, axis: &AxisOptions) -> Result<(), Co
     if matches!(axis.scale, AxisScale::Probability(_)) && !(axis.min > 0.0 && axis.max < 1.0) {
         return fail(crate::RuleKind::ProbabilityAxisBounds);
     }
+    if matches!(axis.scale, AxisScale::WebMercator)
+        && !(axis.min >= -AxisScale::MERCATOR_MAX_LATITUDE
+            && axis.max <= AxisScale::MERCATOR_MAX_LATITUDE)
+    {
+        return fail(crate::RuleKind::WebMercatorAxisBounds);
+    }
     Ok(())
 }
 
@@ -145,10 +185,53 @@ impl Config {
     /// the four axes and the colourbar's (finite, increasing, positive on a
     /// log scale, a colourbar axis never categorical), the overlay axes and
     /// layer membership, the subplot rules, the parallel axis count, the
-    /// layout (a non-empty data area), the math in every title and legend,
+    /// layout (a non-empty data area), the math, line height and swatches
+    /// of every title and legend (#825),
     /// the annotations, the line offset layout, the overlay expansion, and
     /// each subplot held to the same rules with its links applied.
     pub fn validate_chart(&self) -> Result<(), ConfigError> {
+        // Without the `three_d` feature the renderer draws no 3D chart, so
+        // it refuses one by name (#620).
+        if cfg!(not(feature = "three_d"))
+            && matches!(self.coordinates, crate::coordinates::Coordinates::View3d(_))
+        {
+            return Err(ConfigError::chart(
+                "view_3d",
+                crate::RuleKind::FeatureDisabled {
+                    feature: "three_d".into(),
+                },
+            ));
+        }
+        // Without the `parallel` feature the renderer draws no parallel
+        // coordinates chart, so it refuses one by name (#620).
+        if cfg!(not(feature = "parallel"))
+            && matches!(
+                self.coordinates,
+                crate::coordinates::Coordinates::Parallel(_)
+            )
+        {
+            return Err(ConfigError::chart(
+                "parallel",
+                crate::RuleKind::FeatureDisabled {
+                    feature: "parallel".into(),
+                },
+            ));
+        }
+        // Without the `ternary` feature the renderer draws no ternary
+        // chart, so it refuses one by name (#620).
+        if cfg!(not(feature = "ternary"))
+            && matches!(
+                self.coordinates,
+                crate::coordinates::Coordinates::Ternary(_)
+            )
+        {
+            return Err(ConfigError::chart(
+                "ternary",
+                crate::RuleKind::FeatureDisabled {
+                    feature: "ternary".into(),
+                },
+            ));
+        }
         let area = &self.chart_area.0;
         if area.width == 0 || area.height == 0 {
             return Err(ConfigError::chart(
@@ -172,6 +255,13 @@ impl Config {
                 crate::RuleKind::ColorbarProbabilityAxis,
             ));
         }
+        // The size legend holds its own display rules (#798); the series it
+        // names is read where it is drawn and may be missing.
+        if let Some(legend) = &self.size_legend {
+            legend
+                .validate_rule()
+                .map_err(|kind| ConfigError::chart("size_legend", kind))?;
+        }
         let axes = [
             ("top_x", &self.top_x),
             ("bottom_x", &self.bottom_x),
@@ -183,6 +273,46 @@ impl Config {
             .chain(colorbar_axis.map(|axis| ("colorbar.axis", axis)))
         {
             validate_axis_range(field, axis)?;
+            // Web Mercator places latitude (#699): a y axis of a
+            // rectangular chart only.
+            if matches!(axis.scale, AxisScale::WebMercator)
+                && (matches!(field, "top_x" | "bottom_x" | "colorbar.axis")
+                    || !matches!(self.coordinates, crate::coordinates::Coordinates::Cartesian))
+            {
+                return Err(ConfigError::chart(field, crate::RuleKind::WebMercatorAxis));
+            }
+            // A genomic axis (#645) places series data: the x and y of a
+            // rectangular chart, or the angle axis of a polar one.
+            if axis.genomic.is_some() {
+                let placed = match self.coordinates {
+                    crate::coordinates::Coordinates::Cartesian => {
+                        matches!(field, "bottom_x" | "left_y")
+                    }
+                    crate::coordinates::Coordinates::Polar(_) => field == "bottom_x",
+                    _ => false,
+                };
+                if !placed {
+                    return Err(ConfigError::chart(
+                        field,
+                        crate::RuleKind::GenomicAxisPlacement,
+                    ));
+                }
+                // Stacked rows (#668) run along the x axis of a
+                // rectangular chart, one at each y value.
+                if axis.genomic.as_ref().is_some_and(|g| g.rows.is_some())
+                    && (field != "bottom_x"
+                        || !matches!(self.coordinates, crate::coordinates::Coordinates::Cartesian))
+                {
+                    return Err(ConfigError::chart(field, crate::RuleKind::GenomicRows));
+                }
+                // The stylized draw styles have no genomic entries.
+                if !matches!(self.draw_style, crate::config::DrawStyle::Precise) {
+                    return Err(ConfigError::chart(
+                        "draw_style",
+                        crate::RuleKind::GenomicDrawStyle,
+                    ));
+                }
+            }
             // Group headers (#203) run along a categorical x axis.
             if axis.category_groups.is_some()
                 && (axis.categories.is_none() || !matches!(field, "top_x" | "bottom_x"))
@@ -204,6 +334,71 @@ impl Config {
             if axis.breaks.is_some() {
                 return Err(ConfigError::chart(field, crate::RuleKind::BreaksAxis));
             }
+        }
+        // Extra ticks (#772) are drawn on the value axes of a rectangular
+        // chart; the colourbar and the other coordinate systems draw their
+        // ticks by their own rules.
+        if colorbar_axis.is_some_and(|axis| !axis.extra_ticks.is_empty()) {
+            return Err(ConfigError::chart(
+                "colorbar.axis",
+                crate::RuleKind::ExtraTicksAxis,
+            ));
+        }
+        if !matches!(self.coordinates, crate::coordinates::Coordinates::Cartesian)
+            && let Some((field, _)) = axes
+                .into_iter()
+                .chain(self.overlays.iter().flat_map(|o| {
+                    [
+                        ("overlays.y_axis", &o.y_axis),
+                        ("overlays.x_axis", &o.x_axis),
+                    ]
+                }))
+                .find(|(_, axis)| !axis.extra_ticks.is_empty())
+        {
+            return Err(ConfigError::chart(field, crate::RuleKind::ExtraTicksAxis));
+        }
+        // Text angles (#819) are finite and within -90..=90 degrees. Tick
+        // labels and axis titles turn on a rectangular chart and on the
+        // colourbar; the other coordinate systems place their labels by
+        // their own geometry.
+        let cartesian = matches!(self.coordinates, crate::coordinates::Coordinates::Cartesian);
+        for (field, axis, plain) in axes
+            .into_iter()
+            .map(|(field, axis)| (field, axis, cartesian))
+            .chain(colorbar_axis.map(|axis| ("colorbar.axis", axis, true)))
+            .chain(self.overlays.iter().flat_map(|o| {
+                [
+                    ("overlays.y_axis", &o.y_axis, cartesian),
+                    ("overlays.x_axis", &o.x_axis, cartesian),
+                ]
+            }))
+        {
+            let angles = [
+                axis.label_style.angle_degrees,
+                axis.title_option.angle_degrees,
+            ];
+            if angles
+                .into_iter()
+                .flatten()
+                .any(|a| !text_angle_in_range(a))
+            {
+                return Err(ConfigError::chart(field, crate::RuleKind::TextAngle));
+            }
+            // The colourbar's title keeps its side's angle: its place past
+            // the labels is measured on the level block.
+            let title_turned = field == "colorbar.axis" && angles[1].is_some();
+            if (!plain || title_turned) && angles.iter().any(Option::is_some) {
+                return Err(ConfigError::chart(field, crate::RuleKind::TextAngleChart));
+            }
+        }
+        // Markers drawn whole past the plot edge (#895) are placed by a
+        // rectangular chart's data area and its pieces; the other
+        // coordinate systems clip by their own geometry.
+        if !self.clips_markers() && !cartesian {
+            return Err(ConfigError::chart(
+                "clip_markers",
+                crate::RuleKind::WholeMarkersChart,
+            ));
         }
         let broken = self.bottom_x.breaks.is_some()
             || self.left_y.breaks.is_some()
@@ -227,6 +422,17 @@ impl Config {
                 ("overlays.x_axis", &overlay.x_axis),
             ] {
                 validate_axis_range(field, axis)?;
+                if matches!(axis.scale, AxisScale::WebMercator) && field == "overlays.x_axis" {
+                    return Err(ConfigError::chart(field, crate::RuleKind::WebMercatorAxis));
+                }
+                // An overlay's own axes are secondary sides; a linked overlay
+                // follows the parent's genomic axis (#645).
+                if axis.genomic.is_some() {
+                    return Err(ConfigError::chart(
+                        field,
+                        crate::RuleKind::GenomicAxisPlacement,
+                    ));
+                }
                 if axis.category_groups.is_some() {
                     return Err(ConfigError::chart(
                         field,
@@ -277,6 +483,9 @@ impl Config {
             text.validate_math().map_err(|error| {
                 ConfigError::chart(field, crate::RuleKind::InvalidMath { error })
             })?;
+            if !text.spacing_and_swatches_valid() {
+                return Err(ConfigError::chart(field, crate::RuleKind::TextLineSpacing));
+            }
         }
         // Malformed annotation styles are refused like any other field;
         // non-finite values and anchors are not malformed, the raster skips
@@ -326,10 +535,169 @@ impl Config {
             {
                 return Err(fail(crate::RuleKind::SeriesIdDuplicate));
             }
+            // Energy levels and Feynman diagrams are drawn on the CPU from
+            // the configuration; a row set lives only in the GPU pool, so
+            // they refuse highlighted rows by name (#651).
+            if item.highlight_rows.is_some()
+                && matches!(
+                    item.render_type,
+                    crate::DataRenderType::EnergyLevels(_) | crate::DataRenderType::Feynman(_)
+                )
+            {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "highlight_rows",
+                    kind: crate::RuleKind::HighlightRowsNotDrawn,
+                });
+            }
+            // A build without the `bar` feature draws no histogram, category
+            // bar, box plot, violin, range bar or range link, so it refuses
+            // them by name (#620).
+            if cfg!(not(feature = "bar")) && item.render_type.is_bar_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "bar".into(),
+                    },
+                });
+            }
+            // Without the `field` feature the renderer draws no field or RGB
+            // image, so it refuses them by name (#620).
+            if cfg!(not(feature = "field")) && item.render_type.is_field_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "field".into(),
+                    },
+                });
+            }
+            // Without the `radial` feature the renderer draws no radar
+            // polygon, so it refuses them by name (#620).
+            if cfg!(not(feature = "radial")) && item.render_type.is_radial_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "radial".into(),
+                    },
+                });
+            }
+            // Without the `molecule` feature the renderer draws no molecule
+            // or cartoon, so it refuses them by name (#620).
+            if cfg!(not(feature = "molecule")) && item.render_type.is_molecule_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "molecule".into(),
+                    },
+                });
+            }
+            // Without the `vector` feature the renderer draws no vector
+            // field or streamlines, so it refuses them by name (#620).
+            if cfg!(not(feature = "vector")) && item.render_type.is_vector_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "vector".into(),
+                    },
+                });
+            }
+            // Without the `errorbar` feature the renderer draws no error bar,
+            // so it refuses a series with them by name (#620).
+            if cfg!(not(feature = "errorbar")) && item.render_type.draws_error_bars() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "errorbar".into(),
+                    },
+                });
+            }
+            // Without the `parallel` feature the renderer draws no parallel
+            // coordinates, so it refuses such a series by name (#620).
+            if cfg!(not(feature = "parallel")) && item.render_type.is_parallel_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "parallel".into(),
+                    },
+                });
+            }
+            // Without the `ternary` feature the renderer draws no ternary
+            // series, so it refuses one by name (#620).
+            if cfg!(not(feature = "ternary")) && item.render_type.is_ternary_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "ternary".into(),
+                    },
+                });
+            }
+            // Without the `hierarchy` feature the renderer draws no tree, so
+            // it refuses one by name (#620, #646).
+            if cfg!(not(feature = "hierarchy")) && item.render_type.is_hierarchy_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "hierarchy".into(),
+                    },
+                });
+            }
+            // Without the `tile_matrix` feature the renderer draws no tile
+            // matrix, so it refuses one by name (#620, #648).
+            if cfg!(not(feature = "tile_matrix")) && item.render_type.is_tile_matrix_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "tile_matrix".into(),
+                    },
+                });
+            }
+            // Without the `network` feature the renderer draws no edge
+            // series, so it refuses one by name (#669).
+            if cfg!(not(feature = "network")) && item.render_type.is_network_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "network".into(),
+                    },
+                });
+            }
+            // Without the `polygon` feature the renderer draws no polygon
+            // series, so it refuses one by name (#650).
+            if cfg!(not(feature = "polygon")) && item.render_type.is_polygon_kind() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "polygon".into(),
+                    },
+                });
+            }
+            // Without the `ribbon` feature the renderer draws no ribbon, so
+            // it refuses one by name (#649).
+            if cfg!(not(feature = "ribbon")) && item.render_type.ribbon().is_some() {
+                return Err(ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field: "render_type",
+                    kind: crate::RuleKind::FeatureDisabled {
+                        feature: "ribbon".into(),
+                    },
+                });
+            }
             // A composed kind draws only the combinations it has a form for.
             let composition = match &item.render_type {
                 DataRenderType::Xy(xy) => xy.validate_rule(),
-                DataRenderType::Field(field) => field.validate_rule(),
+                DataRenderType::Field(field) if cfg!(feature = "field") => field.validate_rule(),
                 _ => Ok(()),
             };
             composition.map_err(|reason| ConfigError {
@@ -339,7 +707,7 @@ impl Config {
             })?;
         }
         type Rule = fn(&Config, &[SeriesConfig]) -> Result<(), crate::RuleKind>;
-        let rules: [(&'static str, Rule); 15] = [
+        let rules: [(&'static str, Rule); 26] = [
             ("category_bars", Config::validate_category_bars),
             ("box_plots", Config::validate_box_plots),
             ("range_bars", Config::validate_range_bars),
@@ -347,14 +715,25 @@ impl Config {
             ("radar", Config::validate_radar),
             ("ternary", Config::validate_ternary_series),
             ("parallel", Config::validate_parallel_series),
+            ("tree", Config::validate_tree_series),
             ("energy_levels", Config::validate_energy_levels),
             ("tri_mesh", Config::validate_tri_mesh_series),
+            ("polygons", Config::validate_polygon_series),
+            ("fish", Config::validate_fish_series),
+            ("edges", Config::validate_edge_series),
+            ("molecule", Config::validate_molecule_series),
+            ("cartoon", Config::validate_cartoon_series),
             ("feynman", Config::validate_feynman),
             ("view_3d", Config::validate_view3d_series),
             ("hexagonal", Config::validate_hexagonal_series),
+            ("diagonal", Config::validate_diagonal_series),
             ("rgb_image", Config::validate_rgb_image_series),
             ("line_offsets", Config::validate_line_offsets),
+            ("pixel_offset", Config::validate_pixel_offsets),
             ("monotonic", Config::validate_monotonic_series),
+            ("ribbon", Config::validate_ribbon_series),
+            ("tile_matrix", Config::validate_tile_matrix_series),
+            ("category_order", Config::validate_category_order_series),
         ];
         for (field, rule) in rules {
             if let Err(reason) = rule(self, series) {
@@ -372,6 +751,96 @@ impl Config {
                     field: "polar",
                     kind: reason,
                 })?;
+            self.validate_series_on_genomic(item)
+                .map_err(|(field, reason)| ConfigError {
+                    series_id: Some(item.series_id.clone()),
+                    field,
+                    kind: reason,
+                })?;
+        }
+        Ok(())
+    }
+
+    /// Whether `item`'s x and y are placed on a genomic axis (#645): the
+    /// parent's `bottom_x` and `left_y`, which an overlay's series follow
+    /// while the overlay links that axis. An overlay's own axes are never
+    /// genomic (validation refuses them).
+    pub fn genomic_axes_of(
+        &self,
+        item: &SeriesConfig,
+    ) -> [Option<&crate::genomic::GenomicAxis>; 2] {
+        let overlay = self
+            .overlays
+            .iter()
+            .find(|overlay| overlay.series.iter().any(|id| *id == item.series_id));
+        let (link_x, link_y) = overlay.map_or((true, true), |o| (o.link_x, o.link_y));
+        [
+            self.bottom_x.genomic.as_ref().filter(|_| link_x),
+            self.left_y.genomic.as_ref().filter(|_| link_y),
+        ]
+    }
+
+    /// Whether `item` can be drawn on this chart's genomic axes; always
+    /// `Ok` on a chart without one. A genomic axis needs the series'
+    /// segment column for it, and any other axis refuses one. Markers,
+    /// lines and their fills are drawn on a genomic axis, a line or fill on
+    /// one genomic axis only (its stroke has vertex slots for one segment
+    /// column). Range bars run along a genomic value axis, from the row's
+    /// start to its end in the row's segment, on a position axis that is
+    /// not genomic, without value labels. Every other kind is refused by
+    /// name.
+    pub(crate) fn validate_series_on_genomic(
+        &self,
+        item: &SeriesConfig,
+    ) -> Result<(), (&'static str, crate::RuleKind)> {
+        if let Some(ribbon) = item.render_type.ribbon() {
+            return self.validate_ribbon_on_genomic(item, ribbon);
+        }
+        let [x, y] = self.genomic_axes_of(item);
+        for (field, axis, column) in [
+            ("x_segment_column", x, &item.x_segment_column),
+            ("y_segment_column", y, &item.y_segment_column),
+        ] {
+            match (axis, column) {
+                (Some(_), None) => {
+                    return Err((field, crate::RuleKind::GenomicSegmentColumnMissing));
+                }
+                (None, Some(_)) => {
+                    return Err((field, crate::RuleKind::GenomicSegmentColumnUnused));
+                }
+                _ => {}
+            }
+        }
+        if x.is_none() && y.is_none() {
+            return Ok(());
+        }
+        if let DataRenderType::RangeBars(bars) = &item.render_type {
+            // A gene model or a band: the values run along the genomic axis
+            // in the row's segment; the bars' position axis is a track.
+            let layer = self.layer_of_series(&item.series_id);
+            let horizontal = self.bar_groups_of(layer).direction
+                == crate::data_config::CategoryBarDirection::Horizontal;
+            let position = if horizontal { y } else { x };
+            if position.is_some() {
+                return Err(("render_type", crate::RuleKind::GenomicRangeBarPosition));
+            }
+            if !bars.labels.text.is_empty() {
+                return Err(("labels", crate::RuleKind::GenomicRangeBarLabels));
+            }
+            return Ok(());
+        }
+        let DataRenderType::Xy(xy) = &item.render_type else {
+            return Err(("render_type", crate::RuleKind::GenomicSeriesKind));
+        };
+        if xy.errors.is_some() || xy.stem.is_some() {
+            return Err(("render_type", crate::RuleKind::GenomicSeriesKind));
+        }
+        if xy.line.is_some() && x.is_some() && y.is_some() {
+            return Err(("render_type", crate::RuleKind::GenomicLineTwoAxes));
+        }
+        // A line on stacked rows would join rows (#668).
+        if xy.line.is_some() && x.is_some_and(|x| x.rows.is_some()) {
+            return Err(("render_type", crate::RuleKind::GenomicRowLine));
         }
         Ok(())
     }
@@ -391,8 +860,9 @@ impl Config {
     }
 
     /// Whether `item` can be drawn on this chart's polar axes; always `Ok`
-    /// on a chart without them. Points, lines, radar series and category
-    /// bars (as a rose, #133) are; a polar arc interpolation needs a
+    /// on a chart without them. Points, lines, radar series, category
+    /// bars (as a rose, #133) and range bars (as annular sectors, #666) are;
+    /// a polar arc interpolation needs a
     /// linearly interpolated line, since a step draws chords.
     pub(crate) fn validate_series_on_polar(
         &self,
@@ -429,7 +899,7 @@ impl Config {
                 }
                 None
             }
-            DataRenderType::RgbImage(_) => {
+            DataRenderType::RgbImage(_) | DataRenderType::ChannelImage(_) => {
                 return Err(crate::RuleKind::PolarImage);
             }
             DataRenderType::Vector(_) => {
@@ -438,8 +908,21 @@ impl Config {
             DataRenderType::BoxPlot(_) => {
                 return Err(crate::RuleKind::PolarBoxPlot);
             }
-            DataRenderType::RangeBars(_) => {
-                return Err(crate::RuleKind::PolarRangeBars);
+            // Annular sectors (#666): the body only. A whisker, a
+            // connector, a progress split or a label has no polar form.
+            DataRenderType::RangeBars(bars) => {
+                if bars.errors.is_some() {
+                    return Err(crate::RuleKind::BarErrorsPolar);
+                }
+                if bars.whiskers.is_some()
+                    || bars.connector.is_some()
+                    || bars.progress.is_some()
+                    || (bars.labels.placement != crate::data_config::CategoryBarLabels::None
+                        && !bars.labels.text.is_empty())
+                {
+                    return Err(crate::RuleKind::PolarRangeBars);
+                }
+                None
             }
             DataRenderType::RangeLinks(_) => {
                 return Err(crate::RuleKind::PolarRangeLinks);
@@ -450,11 +933,28 @@ impl Config {
             DataRenderType::Parallel(_) => {
                 return Err(crate::RuleKind::PolarParallel);
             }
+            // A circular tree (#646): its rules are `validate_tree_series`'.
+            DataRenderType::Tree(_) => None,
             DataRenderType::EnergyLevels(_) => {
                 return Err(crate::RuleKind::PolarEnergyLevels);
             }
             DataRenderType::TriMesh(_) => {
                 return Err(crate::RuleKind::PolarTriMesh);
+            }
+            DataRenderType::Polygons(_) => {
+                return Err(crate::RuleKind::PolarPolygons);
+            }
+            DataRenderType::Fish(_) => {
+                return Err(crate::RuleKind::FishCoordinates);
+            }
+            DataRenderType::Edges(_) => {
+                return Err(crate::RuleKind::EdgeCoordinates);
+            }
+            DataRenderType::Molecule(_) => {
+                return Err(crate::RuleKind::MoleculeNeedsView3d);
+            }
+            DataRenderType::Cartoon(_) => {
+                return Err(crate::RuleKind::CartoonNeedsView3d);
             }
             DataRenderType::Feynman(_) => {
                 return Err(crate::RuleKind::PolarFeynman);
@@ -464,6 +964,12 @@ impl Config {
             }
             DataRenderType::Ternary(_) => {
                 return Err(crate::RuleKind::PolarTernary);
+            }
+            // Ribbons along the angle axis (#649), checked with the
+            // ribbon rules.
+            DataRenderType::Ribbon(_) => None,
+            DataRenderType::TileMatrix(_) => {
+                return Err(crate::RuleKind::TileMatrixChart);
             }
         };
         if line == Some(false)
@@ -494,8 +1000,15 @@ mod tests {
             x_column: "x".into(),
             y_column: "y".into(),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
+            highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
                 scatter: Some(DataScatterStyleConfig {
+                    outline_color: None,
+                    outline_width: None,
+                    ground: None,
                     point_color: Color::BLACK,
                     point_shape: ScatterShape::CircleFilled,
                     point_size: 3.0,
@@ -685,6 +1198,9 @@ mod tests {
                 mode: FillMode::Continuous,
                 shading: Shading::Flat,
                 opacity: 1.0,
+                cell_border: None,
+                cell_gaps: None,
+                outlined_cells: None,
             }),
             contour: contour.then(|| ContourConfig {
                 levels: vec![0.5],
@@ -693,6 +1209,7 @@ mod tests {
                 labels: None,
             }),
             surface: None,
+            projection: crate::data_config::FieldProjection::Grid,
         });
         series
     }
@@ -721,6 +1238,232 @@ mod tests {
             config.validate_series_on_polar(&polar_field(GridLayout::Edges, false)),
             Err(crate::RuleKind::PolarHeatmapPolygonGrid)
         );
+    }
+
+    fn genomic() -> crate::genomic::GenomicAxis {
+        crate::genomic::GenomicAxis::new(vec![
+            crate::genomic::GenomicSegment::new("chr1", 248_956_422.0),
+            crate::genomic::GenomicSegment::new("chr2", 242_193_529.0),
+        ])
+        .with_gap_fraction(0.02)
+    }
+
+    fn on_genomic_x(id: &str) -> SeriesConfig {
+        scatter(id).with_x_segment_column(Some("chrom".into()))
+    }
+
+    /// #645: a genomic axis is a linear `bottom_x` or `left_y` of a
+    /// rectangular chart, or a polar chart's angle axis, and its table is
+    /// checked.
+    #[test]
+    fn a_genomic_axis_is_held_to_its_rules() {
+        let with = |edit: &dyn Fn(&mut Config)| {
+            let mut config = crate::defaults::config();
+            edit(&mut config);
+            config.validate_chart().map_err(|e| (e.field, e.kind))
+        };
+        assert_eq!(with(&|c| c.bottom_x.genomic = Some(genomic())), Ok(()));
+        assert_eq!(with(&|c| c.left_y.genomic = Some(genomic())), Ok(()));
+        assert_eq!(
+            with(&|c| c.top_x.genomic = Some(genomic())),
+            Err(("top_x", crate::RuleKind::GenomicAxisPlacement))
+        );
+        assert_eq!(
+            with(&|c| {
+                c.overlays.push(crate::defaults::overlay_layer());
+                c.overlays[0].y_axis.genomic = Some(genomic());
+            }),
+            Err(("overlays.y_axis", crate::RuleKind::GenomicAxisPlacement))
+        );
+        assert_eq!(
+            with(&|c| {
+                c.bottom_x.genomic = Some(genomic());
+                c.bottom_x.scale = AxisScale::Logarithmic;
+            }),
+            Err(("bottom_x", crate::RuleKind::GenomicAxisScale))
+        );
+        assert_eq!(
+            with(&|c| c.bottom_x.genomic = Some(genomic().with_gap_fraction(1.5))),
+            Err(("bottom_x", crate::RuleKind::GenomicGapFraction))
+        );
+        assert_eq!(
+            with(&|c| c.bottom_x.genomic = Some(genomic().with_order(Some(vec![0, 0].into())))),
+            Err(("bottom_x", crate::RuleKind::GenomicOrder))
+        );
+        // The stylized draw styles have no genomic entries.
+        assert_eq!(
+            with(&|c| {
+                c.bottom_x.genomic = Some(genomic());
+                c.draw_style = crate::config::DrawStyle::Sketch(crate::defaults::sketch_options());
+            }),
+            Err(("draw_style", crate::RuleKind::GenomicDrawStyle))
+        );
+        // The angle axis of a polar chart winds the genome; its radius
+        // axis cannot.
+        assert_eq!(
+            with(&|c| {
+                c.bottom_x.genomic = Some(genomic());
+                c.set_polar(Some(crate::defaults::polar_options()));
+            }),
+            Ok(())
+        );
+        assert_eq!(
+            with(&|c| {
+                c.left_y.genomic = Some(genomic());
+                c.set_polar(Some(crate::defaults::polar_options()));
+            }),
+            Err(("left_y", crate::RuleKind::GenomicAxisPlacement))
+        );
+        // Stacked rows (#668): bottom_x of a rectangular chart only.
+        let rows = || {
+            let row = crate::genomic::GenomicRow::new("A", vec![0]);
+            genomic().with_rows(Some(vec![row].into()))
+        };
+        assert_eq!(with(&|c| c.bottom_x.genomic = Some(rows())), Ok(()));
+        assert_eq!(
+            with(&|c| c.left_y.genomic = Some(rows())),
+            Err(("left_y", crate::RuleKind::GenomicRows))
+        );
+        assert_eq!(
+            with(&|c| {
+                c.bottom_x.genomic = Some(rows());
+                c.set_polar(Some(crate::defaults::polar_options()));
+            }),
+            Err(("bottom_x", crate::RuleKind::GenomicRows))
+        );
+    }
+
+    /// #645: a series names a segment column exactly for each genomic axis
+    /// it is placed on, and only the kinds drawn there are accepted.
+    #[test]
+    fn a_series_names_a_segment_column_for_each_genomic_axis() {
+        let mut config = crate::defaults::config();
+        config.bottom_x.genomic = Some(genomic());
+        assert_eq!(config.validate_series(&[on_genomic_x("a")]), Ok(()));
+        let error = config.validate_series(&[scatter("a")]).unwrap_err();
+        assert_eq!(
+            (error.field, error.kind),
+            (
+                "x_segment_column",
+                crate::RuleKind::GenomicSegmentColumnMissing
+            )
+        );
+        let stray = on_genomic_x("a").with_y_segment_column(Some("c".into()));
+        let error = config.validate_series(&[stray]).unwrap_err();
+        assert_eq!(
+            (error.field, error.kind),
+            (
+                "y_segment_column",
+                crate::RuleKind::GenomicSegmentColumnUnused
+            )
+        );
+        // An overlay that does not link x places its series on its own x.
+        config.overlays.push(crate::defaults::overlay_layer());
+        config.overlays[0].link_x = false;
+        config.overlays[0].series = vec!["b".into()];
+        assert_eq!(
+            config.validate_series(&[on_genomic_x("a"), scatter("b")]),
+            Ok(())
+        );
+        // A line is drawn on one genomic axis, not on two: its stroke has
+        // vertex slots for one segment column.
+        let mut line = on_genomic_x("l");
+        if let DataRenderType::Xy(xy) = &mut line.render_type {
+            xy.line = Some(crate::defaults::data_line_style_config());
+        }
+        assert_eq!(config.validate_series(std::slice::from_ref(&line)), Ok(()));
+        let mut two = config.clone();
+        two.left_y.genomic = two.bottom_x.genomic.clone();
+        let line = line.with_y_segment_column(Some("c".into()));
+        let error = two.validate_series(&[line]).unwrap_err();
+        assert_eq!(
+            (error.field, error.kind),
+            ("render_type", crate::RuleKind::GenomicLineTwoAxes)
+        );
+        let mut vector = on_genomic_x("v");
+        vector.render_type = DataRenderType::Streamlines(StreamlineSeries {
+            line: crate::defaults::data_line_style_config(),
+            arrows: None,
+            color_map: None,
+        });
+        let error = config.validate_series(&[vector]).unwrap_err();
+        assert_eq!(
+            (error.field, error.kind),
+            ("render_type", crate::RuleKind::GenomicSeriesKind)
+        );
+    }
+
+    /// #645: range bars run along a genomic value axis (vertical bars on a
+    /// genomic y, horizontal ones on a genomic x), never across one, and
+    /// draw no value labels there.
+    #[cfg(feature = "bar")]
+    #[test]
+    fn range_bars_run_along_a_genomic_axis() {
+        use crate::data_config::{BarGroups, CategoryBarDirection, RangeBarSeries};
+        let bars = |id: &str| {
+            let mut s = scatter(id);
+            let mut b = RangeBarSeries::new(crate::color::Color::rgb(0.2, 0.4, 0.8), "start");
+            // A numeric track axis: one track per slot.
+            b.slot_width = Some(1.0);
+            s.render_type = DataRenderType::RangeBars(b);
+            s
+        };
+        let mut config = crate::defaults::config();
+        config.left_y.genomic = Some(genomic());
+        let vertical = bars("v").with_y_segment_column(Some("chrom".into()));
+        assert_eq!(
+            config.validate_series(std::slice::from_ref(&vertical)),
+            Ok(())
+        );
+        let mut labelled = vertical.clone();
+        if let DataRenderType::RangeBars(b) = &mut labelled.render_type {
+            b.labels.text = vec!["BRCA1".into()];
+        }
+        let error = config.validate_series(&[labelled]).unwrap_err();
+        assert_eq!(
+            (error.field, error.kind),
+            ("labels", crate::RuleKind::GenomicRangeBarLabels)
+        );
+        // Horizontal bars on a genomic y: the position axis is genomic.
+        let mut across = config.clone();
+        across.bar_groups = Some(BarGroups {
+            direction: CategoryBarDirection::Horizontal,
+            ..crate::defaults::bar_groups()
+        });
+        let error = across.validate_series(&[vertical]).unwrap_err();
+        assert_eq!(
+            (error.field, error.kind),
+            ("render_type", crate::RuleKind::GenomicRangeBarPosition)
+        );
+        across.left_y.genomic = None;
+        across.bottom_x.genomic = Some(genomic());
+        let horizontal = bars("h").with_x_segment_column(Some("chrom".into()));
+        assert_eq!(across.validate_series(&[horizontal]), Ok(()));
+    }
+
+    /// #645: the segment table and the segment columns round-trip, and a
+    /// document without them writes neither.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn a_genomic_document_round_trips() {
+        let mut config = crate::defaults::config();
+        let plain = serde_json::to_string(&config).unwrap();
+        assert!(!plain.contains("genomic"));
+        assert!(
+            !serde_json::to_string(&scatter("a"))
+                .unwrap()
+                .contains("segment")
+        );
+        config.bottom_x.genomic = Some(genomic().with_order(Some(vec![1, 0].into())));
+        let series = vec![on_genomic_x("a")];
+        let config_json = serde_json::to_string(&config).unwrap();
+        let series_json = serde_json::to_string(&series).unwrap();
+        let config_back: Config = serde_json::from_str(&config_json).unwrap();
+        let series_back: Vec<SeriesConfig> = serde_json::from_str(&series_json).unwrap();
+        assert_eq!(config_back, config);
+        assert_eq!(series_back, series);
+        assert_eq!(serde_json::to_string(&config_back).unwrap(), config_json);
+        assert_eq!(serde_json::to_string(&series_back).unwrap(), series_json);
     }
 
     /// A polar heatmap document has no new key: it parses and re-serializes
@@ -761,6 +1504,25 @@ mod tests {
 mod error_tests {
     use super::ConfigError;
     use crate::RuleKind;
+
+    /// Energy levels and Feynman diagrams are drawn from the configuration,
+    /// so they refuse a row set to highlight by name (#651).
+    #[test]
+    #[cfg(all(feature = "helpers", feature = "energy_levels", feature = "feynman"))]
+    fn cpu_drawn_series_refuse_highlighted_rows() {
+        let config = crate::Config::default();
+        for series in [
+            crate::SeriesConfig::energy_levels("e", crate::defaults::energy_level_series()),
+            crate::SeriesConfig::feynman("d", crate::defaults::feynman_series()),
+        ] {
+            let linked = series.with_highlight_rows(Some("rows".into()));
+            let error = config
+                .validate_series(&[linked])
+                .expect_err("highlighted rows are refused");
+            assert_eq!(error.field(), "highlight_rows");
+            assert_eq!(error.kind(), &RuleKind::HighlightRowsNotDrawn);
+        }
+    }
 
     #[test]
     fn a_public_validator_names_its_field_and_keeps_the_rule() {
@@ -817,4 +1579,10 @@ mod error_tests {
             "the layout needs 120.5 px across but the chart area has 100 px"
         );
     }
+}
+
+/// Whether `degrees` is a text angle a chart draws (#819): finite and
+/// within `-90..=90`.
+pub(crate) fn text_angle_in_range(degrees: f32) -> bool {
+    degrees.is_finite() && (-90.0..=90.0).contains(&degrees)
 }

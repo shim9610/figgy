@@ -7,14 +7,28 @@ use super::*;
 /// typed pick reads the kernels from the same route (#327).
 #[derive(Clone, Copy)]
 pub(super) enum DataPickRoute {
+    #[cfg(feature = "bar")]
     Histogram,
+    #[cfg(feature = "bar")]
     BoxPlot,
+    #[cfg(feature = "bar")]
     RangeBars,
+    #[cfg(feature = "bar")]
     RangeLinks,
+    #[cfg(feature = "bar")]
     CategoryBars,
+    /// A ribbon series' links (#649).
+    #[cfg(feature = "ribbon")]
+    Ribbon,
+    #[cfg(feature = "tile_matrix")]
+    TileMatrix,
     Parallel,
+    /// A tree series' nodes (#646).
+    Tree,
     Vector,
     Mesh,
+    /// A polygon series' polygons (#650).
+    Polygon,
     /// A field or contour; a series that draws neither (a line, a
     /// scatter) answers through the point pick only.
     Field,
@@ -22,22 +36,39 @@ pub(super) enum DataPickRoute {
 
 impl DataPickRoute {
     pub(super) fn of(primitives: EffectiveSeriesPrimitives) -> Self {
+        // Without the `bar` feature no series is a bar kind (#620).
+        #[cfg(feature = "bar")]
         if primitives.bar {
-            Self::Histogram
+            return Self::Histogram;
         } else if primitives.box_plot {
-            Self::BoxPlot
+            return Self::BoxPlot;
         } else if primitives.range_bars {
-            Self::RangeBars
+            return Self::RangeBars;
         } else if primitives.range_links {
-            Self::RangeLinks
+            return Self::RangeLinks;
         } else if primitives.category_bars {
-            Self::CategoryBars
-        } else if primitives.parallel {
+            return Self::CategoryBars;
+        }
+        #[cfg(feature = "ribbon")]
+        if primitives.ribbon {
+            return Self::Ribbon;
+        }
+        // Without the `tile_matrix` feature no series is a tile matrix.
+        #[cfg(feature = "tile_matrix")]
+        if primitives.tile_matrix {
+            return Self::TileMatrix;
+        }
+        // Without the `parallel` feature no series is a parallel one (#620).
+        if cfg!(feature = "parallel") && primitives.parallel {
             Self::Parallel
+        } else if primitives.tree {
+            Self::Tree
         } else if primitives.vector {
             Self::Vector
         } else if primitives.mesh || primitives.mesh_contour {
             Self::Mesh
+        } else if primitives.polygon {
+            Self::Polygon
         } else {
             Self::Field
         }
@@ -50,15 +81,27 @@ impl DataPickRoute {
     ) -> crate::gpu_data_pick::DataPickKernelSet {
         use crate::gpu_data_pick::{DataPickKernel as K, DataPickKernelSet as Set};
         match self {
+            #[cfg(feature = "bar")]
             Self::Histogram => Set::EMPTY.with(K::Histogram),
+            #[cfg(feature = "bar")]
             Self::BoxPlot if primitives.violin => Set::EMPTY.with(K::BoxPlot).with(K::Violin),
+            #[cfg(feature = "bar")]
             Self::BoxPlot => Set::EMPTY.with(K::BoxPlot),
+            #[cfg(feature = "bar")]
             Self::RangeBars => Set::EMPTY.with(K::RangeBar),
+            #[cfg(feature = "bar")]
             Self::RangeLinks => Set::EMPTY.with(K::RangeLink),
+            #[cfg(feature = "bar")]
             Self::CategoryBars => Set::EMPTY.with(K::CategoryBar),
+            #[cfg(feature = "ribbon")]
+            Self::Ribbon => Set::EMPTY.with(K::Ribbon),
+            #[cfg(feature = "tile_matrix")]
+            Self::TileMatrix => Set::EMPTY.with(K::TileMatrix),
             Self::Parallel => Set::EMPTY.with(K::Parallel),
+            Self::Tree => Set::EMPTY.with(K::Tree),
             Self::Vector => Set::EMPTY.with(K::VectorCell),
             Self::Mesh => Set::EMPTY.with(K::TriMesh),
+            Self::Polygon => Set::EMPTY.with(K::Polygon),
             Self::Field if primitives.field || primitives.contour => {
                 Set::EMPTY.with(K::FieldContour).with(K::FieldCell)
             }
@@ -78,6 +121,7 @@ impl Renderer {
         config: &Config,
         display_config: &Config,
         series: &[SeriesConfig],
+        #[cfg_attr(not(feature = "bar"), allow(unused_variables))] slots: BarSlotScope<'_>,
         cfg: &SeriesConfig,
         scale: f32,
     ) -> Result<Option<data_render::CategoryBarData>> {
@@ -86,6 +130,7 @@ impl Renderer {
             pool.handle_for(id)
                 .ok_or_else(|| FiggyError::UnknownColumn { id: id.into() })
         };
+        #[cfg(feature = "bar")]
         if primitives.category_bars
             && let Some(bars) = cfg.render_type.category_bars()
         {
@@ -96,9 +141,10 @@ impl Renderer {
                 display_config,
                 group.clone(),
                 cfg,
+                slots,
                 scale,
                 |id| lookup(&self.pool, id),
-                |id| self.pool.slot(id).map(|slot| slot.min),
+                &self.pool,
             )?;
             let style_map = crate::renderer::style::category_bar_style_map(
                 &self.device,
@@ -127,6 +173,7 @@ impl Renderer {
             )
             .map(Some);
         }
+        #[cfg(feature = "bar")]
         if primitives.box_plot
             && let Some(boxes) = cfg.render_type.box_plot()
         {
@@ -136,6 +183,7 @@ impl Renderer {
                     effective_series_primitives(&config.draw_style, &s.render_type).box_plot
                 }),
                 cfg,
+                slots,
                 scale,
                 &self.pool,
                 |id| lookup(&self.pool, id),
@@ -162,6 +210,7 @@ impl Renderer {
             )
             .map(Some);
         }
+        #[cfg(feature = "bar")]
         if primitives.range_bars {
             let (data, _) = range_bar_data(
                 &self.device,
@@ -174,10 +223,34 @@ impl Renderer {
                     effective_series_primitives(&config.draw_style, &s.render_type).range_bars
                 }),
                 cfg,
+                slots,
                 scale,
                 |id| lookup(&self.pool, id),
             )?;
             return Ok(Some(data));
+        }
+        // A flow node series' names (#678) read its ribbon group 3.
+        #[cfg(feature = "ribbon")]
+        if primitives.ribbon
+            && cfg
+                .render_type
+                .ribbon()
+                .is_some_and(|ribbon| ribbon.flow_labels().is_some())
+        {
+            let ribbon = crate::renderer::series::ribbon_data(
+                &self.device,
+                &self.gpu_ledger,
+                &self.category_bar_data_bgl,
+                &self.per_point_style_map_bgl,
+                self.pool.buffer(),
+                &self.pool,
+                display_config,
+                cfg,
+                &|id| series.iter().find(|s| s.series_id == id),
+                scale,
+                |id| lookup(&self.pool, id),
+            )?;
+            return Ok(Some(ribbon.data));
         }
         if primitives.line && cfg.render_type.radar().is_some() {
             let pool_buffer = self.pool.buffer().clone();
@@ -340,7 +413,7 @@ impl Renderer {
         id: ChartId,
         request: GpuPickRequest,
     ) -> Result<crate::GpuDataPickTicket> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         if self
             .chart_states
             .get(&id)
@@ -385,7 +458,7 @@ impl Renderer {
                     |config, series, display_config, styles, layer| {
                         self.typed_pick_encode(
                             (config, series, display_config, styles, layer),
-                            &state.series,
+                            (&state.config, &state.series, state.ink_view.as_ref()),
                             request,
                             (id, desired, labels),
                         )
@@ -394,7 +467,36 @@ impl Renderer {
             });
         self.chart_states = states;
         let (encoded, cpu, layer) = match typed? {
-            TypedPick::Surface(ticket) => return Ok(ticket),
+            TypedPick::Surface(ticket) => {
+                // A 3D chart's molecules (#560) and cartoons (#562) are not
+                // in its ID render: they answer through the inked
+                // nearest-datum pick.
+                let molecules: Vec<String> = self
+                    .chart_states
+                    .get(&id)
+                    .map(|state| {
+                        state
+                            .series
+                            .iter()
+                            .filter(|cfg| {
+                                cfg.render_type.molecule().is_some()
+                                    || cfg.render_type.cartoon().is_some()
+                            })
+                            .map(|cfg| cfg.series_id.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if molecules.is_empty() {
+                    return Ok(ticket);
+                }
+                let point = self.pick_chart_inked(id, request)?;
+                return Ok(
+                    ticket.with_molecules(crate::gpu_data_pick::SurfaceMoleculePick {
+                        point,
+                        molecules,
+                    }),
+                );
+            }
             TypedPick::Encoded {
                 encoded,
                 cpu,
@@ -436,7 +538,7 @@ impl Renderer {
             &[Option<super::surface_pick::PickStyle3d>],
             crate::LayerRef,
         ),
-        all_series: &[SeriesConfig],
+        (chart, all_series, ink_view): (&Config, &[SeriesConfig], Option<&ChartView>),
         given: GpuPickRequest,
         (id, desired, labels): (ChartId, RenderRevision, ValueLabelSource),
     ) -> Result<TypedPick> {
@@ -454,19 +556,20 @@ impl Renderer {
                 .map(TypedPick::Surface);
         }
         let data_bundle = self.picker.ready_data_bundle()?;
-        if data_bundle.set == ShaderSet::Basic && config_needs_full_shaders(display_config) {
+        if data_bundle.set < config_shader_set(display_config) {
             return Err(FiggyError::internal(
-                "a chart with an axis break, a probability axis or polar coordinates is picked with the full shaders",
+                "a chart with an axis break, a probability or Web Mercator axis or polar coordinates is picked with a shader set that holds them",
             ));
         }
         let encoded = self.encode_typed_layer(
             (id, layer, desired),
             config,
             series,
+            BarSlotScope::Declared(chart, all_series),
             display_config,
             request,
             moved,
-            labels,
+            (labels, ink_view),
         )?;
         Ok(TypedPick::Encoded {
             encoded,
@@ -486,10 +589,11 @@ impl Renderer {
         (id, layer, desired): (ChartId, crate::LayerRef, RenderRevision),
         config: &Config,
         series: &[SeriesConfig],
+        slots: BarSlotScope<'_>,
         display_config: &Config,
         request: GpuPickRequest,
         moved: [f32; 2],
-        labels: ValueLabelSource,
+        (labels, ink_view): (ValueLabelSource, Option<&ChartView>),
     ) -> Result<crate::gpu_data_pick::EncodedDataPick> {
         // `desired` is read by the caller: the registry is lent while a
         // typed pick encodes (#443).
@@ -507,8 +611,14 @@ impl Renderer {
         let prepared = match self.picker.reusable_typed_pick(&key) {
             Some(prepared) => prepared,
             None => {
-                let data_series =
-                    self.typed_layer_series(config, series, display_config, request, labels)?;
+                let data_series = self.typed_layer_series(
+                    config,
+                    series,
+                    slots,
+                    display_config,
+                    request,
+                    (labels, ink_view),
+                )?;
                 let data_bundle = self.picker.ready_data_bundle()?;
                 let prepared =
                     data_bundle.prepare(&mut self.picker.data_kernels, &self.pool, data_series)?;
@@ -547,14 +657,17 @@ impl Renderer {
     }
 
     /// Every series' typed geometry and value labels of one layer, for
-    /// [`Self::encode_typed_layer`] to prepare.
+    /// [`Self::encode_typed_layer`] to prepare. The ink view lends its
+    /// genomic start table to range bars, the only family here that reads it.
+    #[cfg_attr(not(feature = "bar"), allow(unused_variables))]
     fn typed_layer_series(
         &mut self,
         config: &Config,
         series: &[SeriesConfig],
+        slots: BarSlotScope<'_>,
         display_config: &Config,
         request: GpuPickRequest,
-        labels: ValueLabelSource,
+        (labels, ink_view): (ValueLabelSource, Option<&ChartView>),
     ) -> Result<Vec<crate::gpu_data_pick::GpuDataPickSeries>> {
         let mut data_series = Vec::new();
         // One entry per series and one per series' value labels.
@@ -575,41 +688,67 @@ impl Renderer {
 
             let primitives = effective_series_primitives(&config.draw_style, &cfg.render_type);
             match DataPickRoute::of(primitives) {
+                #[cfg(feature = "bar")]
                 DataPickRoute::Histogram => {
                     self.histogram_data_pick(request, cfg, paint_order, &mut data_series)?;
                 }
+                #[cfg(feature = "bar")]
                 DataPickRoute::BoxPlot => self.box_plot_data_pick(
                     &config,
                     &display_config,
                     &series,
+                    slots,
                     request,
                     cfg,
                     paint_order,
                     primitives,
                     &mut data_series,
                 )?,
+                #[cfg(feature = "bar")]
                 DataPickRoute::RangeBars => self.range_bar_data_pick(
-                    &config,
-                    &display_config,
+                    (&config, &display_config, ink_view),
                     &series,
+                    slots,
                     request,
                     cfg,
                     paint_order,
                     &mut data_series,
                 )?,
+                #[cfg(feature = "bar")]
                 DataPickRoute::RangeLinks => self.range_link_data_pick(
                     &config,
                     &display_config,
                     &series,
+                    slots,
                     request,
                     cfg,
                     paint_order,
                     &mut data_series,
                 )?,
+                #[cfg(feature = "bar")]
                 DataPickRoute::CategoryBars => self.category_bar_data_pick(
                     &config,
                     &display_config,
                     &series,
+                    slots,
+                    request,
+                    cfg,
+                    paint_order,
+                    &mut data_series,
+                )?,
+                #[cfg(feature = "ribbon")]
+                DataPickRoute::Ribbon => self.ribbon_data_pick(
+                    &display_config,
+                    ink_view,
+                    request,
+                    &series,
+                    cfg,
+                    paint_order,
+                    &mut data_series,
+                )?,
+                #[cfg(feature = "tile_matrix")]
+                DataPickRoute::TileMatrix => self.tile_matrix_data_pick(
+                    &display_config,
                     request,
                     cfg,
                     paint_order,
@@ -618,8 +757,18 @@ impl Renderer {
                 DataPickRoute::Parallel => {
                     self.parallel_data_pick(&display_config, cfg, paint_order, &mut data_series)?;
                 }
+                DataPickRoute::Tree => {
+                    self.tree_data_pick(request, cfg, paint_order, &mut data_series)?;
+                }
                 DataPickRoute::Vector => {
-                    self.vector_data_pick(&config, request, cfg, paint_order, &mut data_series)?;
+                    self.vector_data_pick(
+                        &config,
+                        series,
+                        request,
+                        cfg,
+                        paint_order,
+                        &mut data_series,
+                    )?;
                 }
                 DataPickRoute::Mesh => self.mesh_data_pick(
                     &config,
@@ -629,6 +778,9 @@ impl Renderer {
                     primitives,
                     &mut data_series,
                 )?,
+                DataPickRoute::Polygon => {
+                    self.polygon_data_pick(request, cfg, paint_order, &mut data_series)?;
+                }
                 DataPickRoute::Field => self.field_data_pick(
                     &config,
                     &display_config,
@@ -661,6 +813,7 @@ impl Renderer {
                 &config,
                 &display_config,
                 &series,
+                slots,
                 cfg,
                 request.display_scale,
             )?
@@ -792,8 +945,7 @@ impl Renderer {
                             });
                             if !bodies
                                 || display_config.view_3d().is_some()
-                                || (set == ShaderSet::Basic
-                                    && config_needs_full_shaders(display_config))
+                                || set < config_shader_set(display_config)
                             {
                                 return Ok(None);
                             }
@@ -803,10 +955,11 @@ impl Renderer {
                                 (id, layer, desired),
                                 config,
                                 series,
+                                BarSlotScope::Declared(&state.config, &state.series),
                                 display_config,
                                 request,
                                 moved,
-                                labels,
+                                (labels, state.ink_view.as_ref()),
                             )
                             .map(Some)
                         },
@@ -936,7 +1089,14 @@ enum TypedPick {
 /// chart's first on-screen prepare it would hit nothing. A chart of body,
 /// field and mesh series answers its typed hits without the ink.
 fn typed_pick_reads_ink(config: &Config, series: &[SeriesConfig]) -> bool {
-    // A 3D chart is picked by its ID render, which reads no ink.
+    // A 3D chart is picked by its ID render, which reads no ink, but its
+    // molecules (#560) and cartoons (#562) are picked by the ink and their
+    // nearest datum.
+    if config.view_3d().is_some() {
+        return series.iter().any(|cfg| {
+            cfg.render_type.molecule().is_some() || cfg.render_type.cartoon().is_some()
+        });
+    }
     config.view_3d().is_none()
         && series.iter().any(|cfg| {
             let primitives = effective_series_primitives(&config.draw_style, &cfg.render_type);
@@ -955,10 +1115,73 @@ fn series_data_pick_kernels(
 ) -> crate::gpu_data_pick::DataPickKernelSet {
     let primitives = effective_series_primitives(&panel.draw_style, &cfg.render_type);
     let mut needed = DataPickRoute::of(primitives).kernels(primitives);
+    // Range bars on a genomic value axis pick through their genomic entry
+    // (#645).
+    #[cfg(feature = "bar")]
+    if primitives.range_bars {
+        use crate::gpu_data_pick::{DataPickKernel as K, DataPickKernelSet as Set};
+        // On a polar chart the bars are sectors, through the polar entries
+        // (#666).
+        let polar = panel.polar().is_some();
+        if crate::renderer::device::series_on_genomic_axis(cfg) {
+            needed = Set::EMPTY.with(if polar {
+                K::RangeBarPolarGenomic
+            } else {
+                K::RangeBarGenomic
+            });
+        } else if polar {
+            needed = Set::EMPTY.with(K::RangeBarPolar);
+        } else if cfg
+            .render_type
+            .range_bars()
+            .is_some_and(|bars| bars.errors.is_some())
+        {
+            // Bars with error bars pick through their own entries (#902).
+            needed = Set::EMPTY.with(K::RangeBarErrors);
+        }
+    }
+    #[cfg(feature = "bar")]
+    if primitives.category_bars
+        && cfg
+            .render_type
+            .category_bars()
+            .is_some_and(|bars| bars.errors.is_some())
+    {
+        use crate::gpu_data_pick::{DataPickKernel as K, DataPickKernelSet as Set};
+        needed = Set::EMPTY.with(K::CategoryBarErrors);
+    }
+    // A ribbon along a genomic axis picks through its genomic entry
+    // (#649).
+    #[cfg(feature = "ribbon")]
+    if primitives.ribbon && crate::renderer::device::ribbon_on_genomic_axis(cfg) {
+        use crate::gpu_data_pick::{DataPickKernel as K, DataPickKernelSet as Set};
+        needed = Set::EMPTY.with(K::RibbonGenomic);
+    }
+    // A heat map with a cell style picks its cells through its own entry
+    // (#827), so a plain heat map's kernel compiles none of it.
+    if primitives.field
+        && crate::renderer::series::extract_field_fill(&cfg.render_type)
+            .is_some_and(|fill| fill.has_cell_style())
+    {
+        use crate::gpu_data_pick::{DataPickKernel as K, DataPickKernelSet as Set};
+        needed = Set::EMPTY.with(K::FieldContour).with(K::FieldCellStyle);
+    }
+    // A flow series (#678) picks through the flow ribbon module.
+    #[cfg(feature = "ribbon")]
+    if primitives.ribbon && crate::renderer::device::ribbon_is_flow(cfg) {
+        use crate::gpu_data_pick::{DataPickKernel as K, DataPickKernelSet as Set};
+        needed = Set::EMPTY.with(K::RibbonFlow);
+    }
+    // A flow node series' names (#678) sit on its ribbon nodes.
     let placed = primitives.category_bars
         || primitives.box_plot
         || primitives.range_bars
-        || (primitives.line && cfg.render_type.radar().is_some());
+        || (primitives.line && cfg.render_type.radar().is_some())
+        || (primitives.ribbon
+            && cfg
+                .render_type
+                .ribbon()
+                .is_some_and(|r| r.flow_labels().is_some()));
     // Each label kind has its own kernel (#626).
     if placed
         && labelled(cfg)

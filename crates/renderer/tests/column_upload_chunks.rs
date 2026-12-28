@@ -864,7 +864,7 @@ fn a_state_that_does_not_hold_against_the_staged_columns_changes_nothing() {
 }
 
 #[test]
-fn without_a_state_the_kept_series_must_hold_against_the_new_columns() {
+fn without_a_state_a_kept_hexagonal_series_takes_any_coordinates() {
     use renderer::data_config::{
         FieldFillConfig, FieldSeries, FillMode, GridLayout, MatrixOrientation, MatrixRef, Shading,
     };
@@ -905,21 +905,20 @@ fn without_a_state_the_kept_series_must_hold_against_the_new_columns() {
     let revision = renderer.column_revision("hx");
     let series = renderer.chart(chart).unwrap().series().to_vec();
 
-    // A hexagonal lattice needs uniform coordinates: the kept series
-    // refuses the new hx, and nothing changes.
+    // A hexagonal lattice's uniform coordinates are checked on the GPU
+    // when the grid is drawn (#692), not by the upload: the kept series
+    // takes a non-uniform hx, and its draws report it.
     let uploads = vec![staged(&renderer, "hx", &[1.0, 2.0, 4.0], revision)];
-    let result = renderer
+    renderer
         .chart_mut(chart)
-        .and_then(|mut chart| chart.commit_column_uploads(uploads, None));
-    assert!(
-        matches!(result, Err(FiggyError::InvalidSeriesConfig { ref series_id, .. }) if series_id == "hex"),
-        "{result:?}"
-    );
-    assert_eq!(renderer.column_revision("hx"), revision);
-    assert_eq!(renderer.pool().slot("hx").unwrap().max, 3.0);
+        .expect("a non-uniform lattice commits")
+        .commit_column_uploads(uploads, None)
+        .expect("a non-uniform lattice commits");
+    assert_eq!(renderer.pool().slot("hx").unwrap().max, 4.0);
     assert_eq!(renderer.chart(chart).unwrap().series(), series.as_slice());
 
-    // A uniform one holds.
+    // A uniform one holds as before.
+    let revision = renderer.column_revision("hx");
     let uploads = vec![staged(&renderer, "hx", &[2.0, 4.0, 6.0], revision)];
     renderer
         .chart_mut(chart)

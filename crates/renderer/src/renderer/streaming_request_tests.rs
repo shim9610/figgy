@@ -15,6 +15,10 @@ mod overlay_layers;
 #[path = "range_link_readiness_tests.rs"]
 mod range_link_readiness;
 
+#[cfg(feature = "network")]
+#[path = "edge_readiness_tests.rs"]
+mod edge_readiness;
+
 #[path = "subplot_tests.rs"]
 mod subplots;
 
@@ -432,10 +436,11 @@ fn mapped_style_upload_reserves_meta_budget_and_preserves_retry_ticket() {
         })
         .collect();
     let before = r.gpu_memory_usage();
-    // Three one-row hi/lo upload pairs consume 48B. The mapped lookup
-    // requires another 16B; the 63B ceiling must reject before staging.
+    // Three one-row uploads consume 144B: staging and work each hold a
+    // 16-byte header (#630) and a pair per column. The mapped lookup
+    // requires another 16B; the 159B ceiling must reject before staging.
     assert!(
-        r.set_memory_budget(Some(before.total_bytes() + 63))
+        r.set_memory_budget(Some(before.total_bytes() + 159))
             .is_none()
     );
     assert!(matches!(
@@ -447,7 +452,7 @@ fn mapped_style_upload_reserves_meta_budget_and_preserves_retry_ticket() {
     assert_eq!(r.gpu_memory_usage(), before);
     assert_eq!(r.stream_request_columns(ticket).unwrap().len(), 3);
     assert!(
-        r.set_memory_budget(Some(before.total_bytes() + 64))
+        r.set_memory_budget(Some(before.total_bytes() + 160))
             .is_none()
     );
     let submission = r
@@ -1042,7 +1047,7 @@ fn packed_view_pick_reduces_across_bounded_submission_batches() {
 fn packed_view_redraw_matches_exact_stream_pixels_after_zoom() {
     let _font_registration = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let x = [0.3, 0.3, -5.0, -5.0, 0.7, 0.7, 0.8, 0.8].to_vec();
     let y = [0.5, 2.0, 2.0, -5.0, -5.0, 0.5, 0.5, 2.0].to_vec();
     let bindings = [
@@ -1201,7 +1206,7 @@ fn zero_configured_view_limit_disables_candidate_without_changing_stream_draw() 
 fn packed_view_combined_errorbar_redraw_matches_exact_stream_pixels() {
     let _font_registration = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let x = vec![0.3, 0.4, -0.1, 0.6, 0.7, 0.8, 0.9, 1.0];
     let y = vec![0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0];
     let e = vec![0.1, 0.1, 0.5, 0.1, 0.1, 0.1, 0.1, 0.1];
@@ -2400,9 +2405,9 @@ fn renderer_queue_completion_reclaims_only_completed_ticket() {
     r.service_stream_requests();
     // B is still recorded, not submitted. A's callback cannot reclaim it.
     wait_stream_slots(&mut r, 1);
-    assert_eq!(r.stream_request_usage(), (1, 1, 64));
+    assert_eq!(r.stream_request_usage(), (1, 1, 128));
     r.service_stream_requests();
-    assert_eq!(r.stream_request_usage(), (1, 1, 64));
+    assert_eq!(r.stream_request_usage(), (1, 1, 128));
     let index_b = r.queue_stream_recording(tb, commands_b).unwrap();
     r.cancel_chart_stream(b).unwrap();
     r.device
@@ -2611,7 +2616,7 @@ fn a_stream_draw_that_gains_an_axis_break_is_refused() {
     ];
     r.submit_chart_stream_draw(ticket, &inputs, &view, &target)
         .unwrap();
-    assert_eq!(r.shader_set(), ShaderSet::Basic);
+    assert_eq!(r.pipelines.shaders.set, AssemblySet::Basic);
 
     let mut broken = config.clone();
     broken.left_y.breaks = Some(
@@ -2645,7 +2650,7 @@ fn a_stream_draw_that_gains_an_axis_break_is_refused() {
         view: &broken_view,
     }];
     let _ = r.prepare_registered_mixed(&panels);
-    assert_eq!(r.shader_set(), ShaderSet::Full);
+    assert_eq!(r.pipelines.shaders.set, AssemblySet::Full);
     // Without the break the chart streams again.
     r.set_chart_config(a, config).unwrap();
     r.begin_chart_stream_draw(a, &view, &target, 1).unwrap();
@@ -2749,9 +2754,9 @@ fn renderer_queue_rejects_cancelled_recording_without_releasing_its_reservation(
     let (commands, chunk) = record_upload(&mut r, ticket, "a");
     r.cancel_chart_stream(a).unwrap();
     assert!(r.queue_stream_recording(ticket, commands).is_err());
-    assert_eq!(r.stream_request_usage(), (0, 1, 64));
+    assert_eq!(r.stream_request_usage(), (0, 1, 128));
     r.service_stream_requests();
-    assert_eq!(r.stream_request_usage(), (0, 1, 64));
+    assert_eq!(r.stream_request_usage(), (0, 1, 128));
     drop(chunk);
     r.discard_stream_recording(ticket).unwrap();
     assert_eq!(r.stream_request_usage(), (0, 0, 0));
@@ -2797,7 +2802,7 @@ fn pending_requests_are_chart_scoped_and_consume_shared_capacity() {
         r.request_stream_columns(jb, &ranges("b")).unwrap(),
         StreamRequestStatus::Backpressure
     ));
-    assert_eq!(r.stream_request_usage(), (2, 2, 128));
+    assert_eq!(r.stream_request_usage(), (2, 2, 256));
     assert_eq!(
         r.gpu_memory_usage(),
         before,
@@ -2806,7 +2811,7 @@ fn pending_requests_are_chart_scoped_and_consume_shared_capacity() {
     r.cancel_chart_stream(a).unwrap();
     assert!(r.stream_request_columns(ta).is_err());
     assert_eq!(r.stream_request_columns(tb).unwrap()[1].column, "b");
-    assert_eq!(r.stream_request_usage(), (1, 1, 64));
+    assert_eq!(r.stream_request_usage(), (1, 1, 128));
     request(&mut r, jb, "b");
 }
 
@@ -3038,7 +3043,7 @@ fn rejected_mutations_and_bad_payloads_preserve_valid_requests() {
     r.cancel_chart_stream(a).unwrap();
     assert_eq!(
         r.stream_request_usage().2,
-        64,
+        128,
         "recorded commands retain their reservation after cancel"
     );
     drop(encoder);
@@ -3178,7 +3183,7 @@ fn late_gpu_completion_releases_only_its_recording_after_chart_cancel() {
             &mut encoder_b,
         )
         .unwrap();
-    assert_eq!(r.stream_request_usage(), (1, 2, 128));
+    assert_eq!(r.stream_request_usage(), (1, 2, 256));
 
     let ra = r.submit_stream_recording(ta).unwrap();
     r.queue.submit([encoder_a.finish()]);
@@ -3203,11 +3208,11 @@ fn late_gpu_completion_releases_only_its_recording_after_chart_cancel() {
     assert!(done_a.load(Ordering::Acquire));
     assert!(done_b.load(Ordering::Acquire));
     r.complete_stream_submission(ra).unwrap();
-    assert_eq!(r.stream_request_usage(), (1, 1, 64));
+    assert_eq!(r.stream_request_usage(), (1, 1, 128));
     assert!(r.complete_stream_submission(ra).is_err());
-    assert_eq!(r.stream_request_usage(), (1, 1, 64));
+    assert_eq!(r.stream_request_usage(), (1, 1, 128));
     r.cancel_chart_stream(b).unwrap();
-    assert_eq!(r.stream_request_usage(), (0, 1, 64));
+    assert_eq!(r.stream_request_usage(), (0, 1, 128));
     r.complete_stream_submission(rb).unwrap();
     assert_eq!(r.stream_request_usage(), (0, 0, 0));
     r.end_gpu_frame();
@@ -3266,13 +3271,15 @@ fn renderer_budget_rejection_keeps_ticket_retryable_without_gpu_allocation() {
     assert!(r.streaming_sources["a"].statistics_cache.covered.is_empty());
     assert!(r.stream_request_columns(ticket).is_ok());
     assert!(
-        r.set_memory_budget(Some(before.total_bytes() + 64))
+        r.set_memory_budget(Some(before.total_bytes() + 128))
             .is_none()
     );
     let chunk = r
         .accept_stream_columns(ticket, &inputs, &mut encoder)
         .unwrap();
-    assert_eq!(chunk.charged_bytes(), 64);
+    // Two two-row columns: a 16-byte header (#630) and two pairs each,
+    // in staging and work.
+    assert_eq!(chunk.charged_bytes(), 128);
     assert_eq!(
         r.streaming_sources["x"].statistics_cache.covered,
         vec![0..2]
@@ -3801,6 +3808,51 @@ fn public_column_source_step_owns_cursor_and_never_requires_encoded_payloads() {
     assert_eq!(y.furthest_start.get(), 6);
     r.cancel_streaming_chart(chart_id).unwrap();
     assert_eq!(r.streaming_usage().active_charts, 0);
+}
+
+// A streamed chunk with a finite value outside f32's range fails as a
+// failed source write does, and nothing is drawn from it (#609).
+#[test]
+fn a_streamed_value_outside_f32_fails_the_chunk() {
+    let (mut r, chart_id, _) = renderer(2);
+    let config = r.chart_config(chart_id).unwrap().clone();
+    let view = r
+        .create_chart_view(
+            &Chart::new(config.clone()),
+            config.chart_area.0,
+            crate::ViewOptions::new(),
+        )
+        .unwrap();
+    r.begin_streaming_chart(
+        chart_id,
+        &view,
+        crate::StreamingChartOptions {
+            size: (320, 240),
+            clear_color: Color::WHITE,
+            max_primitives_per_chunk: 2,
+        },
+    )
+    .unwrap();
+    let x: Vec<f64> = (0..8).map(f64::from).collect();
+    let mut y = x.clone();
+    y[1] = 1e300;
+    let bindings = [
+        crate::StreamSourceBinding {
+            id: "x",
+            revision: 1,
+            source: crate::StreamColumnSource::Scalar(&x),
+        },
+        crate::StreamSourceBinding {
+            id: "a",
+            revision: 1,
+            source: crate::StreamColumnSource::Scalar(&y),
+        },
+    ];
+    assert!(matches!(
+        r.stream_chart_step(chart_id, &view, &bindings),
+        Err(FiggyError::InvalidStreamSource { id, .. }) if id == "a"
+    ));
+    r.cancel_streaming_chart(chart_id).unwrap();
 }
 
 #[test]
@@ -5576,7 +5628,7 @@ fn progressive_fit_releases_resources_across_repeated_cancel_and_refit() {
 fn fitted_stream_two_passes_reveal_exact_chunks_before_completion() {
     let _font_registration = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     use std::cell::RefCell;
     struct Observed {
         column: Vec<f32>,
@@ -5794,7 +5846,7 @@ fn fitted_stream_two_passes_reveal_exact_chunks_before_completion() {
 fn initial_fit_rescales_earlier_points_with_logarithmic_and_inverted_axes() {
     let _font_registration = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for (logarithmic, inverted) in [(false, false), (false, true), (true, false), (true, true)] {
         let (mut r, chart, _) = renderer(2);
         let mut config = r.chart_config(chart).unwrap().clone();
@@ -5965,7 +6017,7 @@ fn explicit_chart_restore_supersedes_pending_stream_fit() {
 fn packed_view_resize_reuses_rows_and_matches_fresh_stream() {
     let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for markers in [false, true] {
         let (mut r, id, _) = renderer(2);
         if markers {
@@ -6124,7 +6176,7 @@ fn packed_view_resize_reuses_rows_and_matches_fresh_stream() {
 fn completed_stream_grid_toggle_recomposes_without_source_replay() {
     let _fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for cache in [false, true] {
         let (mut r, id, _) = renderer(2);
         let mut config = r.chart_config(id).unwrap().clone();
@@ -6215,7 +6267,7 @@ fn completed_stream_grid_toggle_recomposes_without_source_replay() {
 fn progressive_replay_styled_fit_finishes_exactly_and_cancel_retires_snapshots() {
     let font = crate::text_render::FONT_REGISTRATION_TEST_LOCK
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for style in [
         DrawStyle::Sketch(Default::default()),
         DrawStyle::Milkyway(Default::default()),

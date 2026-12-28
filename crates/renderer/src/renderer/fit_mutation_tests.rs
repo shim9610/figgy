@@ -54,6 +54,8 @@ fn series_extent(r: &mut Renderer, series: &SeriesConfig) -> SeriesExtent {
     // out (#234). The twin takes the box itself, over `at` where a vertex
     // has one; only the places of unplaced vertices come from the
     // product's layout (`positions`, which the model's layout tests cover).
+    // A build without the `feynman` feature refuses the series (#620).
+    #[cfg(feature = "feynman")]
     if let Some(diagram) = series.render_type.feynman() {
         let layout = diagram
             .has_unplaced()

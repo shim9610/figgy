@@ -5,11 +5,12 @@ use super::*;
 
 /// Shared transform uniform for scatter / line / errorbar shaders.
 ///
-/// 304 bytes (eight `vec2<f32>` fields, one `array<vec4<f32>, 3>` at
+/// 320 bytes (eight `vec2<f32>` fields, one `array<vec4<f32>, 3>` at
 /// offset 64, stride 16, two polar `vec4<f32>` at 112 and 128, two
 /// ternary `vec4<f32>` at 144 and 160, the break table
-/// `array<vec4<f32>, 6>` at 176, its `vec4<f32>` info at 272 and the
-/// probability scale codes at 288, WGSL uniform layout). Pixel sizes (point radius, cap half-length) live in
+/// `array<vec4<f32>, 6>` at 176, its `vec4<f32>` info at 272, the
+/// probability scale codes at 288 and the marker window at 304, WGSL
+/// uniform layout). Pixel sizes (point radius, cap half-length) live in
 /// [`PrimitiveStyle`]; shaders convert them to NDC via `pixel_to_ndc`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -71,18 +72,57 @@ pub struct ScatterTransform {
     /// the identity.
     pub break_info: [f32; 4], // offset 272
     /// Probability axes (#209): `(code x, code y, 0, 0)`, 0 for a linear or
-    /// logarithmic axis, 1 normal, 2 Weibull, 3 logistic
-    /// (`probability_code`). On a probability axis `scale_log` is 0 and
-    /// `data_min` / `data_max` hold `F⁻¹` of the axis bounds.
-    pub scale_prob: [f32; 4], // offset 288 → 304 byte
+    /// logarithmic axis, 1 normal, 2 Weibull, 3 logistic, 4 Web Mercator
+    /// (#699, `probability_code`). On a probability axis `scale_log` is 0
+    /// and `data_min` / `data_max` hold `F⁻¹` of the axis bounds; on a Web
+    /// Mercator axis they hold the bounds' latitudes.
+    pub scale_prob: [f32; 4], // offset 288
+    /// Where a marker's centre must lie for the marker to be drawn when
+    /// the chart draws markers whole past the plot edge (#895,
+    /// `Config::clip_markers`): `(x0, y0, x1, y1)` in the panel's NDC, the
+    /// data area or the piece this transform draws. All zero (`x1 <= x0`)
+    /// keeps every marker, clipped by the scissor as before.
+    pub marker_window: [f32; 4], // offset 304 → 320 byte
+}
+
+/// The marker window of [`ScatterTransform`] that keeps every marker
+/// (#895): the chart clips them at the plot edge.
+pub const NO_MARKER_WINDOW: [f32; 4] = [0.0; 4];
+
+impl ScatterTransform {
+    /// The marker window (#895) of the band `[x0, x1, y0, y1]` of the data
+    /// area, as fractions in the shader's `t`, in this transform's panel
+    /// NDC, widened by a thousandth of a pixel so a marker exactly at an
+    /// axis end stays inside it. The band is placed by the unshifted map
+    /// of a `Panels` axis: a piece's own transform moves its samples there.
+    pub(crate) fn marker_window_of(&self, band: [f64; 4]) -> [f32; 4] {
+        let ndc = |f: f64, axis: usize| {
+            (f * f64::from(self.data_to_panel_scale[axis])
+                + f64::from(self.data_to_panel_offset[axis]))
+                * 2.0
+                - 1.0
+        };
+        let slack = |axis: usize| f64::from(self.pixel_to_ndc[axis]) * 1e-3;
+        [
+            (ndc(band[0], 0) - slack(0)) as f32,
+            (ndc(band[2], 1) - slack(1)) as f32,
+            (ndc(band[1], 0) + slack(0)) as f32,
+            (ndc(band[3], 1) + slack(1)) as f32,
+        ]
+    }
 }
 
 /// The probability codes of a chart with no probability axis.
 #[cfg(any(test, feature = "test-internals"))]
 pub const NO_PROBABILITY: [f32; 4] = [0.0; 4];
 
+/// The shader's scale code of a Web Mercator axis (#699): `data_min` /
+/// `data_max` hold the latitudes of the axis bounds in degrees, and the
+/// shader places a value relative to the lower bound.
+pub(crate) const MERCATOR_CODE: f32 = 4.0;
+
 /// The shader's code for `scale` (`Transform.scale_prob`): 0 for a linear
-/// or logarithmic axis, 1 normal, 2 Weibull, 3 logistic.
+/// or logarithmic axis, 1 normal, 2 Weibull, 3 logistic, 4 Web Mercator.
 pub(crate) fn probability_code(scale: &crate::config::AxisScale) -> f32 {
     use crate::config::{AxisScale, ProbabilityScale};
     match scale {
@@ -90,6 +130,7 @@ pub(crate) fn probability_code(scale: &crate::config::AxisScale) -> f32 {
         AxisScale::Probability(ProbabilityScale::Normal) => 1.0,
         AxisScale::Probability(ProbabilityScale::Weibull) => 2.0,
         AxisScale::Probability(ProbabilityScale::Logistic) => 3.0,
+        AxisScale::WebMercator => MERCATOR_CODE,
         // #551: a variant this renderer does not know; covered by
         // `AxisScale::ALL`. No probability transform.
         _ => 0.0,
@@ -97,16 +138,44 @@ pub(crate) fn probability_code(scale: &crate::config::AxisScale) -> f32 {
 }
 
 impl ScatterTransform {
-    /// Whether a pipeline that reads this transform must be a full module
-    /// (`shader_assembly::ShaderSet::Full`, #299): either axis holds
-    /// cuts or has a probability scale, or the chart is polar. The basic
-    /// modules compile none of the three.
-    pub(crate) fn needs_full_shaders(&self) -> bool {
-        self.break_info[0] > 0.0
+    /// The lowest shader set a pipeline that reads this transform can be
+    /// (`shader_assembly::AssemblySet`, #299): [`AssemblySet::Mercator`]
+    /// when either axis has a Web Mercator scale, [`AssemblySet::Full`]
+    /// when either holds cuts or has a probability scale or the chart is
+    /// polar, [`AssemblySet::Basic`] otherwise.
+    ///
+    /// [`AssemblySet::Mercator`]: crate::shader_assembly::AssemblySet::Mercator
+    /// [`AssemblySet::Full`]: crate::shader_assembly::AssemblySet::Full
+    /// [`AssemblySet::Basic`]: crate::shader_assembly::AssemblySet::Basic
+    pub(crate) fn shader_set_needed(&self) -> crate::shader_assembly::AssemblySet {
+        use crate::shader_assembly::AssemblySet;
+        if self.scale_prob[0] == MERCATOR_CODE || self.scale_prob[1] == MERCATOR_CODE {
+            AssemblySet::Mercator
+        } else if self.break_info[0] > 0.0
             || self.break_info[1] > 0.0
             || self.scale_prob[0] > 0.5
             || self.scale_prob[1] > 0.5
             || self.polar_angle[0] > 0.5
+        {
+            AssemblySet::Full
+        } else {
+            AssemblySet::Basic
+        }
+    }
+}
+
+impl ScatterTransform {
+    /// This transform with everything it places moved by `offset_px` render
+    /// pixels, x right and y down (#903, `SeriesConfig::pixel_offset` times
+    /// the display or export scale). Only the panel offset moves: it is
+    /// applied after the axis map and the break remap (`axis_pair_to_t`),
+    /// so the move is the same number of pixels on every axis scale, broken
+    /// or not, and the marker window and every other field stay put. One
+    /// pixel of the target is `pixel_to_ndc / 2` of panel `t`; NDC y is up.
+    pub(crate) fn moved_by_px(mut self, offset_px: [f32; 2]) -> Self {
+        self.data_to_panel_offset[0] += offset_px[0] * self.pixel_to_ndc[0] * 0.5;
+        self.data_to_panel_offset[1] -= offset_px[1] * self.pixel_to_ndc[1] * 0.5;
+        self
     }
 }
 
@@ -307,6 +376,8 @@ pub fn scatter_transform_from_config(config: &Config) -> ScatterTransform {
         if log {
             let (min, max) = crate::chart::guarded_log_range(axis.min, axis.max);
             (to_log(min), to_log(max))
+        } else if prob == MERCATOR_CODE {
+            crate::layout::guarded_mercator_range(axis.min, axis.max)
         } else if prob > 0.0 {
             let (min, max) = crate::layout::guarded_probability_range(axis.min, axis.max);
             let forward = |p: f64| axis.scale.forward(p).unwrap_or(0.0);
@@ -359,6 +430,23 @@ pub fn scatter_transform_from_config(config: &Config) -> ScatterTransform {
 
     let (data_min_x, data_max_x) = orient_axis(data_min_x, data_max_x, config.bottom_x.inverted);
     let (data_min_y, data_max_y) = orient_axis(data_min_y, data_max_y, config.left_y.inverted);
+    // A Web Mercator axis (#699) holds its first bound's latitude and that
+    // plus the Mercator span between the bounds in degrees, computed here
+    // in f64: the shader places a value relative to the first bound, and
+    // the span is the `range` its callers form (`probability.wgsl`).
+    let mercator_span = |min: f64, max: f64, prob: f32| {
+        if prob != MERCATOR_CODE {
+            return max;
+        }
+        let forward = |v: f64| {
+            crate::config::AxisScale::WebMercator
+                .forward(v)
+                .unwrap_or(0.0)
+        };
+        min + (forward(max) - forward(min)).to_degrees()
+    };
+    let data_max_x = mercator_span(data_min_x, data_max_x, prob_x);
+    let data_max_y = mercator_span(data_min_y, data_max_y, prob_y);
     // A `Panels` axis maps at its first piece's linear map: `t` times the
     // piece scale, a range shortened by that factor from its start.
     // The axes' drawn lengths (#249): the data area's width and height.
@@ -377,7 +465,7 @@ pub fn scatter_transform_from_config(config: &Config) -> ScatterTransform {
     let (polar_angle, polar_extent) = transform_constants(config);
     let (ternary_lt, ternary_r) = ternary_constants(config, *ca, chart_w, chart_h);
     let (breaks, break_info) = break_constants(&config.bottom_x, &config.left_y, lens);
-    ScatterTransform {
+    let mut transform = ScatterTransform {
         data_min: [min_x_hi, min_y_hi],
         data_max: [max_x_hi, max_y_hi],
         data_min_lo: [min_x_lo, min_y_lo],
@@ -394,7 +482,15 @@ pub fn scatter_transform_from_config(config: &Config) -> ScatterTransform {
         breaks,
         break_info,
         scale_prob,
+        marker_window: NO_MARKER_WINDOW,
+    };
+    // Markers drawn whole past the plot edge (#895): a marker is kept
+    // where its centre lies in the data area. Only a rectangular chart
+    // takes the setting.
+    if !config.clips_markers() && matches!(config.coordinates(), ::model::Coordinates::Cartesian) {
+        transform.marker_window = transform.marker_window_of([0.0, 1.0, 0.0, 1.0]);
     }
+    transform
 }
 
 /// `(ternary_lt, ternary_r)` of [`ScatterTransform`] for `config`: the
@@ -426,7 +522,7 @@ pub(crate) fn ternary_constants(
 /// categorical one puts category `i` at `i / n` of the turn or the sector,
 /// its window `[0, n]`.
 pub(crate) fn transform_constants(config: &Config) -> ([f32; 4], [f32; 4]) {
-    let (Some(polar), Some(map), Some(geometry)) = (
+    let (Some(_), Some(map), Some(geometry)) = (
         config.polar(),
         config.polar_angle_map(),
         config.polar_geometry(),
@@ -439,7 +535,7 @@ pub(crate) fn transform_constants(config: &Config) -> ([f32; 4], [f32; 4]) {
             1.0,
             map.zero_radians as f32,
             map.radians_per_value as f32,
-            polar.inner_radius_fraction,
+            config.polar_inner_fraction(),
         ],
         [
             start as f32,

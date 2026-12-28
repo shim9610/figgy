@@ -28,6 +28,26 @@ pub(crate) const VALUE_LABEL_KIND_BARS: u32 = 0;
 pub(crate) const VALUE_LABEL_KIND_BOXES: u32 = 1;
 pub(crate) const VALUE_LABEL_KIND_RADAR: u32 = 2;
 pub(crate) const VALUE_LABEL_KIND_RANGE: u32 = 3;
+/// A flow node series' names (#678): one per node, placed from the node
+/// table of its ribbon group 3 (`value_label_place_flow`).
+pub(crate) const VALUE_LABEL_KIND_FLOW: u32 = 4;
+/// The ribbon lane table entries a flow node name reads
+/// (`value_label.wgsl`): the ribbon's own `RIBBON_LANE_FLOW_NODES`,
+/// `RIBBON_LANE_FLOW_NODE_COUNT`, `RIBBON_LANE_FLAGS`,
+/// `RIBBON_FLOW_NODE_WORDS`, `RIBBON_FLAG_ALONG_Y` and `RIBBON_FLAG_POLAR`,
+/// which `data_render/ribbon.rs` asserts equal.
+#[cfg(any(test, feature = "ribbon"))]
+pub(crate) const VALUE_LABEL_FLOW_LANE_NODES: u32 = 1;
+#[cfg(any(test, feature = "ribbon"))]
+pub(crate) const VALUE_LABEL_FLOW_LANE_NODE_COUNT: u32 = 2;
+#[cfg(any(test, feature = "ribbon"))]
+pub(crate) const VALUE_LABEL_FLOW_LANE_FLAGS: u32 = 10;
+#[cfg(any(test, feature = "ribbon"))]
+pub(crate) const VALUE_LABEL_FLOW_NODE_WORDS: u32 = 18;
+#[cfg(any(test, feature = "ribbon"))]
+pub(crate) const VALUE_LABEL_FLOW_ALONG_Y: u32 = 2;
+#[cfg(any(test, feature = "ribbon"))]
+pub(crate) const VALUE_LABEL_FLOW_POLAR: u32 = 256;
 /// A label's placement (`VALUE_LABEL_OUTSIDE` / `_INSIDE` / `_AUTO`).
 pub(crate) const VALUE_LABEL_OUTSIDE: u32 = 0;
 pub(crate) const VALUE_LABEL_INSIDE: u32 = 1;
@@ -107,7 +127,10 @@ pub struct ValueLabelParamsGpu {
     pub metrics: [f32; 4],
     /// The selection box colour, premultiplied.
     pub selection_color: [f32; 4],
-    /// `[stroke width px, padding px, 0, 0]`.
+    /// `[stroke width px, padding px, contrast ink, inside at the ring]`:
+    /// 1 when the series draws in contrast ink, and 1 when an automatic
+    /// rose wedge label that would reach past the ring reads inside its
+    /// wedge (#714).
     pub selection: [f32; 4],
     /// A radar series' `[visual gap px, 0, ray x, ray y]`
     /// ([`RadarLabelGroup`]).
@@ -254,6 +277,11 @@ pub(crate) fn value_label_kind(
             };
             shown.then_some((VALUE_LABEL_KIND_RADAR, labels.text.as_slice()))
         }
+        // A flow node series' names (#678).
+        DataRenderType::Ribbon(ribbon) => ribbon.flow_labels().and_then(|labels| {
+            (cfg!(feature = "ribbon") && labels.placement != CategoryBarLabels::None)
+                .then_some((VALUE_LABEL_KIND_FLOW, labels.text.as_slice()))
+        }),
         _ => None,
     };
     kind.filter(|(_, text)| text.iter().any(|t| !t.is_empty()))
@@ -262,7 +290,11 @@ pub(crate) fn value_label_kind(
 /// The placement of a label of a series [`value_label_kind`] accepted (of
 /// category `category_id`, which a range bar series' row labels have
 /// none of), or `None` when the label is hidden.
-fn label_placement(render_type: &DataRenderType, category_id: Option<&str>) -> Option<u32> {
+fn label_placement(
+    render_type: &DataRenderType,
+    category_id: Option<&str>,
+    index: usize,
+) -> Option<u32> {
     let category_id = category_id.unwrap_or_default();
     let bar_placement = |placement: CategoryBarLabels| match placement {
         CategoryBarLabels::None => None,
@@ -291,16 +323,24 @@ fn label_placement(render_type: &DataRenderType, category_id: Option<&str>) -> O
         DataRenderType::BoxPlot(BoxSeries {
             labels, overrides, ..
         }) => {
+            // On a numeric position axis an override names its box by row
+            // (#900).
             let placement = overrides
                 .as_deref()
                 .unwrap_or(&[])
                 .iter()
-                .find(|o| o.target.category_id == category_id)
+                .find(|o| match o.row {
+                    Some(row) => usize::try_from(row).is_ok_and(|row| row == index),
+                    None => o.target.category_id == category_id,
+                })
                 .and_then(|o| o.labels)
                 .unwrap_or(labels.placement);
             (placement != BoxPlotLabels::None).then_some(VALUE_LABEL_OUTSIDE)
         }
         DataRenderType::Radar(_) => Some(VALUE_LABEL_OUTSIDE),
+        DataRenderType::Ribbon(ribbon) => ribbon
+            .flow_labels()
+            .and_then(|labels| bar_placement(labels.placement)),
         _ => None,
     }
 }
@@ -318,14 +358,18 @@ fn selection_policy(scale: f32) -> ([f32; 4], f32, f32) {
 
 /// How many labels a series of `kind` with the strings `text` draws over
 /// `categories` (the series' axis in order): one per category that has a
-/// string, or for range bars one per string (a label per row, whatever
-/// the position axis), any number (#107 R11).
+/// string, or for range bars, and boxes on a numeric position axis (no
+/// categories, #900), one per string (a label per row), any number
+/// (#107 R11).
 pub(crate) fn value_label_count(
     kind: u32,
     text: &[String],
     categories: &[crate::config::Category],
 ) -> usize {
-    if kind == VALUE_LABEL_KIND_RANGE {
+    if kind == VALUE_LABEL_KIND_RANGE
+        || kind == VALUE_LABEL_KIND_FLOW
+        || (kind == VALUE_LABEL_KIND_BOXES && categories.is_empty())
+    {
         text.len()
     } else {
         categories.len().min(text.len())
@@ -336,8 +380,11 @@ pub(crate) fn value_label_count(
 /// its label count ([`value_label_count`]) at `scale` render pixels per
 /// logical pixel, and for a radar series its label group (`group`,
 /// [`RadarLabelGroup::NONE`] for the other kinds) and its contrast ink
-/// (`ink`, `None` for labels in their baked colour). The labels' cells are
+/// (`ink`, `None` for labels in their baked colour), and whether an
+/// automatic rose wedge label that would reach past the ring reads inside
+/// its wedge (`inside_at_ring`, #714). The labels' cells are
 /// [`value_label_cells`], one block per member of the group.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn value_label_params(
     kind: u32,
     count: usize,
@@ -346,13 +393,16 @@ pub(crate) fn value_label_params(
     scale: f32,
     group: &RadarLabelGroup,
     ink: Option<ValueLabelInk>,
+    inside_at_ring: bool,
 ) -> ValueLabelParamsGpu {
     let opaque = |c: crate::Color| [c.r, c.g, c.b, 1.0];
     let inks = ink.map_or([[0.0; 4]; 4], |ink| {
         [ink.dark, ink.light, ink.back, ink.base].map(opaque)
     });
     let gap = match kind {
-        VALUE_LABEL_KIND_BARS | VALUE_LABEL_KIND_RANGE => BAR_LABEL_GAP * scale,
+        VALUE_LABEL_KIND_BARS | VALUE_LABEL_KIND_RANGE | VALUE_LABEL_KIND_FLOW => {
+            BAR_LABEL_GAP * scale
+        }
         VALUE_LABEL_KIND_BOXES => BOX_LABEL_GAP * scale,
         _ => radar_label_gap(font_px, scale),
     };
@@ -367,7 +417,12 @@ pub(crate) fn value_label_params(
         ],
         metrics: [gap, atlas.baseline_px, font_px, scale],
         selection_color: color,
-        selection: [stroke, padding, if ink.is_some() { 1.0 } else { 0.0 }, 0.0],
+        selection: [
+            stroke,
+            padding,
+            if ink.is_some() { 1.0 } else { 0.0 },
+            if inside_at_ring { 1.0 } else { 0.0 },
+        ],
         radar: [group.visual_gap, 0.0, group.ray[0], group.ray[1]],
         ring: group.ring,
         ink_dark: inks[0],
@@ -428,7 +483,7 @@ pub(crate) fn value_label_cells(
         .map(|radar| radar_marker_reach(&radar) * scale);
     for (index, text) in text.iter().take(count).enumerate() {
         let category = categories.get(index).map(|c| c.id.as_str());
-        let placement = label_placement(render_type, category);
+        let placement = label_placement(render_type, category, index);
         let width = atlas.cells.get(index).map_or(0.0, |cell| cell.width);
         let cell = match placement {
             Some(placement) if !text.is_empty() => {
@@ -677,5 +732,8 @@ pub(crate) fn radar_label_params(
     params.members = group.count.max(1);
     params.mode = CATEGORY_BAR_MODE_GROUPED;
     params.scale = scale;
+    // The radar entries read no slot; the group's own, for a whole struct.
+    params.slot = params.member;
+    params.slots = params.members;
     params
 }

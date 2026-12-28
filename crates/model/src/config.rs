@@ -90,6 +90,7 @@ impl ChartTitleOptions {
     pub fn from_legacy_plain(title: &str, font: &str, label_size: f32, color: Color) -> Self {
         Self {
             text: RichText {
+                line_height_em: None,
                 segments: title.chars().map(crate::text::RichSegment::plain).collect(),
                 color,
                 font_size: label_size * 1.5,
@@ -804,6 +805,8 @@ impl ColorBarOptions {
             }
             // Refused on a colourbar axis (#209): no colour.
             AxisScale::Probability(_) => return None,
+            // Refused on a colourbar axis (#699).
+            AxisScale::WebMercator => return None,
         };
         let span = high - low;
         if span <= 0.0 {
@@ -861,6 +864,14 @@ pub struct Config {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub colorbar: Option<ColorBarOptions>,
+    /// The size legend (#798): sample markers explaining one series'
+    /// `point_size_map`, read from the series where it is drawn. `None`
+    /// (key absent in JSON) draws none.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub size_legend: Option<crate::size_legend::SizeLegend>,
     /// Chart-global render style. `Precise` (default, key absent in JSON) is
     /// identical to current rendering; every other variant is an opt-in
     /// stylized mode. No per-series mixing.
@@ -961,6 +972,21 @@ pub struct Config {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub plot_background: Option<crate::color::Color>,
+    /// Whether markers are clipped to the data area (#895). `None` (key
+    /// absent in JSON) and `Some(true)` clip them at its edge, as every
+    /// chart before the field. `Some(false)` draws a marker whose centre
+    /// lies inside the axis ranges whole, also the part that reaches past
+    /// the data area (into the axis band, or into a broken axis' gap), and
+    /// keeps a marker whose centre lies outside them hidden. Lines, fills,
+    /// error bars, value labels and every other mark stay clipped. Picks
+    /// and exports follow the drawing. Only a rectangular chart takes
+    /// `Some(false)`; overlay layers draw with their chart's value, a
+    /// subplot with its own.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub clip_markers: Option<bool>,
     /// A fill over the whole chart area, under everything else the chart
     /// draws (#265). `None` (key absent in JSON) leaves the chart area
     /// transparent, as every chart before the field: the host's clear colour
@@ -993,6 +1019,16 @@ pub struct Config {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub(crate) snap_to_guides: Option<bool>,
+    /// The tracks docked to this chart's sides when it is drawn as a
+    /// resolved panel (#647): logical pixels its decorations on each side
+    /// are moved out by, `[top, bottom, left, right]`. A display parameter
+    /// derived from the document's docks by [`Config::subplot_config`] and
+    /// the expansion, written only into those derived configs and never into
+    /// the document, which keeps all zero; never serialized. A document's
+    /// own config reads its docks from its subplot list instead
+    /// ([`Config::docked_band`]).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) docked_bands: crate::layout::DockedBands,
 }
 
 impl Config {
@@ -1187,6 +1223,12 @@ impl LayoutState {
 }
 
 impl Config {
+    /// Whether markers are clipped to the data area (#895): on unless the
+    /// document stores `"clip_markers": false` ([`Self::clip_markers`]).
+    pub fn clips_markers(&self) -> bool {
+        self.clip_markers != Some(false)
+    }
+
     /// Whether decoration drags snap to guides (#440): on unless the
     /// document stores `"snap_to_guides": false`.
     pub fn snaps_while_dragging(&self) -> bool {
@@ -1247,6 +1289,11 @@ impl Config {
 
     /// Multiply every **pixel-based visual dim** by `scale`. Data ranges, colors,
     /// and scale enums are untouched. For resolution-invariant high-DPI export.
+    ///
+    /// The result is a drawing at `scale`, not a document: its sizes may fall
+    /// outside the limits a document is validated against, such as the 6..160
+    /// px of an annotation text (#799). To show a document smaller or larger,
+    /// use a display or export scale, which scales after validation.
     pub fn scaled(&self, scale: f32) -> Self {
         let mut c = self.clone();
         c.scale_in_place(scale);
@@ -1270,6 +1317,7 @@ impl Config {
             legend,
             picked_data,
             colorbar,
+            size_legend,
             draw_style,
             // A ternary switch, a 3D camera (angles, a distance in box
             // half-diagonals, relative lengths) and the polar options hold
@@ -1286,12 +1334,21 @@ impl Config {
             // dimension.
             line_offsets: _,
             plot_background: _,
+            // A switch: not a dimension.
+            clip_markers: _,
             background: _,
             // Who owns the layout: set below.
             layout_state,
             // An interaction option: not a dimension.
             snap_to_guides: _,
+            // Pixels.
+            docked_bands,
         } = self;
+        for band in docked_bands.sides.iter_mut() {
+            *band *= s;
+        }
+        // The annulus is a fraction: not a dimension.
+        docked_bands.ring *= s;
         // A scaled config is a drawing of the layout at another scale (an
         // export, a display): it is drawn as it is, never fitted again at
         // the scaled size (#357), so 2x stays 1x scaled.
@@ -1389,6 +1446,9 @@ impl Config {
         *minor_y_width *= s;
 
         scale_legend_in_place(legend, s);
+        if let Some(size_legend) = size_legend.as_mut() {
+            scale_size_legend_in_place(size_legend, s);
+        }
 
         // Overlay layers carry their own axis and optional legend; both are
         // pixel-dimensioned like the parent's and scale by the same rules.
@@ -1429,8 +1489,14 @@ impl Config {
                 text_scale: _,
                 // Fractions of the parent's plot: a ratio.
                 anchor: _,
+                // Pixels.
+                dock,
             } = subplot;
             config.scale_in_place(s);
+            if let Some(dock) = dock.as_mut() {
+                dock.gap *= s;
+                dock.thickness *= s;
+            }
             if let Some(marker) = marker.as_mut() {
                 marker.line.width *= s;
             }
@@ -1457,10 +1523,16 @@ impl Config {
         // The gap between grouped bars is a pixel dim; the mode, the
         // direction and the group width (a fraction of the slot) are not.
         if let Some(crate::data_config::BarGroups {
+            stack_order: _,
             mode: _,
             direction: _,
             group_width: _,
             bar_gap,
+            // A switch, not a pixel dim.
+            across_layers: _,
+            // A value and a share of the slot, not pixel dims (#826).
+            baseline: _,
+            bar_gap_fraction: _,
         }) = bar_groups.as_mut()
         {
             *bar_gap *= s;
@@ -1599,17 +1671,34 @@ fn scale_axis_in_place(axis: &mut AxisOptions, s: f32) {
         categories: _,
         category_groups: _,
         category_window: _,
+        category_order: _,
         // A value of the perpendicular axis.
         cross_at: _,
         // A tick policy, not pixels.
         log_ticks: _,
+        log_base: _,
         // The gap and the mark are in pixels (#249).
         breaks,
         // Shown units, not pixels.
         unit: _,
         // A colour and a pattern of categories, not pixels.
         category_bands: _,
+        // Lengths in base pairs and a share of the axis, not pixels.
+        genomic: _,
+        // Values in data units; an own text's size is pixels, scaled
+        // below.
+        extra_ticks,
+        // Placements, not pixels (#797).
+        tick_place: _,
+        label_place: _,
+        title_place: _,
+        crossing_label: _,
     } = axis;
+    for tick in extra_ticks.iter_mut() {
+        if let Some(text) = &mut tick.text {
+            scale_rich_text(text, s);
+        }
+    }
     if let Some(AxisBreaks {
         ranges: _,
         style: _,
@@ -1642,6 +1731,7 @@ fn scale_axis_in_place(axis: &mut AxisOptions, s: f32) {
         format: _,
         significant_digits: _,
         clearance: _,
+        angle_degrees: _,
     } = label_style;
     *font_size *= s;
     *label_offset_x *= s;
@@ -1651,6 +1741,7 @@ fn scale_axis_in_place(axis: &mut AxisOptions, s: f32) {
         visible: _,
         offset_x,
         offset_y,
+        angle_degrees: _,
     } = title_option;
     scale_rich_text(text, s);
     *offset_x *= s;
@@ -1682,6 +1773,42 @@ fn scale_legend_in_place(legend: &mut crate::legend::Legend, s: f32) {
     scale_legend_inset(legend, s);
 }
 
+/// [`scale_legend_in_place`] for the size legend (#798). Its markers'
+/// radii come from the series' size map in logical pixels and are drawn at
+/// the scale the chrome is given, so nothing here holds them.
+fn scale_size_legend_in_place(legend: &mut crate::size_legend::SizeLegend, s: f32) {
+    let crate::size_legend::SizeLegend {
+        visible: _,
+        series_id: _,
+        title,
+        values: _,
+        count: _,
+        direction: _,
+        corner,
+        offset_x,
+        offset_y,
+        title_offset_x,
+        title_offset_y,
+        padding,
+        bg_color: _,
+        border_color: _,
+        color: _,
+        label_style,
+    } = legend;
+    *offset_x *= s;
+    *offset_y *= s;
+    *title_offset_x *= s;
+    *title_offset_y *= s;
+    *padding *= s;
+    scale_rich_text(title, s);
+    label_style.font_size *= s;
+    label_style.label_offset_x *= s;
+    label_style.label_offset_y *= s;
+    let (dx, dy) = legend_inset_shift(*corner, s);
+    *offset_x += dx;
+    *offset_y += dy;
+}
+
 /// The tick-label gap ([`crate::layout::LABEL_GAP`]) is a fixed pixel
 /// distance of the shared layout, not a config field, so scaling cannot
 /// multiply it. A scaled config moves the labels outward by the extra
@@ -1707,16 +1834,23 @@ fn scale_label_gap(axis: &mut AxisOptions, side: &Side, polar: bool, s: f32) {
 /// `(s − 1) × LEGEND_INSET` through its offset, as [`scale_label_gap`] does
 /// for tick labels.
 fn scale_legend_inset(legend: &mut crate::legend::Legend, s: f32) {
+    let (dx, dy) = legend_inset_shift(legend.corner, s);
+    legend.offset_x += dx;
+    legend.offset_y += dy;
+}
+
+/// The offset that makes up a legend box's fixed inset at scale `s`
+/// ([`scale_legend_inset`]), away from its corner.
+fn legend_inset_shift(corner: crate::legend::LegendCorner, s: f32) -> (f32, f32) {
     use crate::legend::LegendCorner;
     let extra = (s - 1.0) * crate::layout::LEGEND_INSET;
-    let (sx, sy) = match legend.corner {
+    let (sx, sy) = match corner {
         LegendCorner::TopLeft => (1.0, 1.0),
         LegendCorner::TopRight => (-1.0, 1.0),
         LegendCorner::BottomLeft => (1.0, -1.0),
         LegendCorner::BottomRight => (-1.0, -1.0),
     };
-    legend.offset_x += sx * extra;
-    legend.offset_y += sy * extra;
+    (sx * extra, sy * extra)
 }
 
 impl Config {
@@ -1760,6 +1894,12 @@ impl Config {
         if let Some(bar) = self.colorbar.as_mut() {
             let from = stored.and_then(|c| c.colorbar.as_ref());
             axis_text_sizes(&mut bar.axis, from.map(|b| &b.axis), s);
+        }
+        if let Some(legend) = self.size_legend.as_mut() {
+            let from = stored.and_then(|c| c.size_legend.as_ref());
+            rich_text_sizes(&mut legend.title, from.map(|l| &l.title), s);
+            legend.label_style.font_size =
+                from.map_or(legend.label_style.font_size, |l| l.label_style.font_size) * s;
         }
     }
 }
@@ -2568,5 +2708,6 @@ mod serde_tests {
         constellation_round_trips_with_inline_fields();
         milkyway_round_trips_with_inline_fields();
         super::category_axis_tests::categories_are_additive_on_the_wire();
+        super::category_axis_tests::a_cuts_minor_count_is_additive_on_the_wire();
     }
 }

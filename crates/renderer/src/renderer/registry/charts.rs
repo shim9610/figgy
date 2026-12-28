@@ -3,6 +3,107 @@
 use super::*;
 
 impl Renderer {
+    /// Move chart `chart`'s first typed data selection by `dx` along its
+    /// series and `dy` across series, and return whether it moved
+    /// ([`Config::step_selection`]). A point of a monotonic series (#271)
+    /// steps over the points its envelope keeps, in x order; `dy` moves it
+    /// to the previous or next monotonic series of the chart, at the kept
+    /// point nearest its index. Every other selection steps as
+    /// `Config::step_selection` steps it, over the registered column
+    /// lengths.
+    pub(crate) fn step_chart_selection(
+        &mut self,
+        chart: ChartId,
+        dx: i32,
+        dy: i32,
+    ) -> Result<bool> {
+        let result = self.step_chart_selection_unreported(chart, dx, dy);
+        self.reported(result)
+    }
+
+    fn step_chart_selection_unreported(
+        &mut self,
+        chart: ChartId,
+        dx: i32,
+        dy: i32,
+    ) -> Result<bool> {
+        self.check_device_and_pool()?;
+        let state = self
+            .chart_states
+            .get(&chart)
+            .ok_or(FiggyError::UnknownChart { id: chart })?;
+        let mut config = state.config.clone();
+        let selected = config
+            .picked_data
+            .as_ref()
+            .and_then(|s| s.refs.first())
+            .cloned();
+        let moved = match selected {
+            #[cfg(feature = "monotonic")]
+            Some(PickedDataRef::Point {
+                series_id,
+                point_index,
+                ..
+            }) if state
+                .series
+                .iter()
+                .any(|s| s.series_id == series_id && s.monotonic().is_some()) =>
+            {
+                let Some(next) =
+                    self.stepped_monotonic(&state.series, &series_id, point_index, dx, dy)
+                else {
+                    return Ok(false);
+                };
+                let Some(current) = config.picked_data.as_mut().and_then(|s| s.refs.first_mut())
+                else {
+                    return Ok(false);
+                };
+                if *current == next {
+                    return Ok(false);
+                }
+                *current = next;
+                true
+            }
+            _ => {
+                let pool = &self.pool;
+                let sources = &self.streaming_sources;
+                config
+                    .step_selection(&state.series, dx, dy, |column| {
+                        pool.slot(column)
+                            .map(|slot| slot.len_values)
+                            .or_else(|| {
+                                sources
+                                    .get(column)
+                                    .and_then(|source| usize::try_from(source.len).ok())
+                            })
+                            .or_else(|| {
+                                pool.triangles(column)
+                                    .map(|triangles| triangles.stats().triangles as usize * 3)
+                            })
+                            // A polygon series' ragged vertex column: one
+                            // group per polygon (#650).
+                            .or_else(|| {
+                                pool.ragged_stats(column).map(|stats| stats.groups as usize)
+                            })
+                            // A tree column (#646) holds one row per node.
+                            .or_else(|| pool.tree(column).map(|tree| tree.stats().nodes as usize))
+                            // A flow column (#678) holds one row per link.
+                            .or_else(|| pool.flow(column).map(|flow| flow.stats().links as usize))
+                            // A fish column (#674): one row per clone.
+                            .or_else(|| pool.fish_stats(column).map(|stats| stats.clones as usize))
+                    })
+                    .map_err(|kind| FiggyError::InvalidConfig {
+                        field: "picked_data",
+                        kind,
+                    })?
+            }
+        };
+        if moved {
+            self.set_chart_config_unreported(chart, config)?;
+        }
+        Ok(moved)
+    }
+
     /// Current renderer-owned visual state identity.
     pub fn visual_revision(&self) -> RenderRevision {
         self.visual_revision
@@ -55,6 +156,43 @@ impl Renderer {
     /// learns that its 11-edge / 9-count histogram describes 9 bars. Reads current
     /// logical lengths, so the answer follows a replacement without a re-prepare.
     /// This is the complete declared extent, not streaming progress.
+    /// The selected rows of series `series_id` (#651): the row of every
+    /// data selection in `Config::picked_data.refs` that names the series,
+    /// in ref order, borrowing the config. See [`ChartRef::selected_rows`].
+    pub(crate) fn selected_rows(
+        &self,
+        id: ChartId,
+        series_id: &str,
+    ) -> Result<impl Iterator<Item = u32> + '_> {
+        let state = self
+            .chart_states
+            .get(&id)
+            .ok_or(FiggyError::UnknownChart { id })?;
+        let series = state
+            .series
+            .iter()
+            .find(|series| series.series_id == series_id)
+            .ok_or_else(|| FiggyError::InvalidSeriesConfig {
+                series_id: series_id.to_string(),
+                kind: crate::RuleKind::SeriesNotInChart,
+            })?;
+        let x_cells = matrix_x_cells(series, |id| {
+            self.pool.handle_for(id).map_or(0, |h| h.len_values)
+        });
+        let primary = SelectionRowSpace::of(&series.render_type);
+        let refs = state
+            .config
+            .picked_data
+            .as_ref()
+            .map_or(&[][..], |selection| selection.refs.as_slice());
+        let series_id = series.series_id.as_str();
+        Ok(refs
+            .iter()
+            .filter(move |reference| reference.series_id() == series_id)
+            .filter_map(move |reference| primary.row(reference, x_cells))
+            .filter_map(|row| u32::try_from(row).ok()))
+    }
+
     pub(crate) fn series_draw_info(&self, id: ChartId, series_id: &str) -> Result<SeriesDrawInfo> {
         let state = self
             .chart_states
@@ -101,6 +239,9 @@ impl Renderer {
         Ok(info)
     }
 
+    /// The monotonic chart handle's selection read (#620: with that
+    /// feature), and the tests'.
+    #[cfg(any(test, feature = "monotonic"))]
     pub(crate) fn chart_selection(&self, id: ChartId) -> Result<Option<HitId>> {
         self.chart_states
             .get(&id)
@@ -241,7 +382,7 @@ impl Renderer {
         }
         // A chart with an axis break, a probability axis or polar
         // coordinates compiles the full shaders, before a host asks which preparation groups are ready (#299).
-        self.admit_full_shaders(config_needs_full_shaders(&config));
+        self.admit_shaders(config_shader_set(&config));
         self.chart_states.insert(
             id,
             ChartRenderState {
@@ -249,12 +390,15 @@ impl Renderer {
                 series,
                 prepared_styles: None,
                 selected: None,
+                size_legend_selected: None,
                 snap_guides: crate::layout::SnapGuides::NONE,
                 stream_auto_fit_padding: None,
                 revisions: ChartRevisions::initial(chart_revision),
                 fit_extents: HashMap::new(),
                 display: None,
                 inked: false,
+                ink_view: None,
+                ink_stamp: None,
                 #[cfg(target_arch = "wasm32")]
                 pick_warmup: None,
                 link_exit_fit: None,
@@ -296,6 +440,8 @@ impl Renderer {
         }
         let visual_revision = self.visual_revision.successor("renderer visual revision")?;
         self.chart_states.remove(&id);
+        #[cfg(feature = "map")]
+        self.forget_map_links(super::map_link::Side::Chart(id));
         self.chart_order.retain(|candidate| *candidate != id);
         self.ink_masks.retain(|mask| mask.chart != id);
         // Its value label atlases and cells go with it (#443).
@@ -321,7 +467,10 @@ impl Renderer {
     }
 
     pub(crate) fn set_chart_config(&mut self, id: ChartId, config: Config) -> Result<()> {
-        let result = self.set_chart_config_unreported(id, config);
+        // A map linked to the chart follows the edit at once (#699).
+        let result = self
+            .set_chart_config_unreported(id, config)
+            .and_then(|()| self.sync_chart_map_links(id));
         self.reported(result)
     }
 
@@ -399,7 +548,7 @@ impl Renderer {
         // registered chart move the renderer to the full shaders now (#299),
         // before the host asks which preparation groups are ready or enables
         // picking for it.
-        self.admit_full_shaders(config_needs_full_shaders(&config));
+        self.admit_shaders(config_shader_set(&config));
         let state = self
             .chart_states
             .get(&id)
@@ -548,6 +697,14 @@ impl Renderer {
         series: &[SeriesConfig],
     ) -> Result<()> {
         for item in series {
+            // A series drawn beside its data is new and not streamed (rule
+            // 8, #903).
+            if item.has_pixel_offset() && self.require_resident_series(item).is_err() {
+                return Err(FiggyError::InvalidSeriesConfig {
+                    series_id: item.series_id.clone(),
+                    kind: crate::RuleKind::PixelOffsetStreamed,
+                });
+            }
             if config.line_offset_of(&item.series_id).is_some()
                 && self.require_resident_series(item).is_err()
             {
@@ -586,6 +743,7 @@ impl Renderer {
         self.reported(result)
     }
 
+    #[cfg_attr(not(feature = "feynman"), allow(unused_variables))]
     pub(super) fn place_feynman_vertices_unreported(
         &mut self,
         id: ChartId,
@@ -615,8 +773,7 @@ impl Renderer {
         // Configuration only is copied (rule 2).
         let mut series = state.series.clone();
         let laid_out = match series[position].render_type.feynman_mut() {
-            Some(diagram) => diagram
-                .place_vertices()
+            Some(diagram) => crate::kind_call!("feynman", bool, diagram.place_vertices())
                 .map_err(|error| crate::renderer::feynman_error(series_id, error))?,
             None => false,
         };
@@ -664,6 +821,7 @@ impl Renderer {
         self.reported(result)
     }
 
+    #[cfg_attr(not(feature = "feynman"), allow(unused_variables))]
     pub(super) fn drag_feynman_unreported(
         &mut self,
         id: ChartId,
@@ -700,8 +858,20 @@ impl Renderer {
             return Err(FiggyError::internal("the found series is a Feynman series"));
         };
         let moved = match drag {
-            FeynmanHit::Vertex(index) => diagram.drag_vertex(index, dx, dy, &space),
-            FeynmanHit::Propagator(index) => diagram.drag_bend(index, dx, dy, &space),
+            FeynmanHit::Vertex(index) => {
+                crate::kind_call!(
+                    "feynman",
+                    crate::layout::NudgeResult,
+                    diagram.drag_vertex(index, dx, dy, &space)
+                )
+            }
+            FeynmanHit::Propagator(index) => {
+                crate::kind_call!(
+                    "feynman",
+                    crate::layout::NudgeResult,
+                    diagram.drag_bend(index, dx, dy, &space)
+                )
+            }
             FeynmanHit::Label(..) => Ok(crate::layout::NudgeResult::Rejected(
                 crate::layout::NudgeReject::OutOfBounds,
             )),
@@ -847,12 +1017,20 @@ impl Renderer {
 }
 
 /// A general chart holds no monotonic line series (#271): they live only in
-/// a monotonic chart (`Renderer::register_monotonic_chart`).
+/// a monotonic chart (`Renderer::register_monotonic_chart`). A build
+/// without the `monotonic` feature has no monotonic chart, so it refuses
+/// the series by name (#620).
 pub(in crate::renderer) fn refuse_monotonic_series(series: &[SeriesConfig]) -> Result<()> {
     match series.iter().find(|series| series.monotonic().is_some()) {
         Some(series) => Err(FiggyError::InvalidSeriesConfig {
             series_id: series.series_id.clone(),
-            kind: crate::RuleKind::MonotonicGeneralChart,
+            kind: if cfg!(feature = "monotonic") {
+                crate::RuleKind::MonotonicGeneralChart
+            } else {
+                crate::RuleKind::FeatureDisabled {
+                    feature: "monotonic".into(),
+                }
+            },
         }),
         None => Ok(()),
     }
@@ -861,6 +1039,7 @@ pub(in crate::renderer) fn refuse_monotonic_series(series: &[SeriesConfig]) -> R
 /// A monotonic chart holds no Feynman series (#468): its handle edits only
 /// series that need no general chart call, and a diagram's drags are
 /// general chart calls.
+#[cfg(feature = "monotonic")]
 pub(in crate::renderer) fn refuse_feynman_series(series: &[SeriesConfig]) -> Result<()> {
     match series
         .iter()
@@ -886,4 +1065,93 @@ pub(in crate::renderer) fn kept_layout(config: Config) -> Config {
     }
     let measure = crate::CpuTextMeasure::for_style(&config.draw_style);
     crate::layout::auto_layout(&config, &measure)
+}
+
+/// A matrix cell's row is `y * x_cells + x`, in the matrix's canonical cell
+/// order (#651): the cells along x of `series`' matrix, 0 for a series
+/// without one. `len` is a resident column's length in values.
+pub(crate) fn matrix_x_cells(series: &SeriesConfig, len: impl Fn(&str) -> usize) -> usize {
+    super::super::fit::fit_matrix(&series.render_type).map_or(0, |matrix| {
+        let extent = super::super::fit::matrix_extent(
+            matrix,
+            len(&series.x_column),
+            len(&series.y_column),
+            &len,
+        );
+        match matrix.orientation {
+            crate::data_config::MatrixOrientation::ColumnsAreX => extent.cols,
+            crate::data_config::MatrixOrientation::ColumnsAreY => extent.rows,
+        }
+    })
+}
+
+/// The rows a series highlights and exports (#651): its points, its
+/// categories, bins, cells or triangles. A selection of another element of
+/// the series (a molecule bond, a Feynman propagator, an energy-level
+/// transition, a contour level or a label) has no row in that space.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SelectionRowSpace {
+    /// `PickedDataRef::Point`: a point, an atom, a residue, a parallel row.
+    Points,
+    /// `PickedDataRef::HistogramBin`: a bin, a bar's or a box's category,
+    /// an energy level.
+    Bins,
+    /// `PickedDataRef::MatrixCell`, as `y * x_cells + x`.
+    Cells,
+    /// `PickedDataRef::MeshTriangle`.
+    Triangles,
+    /// `PickedDataRef::FeynmanVertex`.
+    FeynmanVertices,
+    /// `PickedDataRef::Polygon`: a polygon, a fish series' clone (#674).
+    Polygons,
+    /// `PickedDataRef::Edge`.
+    Edges,
+}
+
+impl SelectionRowSpace {
+    pub(crate) fn of(render_type: &DataRenderType) -> Self {
+        match render_type {
+            DataRenderType::Histogram(_)
+            | DataRenderType::CategoryBars(_)
+            | DataRenderType::RangeBars(_)
+            | DataRenderType::EnergyLevels(_)
+            | DataRenderType::Ribbon(_) => Self::Bins,
+            DataRenderType::BoxPlot(boxes) if boxes.points.is_none() => Self::Bins,
+            DataRenderType::Field(_)
+            | DataRenderType::RgbImage(_)
+            | DataRenderType::ChannelImage(_) => Self::Cells,
+            DataRenderType::Vector(vector) if vector.components.grid().is_some() => Self::Cells,
+            DataRenderType::TriMesh(_) => Self::Triangles,
+            DataRenderType::Feynman(_) => Self::FeynmanVertices,
+            DataRenderType::Polygons(_) | DataRenderType::Fish(_) => Self::Polygons,
+            DataRenderType::Edges(_) => Self::Edges,
+            _ => Self::Points,
+        }
+    }
+
+    /// The row `reference` selects in this space, `None` when it selects
+    /// something else.
+    pub(crate) fn row(self, reference: &PickedDataRef, x_cells: usize) -> Option<usize> {
+        match (self, reference) {
+            (Self::Points, PickedDataRef::Point { point_index, .. }) => Some(*point_index),
+            (Self::Bins, PickedDataRef::HistogramBin { bin_index, .. }) => Some(*bin_index),
+            (
+                Self::Cells,
+                PickedDataRef::MatrixCell {
+                    x_index, y_index, ..
+                },
+            ) => y_index
+                .checked_mul(x_cells)
+                .and_then(|row| row.checked_add(*x_index)),
+            (Self::Triangles, PickedDataRef::MeshTriangle { triangle_index, .. }) => {
+                Some(*triangle_index)
+            }
+            (Self::FeynmanVertices, PickedDataRef::FeynmanVertex { vertex_index, .. }) => {
+                Some(*vertex_index)
+            }
+            (Self::Polygons, PickedDataRef::Polygon { polygon_index, .. }) => Some(*polygon_index),
+            (Self::Edges, PickedDataRef::Edge { edge_index, .. }) => Some(*edge_index),
+            _ => None,
+        }
+    }
 }

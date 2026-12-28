@@ -27,20 +27,60 @@
 //! interval` in data units, so the projection places every kept point
 //! exactly where a full draw places it, slide offset or not.
 
+//!
+//! # Without the `monotonic` feature
+//!
+//! A build without the feature (#620) compiles none of this and refuses a
+//! monotonic series at validation, so no chart holds one. [`off`] keeps the
+//! few names the general registry, frame, pick and export paths reach
+//! through, each with the behaviour of a chart that has no monotonic
+//! series.
+
+#[cfg(feature = "monotonic")]
 use std::sync::Arc;
 
+#[cfg(feature = "monotonic")]
 use super::*;
+#[cfg(feature = "monotonic")]
 use crate::data::ColumnPairWriter;
+#[cfg(feature = "monotonic")]
 use crate::monotonic::{
     MappingChange, MonotonicAppend, MonotonicError, MonotonicSource, MonotonicSourceRef,
     MonotonicUpdate,
 };
+#[cfg(feature = "monotonic")]
 use model::internal::monotonic::{CELL_POINTS, EnvelopeCell, MonotonicEnvelope, MonotonicMapping};
 
+#[cfg(feature = "monotonic")]
 mod export;
+#[cfg(feature = "monotonic")]
 mod plan;
+#[cfg(feature = "monotonic")]
 mod resize;
+#[cfg(feature = "monotonic")]
 mod selection;
+#[cfg(feature = "monotonic")]
 mod state;
 
+#[cfg(feature = "monotonic")]
 pub use state::*;
+
+/// What a monotonic series' highlight reads of its envelope (#651):
+/// sample `i` is in envelope column `floor(a + i × b)`, whose centre is
+/// at `x0 + (column − margin + 0.5) × x_per_pixel`. Scalars only (M3).
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(feature = "monotonic"), allow(dead_code))]
+pub(crate) struct MonotonicHighlightScalars {
+    pub(crate) a: f64,
+    pub(crate) b: f64,
+    pub(crate) x0: f64,
+    pub(crate) x_per_pixel: f64,
+    pub(crate) margin: usize,
+    pub(crate) width: usize,
+    pub(crate) len: usize,
+}
+
+#[cfg(not(feature = "monotonic"))]
+mod off;
+#[cfg(not(feature = "monotonic"))]
+pub(crate) use off::*;

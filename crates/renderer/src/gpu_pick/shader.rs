@@ -2,7 +2,7 @@
 //! variants and the compiled pipeline bundle.
 
 use super::*;
-use crate::shader_assembly::{Assembled, AssembledBySet, ShaderSet, assembled_by_set};
+use crate::shader_assembly::{Assembled, AssembledBySet, AssemblySet, assembled_by_set};
 
 pub(super) const INIT_SCOPE: &str = "renderer.gpu_pick";
 
@@ -68,6 +68,7 @@ const PICK_MODULES: [(&str, AssembledBySet); 5] = [
         "figgy GPU pick gate shader",
         assembled_by_set!(
             "gpu_pick/core.wgsl",
+            "data_render/common/column_lanes.wgsl",
             set,
             "data_render/common/projection.wgsl",
             "data_render/common/sample_validity.wgsl",
@@ -78,6 +79,7 @@ const PICK_MODULES: [(&str, AssembledBySet); 5] = [
         "figgy GPU pick exact marker shader",
         assembled_by_set!(
             "gpu_pick/core.wgsl",
+            "data_render/common/column_lanes.wgsl",
             set,
             "data_render/common/projection.wgsl",
             "data_render/common/sample_validity.wgsl",
@@ -85,6 +87,7 @@ const PICK_MODULES: [(&str, AssembledBySet); 5] = [
             "data_render/common/grid_pair.wgsl",
             "data_render/common/arc_pair.wgsl",
             "data_render/common/sketch_noise.wgsl",
+            "data_render/common/dash_pattern.wgsl",
             "data_render/common/line_stroke.wgsl",
             "data_render/common/category_jitter.wgsl",
             "data_render/common/errorbar_segment.wgsl",
@@ -100,6 +103,7 @@ const PICK_MODULES: [(&str, AssembledBySet); 5] = [
         "figgy GPU pick exact marker-line shader",
         assembled_by_set!(
             "gpu_pick/core.wgsl",
+            "data_render/common/column_lanes.wgsl",
             set,
             "data_render/common/projection.wgsl",
             "data_render/common/sample_validity.wgsl",
@@ -109,6 +113,7 @@ const PICK_MODULES: [(&str, AssembledBySet); 5] = [
             "data_render/common/sketch_noise.wgsl",
             "data_render/common/category_jitter.wgsl",
             "data_render/common/errorbar_segment.wgsl",
+            "data_render/common/dash_pattern.wgsl",
             "data_render/common/line_stroke.wgsl",
             "data_render/common/line_step.wgsl",
             "data_render/common/area_piece.wgsl",
@@ -127,12 +132,14 @@ const PICK_MODULES: [(&str, AssembledBySet); 5] = [
         "figgy GPU pick exact line shader",
         assembled_by_set!(
             "gpu_pick/core.wgsl",
+            "data_render/common/column_lanes.wgsl",
             set,
             "data_render/common/projection.wgsl",
             "data_render/common/sample_validity.wgsl",
             "data_render/common/ramp.wgsl",
             "data_render/common/arc_pair.wgsl",
             "data_render/common/sketch_noise.wgsl",
+            "data_render/common/dash_pattern.wgsl",
             "data_render/common/line_stroke.wgsl",
             "data_render/common/line_step.wgsl",
             "data_render/common/area_piece.wgsl",
@@ -149,6 +156,7 @@ const PICK_MODULES: [(&str, AssembledBySet); 5] = [
         "figgy GPU pick exact vector shader",
         assembled_by_set!(
             "gpu_pick/core.wgsl",
+            "data_render/common/column_lanes.wgsl",
             set,
             "data_render/common/projection.wgsl",
             "data_render/common/sample_validity.wgsl",
@@ -175,15 +183,15 @@ impl PickShader {
         PickShader::Vector,
     ];
 
-    /// The full assembly: source and fragments
+    /// The Mercator assembly, with every feature: source and fragments
     /// (`shader_assembly::MODULES`).
     #[cfg(any(test, feature = "test-internals"))]
     pub(crate) const fn assembled(self) -> Assembled {
-        PICK_MODULES[self as usize].1.full
+        PICK_MODULES[self as usize].1.mercator
     }
 
     /// The assembly for `set` (#299).
-    pub(crate) const fn assembled_for(self, set: ShaderSet) -> Assembled {
+    pub(crate) const fn assembled_for(self, set: AssemblySet) -> Assembled {
         PICK_MODULES[self as usize].1.of(set)
     }
 
@@ -201,8 +209,8 @@ impl PickShader {
 
     /// The assembled source: [`Self::fragments`] joined with one newline.
     #[cfg(test)]
-    pub(crate) const fn source(self) -> &'static str {
-        self.assembled().source
+    pub(crate) fn source(self) -> String {
+        self.assembled().source()
     }
 
     pub(super) fn label(self) -> &'static str {
@@ -295,7 +303,7 @@ impl PickExactPipelines {
                         wgpu::ShaderModuleDescriptor {
                             label: Some(shader.label()),
                             source: wgpu::ShaderSource::Wgsl(
-                                shader.assembled_for(bundle.set).source.into(),
+                                shader.assembled_for(bundle.set).source().into(),
                             ),
                         },
                     )
@@ -386,7 +394,7 @@ impl PickPipelineBundle {
 pub(crate) struct PickPipelineBundle {
     /// Which shader set the gate module was assembled as, and every exact
     /// module compiled for this bundle is (#299).
-    pub(crate) set: ShaderSet,
+    pub(crate) set: AssemblySet,
     pub(super) device: wgpu::Device,
     pub(super) queue: wgpu::Queue,
     /// Where pick scratch is charged. Carried by the bundle so every
@@ -411,10 +419,14 @@ pub(crate) struct PickPipelineBundle {
     /// one zero pair in both bindings.
     pub(super) arc_placeholder: wgpu::BindGroup,
     /// That zero pair, bound in place of whichever buffer a series lacks
-    /// by the exact pass's test dispatch (`arc_bind_group`).
+    /// by the exact pass's test dispatch (`arc_bind_group`) and in place of
+    /// the ring starts by the region selection (#684).
     #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "read by the exact pass's test dispatch only")
+        not(any(test, feature = "region_select")),
+        expect(
+            dead_code,
+            reason = "read by the exact pass's test dispatch and the region selection only"
+        )
     )]
     pub(super) arc_placeholder_buffer: wgpu::Buffer,
     pub(super) _arc_placeholder_charge: SharedCharge,
@@ -428,7 +440,7 @@ pub(super) fn create_pipeline_bundle_observed(
     ledger: Arc<GpuLedger>,
     health: crate::renderer::DeviceHealth,
     pipeline_cache: Option<wgpu::PipelineCache>,
-    set: ShaderSet,
+    set: AssemblySet,
     observer: &mut dyn FnMut(InitEvent),
 ) -> Result<Arc<PickPipelineBundle>, GpuPickError> {
     started(observer, INIT_SCOPE, "setup");
@@ -438,7 +450,7 @@ pub(super) fn create_pipeline_bundle_observed(
         &device,
         wgpu::ShaderModuleDescriptor {
             label: Some(PickShader::Gate.label()),
-            source: wgpu::ShaderSource::Wgsl(PickShader::Gate.assembled_for(set).source.into()),
+            source: wgpu::ShaderSource::Wgsl(PickShader::Gate.assembled_for(set).source().into()),
         },
     );
 
@@ -640,7 +652,7 @@ pub(super) async fn create_pipeline_bundle_observed_async(
     ledger: Arc<GpuLedger>,
     health: crate::renderer::DeviceHealth,
     pipeline_cache: Option<wgpu::PipelineCache>,
-    set: ShaderSet,
+    set: AssemblySet,
     observer: &mut dyn FnMut(InitEvent),
 ) -> Result<Arc<PickPipelineBundle>, GpuPickError> {
     use crate::init::{observe_value_async, yield_init_frame};
@@ -648,7 +660,7 @@ pub(super) async fn create_pipeline_bundle_observed_async(
     crate::init::prewarm_compute_entries_js(
         &device,
         "gpu.pick.async",
-        PickShader::Gate.assembled_for(set).source,
+        &PickShader::Gate.assembled_for(set).source(),
         &[
             ("pick_gate_x", "pick_gate_x"),
             ("pick_gate_y", "pick_gate_y"),
@@ -665,7 +677,7 @@ pub(super) async fn create_pipeline_bundle_observed_async(
         &device,
         wgpu::ShaderModuleDescriptor {
             label: Some(PickShader::Gate.label()),
-            source: wgpu::ShaderSource::Wgsl(PickShader::Gate.assembled_for(set).source.into()),
+            source: wgpu::ShaderSource::Wgsl(PickShader::Gate.assembled_for(set).source().into()),
         },
     );
 
@@ -876,7 +888,7 @@ impl PickPipelineBundle {
         ledger: Arc<GpuLedger>,
         health: crate::renderer::DeviceHealth,
         pipeline_cache: Option<wgpu::PipelineCache>,
-        set: ShaderSet,
+        set: AssemblySet,
         observer: &mut dyn FnMut(InitEvent),
     ) -> Result<Arc<Self>, GpuPickError> {
         validate_device_limits(&device)?;
@@ -897,7 +909,7 @@ impl PickPipelineBundle {
         ledger: Arc<GpuLedger>,
         health: crate::renderer::DeviceHealth,
         pipeline_cache: Option<wgpu::PipelineCache>,
-        set: ShaderSet,
+        set: AssemblySet,
         observer: &mut dyn FnMut(InitEvent),
     ) -> Result<Arc<Self>, GpuPickError> {
         validate_device_limits(&device)?;

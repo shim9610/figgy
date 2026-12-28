@@ -482,7 +482,10 @@ fn value_label_kinds_pick_as_the_kernel_they_replaced() {
             .unwrap();
         let id = r.register_chart(polar, series).unwrap();
         r.remove_chart(id).unwrap();
-        assert_eq!(r.shader_set(), crate::shader_assembly::ShaderSet::Full);
+        assert_eq!(
+            r.pipelines.shaders.set,
+            crate::shader_assembly::AssemblySet::Full
+        );
     }
     oracle.picker.data_kernels.value_label_oracle = true;
     for (name, config, series) in scenes() {

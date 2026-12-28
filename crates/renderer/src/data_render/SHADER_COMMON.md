@@ -1,9 +1,10 @@
 # Shader common definitions
 
 > The shared WGSL code lives in [`data_render/common/`](common/), one
-> fragment per block. `wgsl_module!` (`shader_assembly.rs`) splices the
-> fragments a module needs into it at compile time, so each block exists
-> once. **This document is not compiled**: it describes the contracts the
+> fragment per block. `assembled!` (`shader_assembly.rs`) lists the
+> fragments a module splices, in order; the binary holds each fragment's
+> text once (`FRAGMENTS`, #620) and the module's source is joined when its
+> shader module is created, so each block exists once. **This document is not compiled**: it describes the contracts the
 > fragments implement (layouts, bindings, invariants) and names the file
 > that holds each block.
 
@@ -32,18 +33,21 @@ To change shared shader code:
 
 | Fragment | Modules |
 |---|---|
-| `transform.wgsl` (§1) | scatter, line, errorbar, bar, field, triangle mesh, line_arc, contour anchor and label, vector |
-| `style.wgsl` (§2) | scatter, line, errorbar, bar, field, triangle mesh, vector |
+| `transform.wgsl` (§1) | scatter, line, errorbar, bar, field, triangle mesh, line_arc, contour anchor and label, vector, the molecule module (§5.26), the cartoon module (§5.27) |
+| `style.wgsl` (§2) | scatter, line, errorbar, bar, field, triangle mesh, vector, the molecule and cartoon modules |
 | `projection.wgsl` (§3, §4) | the transform's modules and every pick module |
 | `axis_cuts.wgsl` (§4, broken axes), `probability.wgsl` (§5.24), `axis_scale.wgsl` (§4, `axis_data_t` and `axis_pair_to_t`), `polar.wgsl` (§4, polar placement and its tests), each with a basic twin `*_basic.wgsl` | every module that splices `projection.wgsl`, before it: the four full fragments or their four twins, by the module's assembly (`assembled_by_set!`, §4 "Two assemblies of every module") |
 | `field_polar.wgsl`, `field_polar_basic.wgsl` (§5, polar lookup) | every module that splices `field_grid.wgsl`, after it: one of the two, by the module's assembly |
-| `sample_validity.wgsl` (§4, sample validity) | scatter, line, line_arc, vector, field, triangle mesh, contour anchor (the polar clip `field_lookup` reads, §5), every pick module |
-| `project_3d.wgsl` (§5.21) | field (the floor contour entries), surface mesh, triangle surface, triangle mesh (the floor contour entries, §5.25), scatter, line, line_arc, the 3D point vector module (§5.3) |
+| `sample_validity.wgsl` (§4, sample validity) | scatter, line, line_arc, vector, field, triangle mesh, the molecule and cartoon modules, contour anchor (the polar clip `field_lookup` reads, §5), every pick module |
+| `project_3d.wgsl` (§5.21) | field (the floor contour entries), surface mesh, triangle surface, triangle mesh (the floor contour entries, §5.25), scatter, line, line_arc, the 3D point vector module (§5.3), the molecule module, the bond pick module (§5.26), the cartoon module (§5.27) |
 | `grid_pair.wgsl`, `field_grid.wgsl` (§5) | field, contour anchor, surface mesh, triangle mesh, triangle surface (§5.25); `grid_pair` also errorbar, the fit reduction (`gpu_errorbar.wgsl`, whose two-sum it is), every vector module and every pick module that splices `arrow.wgsl` (`pair_add`), and the pick marker modules |
 | `arc_pair.wgsl` (§5.6 arc pairs) | line, line_arc, the path vector module, the pick line modules |
-| `ramp.wgsl` (§5.4) | field, triangle mesh, surface mesh, triangle surface, scatter, line (the colour-mapped stroke, §5.6), vector, bar (read by `marker.wgsl`), the pick marker, line and vector modules |
+| `ramp.wgsl` (§5.4) | field, triangle mesh, surface mesh, triangle surface, the molecule and cartoon modules, scatter, line (the colour-mapped stroke, §5.6), vector, bar (read by `marker.wgsl`), the pick marker, line and vector modules |
 | `marker.wgsl` (§5.4 size map, §5.5, §5.7) | scatter, bar (box plot means and outliers, §5.15), the pick marker modules |
+| `marker_emit.wgsl` (§5.30) | the marker and bar emits (the marker outline table and the marker record) |
 | `sketch_noise.wgsl`, `line_stroke.wgsl` (§5.6) | line, the pick line modules; the noise also scatter, errorbar, bar (read by `marker.wgsl`, `errorbar_segment.wgsl` and `category_jitter.wgsl`) and the pick marker modules |
+| `dash_pattern.wgsl` (§5.6 dashes) | every module that splices `line_stroke.wgsl`, before it; bar (the dashed box median, §5.15) |
+| `fill_pattern.wgsl` (§5.37) | bar, radial, line (the area fill, §2.2), the tree module |
 | `category_jitter.wgsl` (§5.20) | bar (the box group's slot layout and raw point placement), the pick marker modules |
 | `line_step.wgsl` (§5.6 step pieces) | line, line_arc, the pick line modules |
 | `arc_walk.wgsl` (§5.6 arc slots) | line, the path vector module (draw only: the pick walks a segment's arc through `pick_arc`) |
@@ -52,26 +56,36 @@ To change shared shader code:
 | `errorbar_segment.wgsl` (§5.11) | errorbar, bar (box plot whiskers, caps and medians, §5.15), the pick marker modules |
 | `arrow.wgsl` (§5.8) | vector, the pick vector and line modules |
 | `data_pick.wgsl` | bar, field, grid vector, line (the parallel row pick, §5.23) |
-| `material.wgsl` (§5.9) | bar (category bars, box plots, range bars), radial, field (the polar cell outline, §5), surface mesh, triangle surface, the radial pick module |
+| `material.wgsl` (§5.9) | bar (category bars, box plots, range bars), radial, field (the polar cell outline, §5), surface mesh, triangle surface, the molecule and cartoon modules, the radial pick module |
 | `radial_sector.wgsl` (§5.12) | radial, bar (the rose wedge), field (the polar cell outline, §5), the radial pick module |
 | `bounded_shading.wgsl` (§5.9 bars) | bar (category bars, box plots, range bars) |
-| `category_bars.wgsl` (§2.4, §5.13) | bar |
-| `box_plot.wgsl` (§2.5, §5.15) | bar |
-| `range_bars.wgsl` (§2.6, §5.18) | bar |
+| `category_bars.wgsl` (§2.4, §5.13) | bar (with `category_bars_entry.wgsl`), the bar emit (§5.30), the letter bar (with `bar_letter_entry.wgsl`, #671), the ribbon modules (§5.36, for its group 3 bindings) |
+| `box_plot.wgsl` (§2.5, §5.15) | bar (with `box_plot_entry.wgsl`), the bar emit (§5.30) |
+| `bar_errors.wgsl` (§5.40) | bar (with `bar_errors_entry.wgsl`), the bar emit (§5.30) |
+| `range_bars.wgsl` (§2.6, §5.18) | bar (with `range_bars_entry.wgsl` and `range_place.wgsl`), the bar emit (§5.30, with `range_place.wgsl`), the genomic range bar module (§5.31, with `range_place_genomic.wgsl` and `range_bars_entry.wgsl`) |
 | `range_links.wgsl` (§5.18) | bar |
-| `violin.wgsl` (§2.5, §5.19) | bar |
+| `violin.wgsl` (§2.5, §5.19) | bar (with `violin_entry.wgsl`), the bar emit (§5.30) |
 | `field_paint.wgsl` (§5, §5.21, §5.25) | field, surface mesh, triangle mesh, triangle surface |
 | `surface_mesh/surface_params.wgsl`, `surface_mesh/surface_entry.wgsl` (§5.21) | surface mesh (with `surface_input_grid.wgsl`), triangle surface (with `tri_mesh/mesh_input.wgsl` and `surface_input_mesh.wgsl`) |
 | `tri_mesh/mesh_input.wgsl` (§5.25) | triangle mesh (with `mesh_entry.wgsl` and `mesh_floor.wgsl`), triangle surface |
 | `contour_label_box.wgsl` (§5.10) | contour label, field, bar (the value labels' frame, §5.17) |
 | `label_quad.wgsl` (§5.16) | contour label, bar (the value labels, §5.17) |
 | `value_label.wgsl` (§5.17) | bar |
+| `molecule/molecule_element.wgsl` (§5.26) | the molecule module, the bond pick module |
+| `molecule/molecule_input.wgsl` (§5.26) | the molecule module (with `molecule_entry.wgsl`) |
+| `molecule/molecule_shared.wgsl` (§5.26, §5.27) | the molecule and cartoon modules |
+| `cartoon/cartoon_input.wgsl` (§5.27) | the cartoon module (with `cartoon_entry.wgsl`) |
+| `vector_emit.wgsl` (§5.30) | the vector export's emit modules: marker, line, error bar, bar and field |
+| `genomic.wgsl` (§5.31) | the genomic scatter module (with `genomic_draw_binding.wgsl` and `scatter_genomic_entry.wgsl`), the genomic line module (with `genomic_draw_binding.wgsl` and `line_genomic_entry.wgsl`), the line arc module (with `genomic_draw_binding.wgsl` and `line_arc_genomic.wgsl`), the genomic range bar module (with `genomic_draw_binding.wgsl` and `range_place_genomic.wgsl`), the genomic nearest-datum pick module (with `gpu_pick/nearest_project_genomic.wgsl`) |
+| `highlight_rows.wgsl` (§5.38) | the scatter highlight module (with `scatter_highlight_input.wgsl` and `scatter_highlight_entry.wgsl`), the genomic scatter highlight module (with `scatter_highlight_input.wgsl` and `scatter_genomic_highlight_entry.wgsl`), bar (the histogram highlight entries in `bar_entry.wgsl`), the monotonic highlight module (with `monotonic_highlight_entry.wgsl`) |
+| `selection_rows.wgsl` (§5.39) | bar (the category bar, box plot, range bar, range link and violin selection entries), the genomic range bar module, the ribbon modules (plain, genomic and flow) |
+| `ribbon.wgsl` (§5.36) | the ribbon module (with `ribbon_place.wgsl` and `ribbon_entry.wgsl`) and the genomic ribbon module (with `ribbon_place_genomic.wgsl` and `ribbon_entry.wgsl`) |
 
 The module lists are the `assembled!` invocations next to each pipeline
 (`data_render/<kind>.rs`, `gpu_contour.rs`, `gpu_extent.rs`,
 `gpu_pick/shader.rs`, `vector.rs`, the radial chart): one literal list per
-module gives both its source (`wgsl_module!` over the list) and its fragment
-names, and `shader_assembly::MODULES` carries both for every module. A test
+module gives both its source (the listed fragments joined with one newline,
+`Assembled::source`) and its fragment names, and `shader_assembly::MODULES` carries both for every module. A test
 holds each source to its list, and another holds each exact pick module to
 the `common/` fragments of the draw module it measures (marker to scatter,
 line to line, marker-line to both, vector to the point vector), apart from
@@ -101,7 +115,7 @@ with a conservative pad, and the exact pass decides.
 
 ### Module notes
 
-`field_columnar.wgsl::fs_contour`가 격자에서 등고선을 직접 그리고, `contour_anchor.wgsl`이 뉴턴 투영으로 앵커를 구한다. 따라서 두 셰이더가 격자 샘플링 블록을 공유한다.
+`field_entry.wgsl::fs_contour`가 격자에서 등고선을 직접 그리고, `contour_anchor.wgsl`이 뉴턴 투영으로 앵커를 구한다. 따라서 두 셰이더가 격자 샘플링 블록을 공유한다.
 라벨 투영은 `anchor_seed` → `anchor_step` 4회 → `anchor_project`의 최종 샘플·검증 →
 `anchor_select` 순서로 실행한다. `anchor_step`은 뉴턴 보정 한 번이며 호스트가 같은
 파이프라인을 네 번 dispatch한다. 격자 검색을 셰이더 안의 반복문으로 감싸면 소프트웨어 Vulkan
@@ -122,7 +136,7 @@ reuse the line stroke and its fragment stage.
 `Transform`은 데이터 좌표를 NDC로 바꾸는 값, 로그축 여부, 픽셀과 NDC의 비율, 스케치·별자리 등 현재 스타일의 옵션을 전달한다. 크기는 304바이트다. `vec2<f32>` 8개, `array<vec4<f32>, 3>` 하나(바이트 오프셋 64, 원소 간 간격 16바이트), 극좌표용 `vec4<f32>` 2개(오프셋 112·128), 삼각좌표용 `vec4<f32>` 2개(오프셋 144·160), 끊긴 축의 `array<vec4<f32>, 6>` 하나(오프셋 176, 간격 16바이트)와 `vec4<f32>` 하나(오프셋 272), 확률 축의 `vec4<f32>` 하나(오프셋 288)로 구성된다.
 점 반지름과 오차 막대 끝선 길이 같은 픽셀 크기는 `Style`에 저장한다. 셰이더는 `pixel_to_ndc`로 이를 NDC 크기로 환산한다.
 
-The code is the fragment [`data_render/common/transform.wgsl`](common/transform.wgsl), spliced into each module that needs it by `wgsl_module!` (`shader_assembly.rs`).
+The code is the fragment [`data_render/common/transform.wgsl`](common/transform.wgsl), spliced into each module that needs it by `assembled!` (`shader_assembly.rs`).
 
 | 필드 | 의미 |
 |------|------|
@@ -158,7 +172,7 @@ are separate and do not consume this field.
 
 `Style`은 알파를 미리 곱한 색과 도형별 옵션을 전달한다. 크기는 80바이트, 정렬 단위는 16바이트다. 이 구조체를 쓰는 셰이더는 각자 필요한 필드만 읽는다.
 
-The code is the fragment [`data_render/common/style.wgsl`](common/style.wgsl), spliced into each module that needs it by `wgsl_module!` (`shader_assembly.rs`).
+The code is the fragment [`data_render/common/style.wgsl`](common/style.wgsl), spliced into each module that needs it by `assembled!` (`shader_assembly.rs`).
 
 | 필드 | 의미 |
 |------|------|
@@ -218,6 +232,8 @@ colour and outline width are never taken from the resolved fill or border.
 | `color_premul` | 알파를 미리 곱한 채움색 (`DataLineStyleConfig::effective_fill_color`) |
 | `primitive_flags` | bit 2-3 계단 보간 모드(선과 동일), bit 4 = `LineFill::ToSeries`(슬롯 4/5의 두 번째 y 컬럼까지 채움). 0이면 `LineFill::ToBaseline` |
 | `dash[1].xy` | 기준선을 풀과 같은 f32 쌍 `(hi, lo)`으로 저장 (막대와 같은 규칙). `ToSeries`에서는 읽지 않는다 |
+| `dash[0]` | The fill pattern (#901): `(kind, spacing, line width, has colour)` as §5.37, spacing and width already in render pixels (times the draw's scale); kind 0 draws a flat fill |
+| `shape_id` | The pattern's colour as straight RGBA8 (`r \| g << 8 \| b << 16 \| a << 24`, read with `unpack4x8unorm`) when `dash[0].w` is 1 |
 | `series_salt` | 선과 같은 값 |
 | 나머지 | 미사용 |
 
@@ -275,6 +291,17 @@ count, to-series flag, 0) and `area_baseline` the baseline pair; the
 segment count is the shortest of the three columns minus one, zero without a
 fill or for a fill whose colour has zero alpha (the descriptor's `paints`).
 A streamed series has no fill.
+
+**Pattern.** `fs_area` calls `area_fill_color(color_premul, local)`: with a
+pattern it unpremultiplies the fill, applies `fill_pattern_apply` at scale 1
+(the lanes are pre-scaled) at `local`, the fragment in render pixels of the
+chart area (`vs_area` derives it from the NDC position and
+`transform.pixel_to_ndc`), and premultiplies again, so a translucent fill
+keeps its alpha. Appearance only: the fill's coverage and pick do not read
+it. The vector emit (`vector_emit_area_pieces`) writes the pattern lanes and
+its premultiplied colour into the chunk header (`emit_out[0]`, `[1]`) and
+the chunk's pixel scale into `emit_out[2].xy`; the writer tiles the pattern
+over the union of the pieces.
 
 ### 2.3 `field_columnar.wgsl`의 `Style` 사용
 
@@ -362,7 +389,7 @@ category bar's.
 그대로 둔다. 플래그로 두 값 중 하나를 고르는 곳(4절, 컬러맵 정규화,
 `axis_px_per_unit_at`)은 모두 이 형태를 쓴다.
 
-The code is the fragment [`data_render/common/projection.wgsl`](common/projection.wgsl), spliced into each module that needs it by `wgsl_module!` (`shader_assembly.rs`).
+The code is the fragment [`data_render/common/projection.wgsl`](common/projection.wgsl), spliced into each module that needs it by `assembled!` (`shader_assembly.rs`).
 
 호출자는 `transform.scale_log.x` 또는 `transform.scale_log.y`를 `is_log`로
 넣어 X·Y축을 독립적으로 선택한다.
@@ -417,7 +444,7 @@ the arithmetic result. Round-trip bitcasts are not rounding barriers. Log axes u
 recombined display value (`hi + lo`) before comparing against the log-transformed
 axis bounds.
 
-The code is the fragments [`data_render/common/axis_scale.wgsl`](common/axis_scale.wgsl) (`axis_data_t`, `axis_pair_to_t`) and [`data_render/common/projection.wgsl`](common/projection.wgsl) (`maybe_log`, `data_to_ndc` and the rest), spliced into each module that needs them by `wgsl_module!` (`shader_assembly.rs`).
+The code is the fragments [`data_render/common/axis_scale.wgsl`](common/axis_scale.wgsl) (`axis_data_t`, `axis_pair_to_t`) and [`data_render/common/projection.wgsl`](common/projection.wgsl) (`maybe_log`, `data_to_ndc` and the rest), spliced into each module that needs them by `assembled!` (`shader_assembly.rs`).
 
 **Broken axes** ([#200](https://github.com/shim9610/figgy/issues/200)).
 `axis_pair_to_t` takes the axis' `AxisCuts` (`cuts_of(transform.breaks,
@@ -461,7 +488,8 @@ with their twins, which declare the same functions with none of that code
 | Full fragment | Basic twin | The twin's functions |
 |---|---|---|
 | `axis_cuts.wgsl` | `axis_cuts_basic.wgsl` | `AxisCuts` with no knots; `no_cuts`; `cuts_of` reads nothing; `cut_remap` and `cut_unmap` return their argument; `cut_scale_at` returns 1 |
-| `probability.wgsl` | `probability_basic.wgsl` | `prob_in_domain` is false, so a probability axis draws no sample; `prob_forward`, `prob_slope` and `prob_inverse` are unreached with code 0 |
+| `probability.wgsl` | `probability_basic.wgsl` | `prob_in_domain` is false, so a probability or Web Mercator axis draws no sample; `prob_forward`, `prob_slope` and `prob_inverse` are unreached with code 0 |
+| `mercator.wgsl` | `mercator_basic.wgsl` | `merc_data_t` and `merc_inverse` are unreached without code 4; the full set splices this twin too (below) |
 | `axis_scale.wgsl` | `axis_scale_basic.wgsl` | `axis_data_t` and `axis_pair_to_t` with the same linear and logarithmic arithmetic, no probability branch and no cut remap |
 | `polar.wgsl` | `polar_basic.wgsl` | `polar_sample_valid` and `polar_fragment_visible` are true on a rectangular chart and false on a polar one; `polar_ndc` and `polar_unproject` are unreached with the polar flag 0 |
 | `field_polar.wgsl` | `field_polar_basic.wgsl` | `field_polar_lookup` misses; `field_lookup` reaches it only with the polar flag set. The contour distance's foot-point walk (`ContourFootWalk`, `contour_foot_walk`, `contour_foot_advance`, #453) ends at once; `contour_foot_begin` starts one only with the polar flag set |
@@ -470,7 +498,7 @@ The two modules differ in nothing else, so every binding, layout and entry
 point is the same and one pipeline descriptor fits both
 (`shader_pipeline_contract.json` stores it once, under the basic source).
 
-- A fragment outside the table calls only the 18 functions the twins
+- A fragment outside the table calls only the 20 functions the twins
   declare and names the types `AxisCuts`, `PolarUnproject` and
   `ContourFootWalk`. It never
   reads a member of `AxisCuts`, builds one with its constructor or calls a
@@ -479,11 +507,20 @@ point is the same and one pipeline descriptor fits both
   fragments have none of them
   (`a_basic_fragment_has_its_full_twins_signatures` holds both rules, and
   each pair's signatures to each other).
+- A third assembly sits between the two (`AssemblySet`, #699): the full
+  set proper splices every full fragment but `mercator.wgsl`, whose basic
+  twin it takes, and the Mercator set splices all of them. The Web Mercator
+  placement is inlined at every call site of an axis position, so it costs
+  every pipeline of a set that holds it whether or not a chart has such an
+  axis (ci/shader-compilation.md, "Where the existing charts' compile time
+  went").
 - A renderer compiles the basic modules until it is first handed a chart
-  with an axis break, a probability axis or polar coordinates on any layer,
-  and the full modules from then on (`Renderer::admit_full_shaders`,
-  ARCHITECTURE.md "Shader sets"). Such a chart is never drawn or picked
-  through a basic module: the draw and the picks refuse it.
+  with an axis break, a probability or Web Mercator axis or polar
+  coordinates on any layer, then the full or the Mercator modules, and
+  moves from the full to the Mercator ones for its first chart with a Web
+  Mercator axis (`Renderer::admit_shaders`, ARCHITECTURE.md "Shader
+  sets"). A chart is never drawn or picked through a set below the one it
+  needs: the draw and the picks refuse it.
 - With no cut, probability code 0 and polar flag 0 the full fragments
   compute what the basic ones do, so a chart with none of the three draws the
   same picture through either; a compiler may still round an edge's coverage
@@ -561,7 +598,7 @@ and their derivatives per pixel (`d_angle`, `d_ty`). The centre has no
 angle: its derivatives are zero. CPU twin: none; the polar heatmap tests compute
 expected pixels from `polar_geometry` and `polar_angle_map`.
 
-The code is the fragments [`data_render/common/sample_validity.wgsl`](common/sample_validity.wgsl) (`sample_valid`, the ternary test and the polar clip's varyings) and [`data_render/common/polar.wgsl`](common/polar.wgsl) (`polar_ndc`, `polar_unproject`, `polar_sample_valid`, `polar_fragment_visible`; basic twin `polar_basic.wgsl`, "Two assemblies of every module" above), spliced into each module that needs them by `wgsl_module!` (`shader_assembly.rs`).
+The code is the fragments [`data_render/common/sample_validity.wgsl`](common/sample_validity.wgsl) (`sample_valid`, the ternary test and the polar clip's varyings) and [`data_render/common/polar.wgsl`](common/polar.wgsl) (`polar_ndc`, `polar_unproject`, `polar_sample_valid`, `polar_fragment_visible`; basic twin `polar_basic.wgsl`, "Two assemblies of every module" above), spliced into each module that needs them by `assembled!` (`shader_assembly.rs`).
 
 ## 5. 격자 샘플링(group 2)과 공통 블록 밖의 정의
 
@@ -575,11 +612,11 @@ A compiler that inlines every call (Chromium's SwiftShader, lavapipe) compiles e
 
 `level_colors`(binding 5)는 앵커 셰이더에서 읽지 않지만 바인드 그룹 배치를 맞추기 위해 공통 블록에 둔다. WGSL은 사용하지 않는 전역 선언을 허용한다.
 
-대응하는 CPU 정의는 `field.rs::GridColumnGpu`(8바이트), `field.rs::FieldParamsGpu`(80바이트), `create_field_data_bind_group_layout`이다.
+대응하는 CPU 정의는 `field.rs::GridColumnGpu`(8바이트), `field.rs::FieldParamsGpu`(144바이트), `create_field_data_bind_group_layout`이다.
 
 The fit reduction (`gpu_errorbar.wgsl`) splices the pair arithmetic fragment rather than the whole grid block, so the GPU fit bounds and the drawn field use the same rounding.
 
-The block is two fragments: [`data_render/common/grid_pair.wgsl`](common/grid_pair.wgsl) (the pair arithmetic and `pair_value`, which the errorbar and fit reduction modules splice too) and [`data_render/common/field_grid.wgsl`](common/field_grid.wgsl) (`GridColumn`, the `FIELD_*` flags, `FieldParams`, the group 2 bindings and the sampling), spliced in that order by `wgsl_module!` (`shader_assembly.rs`).
+The block is two fragments: [`data_render/common/grid_pair.wgsl`](common/grid_pair.wgsl) (the pair arithmetic and `pair_value`, which the errorbar and fit reduction modules splice too) and [`data_render/common/field_grid.wgsl`](common/field_grid.wgsl) (`GridColumn`, the `FIELD_*` flags, `FieldParams`, the group 2 bindings and the sampling), spliced in that order by `assembled!` (`shader_assembly.rs`).
 
 **Polar lookup** (`field_lookup`, `field_grid.wgsl`, and its polar half `field_polar_lookup`, `field_polar.wgsl`, #208). Every field
 entry that locates a cell first turns the fragment's (or the cursor's)
@@ -632,6 +669,24 @@ label frame's chord turns with the isoline's screen tangent. The fragment
 splices `projection.wgsl` and `sample_validity.wgsl` beside it: the field
 and anchor modules do.
 
+**Diagonal lookup** (`FIELD_DIAGONAL`, `FieldProjection::Diagonal`, #663).
+With the flag set, `field_lookup` hands its rectangular answer to
+`field_diagonal_lookup`: the chart point's x is a position and its y a
+distance `d`, both on linear axes (refused otherwise at registration), and
+the lookup `t` is the x axis `t` of `x − d/2` and of `x + d/2`, computed as
+the point's own x `t` moved by `d/2` of the x range in panel units (only `d`
+is unprojected from the y axis). A negative `d` is a miss. The Jacobian is
+`jac_x = (s, s)` and `jac_y = (−k, k)`, one pixel along y moving the two
+coordinates apart. `field_y_axis()` makes `locate` and `boundary_t` read the
+y coordinate column on the x axis (0) instead of the y axis (1), so the fill,
+the cell pick and `selected_cell_coverage` locate the turned cell with the
+grid's own search. The picked outline measures each lookup coordinate's
+distance to the cell's edges in pixels through its gradient's length
+(`length(vec2(jac_x.c, jac_y.c))`), which for the turned cell is the
+distance to the diamond's edges. Contours, the hexagonal lattice and the
+polar lookup are never combined with it (`RuleKind::DiagonalContours`,
+`DiagonalHexagonalGrid`, `DiagonalChart`).
+
 **Hexagonal lattice** (`FIELD_HEXAGONAL`, `GridLayout::Hexagonal`, #134).
 With the flag set, `field_cell_sample`, `field_pick_cell` and
 `selected_cell_coverage` take `hex_cell(t)` instead of the per-axis `locate`:
@@ -650,19 +705,49 @@ selection outline is `width_px` inside the nearest of the six bisectors
 (`hex_edge_distance_px`, the bisector's lattice-metric normal scaled into
 pixels). Nothing per cell is stored; the lookup is O(1) per fragment.
 
-**Colour images** (`FIELD_RGB`, `DataRenderType::RgbImage`, #139). The
-three channel grids share one `GridColumn` table: the green table follows
-the red one `FieldParams.image.x` entries later and the blue table
-`2 · image.x` (the channel stride is the red grid's column count;
-`grid_value_in(c, r, offset)` reads a table entry at an offset). With the
-flag set, `fs_main` paints `field_image_color` instead of the ramp: each
-channel is `field_fill_sample` at the located cell (flat, or the bilinear
-blend under `FIELD_INTERPOLATED`) mapped linearly from `z_min..z_max`
-(the `range` pair; never logarithmic) to 0..1 and clamped
-(`field_image_channel`), premultiplied by `opacity`; a channel that is
-unplaceable or non-finite leaves the cell unpainted, and the pick gate
-(`field_image_paints`) answers nothing there. The stop table is one
-padding entry (`stop_count` 0) and `nan_color` is transparent. The
+**Cell style** (`FIELD_CELL_STYLE`, #827). A rectangular heat map's
+border, gaps and outlined cells are drawn by their own entries,
+`fs_field_cell_style` (`PrecisePipeline::FieldCellStyle`) and
+`pick_field_cell_style` (`DataPickKernel::FieldCellStyle`), so a plain heat
+map's `fs_main`, `field_cell_sample` and `pick_field_cell` stay as they
+were. `field_cell_box` locates the cell's indices along x and y (`xi`,
+`yi`) and its edges in axis `t` (`edges`, from `CellHit.lo_t` and
+`hi_t`). The lists follow the grid's columns in the same `GridColumn`
+table from entry `FieldParams.cell.x`: the gap indices along x, then along
+y (each in `base`, with the gap's own width in render pixels as f32 bits
+in `len`, #922), then the outlined cells (`base` = x, `len` = y), each
+strictly increasing and binary-searched (`field_cell_gap_half`,
+`field_cell_outlined`). `field_cell_edge_px` gives the pixel distance to
+the cell's four visible edges, an edge with a gap moved in by half that
+gap's width; `cell_px.y` is the widest gap and skips the search when it
+is 0. A negative distance is in a gap.
+`field_cell_style` leaves a gap clear, lays the border (`cell_px.x`, centred
+on the visible edges) and then the outline (`cell_px.z`, inside them) over
+the fill, premultiplied; the cell style's pick asks `field_cell_in_gap` at
+the same pixel centre, so a gap picks nothing. Nothing per cell is stored.
+
+**Colour images** (`FIELD_RGB`, `DataRenderType::RgbImage`, #139, and
+`DataRenderType::ChannelImage`, #662). The drawn channels' grids share one
+`GridColumn` table: channel `k`'s table starts `k · FieldParams.image.x`
+entries in (the channel stride is the first grid's column count;
+`grid_value_in(c, r, offset)` reads a table entry at an offset), and
+`image.z` channels are drawn. Their windows are the `levels` binding, four
+f32 a channel (the f32 pairs of the low and the high end, `levels[4k..4k +
+4]`), and their colours `level_colors[k].rgb` with the gamma in `.a`: no
+binding is added, and the channel count is a loop bound read from the
+params, never a constant (rule 10). With the flag set, `fs_main` paints
+`field_image_color` instead of the ramp: each channel is
+`field_fill_sample` at the located cell (flat, or the bilinear blend under
+`FIELD_INTERPOLATED`) mapped linearly from its window to 0..1 and clamped
+(`field_image_channel`), raised to its gamma where that is not 1 (`pow`
+only above 0), times its colour; the channels add, the sum is clamped to 1
+and premultiplied by `opacity`. `image.w` says what a channel without a
+value does: 1 (an RGB image, three channels in pure red, green and blue
+with its range as every window, the same arithmetic as before #662) leaves
+the cell unpainted; 0 (a channel image, whose hidden channels are not in
+the tables) adds nothing, and a cell no channel covers is unpainted. The
+pick gate (`field_image_paints`) answers by the same rule. The stop table
+is one padding entry (`stop_count` 0) and `nan_color` is transparent. The
 `Shading` lattice, the cell pick and `selected_cell_coverage` are the
 heatmap's.
 
@@ -779,6 +864,35 @@ on its slot. On linear axes the point lies on the drawn segment; on a
 logarithmic axis the data-space interpolation is a sub-pixel off the drawn
 chord, and the pick follows the same function (§5.8).
 
+**Edge form (#669).** `VECTOR_EDGES_SHADER` draws a network's edges
+(`DataRenderType::Edges`, feature `network`): the point form's glyph,
+projection and bindings, with `common/ramp.wgsl`, `common/sketch_noise.wgsl`
+and `common/marker.wgsl` for the node size map, then
+`vector/vector_input_edges.wgsl` and `vector/edge_entry.wgsl` in place of
+the point input and entry. Edge `e` reads its source and target rows from
+the `u` and `v` lanes (a `u32` column, an exact pair, or whole-number `f32`)
+and both ends from the node series' `x` / `y` columns, so an edge follows
+its nodes and nothing per edge is stored. The colour column is `c`, the
+width column `w`. The form keeps its table in the grid table (binding 1),
+`EDGE_TABLE_WORDS` = 20 words as `GridColumn` pairs (CPU twin
+`vector.rs::EdgeTableGpu`): the node count, the node size column, the flags
+(size map, area scale, width map, area scale, arrow head, bar head), the
+node radius, the gap, the bend, the pieces per edge, the node size map and
+the width map. `edge_path` cuts each end at the node's marker radius plus
+the gap plus half the stroke (the round cap; the target skips it under a
+head). A straight edge without a head is one instance: the glyph's shaft
+from cut end to cut end. A straight edge with a head is two, its shaft up
+to the head's base (an arrow's length or a bar's thickness back from the
+tip) and the head alone, so the shaft's quad is as wide as the stroke, not
+the head. A bent edge (`bend` > 0, a quadratic curve bowing to the right of
+its direction) is `EDGE_BEND_PIECES` = 16 shaft instances and one head
+instance along the tangent at the target, so `count` is edges × pieces.
+`vs_edge_selected` redraws the selected edge's instances in the selection
+colour, `line_width_px` wider. `pick_vector_edge` lays each edge out once
+for all its pieces, one edge per lane, and `pick_reduce_vector_edge` folds
+the workgroups' nearest (pick kind `DATA_PICK_KIND_EDGE`, the edge's row in
+`index0`; on a tie the later row wins, as the later edge draws on top).
+
 Group 2 is the series' data. Binding 0 is the column pool as read-only
 storage (hi/lo pairs, like the field shader's binding 0). Binding 1 is the
 grid table (`GridColumn { base, len }`, laid out like the field shader's
@@ -838,7 +952,7 @@ cannot pass as an argument) stays the only per-shader line. CPU twins:
 `ColorBarOptions::normalized_z`, `ColorMap::sample` and
 `PointSizeMap::radius_px`.
 
-The colour ramp is the fragment [`data_render/common/ramp.wgsl`](common/ramp.wgsl) and the size-map radius is part of [`data_render/common/marker.wgsl`](common/marker.wgsl), spliced into each module that needs them by `wgsl_module!` (`shader_assembly.rs`), the pick marker modules included.
+The colour ramp is the fragment [`data_render/common/ramp.wgsl`](common/ramp.wgsl) and the size-map radius is part of [`data_render/common/marker.wgsl`](common/marker.wgsl), spliced into each module that needs them by `assembled!` (`shader_assembly.rs`), the pick marker modules included.
 
 ### 5.5 Marker shape
 
@@ -850,7 +964,10 @@ marker's local position `p` (y up, like NDC) to the contour of the base
 shape, and `marker_edge` turns it into the coverage edge — a filled marker
 covers `d < 0`, an outline (and an open plus or cross) draws a stroke of
 half-width `STROKE_HALF_PX` centred on `d == 0`. The fragment covers its pixel
-where the edge is below the anti-aliasing width; the picker's hit distance is
+where the edge is below the anti-aliasing width, `max(fwidth(d),
+MARKER_AA_MIN_PX)`: coarse derivatives read `fwidth(d)` as zero across a
+crease of the distance (a square's diagonal), and `smoothstep` with equal
+edges is undefined (#751). The picker's hit distance is
 `max(marker_edge(d, filled), 0)` evaluated at the cursor, with the canvas y
 axis flipped into the marker's frame. So a pick at distance zero is a pixel
 at least half covered, and every painted pixel is within one anti-aliasing
@@ -864,7 +981,7 @@ which is the reach the picker's axis gates allow around each centre.
 
 CPU twin: the `marker_*` functions of `tests/support/cpu_twin.rs` (`cpu_twin::styled_marker_distance`).
 
-The functions and constants are the fragment [`data_render/common/marker.wgsl`](common/marker.wgsl), spliced into the scatter and pick marker modules by `wgsl_module!` (`shader_assembly.rs`).
+The functions and constants are the fragment [`data_render/common/marker.wgsl`](common/marker.wgsl), spliced into the scatter and pick marker modules by `assembled!` (`shader_assembly.rs`).
 
 The picked ring (`vs_pick_ring`, `vs_pick_ring_mapped`) is drawn around the
 same marker: its centreline lies `radius_extra_px` (`Style.cap_half_px`)
@@ -1043,7 +1160,7 @@ on the drawn one after it, and a caller drops a slot whose segment has no
 arc length. The declarations and the search are the fragment
 [`data_render/common/arc_walk.wgsl`](common/arc_walk.wgsl).
 
-The stroke constants, `line_stroke_distance`, `dash_pattern_on` and `sketch_line_offset` are the fragment [`data_render/common/line_stroke.wgsl`](common/line_stroke.wgsl), spliced into the line and pick modules by `wgsl_module!` (`shader_assembly.rs`). The noise they use is [`data_render/common/sketch_noise.wgsl`](common/sketch_noise.wgsl).
+The stroke constants, `line_stroke_distance` and `sketch_line_offset` are the fragment [`data_render/common/line_stroke.wgsl`](common/line_stroke.wgsl), spliced into the line and pick modules by `assembled!` (`shader_assembly.rs`). `dash_pattern_on`, `dash_gap` and `dash_period` are the fragment [`data_render/common/dash_pattern.wgsl`](common/dash_pattern.wgsl), spliced before it and into the bar module for the dashed box median (§5.15, #901). The noise they use is [`data_render/common/sketch_noise.wgsl`](common/sketch_noise.wgsl).
 
 ### 5.7 Styled markers
 
@@ -1113,7 +1230,7 @@ diagonal, since a head is centred on the path. The pick line modules
 splice `arrow.wgsl` and `path_arrow.wgsl` for it; the CPU twin does not
 model the heads, which `pick_draw_agreement` holds to the paint.
 
-The glyph (the `ARROW_*` constants, `ArrowStyle`, `ArrowPlacement` and the `arrow_*` functions) and `axis_px_per_unit_at` are the fragment [`data_render/common/arrow.wgsl`](common/arrow.wgsl), spliced into the vector modules and the pick vector module by `wgsl_module!` (`shader_assembly.rs`). Its pair step `pair_add` is in [`data_render/common/grid_pair.wgsl`](common/grid_pair.wgsl), which every module splicing `arrow.wgsl` splices too.
+The glyph (the `ARROW_*` constants, `ArrowStyle`, `ArrowPlacement` and the `arrow_*` functions) and `axis_px_per_unit_at` are the fragment [`data_render/common/arrow.wgsl`](common/arrow.wgsl), spliced into the vector modules and the pick vector module by `assembled!` (`shader_assembly.rs`). Its pair step `pair_add` is in [`data_render/common/grid_pair.wgsl`](common/grid_pair.wgsl), which every module splicing `arrow.wgsl` splices too.
 
 ### 5.9 Material surface
 
@@ -1143,14 +1260,21 @@ One function shades every family:
 ```wgsl
 fn material_surface(m: Material, color: vec3<f32>, p: vec3<f32>, n: vec3<f32>,
     view: vec3<f32>, light: vec3<f32>, tangent: vec3<f32>, brush: vec2<f32>,
-    pixels: f32) -> vec3<f32>
+    pixels: f32, scale: f32) -> vec3<f32>
 ```
 
 - `p` is the object-space surface point. One object unit is `pixels`
   output pixels: the sector radius. The function turns `p` by the texture
   angle and scales it by the texture scale, so grain, paper, wood and hatch
   stay fixed to the object and fade (`material_band`) where the output
-  cannot resolve them.
+  cannot resolve them. `scale` is the output pixels per logical pixel (a
+  bar's and a sector's display scale, a surface's `display_scale`).
+- Hatch's stripes are at most `0.15 * pixels / scale` radians of the sine
+  apart per unit, a limit in logical pixels, so the screen and an export at
+  any scale show the same stripes (#790). A stripe darkens the fill by up
+  to 35 % of the texture strength, or, on a fill whose luminance is below
+  `MATERIAL_HATCH_DARK` (0.2), lightens it by as much towards white, where
+  darkening cannot show.
 - `n`, `view` and `light` are unit vectors: the surface normal, the
   direction to the viewer and the direction to the light. A sector passes
   its raymarched normal, the camera direction and `RadialStyle::light`.
@@ -1160,6 +1284,13 @@ fn material_surface(m: Material, color: vec3<f32>, p: vec3<f32>, n: vec3<f32>,
   across the brush and at `brush.y` along it. A sector's brush is
   circumferential: (radius, twice the turned angle).
 - `Flat` returns the color plus the emphasis, ignoring every parameter.
+
+`material_surface` is `material_light` over `material_texture`: the texture
+varies the base colour (grain, the metals' streaks, paper, wood, hatching)
+and the light adds each kind's diffuse level, specular lobe and the pearl's
+sheen. A draw that leaves the texture out, as the molecule impostors do
+(§5.26), lights the base colour times `material_texture_mean` (0.95 for the
+metals, whose streaks darken on average, else 1) with `material_light`.
 
 A bar or a box is a flat body, shaded like a flat (zero depth, zero tilt)
 pie top by `bar_surface` in `bounded_shading.wgsl`: normal and view
@@ -1179,7 +1310,8 @@ and `Pearl`, which only respond to a turning normal, are rejected by the
 model (`Material::supported_on_flat_body`).
 
 `hash`, `noise`, `material_noise`, `material_band`, the struct, the
-constants and `material_surface` are the fragment
+constants, `material_surface`, `material_texture`, `material_texture_mean`
+and `material_light` are the fragment
 [`data_render/common/material.wgsl`](common/material.wgsl).
 
 ### 5.10 Contour label box
@@ -1225,7 +1357,7 @@ Neither constant has a Rust twin: the CPU bakes the atlas cell (`gutter`,
 The struct, the constants and the two functions are the fragment
 [`data_render/common/contour_label_box.wgsl`](common/contour_label_box.wgsl),
 spliced after `projection.wgsl` into the contour label and field modules by
-`wgsl_module!` (`shader_assembly.rs`).
+`assembled!` (`shader_assembly.rs`).
 
 ### 5.11 Error-bar quads
 
@@ -1248,6 +1380,11 @@ fn errorbar_segment(seg: u32, s: ErrorBarSample, stroke: ErrorBarStroke) -> Erro
 fn errorbar_corner(vi: u32) -> ErrorBarCorner
 fn errorbar_corner_ndc(t: Transform, g: ErrorBarSegment, at_a: bool, across_px: f32) -> vec2<f32>
 fn errorbar_sketch_offset(amp: f32, seed: u32, seg: u32, at_a: bool) -> f32
+fn errorbar_cap_open(seg: u32, s: ErrorBarSample) -> bool
+struct StrokeFloor { extent: f32, weight: f32 };
+fn stroke_floor(extent_px: f32) -> StrokeFloor
+struct RectFloor { rect: vec4<f32>, weight: f32 };
+fn rect_floor(rect: vec4<f32>, px_per_unit: vec2<f32>, across: vec2<bool>) -> RectFloor
 ```
 
 - Quad `seg` (`vi / 6`): 0 the Y stem from `y - err_y_lo` to
@@ -1259,6 +1396,10 @@ fn errorbar_sketch_offset(amp: f32, seed: u32, seg: u32, at_a: bool) -> f32
   along the cap. `perp` is the expansion axis, perpendicular to the quad, and
   `half_stroke` the half width along it: `stem_half` for a stem,
   `cap_stroke_half` for a cap.
+- `errorbar_cap_open` (#902): a cap whose error is 0, a bound at the value,
+  is not drawn. `errorbar_segment` collapses it at its bound (no length, no
+  width), so a one-sided error draws no cap across its marker or bar; a
+  stem, and a cap of any other error (NaN included), is drawn as before.
 - `errorbar_segment_enabled` reads `Style.primitive_flags`
   (`ERRORBAR_HAS_Y`, `ERRORBAR_HAS_X`): a direction the series does not draw
   collapses to the anchor, caps included, whatever its (filler) columns hold.
@@ -1278,6 +1419,28 @@ fn errorbar_sketch_offset(amp: f32, seed: u32, seg: u32, at_a: bool) -> f32
   an end share it, so the quad stays a parallelogram of the same width.
 - The draw masks no sample: a log axis clamps a nonpositive end
   (`maybe_log`), and a non-finite one makes no triangle.
+- One-pixel floor (#765): `stroke_floor` draws a flat stroke thinner than
+  one device pixel one pixel wide across and weighs its colour by its
+  width (`extent = max(w, 1)`, `weight = min(w, 1)`; zero or NaN draws
+  nothing). An axis-aligned quad one pixel wide covers exactly one pixel
+  centre across wherever it falls, so a stroke `w < 1` px wide leaves `w`
+  px of ink on a single-sample target instead of vanishing between pixel
+  centres; a stroke a pixel or wider is drawn as given, unchanged.
+  `rect_floor` does the same for the sides of a rect that `across` names,
+  the stroke's width (a whisker's across the position axis, a connector's
+  across the value axis, a histogram border's across its edge, both sides
+  of a histogram body), never its length; a side a pixel or wider or not
+  named keeps its coordinates exactly, and the corners keep their order. The weight is one value
+  per quad, folded into the colour the vertex already passes where it has
+  one (mapped error bars, box plot strokes, range bar whiskers and
+  connectors, histogram bars), one flat value otherwise (precise and
+  sketch error bars) or computed from the uniform width (`fs_stem`); there
+  is no per-fragment coverage, which cost +51 % first frame on Apple M4
+  Metal at 1M bars. The ends are not moved. Only the draw entries apply it
+  (error bars and stems, `vs_box_plot`'s strokes, `range_flat_vertex`,
+  `bar_vertex`); the Milkyway jet keeps its bare quads, whose glow has its
+  own profile, and the picks and the vector export's emit measure the bare
+  quads.
 
 The per-point style rows of the precise mapped entry (`ErrorBarStyleSlot`,
 `ResolvedErrorBarStyle`, the `ERRORBAR_STYLE_MASK_*` bits,
@@ -1323,7 +1486,7 @@ has no error bars.
 The struct, the constants and the functions are the fragment
 [`data_render/common/errorbar_segment.wgsl`](common/errorbar_segment.wgsl),
 spliced after `sketch_noise.wgsl` into the errorbar module and the pick
-marker modules by `wgsl_module!` (`shader_assembly.rs`).
+marker modules by `assembled!` (`shader_assembly.rs`).
 
 #### Stems (#206)
 
@@ -1525,7 +1688,8 @@ pipeline never reads group 3 bindings 8 to 10.
 ```wgsl
 struct CategoryBarParams { positions, count, member, members, mode,
     horizontal: u32, gap_px, group_width, corner_radius_px, emphasis,
-    scale: f32, seed: u32, slot_half: vec2<f32>, wedge: u32, _reserved: u32 };   // 64 bytes
+    scale: f32, seed: u32, slot_half: vec2<f32>, wedge: u32,
+    slot: u32, slots: u32, genomic_segment: u32, category_order: u32, stack_order: u32 };   // 80 bytes
 @group(3) @binding(8) var<storage, read> category_pool: array<f32>;
 @group(3) @binding(9) var<uniform> category_params: CategoryBarParams;
 @group(3) @binding(10) var<storage, read> category_lanes: array<u32>;
@@ -1536,7 +1700,12 @@ it holds: for a category bar series the f32 lane bases of the
 group's value columns in group order, entry `k` member `k`'s, `members`
 entries; a box plot (§5.15) and a radar series' labels (§5.17) keep their
 own lanes there. No count in the layout bounds the group: a group of any
-number of series is one storage array of that many `u32`s.
+number of series is one storage array of that many `u32`s. A series with a
+letter (#671) appends its outline after the group's lanes: word `members`
+is its segment count, then four `f32` words `(x0, y0, x1, y1)` per segment
+in the letter's ink box mapped to `0..1` with y up, flattened from the
+bundled bold face on each write (`text_render::letter_outline`, as the
+tile matrix letters of §5.32).
 
 | Member | Meaning |
 |---|---|
@@ -1551,6 +1720,10 @@ number of series is one storage array of that many `u32`s.
 | `seed` | the series salt; the grain seed of a bar is `(seed ^ row · 2654435761) % 4096` |
 | `slot_half` | half a slot along the position axis in data units, a `(hi, lo)` pair: `(0.5, 0)` (half a category, `CATEGORY_SLOT_HALF`) for category bars and boxes, half a range bar series' `slot_width` on a numeric axis (§5.18); the slot's edges are `category_slot_edge(position, ±1)` |
 | `wedge` | 1 on a polar chart (`Config::polar`): the bars are wedges of the angle axis along the radius, a rose (#133), built by `category_wedge` below |
+| `slot`, `slots` | where the geometry places the series across a category, of how many slots (#770): `member` of `members` in a grouped layer, 0 of 1 in a stack, or `Config::bar_slot`'s answer when `BarGroups::across_layers` counts the chart's overlays in. Only the geometry (`category_bar`, `category_wedge`, `box_slot`) reads them; `member` / `members` keep indexing the lane table and the stack |
+| `genomic_segment` | the lane base of a genomic range bar series' segment column (#645); 0 elsewhere |
+| `category_order` | the pool lane base of the category axis' shared inverse order table (#647, §5.32), 0 (`CATEGORY_NO_ORDER`) without an order: `category_bar` draws the bar at category position `c` in slot `table[c]` (`category_order_slot`, exact for every `u32` category), and a position that is not a category of the axis draws nothing. A pool column's values never start at lane 0, its header's word, so 0 cannot name a table |
+| `stack_order` | `CATEGORY_STACK_SERIES` (0) or `CATEGORY_STACK_ASCENDING` (1, `BarGroups::stack_order`, #671): the order of a stack's bars in each category (`category_below`) |
 
 Rust twin: `data_render::CategoryBarParamsGpu` (`bar.rs`), written by
 `renderer/series.rs::category_bar_params`; the lane table is written by
@@ -1586,6 +1759,29 @@ The shared arcs of a stack have one owner as the shared edges do
 of a wedge (`value_label_wedge`, §5.17) sits past the exposed arc along the
 wedge's middle direction or at its middle radius.
 
+A wedge's coverage (`category_wedge_coverage`, which `category_coverage`
+hands a wedge to) tests each of the four samples half-open against the
+wedge's ends in data units of the angle axis, `[start, end)`, which
+`category_wedge` sets in the bar's `radii.xy` (a wedge has no corner
+radii; a polar chart emits no vector marks). A slot's edges are the
+category's position less and plus half a slot, one addition each, so one
+category's high edge and the next one's low edge are the same bits under
+any compiler; a grouped wedge's ends inside the slot are its share of the
+slot, both from one expression, the next wedge's start less the gap. The
+sample's angle goes back to data units, `(θ − zero) / per_value`, brought
+into the turn that starts at the axis minimum, in one expression every
+wedge evaluates alike. Angles are not compared: the sector's edge lines,
+built from each wedge's own sines and cosines, disagreed at a shared end by
+the sine's error, which DX12 allows up to 0.0008 and WARP reaches, and the
+two neighbours' angles of one edge, a multiply and an add from the edge,
+differed where Metal's fast math reassociates them (#666). Across, the
+sector's radii decide; the distance still draws the outline band and any
+rounded corner wider than half a pixel. The samples are placed from the
+pixel's exact centre (`floor(p) + 0.5`), not from the interpolated
+`local`, which each wedge's quad interpolates a little differently: on
+lavapipe that alone left about one pixel in a hundred of a
+quarter-million-wedge rose a sample short.
+
 `category_bar(row, resolved)` builds the bar on every draw, and the draw,
 the selection and the pick all call it:
 
@@ -1593,17 +1789,35 @@ the selection and the pick all call it:
   side in series order, `gap_px` apart, inside the centred `group_width`
   share of the category slot (position ± 0.5).
 - Stacked: positive and negative values stack away from zero separately,
-  each from the sum of the earlier members' values of the same sign at the
-  same row, read by their lanes in a loop over the members before it
-  (`category_stack(row, member)`).
+  each from the sum of the values of the same sign at the same row that
+  stand below it, read by their lanes in a loop over the members
+  (`category_place(row, member, v)`); a value of the same sign above it
+  covers its end. Below means earlier in series order, or, with
+  `stack_order` ascending (#671), of a smaller magnitude, equal ones in
+  series order (`category_below`, a strict total order every bar of the
+  row agrees on). The loop is over the group's members, with no bound but
+  that count; an ascending stack costs no more than a series one. The
+  stacked fit sums every member (`category_stack(row, members)`), which no
+  order changes.
 - Percent: every value is divided by the row's total of positive values,
-  normalized by the largest value first so the total stays finite; the
-  top of a stack is exactly 100. A row without a positive total, or a
+  normalized by the largest value first so the total stays finite, and
+  stacked in `category_below`'s order; the top of a stack is exactly 100. A row without a positive total, or a
   negative value, draws nothing.
 - A missing (non-finite) or zero value, or a slot too narrow for the group,
   draws no bar. Only the exposed end of a bar is rounded, on its own side
   of zero; an edge a stacked bar shares with its neighbour has one pixel
   owner (`CATEGORY_EDGE_*`), so no background shows through the seam.
+
+**Letter bars (#671).** A series with a letter draws through its own
+module, `bar_letter` (`bar.rs::BAR_LETTER_SHADER_BY_SET`: the bar module's
+category bar fragments, `area_coverage.wgsl` and `bar_letter_entry.wgsl`),
+compiled only when a letter bar is first drawn, over the same pipeline
+layout. `vs_category_bar_letter` is `category_vertex`, so the bar's place,
+stack order and fill are the bar's; `fs_category_bar_letter` replaces the
+shaded rect with the letter's outline stretched to the bar's rect,
+covered exactly by `edge_cover` (§5.34, non-zero rule) and filled with the
+resolved fill. The pick, the highlight and the value labels are the bar
+module's, on the bar's rect.
 
 The fill is `bar_surface` (§5.9 bars) over a `Bar` built in registers from
 the flat vertex outputs, sampled at 2×2 subpixels against `sdf`; the outline
@@ -1694,6 +1908,7 @@ every record lane is `BOX_LANE_ABSENT` and no box draws or picks.
 |---|---|
 | `positions`, `count` | the category position column's lane base and the category count |
 | `member`, `members` | the series' place among the layer's box plot series and their count, any number (a box reads only its own record) |
+| `slot`, `slots` | as §5.13: `member` of `members`, or the chart's slots with `BarGroups::across_layers`; `box_slot` places the box, its violin and raw points with them |
 | `mode` | `CATEGORY_BAR_MODE_GROUPED`: boxes stand side by side |
 | `horizontal`, `gap_px`, `group_width` | as §5.13, from `Config::bar_groups`; the gap is in render pixels (the display config is scaled) |
 | `corner_radius_px`, `emphasis`, `scale`, `seed` | as §5.13 |
@@ -1707,7 +1922,7 @@ override row per part whose bin index is `row * BOX_PLOT_PARTS + part`
 | Part | Base | Lanes |
 |---|---|---|
 | `BOX_PART_BODY` (0) | `category_base_style` (the §2.5 `Style` lanes; the pick's `category_geometry_style`) | fill, border colour and width (the outline), `material`, `finish` = (corner radius px, emphasis, notch depth as a share of the thickness (0 = plain), 0) |
-| `BOX_PART_STROKES` (1) | zero | fill = median colour, border colour = whisker colour, border width = median width px, gap = whisker width px, width ratio = cap length as a share of the thickness (0 = no caps) |
+| `BOX_PART_STROKES` (1) | zero | fill = median colour, border colour = whisker colour, border width = median width px, gap = whisker width px, width ratio = cap length as a share of the thickness (0 = no caps); under `BAR_STYLE_MASK_PATTERN`, `pattern` and `pattern_color` hold the median's dash spans (on, off, ...) in render pixels, zero-padded to eight (#901); all zero draws a solid median |
 | `BOX_PART_MARKERS` (2) | zero | fill = mean colour, border colour = outlier colour, `material` = (mean size px, outlier size px, square (1) or circle (0), filled (1)); a size of 0 hides the part |
 
 One instance draws `BOX_PLOT_BASE_VERTICES` (42) plus six vertices per
@@ -1726,6 +1941,10 @@ summary fields; the mean and the interval are optional. Statistics the
 record does not order are clamped where they are drawn: the box spans
 min(q1, q3)..max(q1, q3), the median is held inside it and a whisker runs
 from the box outwards only. An outlier group is read as §5.14 says.
+A dashed median (#901) carries its start and direction in render pixels to
+the fragment (`rect`), which keeps a fragment where `dash_pattern_on` (§5.6)
+says its distance along the median is on; the dashes start at the median's
+low end. The pick and the median's extent ignore the dashes.
 
 `vs_box_plot_selection` / `fs_box_plot_selection` draw the picked box's
 body ring and emphasis as a category bar's. The compute entry
@@ -1782,7 +2001,8 @@ module.
 ### 5.17 Value labels (group 1, bindings 4 to 7)
 
 The value label of each category of a `CategoryBars`, `BoxPlot` or `Radar`
-series, and of each row of a `RangeBars` series: `labels.text[i]` (SSOT configuration; the renderer never formats a
+series, of each row of a `RangeBars` series and of each node of a flow
+node series (#678, its names): `labels.text[i]` (SSOT configuration; the renderer never formats a
 value) baked into the series' label atlas by the contour labels' builder
 (`ContourLabelAtlasInput::for_value_labels`: the value axis' tick label
 face and size at the render scale, its colour or white inside a dark bar,
@@ -1812,7 +2032,7 @@ the members.
 | Member (binding 4, and binding 7's cells) | Meaning |
 |---|---|
 | `atlas` | the atlas geometry (§5.16) |
-| `shape` | `(kind, labels, rank, count)`: `VALUE_LABEL_KIND_BARS` (0), `_BOXES` (1), `_RADAR` (2) or `_RANGE` (3), and the label count: one per category in axis order, as many as the axis has categories and `labels.text` has strings, or for range bars one per string (a label per row), any number; each block of binding 7 holds that many cells. For a radar series `rank` and `count` are its rank among the members of its label group (the panel's radar series that draw value labels, in series order) and their count (`RadarLabelGroup`, #272): binding 7 holds `count` blocks, block `rank` this series'. `0` and `1` for the other kinds |
+| `shape` | `(kind, labels, rank, count)`: `VALUE_LABEL_KIND_BARS` (0), `_BOXES` (1), `_RADAR` (2), `_RANGE` (3) or `_FLOW` (4, a flow node series' names, §5.36), and the label count: one per category in axis order, as many as the axis has categories and `labels.text` has strings, or for range bars and flow nodes one per string (a label per row or node), any number; each block of binding 7 holds that many cells. For a radar series `rank` and `count` are its rank among the members of its label group (the panel's radar series that draw value labels, in series order) and their count (`RadarLabelGroup`, #272): binding 7 holds `count` blocks, block `rank` this series'. `0` and `1` for the other kinds |
 | `metrics` | `(gap, baseline, font size, scale)`: the gap between the anchor and the label (bars 6, boxes 10 logical px at the render scale; radar `max(4 logical px, 0.25 em)` past the vertex's marker), the text baseline's height above the content's bottom edge, the font size, all in render pixels, and render pixels per logical pixel |
 | `selection_color`, `selection` | the selection box: the model's `SELECTION_COLOR` premultiplied, and `(SELECTION_STROKE_WIDTH, SELECTION_PADDING, contrast, 0)` at the render scale, `contrast` 1 when the labels draw in contrast ink |
 | `radar` | a radar series' `(visual gap, 0, ray x, ray y)`: the visual gap two labels keep (the model's `visual_gap_for` of the label font, 2 px at 18 px, #272) in render pixels, and the radius axis' ray, a unit vector y down |
@@ -1960,6 +2180,13 @@ as follows (CPU writer: `renderer/series.rs::range_bar_params`;
 | `horizontal`, `gap_px`, `group_width` | as §5.13, from `Config::bar_groups`; the gap is in render pixels |
 | `corner_radius_px`, `emphasis`, `scale`, `seed` | as §5.13; a floating bar is rounded at both ends |
 | `slot_half` | `(0.5, 0)` on a categorical position axis, half the series' `slot_width` as a `(hi, lo)` pair on a numeric one |
+| `genomic_segment` | on a genomic value axis (§5.31), the lane base of the segment column of that axis (`x_segment_column` for horizontal bars, `y_segment_column` for vertical ones); 0 and unread elsewhere |
+
+A start, end, low or high value reaches the value axis through
+`range_place(v, row)`, spliced after `range_bars.wgsl`: `range_place.wgsl`
+returns `v` (the bar module and the bar emit), `range_place_genomic.wgsl`
+returns the drawn genome coordinate of `v` in the row's segment (the
+genomic range bar module, §5.31).
 
 The part colours are the series' bar style map's slots (group 2,
 bindings 5–7; CPU writer `renderer/style.rs::range_bar_style_map`, written
@@ -2007,6 +2234,50 @@ parameter); a connector is a candidate of the bar it leaves. A bar's value label
 category bar rule, a range bar counting as grouped. Nothing per bar is
 stored anywhere; the CPU keeps the lane bases, the part colours of the
 configuration and the columns' scalar statistics (the fit).
+
+On a polar chart (#666) range bars draw through a fragment and entries of
+their own (`range_bars_polar.wgsl`; `range_bars_polar_entry.wgsl`:
+`vs_range_bars_polar`, `vs_range_bar_selection_polar`,
+`pick_range_bar_polar` and their fragments), spliced only into two lazily
+compiled modules, `bar_range_polar` and `bar_range_polar_genomic` (the
+genomic placement), and drawn by pipelines of their own
+(`PrecisePipeline::RangeBarPolar`, `GenomicPipeline::RangeBarPolar`, their
+selections, and the `RangeBarPolar` pick kernels). The bar module and its
+range bar pipelines carry no polar code: on lavapipe even an unreached
+polar branch in them cost the rectangular first frame about 0.17 s, and
+polar pipelines in the bar module were compiled by the browser's
+background prewarm for every bar chart. `range_polar_bar` reads the
+row's ends as `range_bar` does and builds the annular sector of the rose
+wedge (§5.13, `radial_sector.wgsl`'s footprint, `category_wedge_distance`):
+horizontal bars run along the angle (`p.y + p.z · v`, as `polar_ndc`
+places a value) between their ends, their slot across the radius
+(`category_radius_px` of the slot's edges, laid out by `category_member`);
+vertical bars run along the radius in an angular slot, its layout measured
+in pixels at the ring. A span past one turn is drawn as the turn; both ends
+are rounded by the corner radius. `range_sector_bounds` is the sector's
+bounding box without a loop. The polar body vertex carries the arc in
+`radii` and the centre and radii in `progress`, which a polar bar does not
+use (`range_polar_shape` rebuilds the sector for the draw and the
+selection); the shading is the rectangular body's (`range_surface`) with
+no progress fade. Only the body draws: whiskers, connectors, progress and
+labels are refused on a polar chart (`RuleKind::PolarRangeBars`).
+
+A polar body's coverage (`range_polar_coverage`) takes the four samples of
+`category_coverage`, but along the value axis it tests each sample
+half-open against the bar's exact ends: the polar angles of its start and
+end brought into [0, 2π) (horizontal bars), or their radii in render
+pixels (vertical bars), set by `range_polar_bar` in the shape's `radii`
+and carried in `radii.w` and `metrics.w`. One bar's end and the next
+bar's start come from the same value, so they are the same bits, and bars
+that meet claim each sample once however narrow they are. The sector's
+edge lines, built from each bar's own sines and cosines of its own angles,
+disagree where two bars meet by the trigonometric error: on WARP, whose
+sines are coarse, a million intervals round a ring left most pixels empty
+(#666, Windows CI). Across the value axis the lane's radii or the slot's
+angular edges decide, and the distance still draws the outline band and
+any rounded corner wider than half a pixel. Its samples are placed from the
+pixel's exact centre as a rose wedge's are, and the selection ring takes
+the same coverage.
 
 #### Dependency links
 
@@ -2099,7 +2370,14 @@ where the box stands), with these lane tables (CPU writers:
 map's slot `h` is half `h`'s fill, outline colour and outline width, and
 each box override is one row keyed by its category's row with the
 override's colour as the fill and its style's outline (CPU writer
-`renderer/style.rs::violin_style_map`).
+`renderer/style.rs::violin_style_map`). Slot `h` and an override with a
+violin style also carry the fill pattern (#901, §5.37) under
+`BAR_STYLE_MASK_PATTERN`; an override's violin style without one clears
+the half's. `ViolinVsOut` passes the resolved `pattern` and
+`pattern_color` flat (locations 7 and 8), and `fs_violin` applies
+`fill_pattern_apply` to the body colour at `local`, the fill and the
+outline's inner mix alike, before the selection emphasis. The vector emit
+writes them in the violin record's spare lanes (`at + 3`, `at + 4`).
 
 One instance is one curve segment, value `s` to `s + 1` of a half: it finds
 its category by a binary search over the half's group offsets (`log2` of
@@ -2177,7 +2455,7 @@ candidate, `PickedData::Point` with the point's row.
 
 [`common/project_3d.wgsl`](common/project_3d.wgsl) holds the camera of a 3D
 chart (`Config.view_3d`) at group 3 binding 4: `View3d`, the CPU twin
-`surface_mesh.rs::View3dGpu` (208 B). A point is placed by its three axis
+`surface_mesh.rs::View3dGpu` (240 B). A point is placed by its three axis
 fractions `t`: `view3d_axis_t` reads x and y on the chart's own axis ranges
 (the transform, without the panel placement the flat draws add) and
 `view3d_z_t` reads a height on `right_y`. `project_box` maps `t` to the
@@ -2192,14 +2470,16 @@ form).
 [`common/field_paint.wgsl`](common/field_paint.wgsl) holds the colour a
 field paints: `z_ramp_t`, `field_fill_color` (continuous or banded) over
 `field_value_color` (a placed value's colour, shared with the triangle
-mesh, §5.25), the contour level search (`contour_block_candidates`), the
+mesh, §5.25; its continuous colour is `field_continuous_color`, which
+reads no group 2 binding 6, so the vector export's cell emit, a compute
+entry, can call it, §5.30), the contour level search (`contour_block_candidates`), the
 stroke compositing (`contour_level_over`, `ContourPaint`) and the lookup
 metadata at group 2 binding 6. The heatmap fill (`field_columnar.wgsl`),
 the surface and the triangle mesh splice it, so a surface is coloured
 exactly as the heatmap of its grid and a mesh's contours are searched and
 composited as the heatmap's.
 
-The surface modules (`surface_mesh/`, assembled by `wgsl_module!` with the
+The surface modules (`surface_mesh/`, assembled by `assembled!` with the
 field grid, the field paint, the ramp, the material and the projection)
 read `SurfaceParams` at group 3 binding 5 (`surface_params.wgsl`, CPU twin
 `surface_mesh.rs::SurfaceParamsGpu`, 80 B: the colour grid's column base,
@@ -2425,7 +2705,7 @@ The bundle's pipeline is `DataPickPipelineBundle.parallel`
 ### 5.24 Probability axes (`common/probability.wgsl`)
 
 The full set of a module splices this fragment; the basic variant splices
-`probability_basic.wgsl`, which has the four signatures below and no `F⁻¹`
+`probability_basic.wgsl`, which has the six signatures below and no `F⁻¹`
 (§4, "Two assemblies of every module").
 
 [#209](https://github.com/shim9610/figgy/issues/209). A probability `p` in
@@ -2435,9 +2715,9 @@ The full set of a module splices this fragment; the basic variant splices
 
 | Function | What it computes |
 | --- | --- |
-| `prob_in_domain(pair)` | `p > 0` and `q > 0`, which also rules out NaN and ±∞ |
+| `prob_in_domain(pair, kind)` | `p > 0` and `q > 0`, which also rules out NaN and ±∞; on a Web Mercator axis (code 4) `|φ| < 90` |
 | `prob_forward(pair, kind)` | Normal: AS241 `PPND7` on `min(p, q)`, signed by side (about 1e-7 relative). Weibull: `ln(w)`, `w = −ln(1 − p)` by the series below `p = 0.01` and `−ln(q)` above. Logistic: `ln(p) − ln(q)`. `p` and `q` are floored at `1e-30` first |
-| `prob_slope(pair, kind)` | `dF⁻¹/dp`: `√(2π)·exp(z²/2)`, `1/(q·w)`, `1/(p·q)` |
+| `prob_slope(pair, kind)` | `dF⁻¹/dp`: `√(2π)·exp(z²/2)`, `1/(q·w)`, `1/(p·q)`; Web Mercator `1/cos φ` |
 | `prob_inverse(y, kind)` | `(p, 0)` below the median and `(1, −q)` above; the normal uses Numerical Recipes' `erfcc` (under 1.2e-7) |
 
 **Sites.** `axis_pair_to_t` and `axis_px_per_unit_at` take `prob` after
@@ -2463,6 +2743,63 @@ low tail reaches the floor (`z ≈ −11.4`); the high tail ends at the f64
 input, `q ≥ 2⁻⁵³` (`z ≤ 8.2`). A window like `0.4999..0.5001` shows the
 f32 error, as a log axis does. CPU twin (test support):
 `cpu_twin::prob_forward`.
+
+**Web Mercator (code 4,
+[#699](https://github.com/shim9610/figgy/issues/699)).** A latitude `φ`
+in degrees is drawn at `atanh(sin φ)`. The transform holds the first
+bound `φ₀` in `data_min` and `φ₀` plus the Mercator span in degrees in
+`data_max` (both f64 on the CPU), so `range` is the span. An f32
+`atanh(sin φ) − atanh(sin φ₀)` loses the window at high zoom (about 4 px
+at zoom 18), so the fragment computes the difference relative to `φ₀`:
+
+| Function | What it computes |
+| --- | --- |
+| `merc_sin_versin(x)` | `(sin x, 1 − cos x)` by their Taylor series to `x¹³` and `x¹⁴`, `|x| ≤ π/2` (truncation under 1e-8 there, relative at every size; WGSL's built-in `sin` promises only an absolute 2⁻¹¹) |
+| `merc_bound(min_hi, min_lo)` | `(sin φ₀, cos φ₀)` from the series |
+| `merc_atanh(x)` | `x + x³/3 + …` below `|x| < 1/16`, `½ ln((1 + x)/(1 − x))` above |
+| `merc_delta(v, min_hi, min_lo)` | `d = v.hi − min_hi` in radians; `s = sin φ − sin φ₀ = c₀ sin d − s₀ (1 − cos d)` from the half angle; `atanh(s / (c₀² − s₀ s))` in degrees, plus the low lanes' `(v.lo − min_lo) / cos φ` (first order) |
+| `merc_data_t(v, …)` | `merc_delta / range`, which `axis_data_t` returns for code 4 before the linear and log arithmetic |
+| `merc_inverse(t, …)` | the latitude pair at `t`: `s` from `tanh`, then `d` by four Newton steps on `c₀ sin d − s₀ (1 − cos d) = s` from `d = s / c₀`, returned as `(min_hi, min_lo + d)`; `t_to_pair` (contour label anchors) calls it |
+
+`prob_in_domain(pair, 4)` is `|φ| < 90`, so a marker or line sample at a
+pole is omitted; `axis_baseline_ndc` clamps a baseline there to the end on
+its side (south below the equator). `prob_slope(pair, 4)` is `1 / cos φ`,
+the Mercator degrees per degree of latitude. A Web Mercator axis selects the
+Mercator set (`axis_shader_set`); the basic twin's `merc_data_t` and
+`merc_inverse` (`mercator_basic.wgsl`, which the basic and the full set
+splice) are unreached without code 4.
+
+**Accuracy.** `web_mercator_axis_places_points_at_every_zoom`
+(`tests/pick_draw_agreement.rs`) draws seven points on windows from zoom 0
+to 20 at five latitudes from the equator to 84.9°, upright and inverted:
+the ink centroid at 2x and the GPU pick are within 0.5 px of the f64
+position, and the CPU twin
+picks the same points up to zoom 14, where its f32 inputs still resolve a
+pixel. Each point sits a quarter of a 2x pixel off the pixel grid, so its
+hard-edged square covers the same rows under any error below a quarter
+pixel and its centroid is 0.25 px off by construction. The GPU pick, which
+has no such step, measures 0.0002 px on lavapipe. The same test with an
+absolute f32 `atanh(sin φ)` fails at zoom 11 by 2 px.
+
+**The low lanes join last.** The two lanes' differences are never added
+before the nonlinear steps: the high one drives the series and `atanh`, the
+low one is added at the end through the slope `1 / cos φ`. A shader compiler
+may reassociate float sums (HLSL allows it unless a value is `precise`), and
+`(v.hi − min_hi) + (v.lo − min_lo)` reordered as `(v.hi + v.lo) − …` rounds
+the low lane to the latitude's ulp: 0.4 px at 2x at zoom 14 and 63.7°,
+growing eightfold every three zooms, as WARP (DX12) drew before the split.
+Only additions of like magnitude follow the split, so no reordering of them
+cancels anything.
+
+**The span joins its lanes by a ratio.** The axis' Mercator span in degrees
+(`merc_range`, read by `merc_data_t` and `merc_inverse`) is the same kind of
+pair difference: near a pole at deep zoom it is a few hundred ulps of the
+latitude, so a compiler that regroups `(max_hi − min_hi) + (max_lo − min_lo)`
+(for example as `(max_hi + max_lo) − (min_hi + min_lo)`) loses the low lanes:
+WARP drew points 1.3 px off at zoom 17 and 78.2° after the split above, and
+that regrouping written into the shader fails the same case on lavapipe.
+`merc_range` computes `high · (1 + low / high)` (or `low` when the high lanes
+are equal), and no reordering moves a term across a division.
 
 ### 5.25 Triangle meshes (group 2 under `FIELD_MESH`)
 
@@ -2583,6 +2920,1042 @@ painting that level's stroke widened by `metrics.y`.
 
 The gradient only sets stroke coverage, and the blend only shades given
 values; nothing per vertex is stored.
+
+### 5.26 Molecules (group 2, bindings 0 to 2)
+
+The molecule module (#560, `data_render/molecule.rs`) binds the transform
+(group 0), a style (group 1, whose colour is unused: the colours are the
+params'), the molecule data (group 2: the whole column pool, the colour bar
+stops and `MoleculeParams`, the CPU twin `MoleculeParamsGpu`, 224 B) and the
+3D camera (group 3, binding 4, §5.21). No vertex buffers and no instancing:
+one draw of six-vertex quads, quad `q` vertex `6 q` on, issues a series'
+atoms (`q < atom_count`) and then its bond slots (bond
+`(q - atom_count) / bond_slots`), read from the pool by the params' lane
+bases. A software rasterizer pays a fixed cost per instance, so the quads
+are not instances; a range longer than `MOLECULE_DRAW_QUADS` (2^28) quads
+is issued as several draws whose instance index is the chunk
+(`molecule_draws`), so a vertex index stays below 2^32 and every quad is
+drawn. A bond endpoint is the integer `hi + lo` of its pool pair
+(`molecule_index`); one that is not finite, not an integer or not below
+`atom_count` names no atom and skips the bond.
+
+`molecule_element.wgsl::molecule_element_look` holds the element table
+(CPK colour, van der Waals radius) as one `switch`; the vertex entry reads
+its one or two atoms in a loop with one call site of the element table and
+the colour modes (#363), and the bond pick module splices the same
+fragment, so a bond is picked outside the balls the draw places. A bond's
+quad spans the length between where it leaves its atoms' spheres, and its
+two halves take the colours of the atoms at their ends. The fragment stage
+casts the eye ray through the quad's box point (`molecule_ray`: from the
+eye for a perspective camera, along the view for an orthographic one),
+intersects the sphere (a cylinder of no length) or the cylinder, shades
+the hit with `material_light` over the base colour at
+`material_texture_mean` (§5.9; the texture is left out: an impostor is a
+few pixels to a few dozen across) and writes `@builtin(frag_depth)`: the
+hit's depth through the composite's camera. The live entries
+(`vs_molecule_live` / `fs_molecule_live`) draw the picked atom's quad or
+the picked bond's slots into the live slot through `view_proj_live`,
+without depth, brightened by the params' emphasis and ringed.
+
+### 5.27 Cartoons (group 2, bindings 0 to 2)
+
+The cartoon module (#562, `data_render/cartoon.rs`) binds the transform
+(group 0), a style (group 1, whose colour is unused), the molecule's data
+layout (group 2: the whole column pool, the colour bar stops and
+`CartoonParams`, the CPU twin `CartoonParamsGpu`, 192 B) and the 3D camera
+(group 3, §5.21). It splices `molecule/molecule_shared.wgsl` (the id
+colour, the highlight outline, the clip position and the culled vertex,
+moved out of `molecule_input.wgsl` unchanged) before
+`cartoon/cartoon_input.wgsl` and `cartoon/cartoon_entry.wgsl`.
+
+No vertex buffer and no instancing. Residue `r` is 156 synthetic vertices,
+thirteen ring slots of twelve (the previous residue's last section, the
+residue's nine own sections from `t = -1/2` to `+1/2` with the first and
+the last twice, and the end section), vertex `v` of the draw with instance
+index `k` being residue `420 k + v / 156`; a fixed 16-bit index buffer
+(`cartoon_index`, the grid's topology for 420 residues and the same for
+every trace) joins them into ten bands of twelve quads, so each vertex is
+shaded once. Each vertex reads the seven trace
+rows `r - 3 ..= r + 3`, their codes and chain ids in one loop (one call
+site each, #363; the residue's own row first, then its neighbours, so a
+residue the draw does not place, or a joining or closing band that is not
+needed, stops early), and nothing else. Slot 0 is the previous residue's
+last section recomputed with its convention, so the band between slots 0 and 1
+closes a change of section (an arrowhead's base, a helix's end) or caps a
+chain; where the section does not change, the band is culled. The spline is
+Catmull-Rom through the rows moved along their discrete curvature by their
+own code (a strand's pleat smoothed out, a helix cylinder on its axis); a
+row across a chain change or not placed is the reflection of its
+neighbour. The frame's normal blends the two segment rows' curvatures: on
+a helix as they are (each points to the axis, so a ribbon's broad face
+stays turned out along the whole helix), elsewhere with the other row's
+sign turned to agree with the owner residue's. The section is
+an ellipse chosen by a branch on the code. Shading is `material_light` on
+the base colour at `material_texture_mean` (§5.9), as the molecule's; the
+depth is the triangles' own (no `frag_depth`). `CARTOON_FLAG_THIN` (the
+widest section under two output pixels, a display parameter the CPU
+chooses) draws the first, middle and last own sections as a band across the view, two vertices
+each, through the index buffer's second part. The live entries
+(`vs_cartoon_live` / `fs_cartoon_live`) draw the picked residue's
+vertices into the live slot through `view_proj_live`, without depth, their
+back faces discarded, brightened by the params' emphasis with a rim
+outline.
+
+The pick reuses the bond kernel (`gpu_pick/nearest_project_bond_3d.wgsl`)
+in a trace mode (`vector_px.w` 1): datum `i` is the trace piece from the
+midpoint with `i - 1` through row `i` to the midpoint with `i + 1`, a half
+left out across a chain change (the chain lane plus one in `vector.w`).
+
+### 5.28 Lighting of a 3D panel: depth cue, outlines, occlusion
+
+The lighting of a 3D panel (#564, `View3d::depth_cue`, `outline` and
+`ambient_occlusion`) is appearance only: it changes colour after a series
+is lit and never alpha, so no value, position, coverage edge or pick
+result moves.
+
+**Linear depth.** [`common/view_depth.wgsl`](common/view_depth.wgsl) holds
+`view_depth(z, inv_k)`: a window depth turned back into a value linear in
+the view. An orthographic camera's depth is already linear (`inv_k` 0); a
+perspective one's is `k·(1 − near / w)`, and `inv_k` is
+`surface_mesh.rs::depth_linearization`, `2 / (distance + 1)`.
+
+**Depth cue.** [`common/depth_cue.wgsl`](common/depth_cue.wgsl) holds
+`depth_cue(color, z)` over the camera's two lighting members (§5.21):
+`cue = (near, far, start, strength)`, the box's nearest and farthest
+corners as linear depth (`surface_mesh.rs::depth_cue_range`, so the fade
+follows the box and never the data) with the fade's start fraction and its
+strength at the far end, and `cue_color` (the premultiplied colour faded
+towards, and `inv_k` in w). A strength of 0 is off and returns the colour
+at the first branch. It is spliced after `project_3d.wgsl` and
+`view_depth.wgsl` in the surface, triangle surface, molecule, cartoon,
+scatter, line and 3D vector modules, and called by the entries that draw
+into the panel composite only: the surfaces' `fs_main`, `fs_molecule`,
+`fs_cartoon`, the scatter's `fs_3d` and `fs_3d_mapped` and the line's
+`fs_3d` (each the flat entry's body, `marker_fragment`,
+`mapped_marker_fragment` or `line_fragment_color`, then the cue; WGSL
+cannot call an entry point), and the 3D vector's `fs_main` through its
+projection layer's `arrow_fade` (`vector/project_box3d.wgsl`; the flat
+`project_cartesian2d.wgsl` returns the colour). The picked highlight's
+entries and the picks never call it. The floor contours (the field
+module's floor entries) are not cued.
+
+**Post pass.** Outlines and occlusion are one fullscreen pass over the
+panel composite after its series drew (`data_render/lighting.rs`), reading
+the composite's depth-stencil through its depth aspect. The module is
+`view_depth.wgsl`, a depth input and `lighting/lighting_post.wgsl`,
+assembled twice: `lighting/lighting_depth_single.wgsl` reads a
+`texture_depth_2d`, `lighting/lighting_depth_multi.wgsl` a
+`texture_depth_multisampled_2d` sample by sample. A renderer compiles the
+one its target's sample count needs, so one pipeline per target, labelled
+`figgy lighting post pipeline` or `figgy lighting post msaa pipeline`.
+Group 0 is the depth (binding 0) and `Lighting` (binding 1, the CPU twin
+`lighting.rs::LightingParamsGpu`, 48 B): the outline and occlusion radii in
+output pixels (logical pixels times the display scale), the occlusion
+strength, the outline's step threshold, the outline colour, the output
+pixels per unit of linear depth and `inv_k`. Depth is read in output
+pixels; the background (depth 1) is infinitely far.
+
+The fragment first reads every depth sample of its pixel
+(`textureNumSamples`, the target's) for the coverage and the nearest
+depth; an uncovered pixel is discarded. The outline compares, at four
+axes, the step to each neighbour at the outline radius with the slope the
+other side shows (`(d_a − d_c) − |d_b − d_c|`), and inks the pixel where
+one side lies farther by more than the threshold (the larger of a few
+output pixels and 2 % of the box's half-diagonal in output pixels, so parts
+that touch are not each outlined): the near side of each
+silhouette and depth discontinuity, never a plane at any angle, and not
+the middle of a part thinner than two outline widths. Its ink is scaled by
+the coverage. The occlusion is the depth buffer's unsharp mask: at four
+rings up to the radius and eight axes each (each ring turned from the
+last), how far the pixel lies behind its two neighbours' mean, relative to
+the ring, faded out for occluders between two and six radii in front. All
+bounds are WGSL constants: 8 outline and 64 occlusion taps. The pass blends
+`One, OneMinusSrcAlpha` on colour and `Zero, One` on alpha, writing
+`(outline·ink, 1 − (1 − ink·a)·ao)`: outline over the composite darkened by
+the occlusion, alpha kept. It draws into the composite's colour target
+(multisampled or not) and resolves it; the composite pass then stores its
+colour unresolved and its depth.
+
+### 5.29 Column lanes (`common/column_lanes.wgsl`, #630)
+
+Every pool column, resident or streamed, starts with a four-word header in
+front of its values: `[lane words, 0, value count, 0]`. A lane base
+(`handle.offset / 4`) names the first value, so the header's first word is
+`pool[base - 4u]`. Lane words are 2 for a `(hi, lo)` pair and 1 for a single
+word: an f32 whose `lo` reads as 0, or a `u32` index lane (§5.14). A reader
+takes the lane words from the header and value `i` from
+`column_value_word(base, lanes, i)` and the word after it, joined by
+`column_value`, which keeps the second lane by masking its bits with all
+ones for a pair and zero for a single lane: no branch and no `select`, so
+no df64 path is duplicated per layout, and a software compiler that cannot
+fold the lane count pays one `and` per read (a `select` cost the heatmap's
+first pick about 0.15 s on lavapipe, #630). WGSL cannot pass a storage array to a
+function, so each pool binding keeps its own two-line accessor over these
+helpers. Index lanes read `bitcast<u32>(pool[column_value_word(...)])`. A
+vertex-buffer family does not read the header: it knows a column's lanes on
+the CPU (`ColumnHandle::lane_words`) and binds the values with that stride.
+
+Streamed buffers lay their columns out the same way: the chunk work
+buffer, the source cache, the view-resident buffer and the arc replay
+leaves each hold `[header][values]` per column, and a chunk overwrites only
+the values. A view that starts inside a column (the source cache's) passes
+the column's lane base and the view's first value index, so a reader still
+finds the header at `base - 4u` and reads value `first + i`.
+
+### 5.30 Vector export emit (`common/vector_emit.wgsl`, #752)
+
+An SVG export with `VectorData::Marks` writes each data layer from records
+a compute entry emits in the module of the draw that layer uses: the marker
+emit (`scatter_emit.wgsl`) in the scatter module, the stroke and fill emits
+(`line_emit.wgsl`) in the line module, the error bar and stem emits
+(`errorbar_emit.wgsl`) in the error-bar module, the histogram, envelope,
+category bar, range bar, box plot, violin and raw point emits and their
+highlights (`bar_emit.wgsl`) in the bar module. Each such module is the
+draw module without its entry fragments (`scatter_entry.wgsl`,
+`line_entry.wgsl`, `errorbar_entry.wgsl`, `bar_entry.wgsl` with
+`category_bars_entry.wgsl`, `box_plot_entry.wgsl`, `range_bars_entry.wgsl`
+and `violin_entry.wgsl`; the line module's parallel coordinates and the bar
+module's range links and value labels are left out too), then
+`column_lanes.wgsl` (§5.29), this fragment, `marker_emit.wgsl` (the marker
+outline table and record, which the marker emit and the box plot's means,
+outliers and raw points share) and the emit. So an emit entry
+places and styles every mark by calling the functions its draw calls
+(`data_to_ndc`, `sample_valid`, `step_piece`, `clip_solid_segment`,
+`area_corner_ndc`, `errorbar_corner_ndc`, `bar_quad`, `bar_envelope_quad`,
+`bar_selection_quad`, `category_bar`, `range_bar`, `range_fill`,
+`range_body_progress`, `box_stats`, `box_layout`, `box_body`, `violin_segment`, `box_raw_point`,
+the style resolvers), and nothing in it restates a
+placement; a draw module and its emit module share every non-entry
+function, so a change to one is a change to the other. The bar emit binds
+a group 3 of its own (`bar_emit.wgsl`'s header): the envelope's bindings 0
+to 3 with the output at 3, the parameters at 4, the category group's 8 to
+10 and, at 12, a picked bar's highlight style: a category or range bar
+highlight binds the bar's body style as group 1, so it resolves the colours
+the body shows, and reads the ring from binding 12.
+
+A highlighted row set (#651, §5.39) is written as its picked rows are, by
+the same entries, one instance per row of the set. The marker emit's rings
+and the histogram bin outlines take the parameter flag `EMIT_ROWS`: lane
+base 7 is the row set's `u32` column and lane base 6 the rows the draw has,
+so instance `i` writes row `rows[i]` (`emit_row`) and a row past the draw's
+writes nothing (`emit_row_drawn`), as `highlight_rows.wgsl` draws them; the
+layer binds the ring's or outline's style as a plain style group in place
+of the highlight layout. The category, range bar, box and violin highlight
+emits read the rows from their ring's style at binding 12
+(`SELECTION_ROWS_SHAPE`, `emit_ring_row`, `emit_ring_rows_hold`), as their
+draws read their own style (`selection_rows.wgsl`), and the heat map cell
+emit reads them from the selection it binds (`DATA_SELECTION_KIND_CELL_ROWS`,
+the cell `rows[i]` as `y · x_cells + x`), as `vs_field_selection` does.
+Nothing per row is copied: the rows are the host's row set, read in place.
+
+The fragment holds what every emit shares: group 3 bindings 2 to 5 (the
+pool, the output chunk, the parameters and a dashed line's arc pairs; 0 and
+1 are the draw module's own value map where it has one), the parameter
+block (eight lane bases, the flags, the first instance, the instance count
+and the records per instance), and the record writers. The output is
+`array<vec4<u32>>`: floats are stored by their bits, so no constant is a
+NaN pattern, which Tint refuses. A chunk is a 256-vec4 header and three
+vec4s per record: one thread per record, the record index being the
+instance's offset in the dispatch times the records per instance plus the
+piece. The records:
+
+- a marker: its centre, radius, outline slot word, colour and arm (the
+  header holds the outlines);
+- a stroked rectangle (a line piece, past its own ends by the half width
+  as the draw's square cap is, or a stem): its two ends, the dash position
+  at the first and a drawn flag; the header holds the colour, the half width
+  and the dash pattern;
+- a quad (a fill piece, one of an error bar's six quads, one of a
+  histogram bin's five, an envelope column or one of a picked bin's four
+  outline quads, a range bar's whisker or connector): its corners in the
+  draw's strip order and its colour; a zero alpha draws nothing;
+- a rounded body (a category or range bar, two records): its rect and
+  corner radii in chart-area render pixels and its premultiplied fill, then
+  its outline colour, the outline width, a drawn flag, the pixel-to-NDC
+  scale and a range bar's progress fade (the split, its side and the
+  remaining opacity) with the direction; the writer shades it as
+  `fs_category_bars` shades a flat body: the fill opaque, the outline band
+  mixed over it by the outline's alpha, the part past the split at the
+  remaining opacity;
+- a picked bar's highlight (three records): the body's two with the
+  selection's ring colour and width and the emphasis brightness, then the
+  body's fill, outline colour and outline width, so the writer adds the
+  emphasis by writing the body's colours brightened (past a progress split
+  it writes white at the emphasis as its opacity);
+- a range bar: four records, its whisker quad, its body's two and its
+  connector quad;
+- a box plot: its four stroke quads (whiskers and caps), its body's two
+  records and a notch record (the notch depth and half width, and whether
+  the fill keeps its alpha, as a box body does), its median quad, then its
+  mean and each outlier as marker records; a picked box is a highlight's
+  three records and the notch record, so its ring follows the notch;
+- a violin segment (two records): its two ends `(along, half width)` in
+  render pixels, the member's middle and side, the outline width, whether
+  the curve goes on past each end, and its fill and outline colours; the
+  writer joins a curve's segments into one fill path (their trapezoids
+  tile, as the shader's segments own their pixels) and strokes every edge
+  round at twice the outline's half width, which covers the points within
+  it of the nearest edge as `violin_coverage`'s distance does, and a
+  one-sided half's straight side butt;
+- a raw point: a marker record at its visual radius, with the selection
+  ring's width for a picked one, which the writer strokes round and clips
+  to the outside of the marker, as `fs_box_point_selection` covers it.
+
+A picked bar's emphasis adds to every colour under its inside, so the
+export writes the highlight in three parts: its region (a clip to the
+inside, and the emphasis), the piece's body layers and the highlights
+written before it again inside that clip with each colour brightened by
+the emphasis (`min(c + e, 1)`, alpha kept, which equals the draw's sum
+under alpha blending), and last its ring, which closes the region. Where
+regions overlap, as a picked violin's and its box's do, the draw adds both
+emphases; the writer writes a region's layers once for each subset of the
+earlier regions it meets, clipped to those too and brightened by their sum
+(a highlight written again is brightened only by the regions after it), so
+every point ends as bright as the draw makes it.
+
+The field emit (`field_emit.wgsl`, #792) is the field module without its
+entry fragment (`field_entry.wgsl`: the draw's, pick's, selection's and
+streaming entries), then this fragment and the emit. Its layout is the
+field draw's groups 0 to 2 (the field's own group 2 at 2) and a group 3
+of the shared bindings with, at 12, a picked cell's `DataSelection`, the
+uniform the cell outline's draw binds (the draw's binding is visible to
+the vertex and fragment stages only, so the export writes it again into
+a uniform of its own). `vector_emit_field_cells` writes one record per
+cell of a rectangular lattice: its rect in NDC from `boundary_t`, its
+colour from `field_continuous_color(field_fill_value(..))` (a NaN or
+unplaced cell has a zero alpha) and its column and row with the lattice
+size, from which the writer merges each row's runs of one colour into a
+rectangle. `vector_emit_field_selection` writes the picked cell's outline
+as four quads inside its rect, `width` pixels wide, as
+`selected_cell_coverage` draws it. A banded fill is refused: `band_t`
+reads the contour lookup metadata at group 2 binding 6, which the field
+layout leaves to the fragment stage, since a compute stage there would
+pass WebGPU's eight storage buffers per stage. Interpolated shading, a
+hexagonal lattice, contour lines and polar coordinates are refused too.
+
+A flat bar is written; a bar material other than `Flat` is refused
+(`FiggyError::VectorDataUnsupported`), since its texture and lighting are
+per-pixel shading the file cannot hold.
+
+The export (`renderer/vector_marks.rs`) dispatches each layer in the order
+the data slot draws it and binds the draw's own bind groups; the writer
+(`vector_export/marks.rs`) only maps the records to the file.
+
+### 5.31 Genomic coordinate axes (`common/genomic.wgsl`, #645)
+
+A genomic axis (`AxisOptions::genomic`) places a row at its segment's start
+plus its position: `G = start[segment] + position`. The series gives the
+segment per row in a segment column (`x_segment_column`,
+`y_segment_column`) and the position in its x or y column. The renderer
+keeps the starts in one GPU table per panel and adds them in the shader;
+nothing per row is computed on the CPU or stored (rules 1 and 2), and an
+order, hide, gap or length edit rewrites the table only.
+
+**The table.** `array<vec2<f32>>`, written by `data_render::genomic::
+write_starts` from `GenomicAxis::starts` into mapped memory:
+
+| Pair | Contents |
+|---|---|
+| 0 | x segment count (u32 bits), 1.0 |
+| 1 | y segment count (u32 bits), NaN |
+| 2 | x and y kept record counts (u32 bits), #670 |
+| 3 .. 3 + x count | the x axis' starts as `(hi, lo)`, by table index |
+| 3 + x count .. | the y axis' starts, by table index |
+| after both | the x axis' kept records, then the y axis', 4 pairs each |
+
+A hidden segment's start is NaN, so its rows are invalid samples. An axis
+with a count of 0 is not genomic. On a stacked axis (`GenomicAxis::rows`,
+#668) a segment's start is its place in its own row; nothing else
+changes on the GPU.
+
+**Compression (#670).** A compressed axis (`GenomicAxis::compress`)
+writes kept records after the starts, sorted by segment and start:
+`(segment bits, scale)`, the kept interval's start and end, and where its
+end is drawn from its segment's start, each a `(hi, lo)` pair (32 B a
+record). A position is placed from the record's end, `v - end` exactly in
+the kept interval and scaled past it, so the inlined body costs two pair
+additions. Each compressed segment leads with a zero-length record at 0
+for the span before its first kept interval; `scale` is the squeezed
+span after a record (drawn width over length, `f32`, appearance only).
+`genomic_compress` finds the last record of the row's segment at or
+before its position by binary search (log2 of the record count per call,
+no bound) and places the position at full scale inside the kept interval
+or by `scale` past it; a segment with no record, and every axis with no
+records (`n` 0, read from the header, uniform across a draw), skip it.
+The search is reached only with the override constant
+`GENOMIC_COMPRESSED` on: a chart with a compressed axis creates its
+genomic pipelines with it (`GENOMIC_COMPRESSED_CONSTANTS`, the
+`*Compressed` pipeline kinds), every other chart without, so their
+pipelines compile none of it (compiled in, it slowed every genomic draw
+on lavapipe by about a tenth).
+The same placement serves every genomic module, so lines, fills, markers,
+range bars, ribbons, picks and the dash arc scan follow the compression.
+CPU twins: `GenomicAxis::compress_position` and `expand_position`.
+
+**Filled rows (#668).** A stacked axis with `GenomicRowScale::Fill`
+(which takes no compression) writes the same records instead: per
+segment of a stretched row, by segment index, one zero-length record at
+0 whose `scale` is the row's stretch, so every position of the segment is
+placed past it at that scale. It goes through the compressed pipeline
+kinds (`genomic_compressed` is true for it): no code of its own.
+The NaN and the 1.0 live in the table
+because a browser refuses a NaN constant in WGSL and because the 1.0 must
+not be known to the compiler (below).
+
+**The readers.** `genomic_segment(seg)` turns a segment column's pair into
+its index (`u32(hi) + i32(lo)`, the form a `[u32]` `ColumnSource` writes),
+or `0xffffffff` for a value that is not a non-negative integer.
+`genomic_axis_value(axis, seg, v)` returns `v` on an axis that is not
+genomic, NaN past the table, and otherwise `genomic_pair_add(start, v,
+one)`: the two-sum of the `hi` parts, with its error added to the `lo`
+parts, so the sum is the pair of `start + position` to the bit. The
+ordinary axis path (`data_to_ndc`, `sample_valid`, polar included) then
+reads the pair as it reads any column's.
+
+**The two-sum must not be folded or reordered.** Shader compilers may
+treat float addition as associative: Mesa's NIR folds `(a + b) - a` to
+`b` in an inexact expression, which makes the error term zero (lavapipe
+lost about 40 bp at 3.1 Gbp), and Metal's fast math and HLSL without
+`precise` (DXC on WARP) may regroup the sums, which rounds the error term
+away as well (both failed `one_base_pair_resolves_near_three_billion` on
+the CI runners). So every step of `genomic_pair_add` is an `fma` with
+`one`, the table's run-time 1.0: the pattern of §4, which keeps a pair
+addition against reassociation, with a factor no compiler can fold.
+`fma(one, x, y)` is `x + y` rounded once.
+
+**Bindings.** A genomic draw pipeline's group 0 is the transform (binding
+0) and the table (binding 1, `genomic_draw_binding.wgsl`); its segment
+columns are vertex slots after the plain or mapped ones (3/4 plain, 6/7
+mapped). The genomic nearest-datum pick (`nearest_project_genomic.wgsl`)
+binds the table at group 2 binding 5 and the segment columns' bases and
+lengths at binding 6, in place of the arc group (a compute stage holds at
+most 8 storage buffers). The genomic scatter module is the scatter module's
+functions without `scatter_entry.wgsl`, plus its own entries; it and the
+pick kernel are compiled when a genomic chart is first drawn or picked.
+
+**Lines and fills.** A line or area fill is drawn on one genomic axis
+(validation refuses a line on two: the stroke has free vertex slots for
+one segment column). The genomic line module is the line module's
+functions without `line_entry.wgsl` and the parallel coordinates, plus
+`line_genomic_entry.wgsl`: `vs_line_genomic_x`/`_y` read the segment
+column at slots 6/7 (row and row + 1, as a ternary stroke reads its third
+column), place both ends with `genomic_axis_value` and call the plain
+`line_vertex`; `vs_area_genomic_x`/`_y` do the same for `area_vertex`
+(a fill to another series keeps its base unplaced on x and placed on y,
+where the base is a value of the genomic axis). Each entry runs the plain
+fragment function (`line_fragment`, `area_fragment`).
+
+**Dashes.** A dashed genomic line's arc scan sets `ARC_FLAG_GENOMIC` (2)
+in `ArcParams.flags`, its segment column's lane base in `c_base` and the
+axis in `genomic_axis`; its first pass is `seg_init_genomic`
+(`line_arc_genomic.wgsl`, in the line arc module with the binding
+fragment), which places both ends of each segment before it measures
+(`path_px`), with the panel's genomic group 0 bound in place of the
+transform. The arc result is keyed by the start table's issued stamp, so
+an edit of the table rebuilds it.
+
+**Range bars.** Range bars run along a genomic value axis (validation
+refuses a genomic position axis and value labels). The genomic range bar
+module is the range bar fragment and what it reads, with
+`range_place_genomic.wgsl` (§5.18) and the binding fragment; its entries
+are `range_bars_entry.wgsl`'s draw, selection and pick. The typed pick
+binds the pick's transform with the start table as group 0
+(`DataPickKernel::RangeBarGenomic`) and rebinds the plain transform before
+the shared reduction.
+
+### 5.32 Tile matrices (`tile_matrix/`, #648)
+
+A tile matrix series draws one instance per entry, and first one per
+background cell when it has a background. Its module (`tile_matrix`, the
+fragments `tile_input.wgsl` and `tile_entry.wgsl` after the shared ones) is
+compiled lazily, the first time a tile matrix is drawn or picked, over the
+category bar pipeline layout: group 2 is the bar style map, group 3 the
+column pool, the `CategoryBarParams` (§5.13) and the lane table. No binding
+is added.
+
+**The lane table.** `TILE_HEADER` words, written by
+`renderer/series.rs::tile_matrix_data`:
+
+| Word | Contents |
+|---|---|
+| `TILE_LANE_X`, `_Y` | the index columns' pool lanes (`TILE_ABSENT` in the dense layout) |
+| `TILE_LANE_GLYPH`, `_COLOR`, `_SIZE` | the glyph, colour and size columns' lanes, or `TILE_ABSENT` |
+| `TILE_LANE_GLYPHS`, `_STOPS` | the glyph count, then the colour bar's stop count |
+| `TILE_LANE_FLAGS` | `TILE_FLAG_COLOR`, `_LOG_Z`, `_SIZE`, `_SIZE_AREA`, `_DENSE` |
+| `TILE_LANE_DENSE` | the dense layout's column count |
+| `TILE_LANE_BACKGROUND` | the background cell count (instances before the entries) |
+| `TILE_LANE_X_CATEGORIES`, `_Y_CATEGORIES` | each axis' category count, or `TILE_ABSENT` on a numeric axis |
+| `TILE_LANE_X_ORDER`, `_Y_ORDER` | the pool lane base of each axis' shared inverse order table (#647), or `TILE_ABSENT` |
+| `TILE_LANE_GAP` .. `TILE_LANE_BACKGROUND_COLOR` | the gap, the colour bar's range, the size map's domain and fractions, the NaN and background colours, as `f32` bits |
+| `TILE_LANE_X_CELLS`, `_Y_CELLS` | the background grid's columns and rows |
+| `TILE_LANE_LETTER_MIN` | the shortest letter box that draws its letter, device px, as `f32` bits (#672) |
+
+After the header, each letter glyph's outline (#672), in glyph order: its
+segments, four `f32` words `(x0, y0, x1, y1)` each, in the letter's ink box
+mapped to `0..1` with y up. `text_render::letter_outline` flattens the
+bundled bold face's outline (8 steps per quadratic or cubic curve,
+unhinted, at 1000 px per em) on every write; nothing is kept on the CPU.
+
+Entry `c` of an order table is the slot category `c` is drawn in: the
+inverse of `AxisOptions::category_order`, a `u32` index column (one word
+per category, read as `bitcast<u32>(pool[base + c])`) that the column pool
+keeps once per order allocation (#647, `column_pool/transactions/
+order_tables.rs`), keyed by the `Arc`'s address and pinned by a `Weak`.
+Every tile matrix, category bar series and docked track drawn on that order
+reads the same table, so ten tracks beside a heatmap keep one. The renderer
+makes it resident before a prepare, pick or export reads it
+(`Renderer::ensure_category_orders`) and frees it once no configuration
+holds the order. An order edit is a new `Arc`: one table is uploaded and no
+column (`ssot_category_order_edits_*`).
+
+**The glyph table.** Slots `0..glyphs` of the bar style map's slot buffer
+(80 B `BarStyleSlotGpu`, read as `TileGlyphSlot`): the premultiplied fill,
+the outline colour, `params` (outline width in logical px, marker shape id
+or a letter's first outline word, a letter's segment count,
+`TILE_KIND_RECT`, `TILE_KIND_MARKER` or `TILE_KIND_LETTER`), the bounds
+fractions and, for a letter, its ink aspect (width / height) in `finish.x`.
+The next `stops` slots hold the colour bar's ramp stops, straight RGBA in
+`fill`, read by `ramp_t` as a heatmap's are.
+
+**An entry.** `tile_index` turns an index column's pair into its exact
+`u32`, or `TILE_ABSENT` for a NaN or a value that is not a non-negative
+integer (a `[u32]` column is exact for every index; an `f32` one up to
+2^24). The dense layout places entry `i` at row `i / n`, column `i % n`.
+`tile_slot` maps a category to its slot through the order table, and an
+index past the categories to `TILE_ABSENT`, which draws and picks nothing.
+`tile_box` takes the cell's corners through `data_to_ndc` at `slot ± 0.5`,
+insets them by half the gap on each side, and applies the glyph's bounds
+fractions (y measured towards the higher data value). A size map scales the
+box about its centre by `size_map_radius` (§5.4), so an area scale is the
+scatter's. A rectangle is the box, filled; a marker is `shape_distance`
+inscribed in the box's smaller half side. A letter is as tall as the box
+and centred, as wide as its aspect makes it unless that is wider than the
+box, which narrows it; a box shorter than `TILE_LANE_LETTER_MIN` draws
+nothing (the pick still finds the entry). `tile_letter_cover` sums
+`edge_cover` (§5.34) over its segments mapped into that rectangle, the
+non-zero rule, so the letter is antialiased exactly at every scale. The colour map replaces the
+glyph's fill with the colour bar's colour for the entry's value, and its
+`nan_color` for a NaN.
+
+**Seams.** A plain rectangle's quad has no margin and no antialiasing, so
+neighbouring tiles share their edges without a gap or an overlap; an
+outline or a marker adds half the outline and one pixel of margin.
+
+**Selection.** The highlight is a ring just outside the picked entry's box
+in the selection colour and outline width (`vs/fs_tile_matrix_selection`).
+The pick kernel (`pick_tile_matrix`, `pick_reduce_tile_matrix`) measures
+the distance from the cursor to every entry's box, takes the nearest within
+reach and, at equal distance, the later entry, the one drawn on top. It
+reports `PickedData::Point` with the entry's index.
+
+### 5.33 Tree layout record (`data_render/tree_columnar.wgsl`, #646)
+
+A tree column (`Renderer::upsert_tree`) holds one row per node, in
+pre-order, each its parent's row or `TREE_ROOT`. Its one member is the
+layout record, written once at upload by `column_pool/tree_layout.rs`
+while it reads the host's parent source in row order with a stack sized
+by the tree's depth: nothing per node stays on the CPU (rule 2's
+exception for this record, approved on #646). Four `(hi, lo)` pairs per
+node:
+
+| Pair | First word | Second word |
+|---|---|---|
+| 0 | parent row (`TREE_ROOT` for a root) | edge count from its root |
+| 1 | last row of its subtree | leaves before it in pre-order |
+| 2 | `y` hi (f32 bits) | `y` lo (f32 bits) |
+| 3 | deepest edge count in its clade | 0 |
+
+`y` is in leaf slots: the `r`-th leaf in row order at `r`, an internal
+node at the midpoint of its first and last child. Pairs 0, 1 and 3 are
+integers (`u32` bits); pair 2 is a value pair as every column writes one.
+A subtree is the row range `v ..= end[v]`, and its last row is a leaf.
+
+**The readers.** `tree_node(v)` reads the four pairs through the lane
+helpers (`column_header_word`, `column_value_word`), so a record stored
+in one lane or two reads alike. `tree_distance(v)` reads the series'
+distance column (distance from the root or merge height, host data, rule
+1) at row `v`; `tree_depth(v, node)` is that distance or the edge count from
+pair 0, by `TreeParams.flags & TREE_DISTANCE`. `tree_point(depth, y)` places
+`(depth, y)` or `(y, depth)` by `TREE_DEPTH_ON_Y`.
+
+**Collapse.** The collapsed rows (strictly ascending, SSOT configuration
+copied once into a storage buffer) hide every row inside a collapsed
+node's range. `tree_hidden(v)` binary-searches the last entry before `v`
+and walks back while an entry's range could still hold `v`: at most the
+entries before `v`, measured and never capped (rule 10). A collapsed
+node draws a wedge over its leaf span out to its clade's deepest depth;
+on a distance tree that depth is the largest distance in its row range,
+read on every draw.
+
+**Colours by node (#664).** With `TREE_NODE_COLORS` the table after the
+collapsed rows in the same storage buffer holds four premultiplied colour
+words per entry (`TreeParams.colors` entries, SSOT configuration copied
+once). `tree_node_color(v, fallback)` reads row `v` of the host's code
+column (`color_base`, `color_rows`) through the lane helpers and returns
+the entry it names, or `fallback` for a row past the column or a code that
+is not a whole number inside the table. An edge instance takes its node's
+colour in its own entry, `vs_tree_colored` (pipeline `TreeColored`, used
+only by a series with node colours; inlined into `vs_tree` the lookup
+slowed every uncoloured frame on lavapipe), while `vs_tree` and
+`vs_tree_selected` keep the series' and the selection's colour; a marker its
+node's with `TREE_DOTS_BY_NODE`, and a wedge its collapsed node's times
+`wedge_color` with `TREE_WEDGE_BY_NODE`. The colour is a flat varying, so
+the fragment stages read no table.
+
+**Tip leaders (#664).** With `TREE_LEADERS` the edge entries skip piece
+2 (each leaf's extension to `tip_depth`; `tree_edge_piece`'s `skip`
+argument), and `vs_tree_leader` (pipeline `TreeLeader`, used only by a
+series with leaders), one instance per node, draws it in the leader's
+style (group 1) before the edges. The piece starts at the tip with no arc
+prefix, so a dashed leader's phase is zero there. The pick measures piece
+2 whenever `TREE_ALIGN_TIPS` or `TREE_LEADERS` is set, so a click on a
+leader picks its leaf. The selection pass keeps the subtree's own edges.
+
+**The pick.** `pick_tree` / `pick_reduce_tree` are the two-pass
+workgroup reduction of the parallel row pick (§5.23): a candidate is a
+point candidate (kind 0, `index0` the row) at the distance to the
+nearest edge piece (polar arc pieces as chords) or marker. Each
+workgroup zeroes its own `tree_pick_shared` (`figgy_zero_workgroup`).
+
+### 5.34 Exact area coverage (`common/area_coverage.wgsl`)
+
+`edge_cover(e, px)` returns the signed area that the straight edge
+`e = (x0, y0, x1, y1)` covers of the pixel square `[px, px + 1]²`: its part
+inside the pixel's row times the fraction of the row to its right, with
+`ramp_integral` integrating `clamp(u, 0, 1)` exactly. Summed over every
+edge of a closed path, it is the path's winding number integrated over the
+pixel: an exact antialiased coverage, the same at every export scale and
+sample count. The y axis may point either way; that flips every edge's
+sign together, so a caller takes the absolute value (non-zero) or folds
+the sum (even-odd, §5.35).
+
+The annotation marks (#603) sum a coverage tile's clipped edges; the
+polygon series (#650) sums every edge of its polygon; a tile matrix letter
+(#672, §5.32) and a letter bar (#671, §5.13) every segment of their
+outline. The fragment moved
+here from `annotation_marks.wgsl` unchanged, so the annotation layer draws
+the same pixels.
+
+### 5.35 Polygon series (group 2, bindings 0 to 5, #650)
+
+`polygon.wgsl` draws `DataRenderType::Polygons`. Polygon `p` is group `p`
+of a ragged column (§5.14): its values are the vertices' x, its offsets
+`u32` index lanes. The y column holds every vertex's y, index-aligned with
+the values. A vertex that `sample_valid` refuses (NaN, or outside a log or
+probability axis' domain) ends a ring; each ring closes from its last
+vertex to its first.
+
+| Binding | Contents |
+|---|---|
+| 0 | the column pool (`array<f32>`) |
+| 1 | `PolygonParams` (80 B, `polygon.rs::PolygonParamsGpu`) |
+| 2 | the colour map's params (`PointValueMapParamsGpu` layout) |
+| 3 | the colour stops: the colourbar's ramp (value colouring) or the category colours (category colouring), straight RGBA |
+| 4 | the edge index, read (`array<PolygonIndexEntry>`, 32 B per entry, `polygon.rs::PolygonIndexEntryGpu`) |
+| 5 | the edge index, written: the index build's own group (pool, params, index) |
+
+**Edge index.** Every draw and every pick of a series that has a polygon
+of more than 33 vertices first records the index build over the
+transform it draws or picks with: three dispatches of one entry,
+`polygon_index_build`, whose depth names the level (`num_workgroups.z` is
+the level plus one, only the last layer works): the chunks (one invocation
+per 32 vertices), then the blocks (per 1,024) and the spans (per 32,768),
+each folding the level below. An entry holds
+the pixel box of its run's placed vertices and of the vertex after it, one
+past its last vertex that cannot be placed, its first ring end (when no
+vertex before it in the run ends a ring) and its placed count. The index
+is created per draw and dropped after; nothing is kept on the CPU. Its
+size is about one byte per vertex (`polygon_index_bytes`). A series whose
+polygons all have at most 33 vertices binds a one-entry buffer, records no
+build, and draws and picks with the plain entries (`vs_polygon`,
+`fs_polygon`, `vs_polygon_selection`, `fs_polygon_selection`,
+`pick_polygon`), which walk every edge and never reach the index code, so
+their pipelines compile as small as before the index. A series with a
+longer polygon uses the `_indexed` entries and compiles the index build.
+
+**Draw.** One instance per polygon, six vertices: `polygon_quad` walks the
+polygon in the draw's pixel frame (`data_to_px`) for its box, taking a
+run wholly inside the polygon from its index entry, and grows it by the
+outline half width plus one pixel; fewer than three placed vertices hide
+the instance. The fragment's `polygon_shade` walks the edges in vertex
+order and returns the summed `edge_cover` (the winding integral), the
+distance to the nearest edge when it is within the caller's reach, and the
+placed count. A polygon that holds no whole run (32 vertices from the
+first multiple of 32 at or after its start, with a vertex after it) walks
+every edge (`polygon_shade_all`, and the plain box walk in
+`polygon_quad`), and never reads the index. Otherwise it skips a run
+wholly inside the polygon (the vertex after it too) whose box misses the
+rows the pixel needs (its row, or the reach, plus one pixel) or lies wholly
+right of the columns it needs (likewise); it adds the run's one closing
+edge whose ring started before the run itself, and carries the ring start
+past the run. A skipped edge adds an exact zero to the area and lies
+beyond the reach. An edge wholly left of the pixel covers the whole width
+of the part of the row it crosses: the walk counts that part in 2^-24 of a
+row as an integer (`polygon_left_cross`) and the other edges' areas as
+floats (`polygon_cover`, which is `edge_cover`). So a run of one ring that
+goes on past it, wholly left of the columns the pixel needs but meeting
+its rows, adds its crossing from its first vertex and the vertex after it
+alone: the integer parts telescope. Such a run whose box is at most
+1/16 pixel on each side (`POLYGON_CHORD`) is taken as that one edge too,
+wherever it lies: the area between the run and its chord lies inside the
+box, under 1/256 of a pixel, and the distance moves by less than the box.
+Otherwise the result is the full walk's, bit for bit. A pixel's cost
+follows the runs that pass near it, at most one step per sixteenth of a
+pixel of outline, not the edges in its row (a circle a few pixels across
+of a million vertices walked tens of thousands of edges per pixel, which
+Metal stopped as a hung GPU and returned an empty frame). `polygon_even_odd`
+folds the winding `w` as `f = |w| mod 2`, coverage `1 - |1 - f|`, so
+a ring inside another is a hole, whatever the orientation. The outline is
+a stroke of half width `look.y` centred on every edge (round joins, from
+the distance), drawn over the fill in the same fragment. Instances draw in
+polygon order (painter's order); nothing is stored.
+
+**Colour.** `color.y` selects single (the series colour), value (row `p`
+of the value column through `ramp_t`/`ramp_segment`/`ramp_blend`, NaN to
+`nan_color`) or category (row `p` rounded; an index without a stop, or
+NaN, takes the series colour). Rows past `color.w` take the fallback.
+
+**Selection.** `vs_polygon_selection`/`fs_polygon_selection` draw the
+picked polygon's instance with the data selection uniform (group 1
+binding 4): a stroke of the outline half width plus half the highlight
+width, in the highlight colour.
+
+**Pick.** `pick_polygon` runs one invocation per polygon over 64-lane
+workgroups (`figgy_zero_workgroup`, §workgroup init): the cursor (the
+query's NDC over `pixel_to_ndc`) is shaded as the fragment shades its
+pixel. A visible fill answers distance 0 where its even-odd coverage is
+above one half; an edge answers within the query's pick distance of the
+drawn outline (or of the fill's boundary), with the distance past it. The
+nearest wins, a tie goes to the higher polygon; `pick_reduce_polygon`
+folds the partials. The single-workgroup oracle in `gpu_data_pick.rs`
+pins the parallel kernel.
+
+**Cost.** A fragment tests the span entries of its polygon and walks the
+edges of the runs near its row, so a draw costs the sum over visible
+polygons of their box pixels times the edges within a few pixel rows of
+each pixel (plus one test per span). The index build costs one vertex
+read per vertex. Both grow with the data and are the host's to budget
+(rule 10); the renderer caps nothing.
+
+### 5.36 Fish bands (`fish.wgsl`, #674)
+
+A fish series draws from a module of its own over §5.35's group 2 and
+layouts: the polygon module's params, colour and selection width are the
+shared fragment `common/polygon_params.wgsl`, and the pick's bindings,
+workgroup fold and second pass `common/polygon_pick.wgsl`, which both
+modules splice. A chart that draws polygons compiles none of the fish
+code. The passes are `PolygonPass::FishFill` (`vs_fish`/`fs_fish`) and
+`PolygonPass::FishSelection`, the pick kernels `pick_fish` and
+`pick_reduce_fish`. Under the fish module `bases` is `[record lane base,
+time column lane base, times T, bands = clones × (T − 1)]`, `color.z` the
+clone count and `look.w` the layout (`FISH_LAYOUT_CENTERED` 0,
+`FISH_LAYOUT_STACKED` 1); colour, selection and the pick keep §5.35's
+contracts, with the clone as the polygon.
+
+**Layout record.** Written once by `upsert_fish`
+(`column_pool/fish_layout.rs`), one member of `u32`/`f32` pairs: a block
+of `2 + 2T` pairs per clone and one for the virtual root after them.
+Pair 0 holds the parent row (`clones` for a root, `u32::MAX` for the
+virtual root) and the depth, pair 1 the index among the siblings and the
+child count, both as `u32` bits. Then per time `t` the fraction as the
+host gave it, split `(hi, lo)`, and `(earlier siblings' sum, children's
+sum)` in `f32`. The virtual root's fraction is the extent, the largest
+total of the roots.
+
+**Draw.** Instance `p` is clone `p / (T − 1)` between times `p mod (T − 1)`
+and the next. `fish_lower` walks the root path (O(depth)) adding each
+clone's earlier siblings' sum and, centred, its parent's free room shared
+in equal gaps. `fish_segment` places the band's two edges at both times
+and at the times on either side (one call site in a loop of four, so the
+walk is compiled once), and gives each edge the Fritsch–Butland
+slope (the harmonic mean of the secants on either side when they agree in
+sign, flat at a turn and at the first and last time). The fragment's
+`fish_shade` follows each edge's cubic Hermite curve, so it passes through
+every sample and never leaves the range of the two levels around a
+segment, and returns the coverage from the vertical distances over the
+slopes. A band with no fraction at either time hides its instance.
+
+**Cost.** A vertex walks its clone's depth four times; a fragment shades
+two cubics. Nothing is stored per draw and no count is capped (rule 10).
+
+## Checklist
+
+When shared shader code changes:
+
+- [ ] The fragment under `data_render/common/` is edited, not a module file.
+- [ ] A changed layout is changed the same way in its Rust struct
+      (`mirrored_struct_layouts_match_their_rust_twins`).
+- [ ] A changed flag or constant that Rust also defines has the same value
+      on both sides (`wgsl_constants_equal_their_rust_constants`).
+- [ ] The CPU twins the behaviour tests compare follow the change.
+- [ ] A new flag that chooses between two values is in the §3.1 table and
+      chooses through a guarded `mix` only
+      (`flag_choices_never_blend_by_arithmetic`).
+- [ ] `cargo test -p figgy-renderer --test shader_consistency` passes.
+- [ ] `cargo test -p figgy-renderer` passes (the shader compile test in
+      `src/shader_compile_tests.rs` needs a GPU adapter).
+
+### 5.36 Ribbons and arcs (`common/ribbon.wgsl`, #649)
+
+A ribbon series (`DataRenderType::Ribbon`) draws one link per row: a band
+between a source and a target interval, or a stroke between their
+midpoints (or starts). The fragment's header comment is the geometry; this
+section is the contract around it.
+
+**Bindings.** None of its own. The module includes `category_bars.wgsl` and
+draws through the category bar data layout (group 3): the pool at binding
+8, `CategoryBarParamsGpu` at binding 9 (a ribbon reads `count`, its links,
+and `scale`) and the series' lane table at binding 10. The draw layout is
+`PreciseLayouts::ribbon()`: transform, style, style map (an empty one) and
+group 3. The genomic variant (`ribbon_genomic`) swaps group 0 for the
+panel's genomic transform (transform and start table, §5.31).
+
+**The lane table.** `RIBBON_LANES` (38) `u32` words, then the colour map's
+stops as straight RGBA `f32` bits, written by `renderer/series.rs::
+ribbon_data` into mapped memory:
+
+| Words | Contents |
+|---|---|
+| 0 .. 4 | source: start, end, segment and lane column lane bases |
+| 4 .. 8 | target: the same |
+| 8, 9 | colour map and size map column lane bases |
+| 10 | flags (`RIBBON_FLAG_*`) |
+| 11 | pieces per curve `K` |
+| 12 | curvature (`f32`) |
+| 13 .. 17 | the fixed lanes as `(hi, lo)` pairs, source then target |
+| 17, 18 | stroke width and outline width, render pixels |
+| 19 .. 23 | outline colour, premultiplied |
+| 23 .. 27 | colourbar `z_min`, `z_max` as pairs |
+| 27 .. 31 | NaN colour, premultiplied |
+| 31 .. 35 | size domain min and max as pairs |
+| 35, 36 | size range in render pixels |
+| 37 | stop count |
+
+An absent column is `RIBBON_LANE_ABSENT`. Every lane base is a column's
+own (`ColumnHandle::lane_base`): a link reads each column at its row, so
+nothing per link exists outside the pool (rule 2).
+
+**Tessellation.** `K` is `ribbon_pieces` of the plot's render size: one
+piece per 16 px of its diagonal, 32 to 256, a multiple of four (a display
+parameter, rule 1, never a data count). A link is one instance of
+`6 * (K + caps)` vertices, where a polar band adds two caps of `K / 4`
+quads that follow the circle along each end's interval. A band vertex
+carries its signed distances to the two edges (`RIBBON_INNER_EDGE` on
+inner seams) and the fragment's coverage is `max(a + b - 1, 0)` of the two
+distances clamped to `0..1`; a stroke carries its
+distance across and its arc length (Simpson over 8 intervals), which the
+dash pattern reads.
+
+**Placement.** `ribbon_place(v, end, row)` places an end's value through
+its axis: `ribbon_place.wgsl` passes it through, `ribbon_place_genomic.wgsl`
+adds the start of the end's segment (`genomic_axis_value`). The placed pair
+goes through `data_to_ndc` once (`ribbon_px`), so log, reversed, polar and
+genomic axes need no ribbon code of their own.
+
+**Pick.** `pick_ribbon` (one invocation per link, `ReduceCategory`
+reduction from the bar module) rebuilds the link with `ribbon_link` and
+the same `K` as the draw, and reports `DATA_PICK_KIND_HISTOGRAM_BIN` with
+the row as `index0` and `primitive_order`: a band hits when the pointer is
+inside its outline polygon (even-odd over `2K + 2` points and the caps) or
+within the tolerance of it, a stroke within half its width plus the
+tolerance. The topmost (last) link wins. The genomic kernel
+(`DataPickKernel::RibbonGenomic`) binds the pick transform with the start
+table as group 0 and rebinds the plain transform before the reduction.
+
+**Highlight.** `vs_ribbon_selection`/`fs_ribbon_selection` draw the picked
+link's band ring (`DataSelectionsConfig::outline_width_px` wide, outside its
+edges) or its widened stroke in the highlight colour, as one instance.
+
+**Flows (#678 Sankey, #677 chord).** A flow series (`RibbonSeries::flow`)
+draws through the third ribbon module, `ribbon_flow`, which splices
+`ribbon_place_flow.wgsl` in place of the plain placement; the plain and
+genomic placements answer its hooks (`ribbon_ends_from_flow`,
+`ribbon_flow_nodes`, `ribbon_flow_end_values`, `ribbon_flow_color`) with
+constants, so their modules fold the flow branches away. Code that only
+a flow node draws (its box, `ribbon_flow_node_cross`, and its outline
+edge, `ribbon_edge_at`) lives in the flow placement too, with a trivial
+twin in the others: behind a constant `false` in `ribbon.wgsl` lavapipe
+still inlined the polar cap walk it calls and the chord scene's peak
+memory rose by a fifth. Its ends come
+from its flow column's layout record (`column_pool/flow_layout.rs`, four
+pairs per link: the nodes as `u32` bits, the weight, the offset in the
+source's outflow and in the target's inflow, written once at upload) and
+the node table the CPU writes after the colour stops from the column's
+node totals and the node series' layout (`data_render/ribbon.rs::
+FlowPlaces`), `RIBBON_FLOW_NODE_WORDS` (18) words per node:
+
+| Words | Contents |
+|---|---|
+| 0, 1 | the node's start on the along axis, `(hi, lo)` |
+| 2, 3 | its size on the along axis |
+| 4, 5 | the lane its outgoing links leave from |
+| 6, 7 | the lane its incoming links arrive at |
+| 8 .. 11 | its box's two lanes |
+| 12, 13 | where its inflow starts past its start (a chord's outflow) |
+| 14 .. 17 | its colour, premultiplied |
+
+A flow series' ends' entries (words 0 .. 8) hold instead the record's
+lane base (0), the node table's first word (1), the node count (2), the
+colour source (3: series, source node, target node) and the weight-to-
+length factor (4, `f32`: 1 on a Sankey layout, angle units per weight on a
+chord, which fills one turn of the angle axis). A links series draws a
+band per record row between its two places, stacked down from a Sankey
+node's top or from a chord sector's start; a node series
+(`RIBBON_FLAG_FLOW_NODES`) draws one box per node between its two box
+lanes along its interval, without caps (a polar box follows the circle on
+both lanes). Both pick as their rows through `DataPickKernel::RibbonFlow`.
+A node series' names are its value labels (§5.17,
+`VALUE_LABEL_KIND_FLOW`): `value_label_flow` reads the node table from
+the same group 3, through its own copies of the entries it needs
+(`VALUE_LABEL_FLOW_*`, asserted equal to the ribbon's in Rust).
+### 5.37 Fill patterns (`common/fill_pattern.wgsl`, #790)
+
+`fill_pattern_apply(base, alpha, p, scale, pattern, color)` draws a model
+`FillPattern` over a shaded fill (straight colour `base` at `alpha`), after
+the material and before the outline mix, and returns the straight colour
+and alpha: the ink, at the fill's alpha times its own coverage and alpha,
+lies over the fill (#936), so the alpha grows on the lines of a
+translucent fill and the result is the SVG and PDF tile over the fill;
+an opaque fill mixes the ink in as before. `p` is the fragment in render pixels of the chart
+area (so the pattern does not move with the panel's place on the target),
+`scale` render pixels per logical pixel. `pattern` is `(kind, spacing,
+line width, has colour)`: kind 0 is none, then `FillPatternKind` in
+declaration order from 1 (`FILL_PATTERN_*`); spacing and width in logical
+pixels, so every export scale shows the 1x spacing. `color` is the
+premultiplied pattern colour when `pattern.w` is 1; otherwise the ink is
+the fill darkened by 45 %, or lightened toward white when darker than
+luminance 0.2, at full alpha (`fill_pattern_auto_ink`). Coverage is analytic with a one-pixel ramp (antialiased, no texture).
+Appearance only: no fill coverage, extent or pick reads it.
+
+Carried by a bar style slot and override (`BarStyleSlot.pattern`,
+`.pattern_color`, under `BAR_STYLE_MASK_PATTERN`), a category bar series'
+params (`CategoryBarParams.pattern`, `.pattern_color`) and a sector's
+record (§5.9 `Sector.pattern`, `.pattern_color`). A violin half's slot (§5.19)
+uses the bar style lanes; a line's area fill (§2.2) uses the `Style`
+lanes `dash[0]` and `shape_id`, pre-scaled, and calls it at scale 1 (#901).
+
+### 5.38 Highlighted rows (`common/highlight_rows.wgsl`, #651)
+
+A series that names a row set (`SeriesConfig::highlight_rows`) draws the
+rows of the set as its picked selection draws them: same colour, widths and
+shape, under the picked selection. A row set is a pool column of `u32`
+lanes (§5.14, §5.29), the host's rows in any order with duplicates allowed;
+the renderer stores nothing per row and copies nothing (rules 1, 2 and 10).
+
+Families whose picked entry reads its row's values from vertex slots (the
+point ring and the histogram bin outline) cannot jump to a row: a vertex
+slot steps by instance. They draw a highlight through their own entries,
+one instance per row of the set, reading the row and every column of that
+row from the pool by lane base. Group 1 is binding 0 the style
+(`style.wgsl`), 1 the pool and 2 `HighlightRows`:
+
+| Field | Contents |
+|---|---|
+| `bases[0..3]` | lane bases by `HIGHLIGHT_BASE_*`: rows, x, y, the third component (a ternary `c`, a 3D height), style index, colour, size, x segment, y segment; a column the series does not read takes the x base |
+| `counts.x` | the rows in the set: the instance count |
+| `counts.y` | the rows the series draws; a row at or past it draws nothing |
+
+That layout is the one new bind group layout of #651. Its pipelines
+(`HighlightPipeline`, 11) are the ring kinds plain, mapped, ternary,
+ternary mapped, 3D, 3D mapped, genomic and genomic mapped, the
+histogram's plain and mapped bin outlines, and the monotonic line's
+column spans. Each is created by the first
+frame that draws it and is never prewarmed, so a chart without a highlight
+compiles nothing more. The histogram's two entries are separate functions
+(`vs_bar_highlight`, `vs_bar_highlight_mapped`) so the plain one makes no
+static use of the style map binding, which its layout does not have.
+
+A monotonic line (#271) keeps only its M4 envelope, so a highlighted
+sample has no point of its own: `monotonic_highlight_entry.wgsl` draws it
+as the envelope span of the pixel column that holds it, widened by the
+stroke and the selection outline on each side. The column is
+`floor(a + i × b)`, from the envelope's scalars, and the entry reads the
+column's kept values from the envelope's y column (rule M3: no per-sample
+data). It reads `HighlightRows` its own way:
+
+| Field | Contents |
+|---|---|
+| `bases[0]` | the row set's lane base |
+| `bases[2]` | the envelope's y lane base |
+| `bases[3..5]`, `bases[5..7]` | `a` and `b` as `(hi, lo)` f32 pairs: `a = (start − x₀) / x_per_pixel + margin`, `b = interval / x_per_pixel` |
+| `bases[7..9]` | `x₀`, the x of the aligned envelope's left edge, as a pair |
+| `bases[9]` | `x_per_pixel` (f32 bits) |
+| `bases[10]`, `bases[11]` | the margin and the plot width in columns |
+| `counts.x`, `counts.y` | the rows in the set; the samples the envelope covers |
+
+A sample whose column is outside `0..=width` draws nothing.
+
+### 5.39 Selection rows (`common/selection_rows.wgsl`, #651)
+
+Every other family draws a highlight through its existing selection or
+picked entry, with no new pipeline or binding: the entry already reads the
+pool, so a style flag sends instance `i` to row `rows[i]`. A highlight's
+style has `shape_id == SELECTION_ROWS_SHAPE` (`0xfffffffe`, which no marker
+shape takes; `style.rs` holds the Rust twin), `cap_half_px` holds (as bits)
+the row set's lane base, and `dash_len` the set's length or, where the
+entry needs it, the grid's x cell count. The flagged families do not read
+those two fields otherwise.
+
+| Family | Entry | Row |
+|---|---|---|
+| category bars, box plots, range bars, range links, violin raw points (bar module, genomic range bars) | the selection entries, through `category_selection_row` | a category or row index |
+| violin outline | `selection_rows_hold`: instances are outline segments, so each scans the set; its cost grows with the segments times the set's length, measured and never capped (rule 10) | a category |
+| heatmap, hexbin, polar heatmap, diagonal heatmap, channel image, grid vectors (`field_columnar.wgsl`) | `vs_field_selection`, `DATA_SELECTION_KIND_CELL_ROWS` (7): the cell `y * x_cells + x`, `x_cells` in `dash_len`; the quad is the cell's bounds, or the full quad for a polar or diagonal cell | a cell |
+| edges (`vector/edge_entry.wgsl`) | `vs_edge_selected` through `edge_selection_instance`: instance `k` draws piece `k % pieces` of edge `rows[k / pieces]` | an edge |
+| triangle mesh (`tri_mesh/mesh_entry.wgsl`) | `vs_tri_selection`, `DATA_SELECTION_KIND_TRIANGLE_ROWS` (8) | a triangle |
+| parallel coordinates (`parallel_columnar.wgsl`) | `vs_parallel_selected` reads `parallel_pool[base + segment row]`; the instance count is rows times segments | a row |
+| molecule, cartoon (`molecule_entry.wgsl`, `cartoon_entry.wgsl`) | `vs_molecule_live`, `vs_cartoon_live`: quad or piece `q` maps to `rows[q]` | an atom, a residue |
+| ribbons (`ribbon_entry.wgsl`, plain and genomic) | `vs_ribbon_selection`, through `category_selection_row` | a link |
+| tile matrix (`tile_matrix/tile_entry.wgsl`) | `vs_tile_matrix_selection`, through `tile_selection_row`, which reads `tile_pool` (the tile module binds the pool under its own name) | an entry |
+| polygons (`polygon.wgsl`) | `vs_polygon_selection`, `DATA_SELECTION_KIND_POLYGON_ROWS` (9): instance `i` outlines polygon `rows[i]` | a polygon |
+| fish (`fish.wgsl`) | `vs_fish_selection` through `fish_selection_band`, `DATA_SELECTION_KIND_POLYGON_ROWS` (9): instance `i` outlines band `i % (times - 1)` of clone `rows[i / (times - 1)]`; the instance count is rows times bands per clone | a clone |
+| tree (`tree_columnar.wgsl`) | `vs_tree_selected` in row mode: instance `k` draws piece `k % 3` of node `rows[k / 3]`, the node's own edge, riser and tip extension; a clade's rows draw what picking its root draws | a node |
+| 3D surface, mesh surface (`surface_input_grid.wgsl`, `surface_input_mesh.wgsl`) | `surface_selected_vertex` in row mode: grid vertex `k` reads `rows[k / 4]` with `x_cells` in `dash_len`; mesh triangle `k` reads `rows[k]`; `SurfaceOut.picked` (location 4, flat) carries the patch to the fragment | a cell, a triangle |
+
+A row past the series' rows draws nothing. A highlight draws under the
+picked selection, so a row both picked and highlighted shows as picked.
+
+### 5.40 Bar error bars (`common/bar_errors.wgsl`, #902)
+
+A category bar or range bar series with `errors` draws an error bar at the
+middle of each bar, in the error bar style: the fragment
+[`common/bar_errors.wgsl`](common/bar_errors.wgsl), spliced into the bar
+module (with `bar_errors_entry.wgsl`) and the bar emit (§5.30) after
+`range_place.wgsl`. Its entries use the category bar pipeline layout and
+group 3 unchanged, and a series draws them after its bars with the bars'
+own bind groups (`vs_category_bar_errors`, `vs_range_bar_errors` and
+`fs_bar_errors`, `BAR_ERROR_VERTICES` 18 per bar: the stem and the two
+caps). A series without `errors` compiles and binds none of them; its
+bars pick through `pick_category_bar_errors` or `pick_range_bar_errors`,
+the nearer of the bar's candidate and its error quads, which answer the
+bar's row.
+
+The series' error record is the last `BAR_ERROR_RECORD` (9) words of its
+lane table, read at `arrayLength(&category_lanes) - 9`, so it follows
+whatever the table holds before it (a group's value lanes and a letter's
+outline, §5.13, or the range lanes, §5.18). CPU writer:
+`renderer/series.rs::bar_error_record`.
+
+| Word | Meaning |
+|---|---|
+| 0, 1 | the f32 lane bases of the lower and the upper error column (the same column twice for a symmetric error) |
+| 2, 3, 4 | the stem width, the cap half length and the cap stroke width in render pixels, as f32 bits |
+| 5 to 8 | the premultiplied colour, as f32 bits |
+
+Nothing restates a bar's place. The anchor is the bar's category position
+and value as the bar reads them (`category_position`, `box_value`,
+`range_place`; a range bar's at its end), and its middle across the slot
+comes from the slot rule the bar's rect is built with:
+`category_bar_member` (the group layout under `category_gap`, #826) for a
+category bar, `box_slot` for a range bar. The quads are
+`errorbar_segment`'s (§5.11) with both ends moved across by the middle's
+offset from the category centre in pixels, as a box plot's whiskers are
+(`box_stroke`), and drawn at the one-pixel floor (#765). A category bar at
+its baseline draws no rect and keeps its error bar.
+
+A cap whose error is 0, a bound at the value, is not drawn
+(`errorbar_cap_open`): `errorbar_segment` collapses it at its bound, for
+the XY error bars too, and their emit writes no quad for it.
 
 ## Checklist
 

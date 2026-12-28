@@ -70,6 +70,8 @@ pub(super) fn extract_line(rt: &DataRenderType) -> Option<Cow<'_, DataLineStyleC
         | DataRenderType::EnergyLevels(_)
 
         | DataRenderType::TriMesh(_)
+        | DataRenderType::Molecule(_)
+        | DataRenderType::Cartoon(_)
         | DataRenderType::Feynman(_) => None,
         DataRenderType::Xy(crate::data_config::XySeries { line: None, .. })
         // A contour's `contour.line` is not this line. This one is the polyline
@@ -79,11 +81,13 @@ pub(super) fn extract_line(rt: &DataRenderType) -> Option<Cow<'_, DataLineStyleC
         | DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Vector(_)
         | DataRenderType::CategoryBars(_)
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
-        | DataRenderType::RangeLinks(_) => None,
+        | DataRenderType::RangeLinks(_)
+        | DataRenderType::Ribbon(_) => None,
         _ => None,
     }
 }
@@ -108,6 +112,8 @@ pub(super) fn extract_scatter(rt: &DataRenderType) -> Option<Cow<'_, DataScatter
         | DataRenderType::EnergyLevels(_)
 
         | DataRenderType::TriMesh(_)
+        | DataRenderType::Molecule(_)
+        | DataRenderType::Cartoon(_)
         | DataRenderType::Feynman(_) => None,
         // None of these draw points. This is the predicate `has_scatter` is
         // derived from, so answering otherwise is what put black 4 px dots at
@@ -116,6 +122,7 @@ pub(super) fn extract_scatter(rt: &DataRenderType) -> Option<Cow<'_, DataScatter
         | DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         // Arrows are not markers: they have their own pipeline, pick radius
         // and legend mark (`extract_vector`).
         | DataRenderType::Vector(_)
@@ -123,6 +130,7 @@ pub(super) fn extract_scatter(rt: &DataRenderType) -> Option<Cow<'_, DataScatter
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
         | DataRenderType::RangeLinks(_)
+        | DataRenderType::Ribbon(_)
         // Arrowheads are not markers either; they are drawn along the line
         // by the vector glyph (`DataRenderType::streamlines`).
         | DataRenderType::Streamlines(_) => None,
@@ -167,17 +175,21 @@ pub(super) fn extract_bar(rt: &DataRenderType) -> Option<&crate::data_config::Da
         DataRenderType::Xy(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Vector(_)
         | DataRenderType::CategoryBars(_)
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
         | DataRenderType::RangeLinks(_)
+        | DataRenderType::Ribbon(_)
         | DataRenderType::Radar(_)
         | DataRenderType::Streamlines(_)
         | DataRenderType::Ternary(_)
         | DataRenderType::Parallel(_)
         | DataRenderType::EnergyLevels(_)
         | DataRenderType::TriMesh(_)
+        | DataRenderType::Molecule(_)
+        | DataRenderType::Cartoon(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
         _ => None,
@@ -198,14 +210,16 @@ pub(super) fn extract_field_fill(
     rt: &DataRenderType,
 ) -> Option<&crate::data_config::FieldFillConfig> {
     match rt {
+        // Without the `field` feature no field is drawn (#620).
         DataRenderType::Field(crate::data_config::FieldSeries {
             fill: Some(fill),
             surface: _,
             ..
-        }) => Some(fill),
+        }) if cfg!(feature = "field") => Some(fill),
         // An image paints cells but has no fill config: `has_field` names
         // it beside this match.
         DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Field(crate::data_config::FieldSeries { fill: None, .. })
         | DataRenderType::Xy(_)
         | DataRenderType::Histogram(_)
@@ -214,12 +228,15 @@ pub(super) fn extract_field_fill(
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
         | DataRenderType::RangeLinks(_)
+        | DataRenderType::Ribbon(_)
         | DataRenderType::Radar(_)
         | DataRenderType::Streamlines(_)
         | DataRenderType::Ternary(_)
         | DataRenderType::Parallel(_)
         | DataRenderType::EnergyLevels(_)
         | DataRenderType::TriMesh(_)
+        | DataRenderType::Molecule(_)
+        | DataRenderType::Cartoon(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
         _ => None,
@@ -227,7 +244,7 @@ pub(super) fn extract_field_fill(
 }
 
 pub(super) fn has_field(rt: &DataRenderType) -> bool {
-    extract_field_fill(rt).is_some() || rt.rgb_image().is_some()
+    extract_field_fill(rt).is_some() || (cfg!(feature = "field") && rt.image_grid_count() > 0)
 }
 
 /// Whether this render type draws implicit contour lines. A `Heatmap` with no contour
@@ -240,12 +257,14 @@ pub(super) fn has_contour(rt: &DataRenderType) -> bool {
 /// also divide the bands of a quantized fill.
 pub(crate) fn extract_contour(rt: &DataRenderType) -> Option<&crate::data_config::ContourConfig> {
     match rt {
+        // Without the `field` feature no contour is drawn (#620).
         DataRenderType::Field(crate::data_config::FieldSeries {
             contour: Some(contour),
             ..
-        }) => Some(contour),
+        }) if cfg!(feature = "field") => Some(contour),
         DataRenderType::Field(crate::data_config::FieldSeries { contour: None, .. })
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Xy(_)
         | DataRenderType::Histogram(_)
         | DataRenderType::Vector(_)
@@ -253,12 +272,15 @@ pub(crate) fn extract_contour(rt: &DataRenderType) -> Option<&crate::data_config
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
         | DataRenderType::RangeLinks(_)
+        | DataRenderType::Ribbon(_)
         | DataRenderType::Radar(_)
         | DataRenderType::Streamlines(_)
         | DataRenderType::Ternary(_)
         | DataRenderType::Parallel(_)
         | DataRenderType::EnergyLevels(_)
         | DataRenderType::TriMesh(_)
+        | DataRenderType::Molecule(_)
+        | DataRenderType::Cartoon(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
         _ => None,
@@ -276,23 +298,28 @@ pub(super) fn extract_vector(
     &crate::data_config::VectorStyle,
 )> {
     match rt {
+        // Without the `vector` feature no vector is drawn (#620).
         DataRenderType::Vector(VectorSeries {
             components, style, ..
-        }) => Some((components, style)),
+        }) if cfg!(feature = "vector") => Some((components, style)),
         DataRenderType::Xy(_)
         | DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::CategoryBars(_)
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
         | DataRenderType::RangeLinks(_)
+        | DataRenderType::Ribbon(_)
         | DataRenderType::Radar(_)
         | DataRenderType::Streamlines(_)
         | DataRenderType::Ternary(_)
         | DataRenderType::Parallel(_)
         | DataRenderType::EnergyLevels(_)
         | DataRenderType::TriMesh(_)
+        | DataRenderType::Molecule(_)
+        | DataRenderType::Cartoon(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
         _ => None,
@@ -300,7 +327,7 @@ pub(super) fn extract_vector(
 }
 
 pub(super) fn has_vector(rt: &DataRenderType) -> bool {
-    extract_vector(rt).is_some()
+    extract_vector(rt).is_some() || rt.edges().is_some()
 }
 
 /// `SeriesDrawInfo` for one series against current logical column lengths.
@@ -327,6 +354,16 @@ pub(super) fn series_draw_info_from_pool(
     let paired = |lengths: &[u64]| -> (u64, bool) {
         let low = lengths.iter().copied().min().unwrap_or(0);
         (low, lengths.iter().any(|value| *value > low))
+    };
+
+    let field_info = |matrix: &crate::data_config::MatrixRef| {
+        let extent = matrix_extent(matrix, x as usize, y as usize, |id| len(id) as usize);
+        SeriesDrawInfo {
+            drawn_count: (extent.cols as u64).saturating_mul(extent.rows as u64),
+            cols: Some(extent.cols as u64),
+            rows: Some(extent.rows as u64),
+            truncated: extent.truncated,
+        }
     };
 
     match &series.render_type {
@@ -369,6 +406,110 @@ pub(super) fn series_draw_info_from_pool(
                 rows: None,
                 truncated: drawn < triangles
                     || stats.is_some_and(|stats| u64::from(stats.max_index) >= vertices),
+            }
+        }
+        // A polygon series counts its polygons (#650). It is truncated when
+        // its y column or its colour column no longer holds what its ragged
+        // vertex column names: the draw reads only the vertices both
+        // columns hold, and colours a polygon past the colour column as a
+        // value that cannot be placed.
+        DataRenderType::Polygons(polygons) => {
+            let stats = pool.ragged_stats(&series.x_column);
+            let groups = stats.map_or(0, |stats| u64::from(stats.groups));
+            let total = stats.map_or(0, |stats| u64::from(stats.total));
+            let short_color = polygons
+                .polygon_column()
+                .is_some_and(|column| len(column) < groups);
+            SeriesDrawInfo {
+                drawn_count: groups,
+                cols: None,
+                rows: None,
+                truncated: y < total || short_color,
+            }
+        }
+        // A fish series counts its clones (#674). It is truncated when its
+        // time column or its colour column no longer holds what its fish
+        // column names: the draw then draws nothing, or colours a clone
+        // past the colour column as a value that cannot be placed.
+        DataRenderType::Fish(fish) => {
+            let stats = pool.fish_stats(&series.y_column);
+            let clones = stats.map_or(0, |stats| u64::from(stats.clones));
+            let times = stats.map_or(0, |stats| u64::from(stats.times));
+            let short_color = fish
+                .clone_column()
+                .is_some_and(|column| len(column) < clones);
+            SeriesDrawInfo {
+                drawn_count: if x < times { 0 } else { clones },
+                cols: None,
+                rows: None,
+                truncated: x < times || short_color,
+            }
+        }
+        // An edge series counts its edges (#669): its source and target
+        // columns and the colour and width columns it maps, index-aligned,
+        // so the shortest decides. An edge naming a node the node series
+        // does not draw is dropped by the draw.
+        DataRenderType::Edges(edges) => {
+            let lengths = || [x, y].into_iter().chain(edges.edge_columns().map(len));
+            let count = lengths().min().unwrap_or(0);
+            let truncated = lengths().any(|value| value > count);
+            SeriesDrawInfo {
+                drawn_count: count,
+                cols: None,
+                rows: None,
+                truncated,
+            }
+        }
+        // A molecule counts its atoms (#560): every per-atom column it
+        // names bounds them, the coordinates (with the height on a 3D
+        // panel) first. Its bonds are drawn where both atoms are; a bond
+        // naming an atom past the end is dropped by the draw.
+        DataRenderType::Molecule(molecule) => {
+            let mut lengths = [0u64; 8];
+            let mut used = 0;
+            for value in xyz.iter().copied().chain(
+                [
+                    Some(&molecule.elements),
+                    molecule.radius.as_ref(),
+                    molecule.chain.as_ref(),
+                    molecule.residue.as_ref(),
+                    molecule.value.as_ref(),
+                ]
+                .into_iter()
+                .flatten()
+                .map(|id| len(id)),
+            ) {
+                lengths[used] = value;
+                used += 1;
+            }
+            let (count, truncated) = paired(&lengths[..used]);
+            SeriesDrawInfo {
+                drawn_count: count,
+                cols: None,
+                rows: None,
+                truncated,
+            }
+        }
+        // A cartoon counts its residues (#562): every per-residue column
+        // it names bounds them, the coordinates (with the height on a 3D
+        // panel) first.
+        DataRenderType::Cartoon(cartoon) => {
+            let mut lengths = [0u64; 7];
+            let mut used = 0;
+            for value in xyz
+                .iter()
+                .copied()
+                .chain(cartoon.columns().map(|id| len(id)))
+            {
+                lengths[used] = value;
+                used += 1;
+            }
+            let (count, truncated) = paired(&lengths[..used]);
+            SeriesDrawInfo {
+                drawn_count: count,
+                cols: None,
+                rows: None,
+                truncated,
             }
         }
         // A DataLess Feynman series draws its vertices and propagators
@@ -532,15 +673,18 @@ pub(super) fn series_draw_info_from_pool(
         // grid the declaration and the data agreed on, which is the only way a
         // host can tell a 10x10 grid drawn as 10x9 from one drawn whole.
         DataRenderType::Field(crate::data_config::FieldSeries { matrix, .. })
-        | DataRenderType::RgbImage(RgbImageSeries { red: matrix, .. }) => {
-            let extent = matrix_extent(matrix, x as usize, y as usize, |id| len(id) as usize);
-            SeriesDrawInfo {
-                drawn_count: (extent.cols as u64).saturating_mul(extent.rows as u64),
-                cols: Some(extent.cols as u64),
-                rows: Some(extent.rows as u64),
-                truncated: extent.truncated,
-            }
-        }
+        | DataRenderType::RgbImage(RgbImageSeries { red: matrix, .. }) => field_info(matrix),
+        // A channel image's lattice is its first channel's (#662); one
+        // without channels is refused by rule and draws nothing.
+        DataRenderType::ChannelImage(image) => match image.channels.first() {
+            Some(channel) => field_info(&channel.matrix),
+            None => SeriesDrawInfo {
+                drawn_count: 0,
+                cols: Some(0),
+                rows: Some(0),
+                truncated: false,
+            },
+        },
         // One box per row of the position column; the record holds one row
         // per category (checked when the boxes are prepared).
         DataRenderType::BoxPlot(_) => {
@@ -563,6 +707,19 @@ pub(super) fn series_draw_info_from_pool(
             rows: None,
             truncated: false,
         },
+        // One link per row where every column the ribbon reads has a
+        // value: its columns are index-aligned, so the shortest decides.
+        DataRenderType::Ribbon(ribbon) => {
+            let lengths = || ribbon.columns().map(|id| len(id));
+            let count = lengths().min().unwrap_or(0);
+            let truncated = lengths().any(|value| value > count);
+            SeriesDrawInfo {
+                drawn_count: count,
+                cols: None,
+                rows: None,
+                truncated,
+            }
+        }
         DataRenderType::RangeBars(_) => {
             let bars = series.render_type.range_bars();
             let lengths = || {
@@ -677,7 +834,16 @@ pub(super) fn extract_matrix(rt: &DataRenderType) -> Option<&crate::data_config:
     match rt {
         DataRenderType::Field(crate::data_config::FieldSeries { matrix, .. })
         // An image's lattice is its red grid's; the others match it.
-        | DataRenderType::RgbImage(RgbImageSeries { red: matrix, .. }) => Some(matrix),
+        | DataRenderType::RgbImage(RgbImageSeries { red: matrix, .. })
+            // Without the `field` feature no field is drawn (#620).
+            if cfg!(feature = "field") =>
+        {
+            Some(matrix)
+        }
+        // A channel image's is its first channel's (#662).
+        DataRenderType::ChannelImage(image) if cfg!(feature = "field") => {
+            image.channels.first().map(|channel| &channel.matrix)
+        }
         DataRenderType::Xy(_)
         | DataRenderType::Histogram(_)
         // A vector's grids are not "the matrix": they are components, not z.
@@ -687,6 +853,7 @@ pub(super) fn extract_matrix(rt: &DataRenderType) -> Option<&crate::data_config:
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
         | DataRenderType::RangeLinks(_)
+        | DataRenderType::Ribbon(_)
         | DataRenderType::Radar(_)
         | DataRenderType::Streamlines(_)
         | DataRenderType::Ternary(_)
@@ -695,6 +862,8 @@ pub(super) fn extract_matrix(rt: &DataRenderType) -> Option<&crate::data_config:
         | DataRenderType::EnergyLevels(_)
 
         | DataRenderType::TriMesh(_)
+        | DataRenderType::Molecule(_)
+        | DataRenderType::Cartoon(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
         _ => None,
@@ -708,7 +877,7 @@ pub(super) fn extract_matrix(rt: &DataRenderType) -> Option<&crate::data_config:
 /// Derived from `extract_matrix` rather than matched again; an image's
 /// colours are its data, so it reads no colourbar.
 pub(super) fn requires_colorbar(rt: &DataRenderType) -> bool {
-    extract_matrix(rt).is_some() && rt.rgb_image().is_none()
+    extract_matrix(rt).is_some() && rt.image_grid_count() == 0
 }
 
 pub(super) fn extract_errorbar_style(rt: &DataRenderType) -> Option<&DataErrorBarStyleConfig> {
@@ -717,17 +886,21 @@ pub(super) fn extract_errorbar_style(rt: &DataRenderType) -> Option<&DataErrorBa
         DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Vector(_)
         | DataRenderType::CategoryBars(_)
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
         | DataRenderType::RangeLinks(_)
+        | DataRenderType::Ribbon(_)
         | DataRenderType::Radar(_)
         | DataRenderType::Streamlines(_)
         | DataRenderType::Ternary(_)
         | DataRenderType::Parallel(_)
         | DataRenderType::EnergyLevels(_)
         | DataRenderType::TriMesh(_)
+        | DataRenderType::Molecule(_)
+        | DataRenderType::Cartoon(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
         _ => None,
@@ -736,21 +909,27 @@ pub(super) fn extract_errorbar_style(rt: &DataRenderType) -> Option<&DataErrorBa
 
 pub(super) fn extract_err_y(rt: &DataRenderType) -> Option<&ErrorRef> {
     match rt {
-        DataRenderType::Xy(xy) => xy.errors.as_ref().and_then(|errors| errors.y.as_ref()),
+        DataRenderType::Xy(xy) if cfg!(feature = "errorbar") => {
+            xy.errors.as_ref().and_then(|errors| errors.y.as_ref())
+        }
         DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Vector(_)
         | DataRenderType::CategoryBars(_)
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
         | DataRenderType::RangeLinks(_)
+        | DataRenderType::Ribbon(_)
         | DataRenderType::Radar(_)
         | DataRenderType::Streamlines(_)
         | DataRenderType::Ternary(_)
         | DataRenderType::Parallel(_)
         | DataRenderType::EnergyLevels(_)
         | DataRenderType::TriMesh(_)
+        | DataRenderType::Molecule(_)
+        | DataRenderType::Cartoon(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
         _ => None,
@@ -759,21 +938,27 @@ pub(super) fn extract_err_y(rt: &DataRenderType) -> Option<&ErrorRef> {
 
 pub(super) fn extract_err_x(rt: &DataRenderType) -> Option<&ErrorRef> {
     match rt {
-        DataRenderType::Xy(xy) => xy.errors.as_ref().and_then(|errors| errors.x.as_ref()),
+        DataRenderType::Xy(xy) if cfg!(feature = "errorbar") => {
+            xy.errors.as_ref().and_then(|errors| errors.x.as_ref())
+        }
         DataRenderType::Histogram(_)
         | DataRenderType::Field(_)
         | DataRenderType::RgbImage(_)
+        | DataRenderType::ChannelImage(_)
         | DataRenderType::Vector(_)
         | DataRenderType::CategoryBars(_)
         | DataRenderType::BoxPlot(_)
         | DataRenderType::RangeBars(_)
         | DataRenderType::RangeLinks(_)
+        | DataRenderType::Ribbon(_)
         | DataRenderType::Radar(_)
         | DataRenderType::Streamlines(_)
         | DataRenderType::Ternary(_)
         | DataRenderType::Parallel(_)
         | DataRenderType::EnergyLevels(_)
         | DataRenderType::TriMesh(_)
+        | DataRenderType::Molecule(_)
+        | DataRenderType::Cartoon(_)
         | DataRenderType::Feynman(_)
         | DataRenderType::MonotonicLine(_) => None,
         _ => None,
@@ -846,6 +1031,7 @@ pub(super) fn category_bar_categories(config: &Config) -> Option<&[crate::config
 
 /// The categories of `series`' bar axis, or the error a category bar series
 /// without a categorical axis fails with.
+#[cfg(feature = "bar")]
 fn category_bar_count(config: &Config, series: &SeriesConfig) -> Result<usize> {
     category_bar_categories(config)
         .map(<[_]>::len)
@@ -857,6 +1043,7 @@ fn category_bar_count(config: &Config, series: &SeriesConfig) -> Result<usize> {
 
 /// The pool lane of a category bar column of `series` over `n` categories:
 /// checked to hold one value per category.
+#[cfg(feature = "bar")]
 fn category_bar_lane(
     series: &SeriesConfig,
     handle: &ColumnHandle,
@@ -884,6 +1071,7 @@ fn category_bar_lane(
 /// in order): `visit(index, member, value column id, value column lane)`
 /// for each, the lane checked by [`category_bar_lane`]. Any number of
 /// members (#107 R3). Returns the member count.
+#[cfg(feature = "bar")]
 fn visit_category_bar_members<'c>(
     config: &Config,
     group: impl IntoIterator<Item = &'c SeriesConfig>,
@@ -988,6 +1176,149 @@ pub(super) fn build_parallel_data(
     )
 }
 
+/// A tree series' group 3 (#646): its tree column's record, its distance
+/// column, its params at display `scale` and its collapsed rows, with the
+/// picked node `selected`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_tree_data(
+    device: &wgpu::Device,
+    ledger: &Arc<GpuLedger>,
+    layout: &wgpu::BindGroupLayout,
+    pool_buffer: &wgpu::Buffer,
+    pool: &ColumnPool,
+    series: &SeriesConfig,
+    tree: &model::hierarchy::TreeSeries,
+    scale: f32,
+    selected: Option<u32>,
+    mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+) -> Result<data_render::TreeData> {
+    use model::hierarchy::{TreeDepth, TreeNodeSet, TreeShape};
+    let invalid = |reason: crate::RuleKind| FiggyError::InvalidSeriesConfig {
+        series_id: series.series_id.clone(),
+        kind: reason,
+    };
+    let lane = |handle: &ColumnHandle| -> Result<u32> {
+        u32::try_from(handle.offset / 4).map_err(|_| FiggyError::GpuResourceLimit {
+            resource: "tree column lane",
+            requested: handle.offset / 4,
+            limit: u64::from(u32::MAX),
+        })
+    };
+    let tree_id = tree.tree_column(series);
+    let resident = pool
+        .tree(tree_id)
+        .ok_or_else(|| invalid(crate::RuleKind::TreeMissing))?;
+    let stats = resident.stats();
+    let record = resident
+        .record()
+        .ok_or_else(|| invalid(crate::RuleKind::TreeMissing))?;
+    let mut nodes = stats.nodes;
+    let mut flags = 0;
+    let mut distance_base = 0;
+    let mut tip_depth = [stats.max_depth as f32, 0.0];
+    if tree.depth == TreeDepth::Distance {
+        let column = tree
+            .distance_column(series)
+            .ok_or_else(|| invalid(crate::RuleKind::TreeDistanceColumn))?;
+        let handle = lookup(column)?;
+        nodes = nodes.min(u32::try_from(handle.len_values).unwrap_or(u32::MAX));
+        distance_base = lane(&handle)?;
+        flags |= data_render::TREE_DISTANCE;
+        // The deepest tip is the column's largest finite value: a display
+        // parameter from the column's statistics (rule 1).
+        let max = pool.slot(column).map_or(0.0, |slot| slot.max);
+        let (hi, lo) = crate::data::split_f64_to_f32_pair(if max.is_finite() { max } else { 0.0 });
+        tip_depth = [hi, lo];
+    }
+    if tree.shape == TreeShape::Slanted {
+        flags |= data_render::TREE_SLANTED;
+    }
+    if tree.depth_axis == model::hierarchy::TreeAxis::Y {
+        flags |= data_render::TREE_DEPTH_ON_Y;
+    }
+    if tree.align_tips {
+        flags |= data_render::TREE_ALIGN_TIPS;
+    }
+    if tree.tip_leaders.is_some() {
+        flags |= data_render::TREE_LEADERS;
+    }
+    let line_color = tree.line.line_color;
+    let (node_radius_px, node_color) = match &tree.nodes {
+        Some(dots) => {
+            flags |= match dots.on {
+                TreeNodeSet::Leaves => data_render::TREE_NODES_LEAVES,
+                TreeNodeSet::Internal => data_render::TREE_NODES_INTERNAL,
+                _ => data_render::TREE_NODES_LEAVES | data_render::TREE_NODES_INTERNAL,
+            };
+            (
+                dots.radius_px * scale,
+                super::style::premul_rgba(dots.color.unwrap_or(line_color)),
+            )
+        }
+        None => (0.0, [0.0; 4]),
+    };
+    let collapsed: &[u32] = tree.collapsed.as_deref().unwrap_or(&[]);
+    // Colours by node (#664): the index column's lane and rows, the table
+    // after the collapsed rows. The wedge is its node's colour times the
+    // fill alpha unless the series sets its own.
+    let mut wedge_color = super::style::premul_rgba(tree.effective_wedge_color());
+    let (mut color_base, mut color_rows) = (0, 0);
+    let palette: &[crate::Color] = match &tree.node_colors {
+        Some(colors) => {
+            let handle = lookup(&colors.column)?;
+            color_base = lane(&handle)?;
+            color_rows = u32::try_from(handle.len_values).unwrap_or(u32::MAX);
+            flags |= data_render::TREE_NODE_COLORS;
+            if tree.nodes.as_ref().is_some_and(|dots| dots.color.is_none()) {
+                flags |= data_render::TREE_DOTS_BY_NODE;
+            }
+            if tree.wedge_color.is_none() {
+                flags |= data_render::TREE_WEDGE_BY_NODE;
+                wedge_color = [model::data_config::DataLineStyleConfig::DEFAULT_FILL_ALPHA; 4];
+            }
+            &colors.table
+        }
+        None => &[],
+    };
+    let params = data_render::TreeParamsGpu {
+        nodes,
+        record_base: lane(&record)?,
+        distance_base,
+        flags,
+        collapsed: u32::try_from(collapsed.len()).map_err(|_| FiggyError::GpuResourceLimit {
+            resource: "tree collapsed table",
+            requested: collapsed.len() as u64,
+            limit: u64::from(u32::MAX),
+        })?,
+        selected: selected.unwrap_or(u32::MAX),
+        max_depth: stats.max_depth,
+        node_radius_px,
+        tip_depth,
+        color_base,
+        colors: u32::try_from(palette.len()).map_err(|_| FiggyError::GpuResourceLimit {
+            resource: "tree colour table",
+            requested: palette.len() as u64,
+            limit: u64::from(u32::MAX),
+        })?,
+        node_color,
+        wedge_color,
+        color_rows,
+        _pad: [0; 3],
+    };
+    data_render::create_tree_data_bind_group(
+        device,
+        ledger,
+        layout,
+        pool_buffer,
+        &params,
+        collapsed,
+        palette
+            .iter()
+            .map(|&color| super::style::premul_rgba(color)),
+    )
+}
+
+#[cfg(feature = "bar")]
 pub(super) fn category_bar_lanes<'c>(
     config: &Config,
     group: impl IntoIterator<Item = &'c SeriesConfig>,
@@ -1016,14 +1347,17 @@ pub(super) fn category_bar_lanes<'c>(
 /// stack's value columns hold no negative value (`min_of`, the pool's
 /// minimum; the error names the member series that has one, whichever
 /// member is being prepared). `lookup` resolves a column to its handle.
+#[cfg(feature = "bar")]
 pub(super) fn category_bar_params<'c>(
     config: &Config,
     group: impl IntoIterator<Item = &'c SeriesConfig>,
     series: &SeriesConfig,
+    slots: crate::renderer::BarSlotScope<'_>,
     display_scale: f32,
     mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
-    min_of: impl Fn(&str) -> Option<f64>,
+    pool: &ColumnPool,
 ) -> Result<data_render::CategoryBarParamsGpu> {
+    let min_of = |id: &str| pool.slot(id).map(|slot| slot.min);
     use crate::data_config::{CategoryBarDirection, CategoryBarMode};
     let invalid = |reason: crate::RuleKind| FiggyError::InvalidSeriesConfig {
         series_id: series.series_id.clone(),
@@ -1078,6 +1412,7 @@ pub(super) fn category_bar_params<'c>(
         CategoryBarMode::Grouped => data_render::CATEGORY_BAR_MODE_GROUPED,
         CategoryBarMode::Stacked => data_render::CATEGORY_BAR_MODE_STACKED,
         CategoryBarMode::PercentStacked => data_render::CATEGORY_BAR_MODE_PERCENT,
+        CategoryBarMode::Superimposed => data_render::CATEGORY_BAR_MODE_SUPERIMPOSED,
         // #551: a variant this renderer does not know; covered by
         // `CategoryBarMode::ALL`.
         _ => {
@@ -1088,14 +1423,152 @@ pub(super) fn category_bar_params<'c>(
     };
     params.horizontal = u32::from(groups.direction == CategoryBarDirection::Horizontal);
     params.gap_px = groups.bar_gap.max(0.0);
+    if let Some(fraction) = groups.bar_gap_fraction {
+        params.gap_fraction = fraction;
+        params.flags |= data_render::CATEGORY_FLAG_GAP_FRACTION;
+    }
+    let (hi, lo) = crate::data::split_f64_to_f32_pair(groups.effective_baseline());
+    params.baseline = [hi, lo];
     params.group_width = groups.group_width.clamp(0.0, 1.0);
     params.corner_radius_px = bars.style.corner_radius.max(0.0) * display_scale;
     params.emphasis = bars.style.emphasis_brightness;
+    [params.pattern, params.pattern_color] =
+        data_render::fill_pattern_lanes(bars.style.pattern.as_ref());
     params.scale = display_scale;
     params.seed = crate::sketch::fnv1a(&series.series_id);
     params.slot_half = data_render::CATEGORY_SLOT_HALF;
     params.wedge = u32::from(config.polar().is_some());
+    // The category axis' shared inverse order table (#647); 0 for none.
+    let category_axis = match groups.direction {
+        CategoryBarDirection::Vertical => &config.bottom_x,
+        CategoryBarDirection::Horizontal => &config.left_y,
+    };
+    params.category_order = category_order_lane(pool, category_axis)?.unwrap_or(0);
+    params.stack_order = match groups.stack_order {
+        crate::data_config::StackOrder::Series => data_render::CATEGORY_STACK_SERIES,
+        crate::data_config::StackOrder::Ascending => data_render::CATEGORY_STACK_ASCENDING,
+        // #551: an order this renderer does not know; covered by
+        // `StackOrder::ALL`.
+        _ => {
+            return Err(FiggyError::internal(
+                "a stack order this renderer does not know",
+            ));
+        }
+    };
+    params.place(slots.of(&series.series_id))?;
     Ok(params)
+}
+
+/// The error record (`bar_errors.wgsl`, #902) a category or range bar
+/// series with error bars appends to its lane table, last: the lower and
+/// the upper error column's lanes (`lane` checks each against the series'
+/// rows), the stem width, the cap half length and the cap stroke width at
+/// `display_scale`, and the premultiplied colour, as `f32` bits. `None`
+/// for a series without error bars, which appends nothing. The style is
+/// configuration (one record per series); the error values stay in the
+/// pool.
+#[cfg(feature = "bar")]
+pub(super) fn bar_error_record(
+    errors: Option<&crate::data_config::BarErrors>,
+    display_scale: f32,
+    mut lane: impl FnMut(&str) -> Result<u32>,
+) -> Result<Option<[u32; data_render::BAR_ERROR_RECORD]>> {
+    let Some(errors) = errors else {
+        return Ok(None);
+    };
+    let (lower, upper) = errors.columns();
+    let model::internal::fields::DataErrorBarStyleConfigFields {
+        error_bar_color,
+        error_bar_width,
+        error_bar_cap_size,
+        cap_width,
+        // The model refuses per-point styles on bar error bars.
+        error_bar_style_table: _,
+        error_bar_style_index_column: _,
+        error_bar_style_overrides: _,
+    } = model::internal::fields::data_error_bar_style_config(&errors.style);
+    let a = error_bar_color.a.clamp(0.0, 1.0);
+    let px = |v: f32| (v.max(0.0) * display_scale).to_bits();
+    Ok(Some([
+        lane(lower)?,
+        lane(upper)?,
+        px(*error_bar_width),
+        px(*error_bar_cap_size),
+        px(*cap_width),
+        (error_bar_color.r * a).to_bits(),
+        (error_bar_color.g * a).to_bits(),
+        (error_bar_color.b * a).to_bits(),
+        a.to_bits(),
+    ]))
+}
+
+/// [`bar_error_record`] of category bar series `series`, its columns
+/// checked against its categories.
+#[cfg(feature = "bar")]
+pub(super) fn category_bar_error_record(
+    config: &Config,
+    series: &SeriesConfig,
+    display_scale: f32,
+    mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+) -> Result<Option<[u32; data_render::BAR_ERROR_RECORD]>> {
+    let errors = series
+        .render_type
+        .category_bars()
+        .and_then(|bars| bars.errors.as_ref());
+    if errors.is_none() {
+        return Ok(None);
+    }
+    let n = category_bar_count(config, series)?;
+    bar_error_record(errors, display_scale, |id| {
+        category_bar_lane(series, &lookup(id)?, id, n)
+    })
+}
+
+/// The lane table words a category bar series with a letter (#671) adds
+/// after its group's value lanes: its segment count, then four `f32` words
+/// per segment of the letter's outline (`bar_letter_entry.wgsl`). 0 for a
+/// series without a letter. A letter the bundled face has no outline for
+/// is refused.
+#[cfg(feature = "bar")]
+pub(super) fn category_bar_letter_words(series: &SeriesConfig) -> Result<usize> {
+    let Some(_letter) = series.render_type.category_bars().and_then(|b| b.letter) else {
+        return Ok(0);
+    };
+    #[cfg(feature = "sequence")]
+    {
+        let (count, _) =
+            crate::text_render::letter_outline(_letter, &mut |_| {}).ok_or_else(|| {
+                FiggyError::InvalidSeriesConfig {
+                    series_id: series.series_id.clone(),
+                    kind: crate::RuleKind::CategoryBarLetter,
+                }
+            })?;
+        Ok(1 + count.saturating_mul(4))
+    }
+    // The model refuses a letter without the `sequence` feature.
+    #[cfg(not(feature = "sequence"))]
+    Err(FiggyError::InvalidSeriesConfig {
+        series_id: series.series_id.clone(),
+        kind: crate::RuleKind::FeatureDisabled {
+            feature: "sequence".into(),
+        },
+    })
+}
+
+/// Pushes the words [`category_bar_letter_words`] counts.
+#[cfg(feature = "bar")]
+pub(super) fn push_category_bar_letter(series: &SeriesConfig, push: &mut dyn FnMut(u32)) {
+    #[cfg(feature = "sequence")]
+    if let Some(letter) = series.render_type.category_bars().and_then(|b| b.letter) {
+        let mut segments = 0u32;
+        let _ = crate::text_render::letter_outline(letter, &mut |_| segments += 1);
+        push(segments);
+        crate::text_render::letter_outline(letter, &mut |segment| {
+            segment.iter().for_each(|v| push(v.to_bits()));
+        });
+    }
+    #[cfg(not(feature = "sequence"))]
+    let _ = (series, push);
 }
 
 /// The params, the lane table and the vertex count a box plot series of the
@@ -1114,10 +1587,12 @@ pub(super) fn category_bar_params<'c>(
 /// (#107 R3), each reading only its own record; the group layout of `config.bar_groups` is
 /// already in render pixels (the display config is scaled) and the corner
 /// radius is scaled to `display_scale`.
+#[cfg(feature = "bar")]
 pub(super) fn box_plot_params<'c>(
     config: &Config,
     group: impl IntoIterator<Item = &'c SeriesConfig>,
     series: &SeriesConfig,
+    slots: crate::renderer::BarSlotScope<'_>,
     display_scale: f32,
     pool: &ColumnPool,
     mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
@@ -1140,9 +1615,15 @@ pub(super) fn box_plot_params<'c>(
         .box_plot()
         .ok_or_else(|| invalid(crate::RuleKind::NotBoxPlot))?;
     let groups = config.effective_bar_groups();
-    let n = category_bar_categories(config)
-        .map(<[_]>::len)
-        .ok_or_else(|| invalid(crate::RuleKind::BoxPlotsAxis))?;
+    let (positions, record_id) = series.box_plot_columns();
+    // On a numeric position axis (#900) the boxes are the rows of the
+    // positions column; on a categorical one, the categories.
+    let positions = lookup(positions)?;
+    let n = match category_bar_categories(config) {
+        Some(categories) => categories.len(),
+        None if boxes.slot_width.is_some() || boxes.slot_decades.is_some() => positions.len_values,
+        None => return Err(invalid(crate::RuleKind::BoxPlotsAxis)),
+    };
     let lane = |handle: &ColumnHandle| -> Result<u32> {
         u32::try_from(handle.offset / 4).map_err(|_| FiggyError::GpuResourceLimit {
             resource: "box plot column lane",
@@ -1155,7 +1636,6 @@ pub(super) fn box_plot_params<'c>(
     fn set(lanes: &mut [u32; BOX_PLOT_LANES], k: u32, value: u32) {
         lanes[k as usize] = value;
     }
-    let (positions, record_id) = series.box_plot_columns();
     if record_id.is_empty() {
         // A violin without boxes: every record field is absent, so no box
         // draws or picks.
@@ -1253,7 +1733,6 @@ pub(super) fn box_plot_params<'c>(
         members += 1;
     }
     let member = member.ok_or_else(|| invalid(crate::RuleKind::NotInBoxGroup))?;
-    let positions = lookup(positions)?;
     if positions.len_values != n {
         return Err(invalid(crate::RuleKind::BoxPlotPositions {
             column: series.x_column.clone(),
@@ -1275,7 +1754,8 @@ pub(super) fn box_plot_params<'c>(
     params.emphasis = boxes.style.emphasis_brightness;
     params.scale = display_scale;
     params.seed = crate::sketch::fnv1a(&series.series_id);
-    params.slot_half = data_render::CATEGORY_SLOT_HALF;
+    set_position_slot(&mut params, boxes.slot_width, boxes.slot_decades);
+    params.place(slots.of(&series.series_id))?;
     let vertices = max_group
         .checked_mul(BOX_PLOT_QUAD_VERTICES)
         .and_then(|v| v.checked_add(BOX_PLOT_BASE_VERTICES))
@@ -1285,6 +1765,7 @@ pub(super) fn box_plot_params<'c>(
 
 /// The ragged curve `id` of a violin half of `series`: resident, with one
 /// group per category of the `n`.
+#[cfg(feature = "bar")]
 fn violin_curve<'p>(
     series: &SeriesConfig,
     pool: &'p ColumnPool,
@@ -1319,10 +1800,12 @@ fn violin_curve<'p>(
 /// The columns are data, so they are checked here against the pool: each
 /// curve is a ragged column with one group per category, and its density
 /// column holds one value per curve value.
+#[cfg(feature = "bar")]
 pub(super) fn violin_params<'c>(
     config: &Config,
     group: impl IntoIterator<Item = &'c SeriesConfig>,
     series: &SeriesConfig,
+    slots: crate::renderer::BarSlotScope<'_>,
     display_scale: f32,
     pool: &ColumnPool,
     mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
@@ -1348,8 +1831,15 @@ pub(super) fn violin_params<'c>(
         .violin
         .as_ref()
         .ok_or_else(|| invalid(crate::RuleKind::NoViolin))?;
-    let (mut params, _, _) =
-        box_plot_params(config, group, series, display_scale, pool, &mut lookup)?;
+    let (mut params, _, _) = box_plot_params(
+        config,
+        group,
+        series,
+        slots,
+        display_scale,
+        pool,
+        &mut lookup,
+    )?;
     let n = params.count as usize;
     let lane = |handle: &ColumnHandle| -> Result<u32> {
         u32::try_from(handle.offset / 4).map_err(|_| FiggyError::GpuResourceLimit {
@@ -1402,10 +1892,12 @@ pub(super) fn violin_params<'c>(
 /// the box group's layout with `positions` the points' category position
 /// column and `count` its rows where both point columns have a value, and
 /// a lane table holding the values lane.
+#[cfg(feature = "bar")]
 pub(super) fn box_points_params<'c>(
     config: &Config,
     group: impl IntoIterator<Item = &'c SeriesConfig>,
     series: &SeriesConfig,
+    slots: crate::renderer::BarSlotScope<'_>,
     display_scale: f32,
     pool: &ColumnPool,
     mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
@@ -1419,8 +1911,15 @@ pub(super) fn box_points_params<'c>(
         .box_plot()
         .and_then(|b| b.points.as_ref())
         .ok_or_else(|| invalid(crate::RuleKind::NoBoxPoints))?;
-    let (mut params, _, _) =
-        box_plot_params(config, group, series, display_scale, pool, &mut lookup)?;
+    let (mut params, _, _) = box_plot_params(
+        config,
+        group,
+        series,
+        slots,
+        display_scale,
+        pool,
+        &mut lookup,
+    )?;
     let positions = lookup(&points.positions)?;
     let values = lookup(&points.values)?;
     let lane = |handle: &ColumnHandle| -> Result<u32> {
@@ -1447,6 +1946,7 @@ pub(super) fn box_points_params<'c>(
 /// tests one by one (#445). Every pass builds it here, so they all see the
 /// same bodies and points.
 #[allow(clippy::too_many_arguments)]
+#[cfg(feature = "bar")]
 pub(super) fn box_extras_data<'c>(
     device: &wgpu::Device,
     ledger: &std::sync::Arc<crate::gpu_memory::GpuLedger>,
@@ -1457,6 +1957,7 @@ pub(super) fn box_extras_data<'c>(
     config: &Config,
     group: impl IntoIterator<Item = &'c SeriesConfig>,
     series: &SeriesConfig,
+    slots: crate::renderer::BarSlotScope<'_>,
     display_scale: f32,
     lookup: impl FnMut(&str) -> Result<ColumnHandle>,
     points: bool,
@@ -1485,7 +1986,7 @@ pub(super) fn box_extras_data<'c>(
     };
     if points {
         let (params, lanes) =
-            box_points_params(config, group, series, display_scale, pool, lookup)?;
+            box_points_params(config, group, series, slots, display_scale, pool, lookup)?;
         let style = boxes
             .points
             .as_ref()
@@ -1503,7 +2004,7 @@ pub(super) fn box_extras_data<'c>(
         ))
     } else {
         let (params, lanes, segments) =
-            violin_params(config, group, series, display_scale, pool, lookup)?;
+            violin_params(config, group, series, slots, display_scale, pool, lookup)?;
         let violin = boxes
             .violin
             .as_ref()
@@ -1535,15 +2036,18 @@ pub(super) fn box_extras_data<'c>(
 /// the corner radius is scaled to `display_scale`; the slot is one category
 /// on a categorical position axis and the series' `slot_width` on a
 /// numeric one.
+#[cfg(feature = "bar")]
 pub(super) fn range_bar_params<'c>(
     config: &Config,
     group: impl IntoIterator<Item = &'c SeriesConfig>,
     series: &SeriesConfig,
+    slots: crate::renderer::BarSlotScope<'_>,
     display_scale: f32,
     mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
 ) -> Result<(
     data_render::CategoryBarParamsGpu,
     [u32; data_render::RANGE_BAR_LANES],
+    Option<[u32; data_render::BAR_ERROR_RECORD]>,
 )> {
     use crate::data_config::{CategoryBarDirection, RangeColor};
     use data_render::{
@@ -1654,19 +2158,49 @@ pub(super) fn range_bar_params<'c>(
     params.group_width = groups.group_width.clamp(0.0, 1.0);
     params.corner_radius_px = bars.style.corner_radius.max(0.0) * display_scale;
     params.emphasis = bars.style.emphasis_brightness;
+    [params.pattern, params.pattern_color] =
+        data_render::fill_pattern_lanes(bars.style.pattern.as_ref());
     params.scale = display_scale;
     params.seed = crate::sketch::fnv1a(&series.series_id);
-    params.slot_half = match bars.slot_width {
-        Some(width) => {
-            // Half the slot as a (hi, lo) pair, so a time axis keeps the
-            // slot's edges at the positions' precision.
+    // A genomic value axis (#645): the segment column of the axis the
+    // values run along, x for horizontal bars, read beside the values.
+    let segment = if params.horizontal != 0 {
+        &series.x_segment_column
+    } else {
+        &series.y_segment_column
+    };
+    if let Some(segment) = segment {
+        params.genomic_segment = lane(segment)?;
+    }
+    set_position_slot(&mut params, bars.slot_width, bars.slot_decades);
+    params.place(slots.of(&series.series_id))?;
+    let errors = bar_error_record(bars.errors.as_ref(), display_scale, &mut lane)?;
+    Ok((params, lanes, errors))
+}
+
+/// Sets the slot of a range bar or box series (#900) in `params`: one
+/// category without a slot; half of `width` (data units, on a linear
+/// numeric axis) as a `(hi, lo)` pair, so a time axis keeps the slot's
+/// edges at the positions' precision; or, with `decades` (a logarithmic
+/// axis), half the slot in log2 units under `CATEGORY_FLAG_LOG_SLOT`.
+#[cfg(feature = "bar")]
+fn set_position_slot(
+    params: &mut data_render::CategoryBarParamsGpu,
+    width: Option<f64>,
+    decades: Option<f64>,
+) {
+    params.slot_half = match (width, decades) {
+        (_, Some(decades)) => {
+            params.flags |= data_render::CATEGORY_FLAG_LOG_SLOT;
+            [(decades * 0.5 * std::f64::consts::LOG2_10) as f32, 0.0]
+        }
+        (Some(width), None) => {
             let half = width * 0.5;
             let hi = half as f32;
             [hi, (half - f64::from(hi)) as f32]
         }
-        None => data_render::CATEGORY_SLOT_HALF,
+        (None, None) => data_render::CATEGORY_SLOT_HALF,
     };
-    Ok((params, lanes))
 }
 
 /// The group 3 and style map a range bar series of the panel `config` is
@@ -1675,6 +2209,7 @@ pub(super) fn range_bar_params<'c>(
 /// bound into the category bar data layout), and its row count. Every pass
 /// builds it here, so they all see the same bars.
 #[allow(clippy::too_many_arguments)]
+#[cfg(feature = "bar")]
 pub(super) fn range_bar_data<'c>(
     device: &wgpu::Device,
     ledger: &std::sync::Arc<crate::gpu_memory::GpuLedger>,
@@ -1684,6 +2219,7 @@ pub(super) fn range_bar_data<'c>(
     config: &Config,
     group: impl IntoIterator<Item = &'c SeriesConfig>,
     series: &SeriesConfig,
+    slots: crate::renderer::BarSlotScope<'_>,
     display_scale: f32,
     lookup: impl FnMut(&str) -> Result<ColumnHandle>,
 ) -> Result<(data_render::CategoryBarData, u32)> {
@@ -1695,18 +2231,21 @@ pub(super) fn range_bar_data<'c>(
                 series_id: series.series_id.clone(),
                 kind: crate::RuleKind::NotRangeBars,
             })?;
-    let (params, lanes) = range_bar_params(config, group, series, display_scale, lookup)?;
+    let (params, lanes, errors) =
+        range_bar_params(config, group, series, slots, display_scale, lookup)?;
     let style_map =
         crate::renderer::style::range_bar_style_map(device, style_map_bgl, ranges, display_scale)?;
+    // An error record goes last (`bar_errors.wgsl`, #902).
+    let record = errors.as_ref().map_or(&[][..], |r| &r[..]);
     let data = data_render::create_category_bar_data_bind_group(
         device,
         ledger,
         data_bgl,
         pool_buffer,
         &params,
-        lanes.len(),
+        lanes.len() + record.len(),
         |push| {
-            lanes.iter().for_each(|&lane| push(lane));
+            lanes.iter().chain(record).for_each(|&lane| push(lane));
             Ok(())
         },
         style_map,
@@ -1724,6 +2263,7 @@ pub(super) fn range_bar_data<'c>(
 /// offset), written straight into the mapped buffer. The table is rebuilt
 /// only when the series is prepared, on an SSOT change.
 #[allow(clippy::too_many_arguments)]
+#[cfg(feature = "bar")]
 pub(super) fn range_link_data<'c>(
     device: &wgpu::Device,
     ledger: &std::sync::Arc<crate::gpu_memory::GpuLedger>,
@@ -1733,6 +2273,7 @@ pub(super) fn range_link_data<'c>(
     config: &Config,
     group: impl IntoIterator<Item = &'c SeriesConfig> + Clone,
     links: &SeriesConfig,
+    slots: crate::renderer::BarSlotScope<'_>,
     display_scale: f32,
     mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
 ) -> Result<(data_render::CategoryBarData, u32)> {
@@ -1757,7 +2298,9 @@ pub(super) fn range_link_data<'c>(
         .render_type
         .range_bars()
         .ok_or_else(|| invalid(crate::RuleKind::RangeLinkBars))?;
-    let (params, bar_lanes) = range_bar_params(config, group, bars, display_scale, &mut lookup)?;
+    // A link reads its bars' lanes only, not their error record.
+    let (params, bar_lanes, _) =
+        range_bar_params(config, group, bars, slots, display_scale, &mut lookup)?;
     let count = style.links.len();
     let too_many = || FiggyError::GpuResourceLimit {
         resource: "range links",
@@ -1799,4 +2342,655 @@ pub(super) fn range_link_data<'c>(
         style_map,
     )?;
     Ok((data, count))
+}
+
+/// The pool lane base of `axis`' inverse category order table (#647), or
+/// `None` when the axis has no order. The
+/// table is made resident before anything draws or picks
+/// (`Renderer::ensure_category_orders`); a missing one is an internal
+/// error, never a draw in data order.
+#[cfg(any(feature = "bar", feature = "tile_matrix"))]
+pub(super) fn category_order_lane(
+    pool: &ColumnPool,
+    axis: &crate::config::AxisOptions,
+) -> Result<Option<u32>> {
+    let Some(order) = axis
+        .category_order
+        .as_ref()
+        .filter(|order| !order.is_empty() && axis.categories.is_some())
+    else {
+        return Ok(None);
+    };
+    let handle = pool.order_table(order).ok_or(FiggyError::internal(
+        "a category order's table is resident before it is read",
+    ))?;
+    crate::renderer::prepare::lane_u32(handle.offset / 4, "category order table lane").map(Some)
+}
+
+/// The counts a tile matrix series draws: its entries and the background
+/// cells drawn before them.
+#[cfg(feature = "tile_matrix")]
+#[derive(Clone, Copy, Debug)]
+pub(super) struct TileMatrixCounts {
+    pub(super) entries: u32,
+    pub(super) background: u32,
+}
+
+#[cfg(feature = "tile_matrix")]
+impl TileMatrixCounts {
+    /// The instances of its draw: the background cells, then the entries.
+    pub(super) fn instances(self) -> u32 {
+        self.background.saturating_add(self.entries)
+    }
+}
+
+/// The group 3 and glyph table a tile matrix series of the panel `config`
+/// is drawn, picked and highlighted with at `display_scale` (#648,
+/// SHADER_COMMON.md §5.32), and its counts. Every pass builds it here, so
+/// they all see the same cells.
+///
+/// The lane table is its header: the lane bases of the series' columns,
+/// each checked to hold one value per entry, the colour bar's bounds and
+/// the size map's domain, the gap, the categorical axes' category counts
+/// and the pool lane bases of their inverse order tables (#647), the one
+/// table per `category_order` the pool shares between every series and
+/// track drawn on it, so reordering an axis moves the cells without
+/// touching a column. The table is written straight into its mapped
+/// buffer.
+#[allow(clippy::too_many_arguments)]
+#[cfg(feature = "tile_matrix")]
+pub(super) fn tile_matrix_data(
+    device: &wgpu::Device,
+    ledger: &std::sync::Arc<crate::gpu_memory::GpuLedger>,
+    data_bgl: &wgpu::BindGroupLayout,
+    style_map_bgl: &wgpu::BindGroupLayout,
+    pool_buffer: &wgpu::Buffer,
+    pool: &ColumnPool,
+    config: &Config,
+    series: &SeriesConfig,
+    display_scale: f32,
+    mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+) -> Result<(data_render::CategoryBarData, TileMatrixCounts)> {
+    use data_render::tile_matrix::*;
+    let invalid = |kind: crate::RuleKind| FiggyError::InvalidSeriesConfig {
+        series_id: series.series_id.clone(),
+        kind,
+    };
+    let tiles = series
+        .render_type
+        .tile_matrix()
+        .ok_or_else(|| invalid(crate::RuleKind::TileMatrixColumns))?;
+    let lane_of = |handle: &ColumnHandle| {
+        crate::renderer::prepare::lane_u32(handle.offset / 4, "tile matrix column lane")
+    };
+    let mut header = [0u32; TILE_HEADER];
+    for word in [
+        TILE_LANE_X,
+        TILE_LANE_Y,
+        TILE_LANE_GLYPH,
+        TILE_LANE_COLOR,
+        TILE_LANE_SIZE,
+        TILE_LANE_X_ORDER,
+        TILE_LANE_Y_ORDER,
+    ] {
+        header[word] = TILE_ABSENT;
+    }
+    // The entries: the index columns' length, or the first value column's
+    // in the dense layout; every other column must match it.
+    let mut entries: Option<usize> = None;
+    let mut column = |id: &str| -> Result<u32> {
+        let handle = lookup(id)?;
+        match entries {
+            None => entries = Some(handle.len_values),
+            Some(n) if n != handle.len_values => {
+                return Err(invalid(crate::RuleKind::TileMatrixColumnLength {
+                    column: id.to_string(),
+                    len: handle.len_values as u64,
+                    entries: n as u64,
+                }));
+            }
+            Some(_) => {}
+        }
+        lane_of(&handle)
+    };
+    let dense = tiles.dense_columns;
+    if dense.is_none() {
+        header[TILE_LANE_X] = column(&series.x_column)?;
+        header[TILE_LANE_Y] = column(&series.y_column)?;
+    }
+    if let Some(id) = &tiles.glyph_column {
+        header[TILE_LANE_GLYPH] = column(id)?;
+    }
+    let mut stops: &[Color] = &[];
+    if let Some(map) = &tiles.color_map {
+        header[TILE_LANE_COLOR] = column(&map.column)?;
+        let bar = config
+            .colorbar
+            .as_ref()
+            .ok_or_else(|| invalid(crate::RuleKind::TileMatrixColorMap))?;
+        let colorbar = crate::renderer::prepare::colorbar_gpu(bar);
+        header[TILE_LANE_FLAGS] |= TILE_FLAG_COLOR;
+        if colorbar.log_z {
+            header[TILE_LANE_FLAGS] |= TILE_FLAG_LOG_Z;
+        }
+        header[TILE_LANE_Z_MIN] = colorbar.z_min[0].to_bits();
+        header[TILE_LANE_Z_MIN + 1] = colorbar.z_min[1].to_bits();
+        header[TILE_LANE_Z_MAX] = colorbar.z_max[0].to_bits();
+        header[TILE_LANE_Z_MAX + 1] = colorbar.z_max[1].to_bits();
+        for (k, c) in colorbar.nan_color_premul.iter().enumerate() {
+            header[TILE_LANE_NAN + k] = c.to_bits();
+        }
+        stops = bar.colormap.stops();
+    }
+    if let Some(map) = &tiles.size_map {
+        header[TILE_LANE_SIZE] = column(&map.column)?;
+        let pair = |value: f64| {
+            let (hi, lo) = crate::data::split_f64_to_f32_pair(value);
+            [hi.to_bits(), lo.to_bits()]
+        };
+        header[TILE_LANE_FLAGS] |= TILE_FLAG_SIZE;
+        if matches!(map.scale, crate::data_config::SizeScale::Area) {
+            header[TILE_LANE_FLAGS] |= TILE_FLAG_SIZE_AREA;
+        }
+        header[TILE_LANE_SIZE_MIN..TILE_LANE_SIZE_MIN + 2].copy_from_slice(&pair(map.domain_min));
+        header[TILE_LANE_SIZE_MAX..TILE_LANE_SIZE_MAX + 2].copy_from_slice(&pair(map.domain_max));
+        header[TILE_LANE_SIZE_FRACTIONS] = map.min_fraction.to_bits();
+        header[TILE_LANE_SIZE_FRACTIONS + 1] = map.max_fraction.to_bits();
+    }
+    let n = entries.ok_or_else(|| invalid(crate::RuleKind::TileMatrixColumns))?;
+    let too_many = |resource: &'static str, requested: u64| FiggyError::GpuResourceLimit {
+        resource,
+        requested,
+        limit: u64::from(u32::MAX),
+    };
+    let count = u32::try_from(n).map_err(|_| too_many("tile matrix entries", n as u64))?;
+    header[TILE_LANE_GLYPHS] = u32::try_from(tiles.glyphs.len())
+        .map_err(|_| too_many("tile matrix glyphs", tiles.glyphs.len() as u64))?;
+    header[TILE_LANE_STOPS] =
+        u32::try_from(stops.len()).map_err(|_| too_many("colour bar stops", stops.len() as u64))?;
+    if let Some(columns) = dense {
+        header[TILE_LANE_FLAGS] |= TILE_FLAG_DENSE;
+        header[TILE_LANE_DENSE] = columns;
+    }
+    header[TILE_LANE_GAP] = (tiles.cell_gap[0].max(0.0) * display_scale).to_bits();
+    header[TILE_LANE_GAP + 1] = (tiles.cell_gap[1].max(0.0) * display_scale).to_bits();
+    // The categorical axes: their category counts and the lane bases of
+    // their shared inverse order tables in the pool (#647).
+    // An overlay's series reads the axes it scales by: its own or, linked,
+    // its chart's; a subplot's series its subplot's.
+    let overlay = match config.layer_of_series(&series.series_id) {
+        crate::LayerRef::Overlay(index) | crate::LayerRef::SubplotOverlay(_, index) => Some(index),
+        _ => None,
+    };
+    let (x_axis, y_axis) = config.series_chart(&series.series_id).scaling_axes(overlay);
+    let mut categories = [0u32; 2];
+    for (k, axis) in [x_axis, y_axis].into_iter().enumerate() {
+        let Some(names) = axis.categories.as_deref() else {
+            continue;
+        };
+        categories[k] = u32::try_from(names.len())
+            .map_err(|_| too_many("tile matrix axis categories", names.len() as u64))?;
+        header[[TILE_LANE_X_ORDER, TILE_LANE_Y_ORDER][k]] =
+            category_order_lane(pool, axis)?.unwrap_or(TILE_ABSENT);
+    }
+    header[TILE_LANE_X_CATEGORIES] = categories[0];
+    header[TILE_LANE_Y_CATEGORIES] = categories[1];
+    // The background grid: the categories of each axis, or the dense
+    // layout's columns and rows.
+    let mut background = 0u32;
+    if let Some(color) = tiles.background {
+        let columns = dense.unwrap_or(1).max(1);
+        let nx = if categories[0] > 0 {
+            categories[0]
+        } else {
+            columns
+        };
+        let ny = if categories[1] > 0 {
+            categories[1]
+        } else {
+            count.div_ceil(columns)
+        };
+        background = nx
+            .checked_mul(ny)
+            .filter(|cells| cells.checked_add(count).is_some())
+            .ok_or_else(|| {
+                too_many(
+                    "tile matrix background cells",
+                    u64::from(nx) * u64::from(ny),
+                )
+            })?;
+        header[TILE_LANE_X_CELLS] = nx;
+        header[TILE_LANE_Y_CELLS] = ny;
+        for (k, c) in premul_rgba(color).iter().enumerate() {
+            header[TILE_LANE_BACKGROUND_COLOR + k] = c.to_bits();
+        }
+    }
+    header[TILE_LANE_BACKGROUND] = background;
+    header[TILE_LANE_LETTER_MIN] = tiles.letter_min_px.max(0.0).to_bits();
+    // Each letter glyph's outline follows the header, in glyph order, four
+    // words per segment (#672); a letter the bundled face has no outline
+    // for is refused.
+    #[allow(unused_mut)]
+    let mut outline_words = 0usize;
+    #[cfg(feature = "sequence")]
+    for glyph in tiles.glyphs.iter() {
+        if let crate::data_config::TileShape::Letter(letter) = glyph.shape {
+            let (count, _) = crate::text_render::letter_outline(letter, &mut |_| {})
+                .ok_or_else(|| invalid(crate::RuleKind::TileGlyphStyle))?;
+            outline_words = outline_words.saturating_add(count.saturating_mul(4));
+        }
+    }
+    let mut params: data_render::CategoryBarParamsGpu = bytemuck::Zeroable::zeroed();
+    params.count = count;
+    params.scale = display_scale;
+    params.seed = crate::sketch::fnv1a(&series.series_id);
+    let style_map = crate::renderer::style::tile_matrix_style_map(
+        device,
+        style_map_bgl,
+        tiles,
+        stops,
+        display_scale,
+    )?;
+    let data = data_render::create_category_bar_data_bind_group(
+        device,
+        ledger,
+        data_bgl,
+        pool_buffer,
+        &params,
+        TILE_HEADER.saturating_add(outline_words),
+        |push| {
+            header.iter().for_each(|&word| push(word));
+            #[cfg(feature = "sequence")]
+            for glyph in tiles.glyphs.iter() {
+                if let crate::data_config::TileShape::Letter(letter) = glyph.shape {
+                    crate::text_render::letter_outline(letter, &mut |segment| {
+                        segment.iter().for_each(|v| push(v.to_bits()));
+                    });
+                }
+            }
+            Ok(())
+        },
+        style_map,
+    )?;
+    Ok((
+        data,
+        TileMatrixCounts {
+            entries: count,
+            background,
+        },
+    ))
+}
+
+/// What a ribbon series draws with (#649): its group 3, its link count and
+/// its vertices per link.
+#[cfg(feature = "ribbon")]
+pub(super) struct RibbonData {
+    pub(super) data: data_render::CategoryBarData,
+    pub(super) count: u32,
+    pub(super) vertices: u32,
+}
+
+/// A ribbon series' group 3 (#649, SHADER_COMMON.md §5.36): the pool, a
+/// params uniform holding its link count and scale, and its lane table,
+/// written straight into the table's mapped buffer (`ribbon.wgsl`'s
+/// `RIBBON_LANE_*`): each end's column lane bases, the colour and size map
+/// columns, the flags, the pieces per curve, the curvature, the fixed
+/// lanes, the widths and outline in render pixels at `display_scale`, the
+/// colourbar's bounds and NaN colour, the size map, then the colourbar's
+/// stops (any number). Nothing per link is written: every link is rebuilt
+/// from the columns on every draw and pick. The links are the rows every
+/// column of the series has; a column past them is drawn only as far.
+///
+/// The pieces per curve are a display parameter chosen from the chart
+/// area at `display_scale` (`data_render::ribbon::ribbon_pieces`), the
+/// same for the draw, its highlight and its pick.
+#[cfg(feature = "ribbon")]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn ribbon_data<'s>(
+    device: &wgpu::Device,
+    ledger: &std::sync::Arc<crate::gpu_memory::GpuLedger>,
+    data_bgl: &wgpu::BindGroupLayout,
+    style_map_bgl: &wgpu::BindGroupLayout,
+    pool_buffer: &wgpu::Buffer,
+    pool: &ColumnPool,
+    config: &Config,
+    series: &'s SeriesConfig,
+    chart_series: &dyn Fn(&str) -> Option<&'s SeriesConfig>,
+    display_scale: f32,
+    mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+) -> Result<RibbonData> {
+    use data_render::ribbon::*;
+    let invalid = |kind: crate::RuleKind| FiggyError::InvalidSeriesConfig {
+        series_id: series.series_id.clone(),
+        kind,
+    };
+    let ribbon = series
+        .render_type
+        .ribbon()
+        .ok_or_else(|| invalid(crate::RuleKind::RibbonStartColumns))?;
+    ribbon
+        .validate()
+        .map_err(|reason| invalid(reason.into_kind()))?;
+    let mut count = usize::MAX;
+    let mut lane = |id: &str| -> Result<u32> {
+        let handle = lookup(id)?;
+        count = count.min(handle.len_values);
+        u32::try_from(handle.offset / 4).map_err(|_| FiggyError::GpuResourceLimit {
+            resource: "ribbon column lane",
+            requested: handle.offset / 4,
+            limit: u64::from(u32::MAX),
+        })
+    };
+    let mut lanes = [0u32; RIBBON_LANES];
+    // A flow series (#678, #677): its ends come from the flow column's
+    // record and the node series' places.
+    let flow = match &ribbon.flow {
+        Some(flow) => Some(flow_input(pool, series, flow, chart_series)?),
+        None => None,
+    };
+    let ends = match flow {
+        Some(_) => None,
+        None => Some(ribbon.ends()),
+    };
+    for (k, end) in ends.into_iter().flatten().enumerate() {
+        let base = if k == 0 {
+            RIBBON_LANE_SOURCE
+        } else {
+            RIBBON_LANE_TARGET
+        };
+        lanes[base + RIBBON_END_START] = lane(&end.start)?;
+        lanes[base + RIBBON_END_END] = match &end.end {
+            Some(id) => lane(id)?,
+            None => RIBBON_LANE_ABSENT,
+        };
+        lanes[base + RIBBON_END_SEGMENT] = match &end.segment {
+            Some(id) => lane(id)?,
+            None => RIBBON_LANE_ABSENT,
+        };
+        let fixed = RIBBON_LANE_FIXED + 2 * k;
+        lanes[base + RIBBON_END_LANE] = match &end.lane {
+            model::ribbon::RibbonLane::Column(id) => lane(id)?,
+            model::ribbon::RibbonLane::Fixed(value) => {
+                let (hi, lo) = crate::data::split_f64_to_f32_pair(*value);
+                lanes[fixed] = hi.to_bits();
+                lanes[fixed + 1] = lo.to_bits();
+                RIBBON_LANE_ABSENT
+            }
+            // #551: a lane this renderer does not know.
+            _ => {
+                return Err(FiggyError::internal(
+                    "a ribbon lane this renderer does not know",
+                ));
+            }
+        };
+    }
+    // The weight is read by the hover only, but it bounds the links too:
+    // every column of the series is index-aligned.
+    if let Some(weight) = &ribbon.weight {
+        lane(weight)?;
+    }
+    let polar = config.polar().is_some();
+    // One turn of a polar angle axis, in its unit: what a chord fills.
+    let turn = crate::data_render::ribbon::polar_turn(config);
+    let mut flags = 0;
+    if ribbon.mode == model::ribbon::RibbonMode::Stroke {
+        flags |= RIBBON_FLAG_STROKE;
+    }
+    let along_y = match &flow {
+        Some(flow) => matches!(flow.layout, model::ribbon::FlowLayout::Sankey(_)),
+        None => ribbon.along == model::ribbon::RibbonAxis::Y,
+    };
+    if along_y {
+        flags |= RIBBON_FLAG_ALONG_Y;
+    }
+    if flow.as_ref().is_some_and(|flow| flow.draws_nodes) {
+        flags |= RIBBON_FLAG_FLOW_NODES;
+    }
+    if ribbon.arc_side == model::ribbon::ArcSide::Negative {
+        flags |= RIBBON_FLAG_ARC_NEGATIVE;
+    }
+    if polar {
+        flags |= RIBBON_FLAG_POLAR;
+    }
+    let mut stops: &[Color] = &[];
+    lanes[RIBBON_LANE_COLOR] = RIBBON_LANE_ABSENT;
+    lanes[RIBBON_LANE_SIZE] = RIBBON_LANE_ABSENT;
+    if let Some(map) = &ribbon.color_map {
+        let bar = config
+            .colorbar
+            .as_ref()
+            .ok_or_else(|| invalid(crate::RuleKind::RibbonColorbar))?;
+        let colorbar = crate::renderer::prepare::colorbar_gpu(bar);
+        lanes[RIBBON_LANE_COLOR] = lane(&map.column)?;
+        flags |= RIBBON_FLAG_COLOR_MAP;
+        if colorbar.log_z {
+            flags |= RIBBON_FLAG_LOG_Z;
+        }
+        for (base, pair) in [
+            (RIBBON_LANE_Z_MIN, colorbar.z_min),
+            (RIBBON_LANE_Z_MAX, colorbar.z_max),
+        ] {
+            for (k, v) in pair.into_iter().enumerate() {
+                lanes[base + k] = v.to_bits();
+            }
+        }
+        for (k, v) in colorbar.nan_color_premul.into_iter().enumerate() {
+            lanes[RIBBON_LANE_NAN_COLOR + k] = v.to_bits();
+        }
+        stops = bar.colormap.stops();
+    }
+    if let Some(map) = &ribbon.size_map {
+        lanes[RIBBON_LANE_SIZE] = lane(&map.column)?;
+        flags |= RIBBON_FLAG_SIZE_MAP;
+        if matches!(map.scale, SizeScale::Area) {
+            flags |= RIBBON_FLAG_SIZE_AREA;
+        }
+        for (base, value) in [
+            (RIBBON_LANE_SIZE_MIN, map.domain_min),
+            (RIBBON_LANE_SIZE_MAX, map.domain_max),
+        ] {
+            let (hi, lo) = crate::data::split_f64_to_f32_pair(value);
+            lanes[base] = hi.to_bits();
+            lanes[base + 1] = lo.to_bits();
+        }
+        lanes[RIBBON_LANE_SIZE_PX] = (map.min_px * display_scale).to_bits();
+        lanes[RIBBON_LANE_SIZE_PX + 1] = (map.max_px * display_scale).to_bits();
+    }
+    if let Some(outline) = &ribbon.outline {
+        flags |= RIBBON_FLAG_OUTLINE;
+        lanes[RIBBON_LANE_OUTLINE_WIDTH] = (outline.width * display_scale).to_bits();
+        let color = crate::renderer::style::premul_rgba(outline.color);
+        for (k, v) in color.into_iter().enumerate() {
+            lanes[RIBBON_LANE_OUTLINE_COLOR + k] = v.to_bits();
+        }
+    }
+    let (pieces, vertices) = ribbon_tessellation(config, ribbon, display_scale);
+    lanes[RIBBON_LANE_FLAGS] = flags;
+    lanes[RIBBON_LANE_PIECES] = pieces;
+    lanes[RIBBON_LANE_CURVATURE] = ribbon.effective_curvature(polar).to_bits();
+    lanes[RIBBON_LANE_WIDTH] = (ribbon.width * display_scale).to_bits();
+    let too_many = |requested: u64| FiggyError::GpuResourceLimit {
+        resource: "ribbon colour map stops",
+        requested,
+        limit: u64::from(u32::MAX),
+    };
+    lanes[RIBBON_LANE_STOP_COUNT] =
+        u32::try_from(stops.len()).map_err(|_| too_many(stops.len() as u64))?;
+    let stop_lanes = stops
+        .len()
+        .checked_mul(4)
+        .and_then(|n| n.checked_add(RIBBON_LANES))
+        .ok_or_else(|| too_many(u64::MAX))?;
+    let mut lane_count = stop_lanes;
+    if let Some(flow) = &flow {
+        let node_lanes = flow
+            .nodes
+            .len()
+            .checked_mul(RIBBON_FLOW_NODE_WORDS)
+            .ok_or_else(|| too_many(u64::MAX))?;
+        lane_count = lane_count
+            .checked_add(node_lanes)
+            .ok_or_else(|| too_many(u64::MAX))?;
+        let words = |value: usize, resource: &'static str| {
+            u32::try_from(value).map_err(|_| FiggyError::GpuResourceLimit {
+                resource,
+                requested: value as u64,
+                limit: u64::from(u32::MAX),
+            })
+        };
+        lanes[RIBBON_LANE_FLOW_RECORD] =
+            u32::try_from(flow.record.offset / 4).map_err(|_| FiggyError::GpuResourceLimit {
+                resource: "ribbon column lane",
+                requested: flow.record.offset / 4,
+                limit: u64::from(u32::MAX),
+            })?;
+        lanes[RIBBON_LANE_FLOW_NODES] = words(stop_lanes, "ribbon flow node table")?;
+        lanes[RIBBON_LANE_FLOW_NODE_COUNT] = words(flow.nodes.len(), "ribbon flow nodes")?;
+        lanes[RIBBON_LANE_FLOW_COLOR] = flow.color;
+        lanes[RIBBON_LANE_FLOW_SCALE] =
+            (FlowPlaces::new(&flow.stats, flow.nodes, flow.layout, turn).scale() as f32).to_bits();
+        // A node series draws one box per node; a links series as many
+        // links as the record holds, bounded by its other columns.
+        count = if flow.draws_nodes {
+            flow.nodes.len()
+        } else {
+            count.min(flow.links)
+        };
+    }
+    let count = if count == usize::MAX { 0 } else { count };
+    let count = u32::try_from(count).map_err(|_| FiggyError::GpuResourceLimit {
+        resource: "ribbon links",
+        requested: count as u64,
+        limit: u64::from(u32::MAX),
+    })?;
+    let params = data_render::CategoryBarParamsGpu {
+        count,
+        scale: display_scale,
+        ..bytemuck::Zeroable::zeroed()
+    };
+    let style_map = data_render::create_bar_style_map_with_slots(device, style_map_bgl, &[], &[])?;
+    let data = data_render::create_category_bar_data_bind_group(
+        device,
+        ledger,
+        data_bgl,
+        pool_buffer,
+        &params,
+        lane_count,
+        |push| {
+            lanes.iter().for_each(|&lane| push(lane));
+            for stop in stops {
+                [stop.r, stop.g, stop.b, stop.a]
+                    .into_iter()
+                    .for_each(|v| push(v.to_bits()));
+            }
+            if let Some(flow) = &flow {
+                let places = FlowPlaces::new(&flow.stats, flow.nodes, flow.layout, turn);
+                for (place, node) in places.places().zip(flow.nodes.iter()) {
+                    let color = crate::renderer::style::premul_rgba(node.color);
+                    push_flow_node(&place, color, &mut |v| push(v));
+                }
+            }
+            Ok(())
+        },
+        style_map,
+    )?;
+    Ok(RibbonData {
+        data,
+        count,
+        vertices,
+    })
+}
+
+/// What a flow series draws from (#678, #677): its column's stats and
+/// record, and the node series' nodes and layout (its own for a node
+/// series, the named node series' for a links series).
+#[cfg(feature = "ribbon")]
+struct FlowInput<'a> {
+    stats: data_render::column_pool::FlowStats,
+    links: usize,
+    record: ColumnHandle,
+    nodes: &'a [model::ribbon::FlowNode],
+    layout: &'a model::ribbon::FlowLayout,
+    draws_nodes: bool,
+    color: u32,
+}
+
+#[cfg(feature = "ribbon")]
+fn flow_input<'a>(
+    pool: &ColumnPool,
+    series: &'a SeriesConfig,
+    flow: &'a model::ribbon::RibbonFlow,
+    chart_series: &dyn Fn(&str) -> Option<&'a SeriesConfig>,
+) -> Result<FlowInput<'a>> {
+    use model::ribbon::{FlowColor, FlowPart};
+    let invalid = |kind: crate::RuleKind| FiggyError::InvalidSeriesConfig {
+        series_id: series.series_id.clone(),
+        kind,
+    };
+    let resident = pool
+        .flow(&flow.column)
+        .ok_or_else(|| FiggyError::UnknownColumn {
+            id: flow.column.clone(),
+        })?;
+    let record = resident.record().ok_or_else(|| FiggyError::UnknownColumn {
+        id: flow.column.clone(),
+    })?;
+    let stats = resident.stats().clone();
+    let (nodes, layout, draws_nodes, color) = match &flow.part {
+        FlowPart::Nodes { nodes, layout, .. } => (nodes, layout, true, 0),
+        FlowPart::Links { nodes, color } => {
+            let (nodes, layout) = chart_series(nodes)
+                .and_then(|node_series| node_series.render_type.ribbon())
+                .and_then(|ribbon| ribbon.flow_node_part())
+                .ok_or_else(|| invalid(crate::RuleKind::FlowNodesSeries))?;
+            let color = match color {
+                FlowColor::Source => data_render::ribbon::RIBBON_FLOW_COLOR_SOURCE,
+                FlowColor::Target => data_render::ribbon::RIBBON_FLOW_COLOR_TARGET,
+                _ => 0,
+            };
+            (nodes, layout, false, color)
+        }
+        // #551: a part this renderer does not know.
+        #[allow(unreachable_patterns)]
+        _ => return Err(invalid(crate::RuleKind::FlowParts)),
+    };
+    if nodes.len() < stats.nodes as usize {
+        return Err(invalid(crate::RuleKind::FlowNodeCount {
+            nodes: nodes.len() as u64,
+            needed: u64::from(stats.nodes),
+        }));
+    }
+    Ok(FlowInput {
+        links: stats.links as usize,
+        stats,
+        record,
+        nodes,
+        layout,
+        draws_nodes,
+        color,
+    })
+}
+
+/// A ribbon's pieces per curve and vertices per link on a chart of
+/// `config` at `display_scale` (#649): one answer for its draw, its
+/// highlight and its pick.
+#[cfg(feature = "ribbon")]
+pub(super) fn ribbon_tessellation(
+    config: &Config,
+    ribbon: &model::ribbon::RibbonSeries,
+    display_scale: f32,
+) -> (u32, u32) {
+    let area = &config.chart_area;
+    let pieces = data_render::ribbon::ribbon_pieces(
+        area.width as f32 * display_scale,
+        area.height as f32 * display_scale,
+    );
+    // A flow node's box has no caps (#678).
+    let polar_band = config.polar().is_some()
+        && ribbon.mode == model::ribbon::RibbonMode::Band
+        && ribbon.flow_node_part().is_none();
+    (
+        pieces,
+        data_render::ribbon::ribbon_vertices(pieces, polar_band),
+    )
 }

@@ -17,5 +17,7 @@ mod sink;
 mod tick_format_tests;
 #[cfg(feature = "test-internals")]
 pub use sink::draw_selection_boxes;
-pub(crate) use sink::{CanvasSink, output_point, output_rect};
+pub(crate) use sink::{CanvasSink, output_point, output_rect, paint_selection_box};
+#[cfg(test)]
+pub(crate) use sink::{DRAW_OFF_CANVAS_TEXT, LINES_STROKED, STROKE_EACH, TEXTS_SKIPPED};
 pub use sink::{SNAP_GUIDE_COLOR, draw_selection_box};

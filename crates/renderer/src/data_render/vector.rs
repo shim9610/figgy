@@ -47,16 +47,31 @@ pub enum VectorInput {
     /// with its height and `w` columns, projected through the camera
     /// (`vector/project_box3d.wgsl`), group 3 the camera.
     Points3d,
+    /// `DataRenderType::Edges` (#669): node-link edges between rows of a
+    /// node series, the arrow glyph cut at each node's marker
+    /// (`vector/vector_input_edges.wgsl`), with its own entry and pick
+    /// (`vector/edge_entry.wgsl`).
+    #[cfg(feature = "network")]
+    Edges,
 }
 
 impl VectorInput {
     /// Every assembled combination, so coverage can enumerate them.
-    #[cfg(any(test, feature = "test-internals"))]
+    #[cfg(all(any(test, feature = "test-internals"), not(feature = "network")))]
     pub const ALL: [VectorInput; 4] = [
         VectorInput::Points,
         VectorInput::Grid,
         VectorInput::Path,
         VectorInput::Points3d,
+    ];
+    /// Every assembled combination, so coverage can enumerate them.
+    #[cfg(all(any(test, feature = "test-internals"), feature = "network"))]
+    pub const ALL: [VectorInput; 5] = [
+        VectorInput::Points,
+        VectorInput::Grid,
+        VectorInput::Path,
+        VectorInput::Points3d,
+        VectorInput::Edges,
     ];
 
     /// The shader module label, as the compile contract records it.
@@ -66,6 +81,8 @@ impl VectorInput {
             VectorInput::Grid => "figgy vector grid shader",
             VectorInput::Path => "figgy vector path shader",
             VectorInput::Points3d => "figgy vector points 3D shader",
+            #[cfg(feature = "network")]
+            VectorInput::Edges => "figgy vector edges shader",
         }
     }
 }
@@ -81,6 +98,7 @@ pub const VECTOR_POINTS_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = 
     "data_render/common/grid_pair.wgsl",
     "data_render/common/arrow.wgsl",
     "data_render/vector/project_cartesian2d.wgsl",
+    "data_render/common/column_lanes.wgsl",
     "data_render/vector/vector_input_common.wgsl",
     "data_render/vector/vector_input_points.wgsl",
     "data_render/vector/vector_entry.wgsl",
@@ -89,7 +107,7 @@ pub const VECTOR_POINTS_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = 
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
 pub const VECTOR_POINTS_SHADER: crate::shader_assembly::Assembled =
-    VECTOR_POINTS_SHADER_BY_SET.full;
+    VECTOR_POINTS_SHADER_BY_SET.mercator;
 
 /// The assembled vector module for [`VectorInput::Grid`].
 pub const VECTOR_GRID_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
@@ -103,6 +121,7 @@ pub const VECTOR_GRID_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cr
     "data_render/common/arrow.wgsl",
     "data_render/common/data_pick.wgsl",
     "data_render/vector/project_cartesian2d.wgsl",
+    "data_render/common/column_lanes.wgsl",
     "data_render/vector/vector_input_common.wgsl",
     "data_render/vector/vector_input_grid.wgsl",
     "data_render/vector/vector_entry.wgsl",
@@ -110,7 +129,8 @@ pub const VECTOR_GRID_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cr
 /// The full assembly of [`VECTOR_GRID_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
-pub const VECTOR_GRID_SHADER: crate::shader_assembly::Assembled = VECTOR_GRID_SHADER_BY_SET.full;
+pub const VECTOR_GRID_SHADER: crate::shader_assembly::Assembled =
+    VECTOR_GRID_SHADER_BY_SET.mercator;
 
 /// The assembled vector module for [`VectorInput::Path`]: the streamline
 /// arrowheads. The glyph and projection fragments are the point form's.
@@ -124,6 +144,7 @@ pub const VECTOR_PATH_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cr
     "data_render/common/grid_pair.wgsl",
     "data_render/common/arrow.wgsl",
     "data_render/common/arc_pair.wgsl",
+    "data_render/common/column_lanes.wgsl",
     "data_render/common/arc_walk.wgsl",
     "data_render/common/path_arrow.wgsl",
     "data_render/vector/project_cartesian2d.wgsl",
@@ -134,7 +155,8 @@ pub const VECTOR_PATH_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cr
 /// The full assembly of [`VECTOR_PATH_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
-pub const VECTOR_PATH_SHADER: crate::shader_assembly::Assembled = VECTOR_PATH_SHADER_BY_SET.full;
+pub const VECTOR_PATH_SHADER: crate::shader_assembly::Assembled =
+    VECTOR_PATH_SHADER_BY_SET.mercator;
 
 /// The assembled vector module for [`VectorInput::Points3d`]: the point
 /// form with the flat projection replaced by the camera
@@ -151,7 +173,10 @@ pub const VECTOR_POINTS_3D_SHADER_BY_SET: crate::shader_assembly::AssembledBySet
     "data_render/common/grid_pair.wgsl",
     "data_render/common/arrow.wgsl",
     "data_render/common/project_3d.wgsl",
+    "data_render/common/view_depth.wgsl",
+    "data_render/common/depth_cue.wgsl",
     "data_render/vector/project_box3d.wgsl",
+    "data_render/common/column_lanes.wgsl",
     "data_render/vector/vector_input_common.wgsl",
     "data_render/vector/vector_input_points.wgsl",
     "data_render/vector/vector_entry.wgsl",
@@ -161,34 +186,62 @@ pub const VECTOR_POINTS_3D_SHADER_BY_SET: crate::shader_assembly::AssembledBySet
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
 pub const VECTOR_POINTS_3D_SHADER: crate::shader_assembly::Assembled =
-    VECTOR_POINTS_3D_SHADER_BY_SET.full;
+    VECTOR_POINTS_3D_SHADER_BY_SET.mercator;
+
+/// The assembled vector module for [`VectorInput::Edges`] (#669): the
+/// glyph, projection and input bindings of the other forms, the marker
+/// fragment for the node series' size map (`size_map_radius`, with the
+/// sketch noise it reads), the edge input, and the edge entry with its pick
+/// in place of `vector_entry.wgsl`.
+#[cfg(feature = "network")]
+pub const VECTOR_EDGES_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
+    "data_render/common/transform.wgsl",
+    "data_render/common/style.wgsl",
+    set,
+    "data_render/common/projection.wgsl",
+    "data_render/common/sample_validity.wgsl",
+    "data_render/common/ramp.wgsl",
+    "data_render/common/sketch_noise.wgsl",
+    "data_render/common/marker.wgsl",
+    "data_render/common/grid_pair.wgsl",
+    "data_render/common/arrow.wgsl",
+    "data_render/common/data_pick.wgsl",
+    "data_render/vector/project_cartesian2d.wgsl",
+    "data_render/common/column_lanes.wgsl",
+    "data_render/vector/vector_input_common.wgsl",
+    "data_render/vector/vector_input_edges.wgsl",
+    "data_render/vector/edge_entry.wgsl",
+);
+/// The full assembly of [`VECTOR_EDGES_SHADER_BY_SET`].
+#[cfg(all(feature = "network", any(test, feature = "test-internals")))]
+pub const VECTOR_EDGES_SHADER: crate::shader_assembly::Assembled =
+    VECTOR_EDGES_SHADER_BY_SET.mercator;
 
 /// The full assembled WGSL source of one input form, spliced at compile
 /// time. `shader_assembly`'s
 /// `every_module_is_its_fragments_concatenated` holds it to its fragment
 /// list.
 #[cfg(any(test, feature = "test-internals"))]
-pub const fn assemble(input: VectorInput) -> &'static str {
-    assemble_by_set(input, crate::shader_assembly::ShaderSet::Full)
+pub fn assemble(input: VectorInput) -> String {
+    assemble_by_set(input, crate::shader_assembly::AssemblySet::Full)
 }
 
 /// [`assemble`] for either shader set (#299).
-pub const fn assemble_by_set(
-    input: VectorInput,
-    set: crate::shader_assembly::ShaderSet,
-) -> &'static str {
+pub fn assemble_by_set(input: VectorInput, set: crate::shader_assembly::AssemblySet) -> String {
     match input {
-        VectorInput::Points => VECTOR_POINTS_SHADER_BY_SET.of(set).source,
-        VectorInput::Grid => VECTOR_GRID_SHADER_BY_SET.of(set).source,
-        VectorInput::Path => VECTOR_PATH_SHADER_BY_SET.of(set).source,
-        VectorInput::Points3d => VECTOR_POINTS_3D_SHADER_BY_SET.of(set).source,
+        VectorInput::Points => VECTOR_POINTS_SHADER_BY_SET.of(set).source(),
+        VectorInput::Grid => VECTOR_GRID_SHADER_BY_SET.of(set).source(),
+        VectorInput::Path => VECTOR_PATH_SHADER_BY_SET.of(set).source(),
+        VectorInput::Points3d => VECTOR_POINTS_3D_SHADER_BY_SET.of(set).source(),
+        #[cfg(feature = "network")]
+        VectorInput::Edges => VECTOR_EDGES_SHADER_BY_SET.of(set).source(),
     }
 }
 
 pub(crate) fn shader_module(
     device: &wgpu::Device,
     input: VectorInput,
-    set: crate::shader_assembly::ShaderSet,
+    set: crate::shader_assembly::AssemblySet,
 ) -> wgpu::ShaderModule {
     crate::gpu_compile::shader_module(
         device,
@@ -232,6 +285,33 @@ pub const VECTOR_PIVOT_TAIL: u32 = 0;
 pub const VECTOR_PIVOT_MIDDLE: u32 = 1;
 /// `VectorParamsGpu::pivot`: the tip sits on the anchor.
 pub const VECTOR_PIVOT_TIP: u32 = 2;
+
+/// The edge form's table (#669): words in the grid table (binding 1), two
+/// per `GridColumnGpu` (`vector_input_edges.wgsl::EDGE_TABLE_WORDS`).
+#[cfg(any(test, feature = "network"))]
+pub const EDGE_TABLE_WORDS: usize = 20;
+/// Edge table word 3: the node series maps its marker size.
+#[cfg(any(test, feature = "network"))]
+pub const EDGE_FLAG_SIZE_MAP: u32 = 1;
+/// Edge table word 3: the node size map scales by area.
+#[cfg(any(test, feature = "network"))]
+pub const EDGE_FLAG_SIZE_AREA: u32 = 2;
+/// Edge table word 3: the edge width is mapped from a column.
+#[cfg(any(test, feature = "network"))]
+pub const EDGE_FLAG_WIDTH_MAP: u32 = 4;
+/// Edge table word 3: the width map scales by area.
+#[cfg(any(test, feature = "network"))]
+pub const EDGE_FLAG_WIDTH_AREA: u32 = 8;
+/// Edge table word 3: edges end in an arrowhead.
+#[cfg(any(test, feature = "network"))]
+pub const EDGE_FLAG_HEAD_ARROW: u32 = 16;
+/// Edge table word 3: edges end in a bar (inhibition).
+#[cfg(any(test, feature = "network"))]
+pub const EDGE_FLAG_HEAD_BAR: u32 = 32;
+/// Instances of a bent edge: shaft pieces along the curve, the last one
+/// its head (`vector_input_edges.wgsl::EDGE_BEND_PIECES`).
+#[cfg(any(test, feature = "network"))]
+pub const EDGE_BEND_PIECES: u32 = 16;
 
 /// Everything the vector shader needs beyond `Transform` and `Style`.
 ///
@@ -468,6 +548,53 @@ pub(crate) fn create_vector_pipeline_with_sample_count(
     sample_count: u32,
     input: VectorInput,
 ) -> wgpu::RenderPipeline {
+    create_vector_pipeline_entry(
+        device,
+        cache,
+        shader,
+        [transform_bgl, style_bgl, vector_bgl, star_data_bgl],
+        target_format,
+        sample_count,
+        input,
+        "vs_main",
+    )
+}
+
+/// The edge form's picked edge redraw (#669): the edge pipeline through
+/// `vs_edge_selected`, which takes group 1's colour and widens the shaft
+/// by its line width.
+#[cfg(feature = "network")]
+pub(crate) fn create_edge_selection_pipeline(
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    shader: &wgpu::ShaderModule,
+    [transform_bgl, style_bgl, vector_bgl, star_data_bgl]: [&wgpu::BindGroupLayout; 4],
+    target_format: wgpu::TextureFormat,
+    sample_count: u32,
+) -> wgpu::RenderPipeline {
+    create_vector_pipeline_entry(
+        device,
+        cache,
+        shader,
+        [transform_bgl, style_bgl, vector_bgl, star_data_bgl],
+        target_format,
+        sample_count,
+        VectorInput::Edges,
+        "vs_edge_selected",
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn create_vector_pipeline_entry(
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    shader: &wgpu::ShaderModule,
+    [transform_bgl, style_bgl, vector_bgl, star_data_bgl]: [&wgpu::BindGroupLayout; 4],
+    target_format: wgpu::TextureFormat,
+    sample_count: u32,
+    input: VectorInput,
+    vs_entry: &'static str,
+) -> wgpu::RenderPipeline {
     let layouts = [
         Some(transform_bgl),
         Some(style_bgl),
@@ -482,12 +609,18 @@ pub(crate) fn create_vector_pipeline_with_sample_count(
         VectorInput::Grid => "figgy vector grid pipeline",
         VectorInput::Path => "figgy vector path pipeline",
         VectorInput::Points3d => "figgy vector points 3D flat pipeline",
+        #[cfg(feature = "network")]
+        VectorInput::Edges if vs_entry == "vs_edge_selected" => {
+            "figgy vector edges selection pipeline"
+        }
+        #[cfg(feature = "network")]
+        VectorInput::Edges => "figgy vector edges pipeline",
     };
     RenderPipelineSpec {
         label,
         layout: &layout,
         shader,
-        entries: ("vs_main", "fs_main"),
+        entries: (vs_entry, "fs_main"),
         buffers: &[],
         topology: wgpu::PrimitiveTopology::TriangleList,
         depth_stencil: None,
@@ -573,6 +706,23 @@ pub struct ColumnVectorLayer<'a> {
     /// [`VectorInput::Points3d`] (#211): group 3, the panel's camera, bound
     /// when the arrows draw with the surfaces. `None` for a flat chart.
     pub view3d: Option<super::surface_mesh::View3dBinding>,
+    /// [`VectorInput::Edges`] (#669): the picked edge's redraw, its
+    /// pipeline (`vs_edge_selected`), the selection's style as group 1, and
+    /// the edge's instances.
+    pub selected: Option<(
+        &'a wgpu::RenderPipeline,
+        wgpu::BindGroup,
+        std::ops::Range<u32>,
+    )>,
+    /// [`VectorInput::Edges`]: the edges a row set highlights (#651),
+    /// through the same entry with its style marked
+    /// (`SELECTION_ROWS_SHAPE`), drawn under the picked edge: the set's
+    /// rows times the pieces per edge.
+    pub highlighted: Option<(
+        &'a wgpu::RenderPipeline,
+        wgpu::BindGroup,
+        std::ops::Range<u32>,
+    )>,
 }
 
 #[cfg(test)]
@@ -587,6 +737,8 @@ mod tests {
             VectorInput::Grid => VECTOR_GRID_SHADER.fragments,
             VectorInput::Path => VECTOR_PATH_SHADER.fragments,
             VectorInput::Points3d => VECTOR_POINTS_3D_SHADER.fragments,
+            #[cfg(feature = "network")]
+            VectorInput::Edges => VECTOR_EDGES_SHADER.fragments,
         }
     }
 
@@ -596,9 +748,12 @@ mod tests {
             // The entry is last: the interfaces the other layers declare are
             // in place before the entry calls them. The 3D form's pick
             // entries follow it, since they call its `vector_vertex`.
-            let entry = fragments(input)
-                .iter()
-                .rposition(|f| *f == "data_render/vector/vector_entry.wgsl");
+            let entry_fragment = match input {
+                #[cfg(feature = "network")]
+                VectorInput::Edges => "data_render/vector/edge_entry.wgsl",
+                _ => "data_render/vector/vector_entry.wgsl",
+            };
+            let entry = fragments(input).iter().rposition(|f| *f == entry_fragment);
             let after: &[&str] = match input {
                 VectorInput::Points3d => &["data_render/vector/vector_entry_3d.wgsl"],
                 _ => &[],
@@ -651,18 +806,74 @@ mod tests {
             extra,
             [
                 &"data_render/common/project_3d.wgsl",
+                &"data_render/common/view_depth.wgsl",
+                &"data_render/common/depth_cue.wgsl",
                 &"data_render/vector/project_box3d.wgsl",
                 &"data_render/vector/vector_entry_3d.wgsl",
             ]
         );
     }
 
+    /// The edge form (#669) reuses the point form's glyph, projection and
+    /// input bindings (rule 9): it swaps the point input and the arrow
+    /// entry for its own, and adds the marker fragment (with the sketch
+    /// noise it reads) for the node size map and the pick's structs.
+    #[cfg(feature = "network")]
+    #[test]
+    fn the_edge_form_reuses_the_glyph_projection_and_bindings() {
+        let edges = fragments(VectorInput::Edges);
+        let points = fragments(VectorInput::Points);
+        let missing: Vec<_> = points.iter().filter(|f| !edges.contains(f)).collect();
+        assert_eq!(
+            missing,
+            [
+                &"data_render/vector/vector_input_points.wgsl",
+                &"data_render/vector/vector_entry.wgsl",
+            ]
+        );
+        let extra: Vec<_> = edges.iter().filter(|f| !points.contains(f)).collect();
+        assert_eq!(
+            extra,
+            [
+                &"data_render/common/sketch_noise.wgsl",
+                &"data_render/common/marker.wgsl",
+                &"data_render/common/data_pick.wgsl",
+                &"data_render/vector/vector_input_edges.wgsl",
+                &"data_render/vector/edge_entry.wgsl",
+            ]
+        );
+    }
+
+    /// The Rust twins of the edge table's constants.
+    #[cfg(feature = "network")]
+    #[test]
+    fn edge_constants_match_the_shader() {
+        let source = assemble(VectorInput::Edges);
+        for (name, value) in [
+            ("EDGE_TABLE_WORDS", EDGE_TABLE_WORDS as u32),
+            ("EDGE_FLAG_SIZE_MAP", EDGE_FLAG_SIZE_MAP),
+            ("EDGE_FLAG_SIZE_AREA", EDGE_FLAG_SIZE_AREA),
+            ("EDGE_FLAG_WIDTH_MAP", EDGE_FLAG_WIDTH_MAP),
+            ("EDGE_FLAG_WIDTH_AREA", EDGE_FLAG_WIDTH_AREA),
+            ("EDGE_FLAG_HEAD_ARROW", EDGE_FLAG_HEAD_ARROW),
+            ("EDGE_FLAG_HEAD_BAR", EDGE_FLAG_HEAD_BAR),
+            ("EDGE_BEND_PIECES", EDGE_BEND_PIECES),
+        ] {
+            let line = format!("const {name}: u32 = {value}u;");
+            assert!(source.contains(&line), "{line}");
+        }
+        assert!(source.contains(&format!(
+            "const DATA_PICK_KIND_EDGE: u32 = {}u;",
+            crate::gpu_data_pick::DATA_PICK_KIND_EDGE
+        )));
+    }
+
     #[test]
     fn assembled_vector_shaders_parse() {
         for input in VectorInput::ALL {
             let source = assemble(input);
-            if let Err(error) = wgpu::naga::front::wgsl::parse_str(source) {
-                panic!("{input:?}: {}", error.emit_to_string(source));
+            if let Err(error) = wgpu::naga::front::wgsl::parse_str(&source) {
+                panic!("{input:?}: {}", error.emit_to_string(&source));
             }
         }
     }

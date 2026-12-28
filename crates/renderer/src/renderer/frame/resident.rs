@@ -39,6 +39,8 @@ pub(in crate::renderer) struct ResidentDisplay {
     /// target's sample count (`surface_mesh::DEPTH_STENCIL_FORMAT`); `None`
     /// for every flat panel, whose pipelines have no depth state.
     pub(in crate::renderer) depth: Option<TrackedTexture>,
+    /// Whether `depth` can be read by a 3D panel's lighting pass (#564).
+    pub(in crate::renderer) depth_sampled: bool,
     pub(in crate::renderer) bind_group: wgpu::BindGroup,
 }
 
@@ -90,6 +92,10 @@ pub(in crate::renderer) struct ResidentDisplayKey {
     /// Whether the composite carries the stencil attachment: a ternary
     /// panel with a region fill. Its parameters are in `series`.
     pub(in crate::renderer) stencil: bool,
+    /// A 3D panel's lighting pass as the composite draws it (#564): its
+    /// parameters, `None` while it is off or its pipeline is not compiled,
+    /// so the composite is drawn again when either changes.
+    pub(in crate::renderer) lighting: Option<data_render::lighting::LightingParamsGpu>,
 }
 
 /// The current frame's inputs to compare against a [`ResidentDisplayKey`]
@@ -106,6 +112,7 @@ pub(in crate::renderer) struct ResidentDisplayProbe<'a> {
     pub(in crate::renderer) target_pipeline_generation: u64,
     pub(in crate::renderer) camera: Option<data_render::surface_mesh::View3dGpu>,
     pub(in crate::renderer) stencil: bool,
+    pub(in crate::renderer) lighting: Option<data_render::lighting::LightingParamsGpu>,
 }
 
 impl ResidentDisplayProbe<'_> {
@@ -130,6 +137,11 @@ impl ResidentDisplayKey {
                 _ => false,
             }
             && self.stencil == probe.stencil
+            && match (&self.lighting, &probe.lighting) {
+                (Some(a), Some(b)) => bytemuck::bytes_of(a) == bytemuck::bytes_of(b),
+                (None, None) => true,
+                _ => false,
+            }
             && self.draw_style == probe.chart_config.draw_style
             && self.polar.as_ref() == probe.chart_config.polar()
             && self.parallel.as_ref() == probe.chart_config.parallel()
@@ -213,6 +225,7 @@ impl ResidentDisplayKey {
             target_pipeline_generation: probe.target_pipeline_generation,
             camera: probe.camera,
             stencil: probe.stencil,
+            lighting: probe.lighting,
         }
     }
 }

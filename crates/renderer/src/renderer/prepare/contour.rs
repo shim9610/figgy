@@ -567,6 +567,10 @@ impl PrepareContext<'_> {
             z_min: [0.0, 0.0],
             z_max: [0.0, 0.0],
             image: [0; 4],
+            cell: [0; 4],
+            cell_px: [0.0; 4],
+            border_color: [0.0; 4],
+            outline_color: [0.0; 4],
         };
 
         // What the labels are baked from. `spacing_px` is not in here: it is a
@@ -647,7 +651,7 @@ impl PrepareContext<'_> {
             &[[0.0; 4]],
             &signature.levels[..level_count as usize],
         )?;
-        let (field_bg, charge) = data_render::create_field_data_bind_group(
+        let (field_bg, charge, _) = data_render::create_field_data_bind_group(
             &self.device,
             &self.gpu_ledger,
             &self.field_bgl,

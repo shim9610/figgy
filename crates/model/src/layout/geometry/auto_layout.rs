@@ -239,6 +239,9 @@ struct BandMeasure {
     padding: f32,
     legend: Option<f32>,
     blocked: Option<(f32, f32)>,
+    /// The title is placed the gap past its labels whatever the band's
+    /// width: a table holds the band's outer part ([`Self::hold_room`]).
+    beside: bool,
 }
 
 impl BandMeasure {
@@ -272,6 +275,7 @@ impl BandMeasure {
             padding: edge_padding(edge),
             legend: None,
             blocked: None,
+            beside: false,
         }
     }
 
@@ -326,6 +330,28 @@ impl BandMeasure {
     /// title, and the edge padding alone for a band with neither. A legend
     /// past the data area moves the title past it, and the band holds the
     /// legend and its padding too.
+    /// Keep `room` past the inner edge free for an annotation table on
+    /// this side (#655), as a legend beside the plot is kept: the band is
+    /// at least as wide as the table reaches, and the axis title stays the
+    /// gap past its labels instead of moving out to the band's middle,
+    /// where the table is.
+    fn hold_room(&mut self, room: f32) {
+        if room > 0.0 && room.is_finite() {
+            self.legend = Some(self.legend.map_or(room, |held| held.max(room)));
+            self.beside = true;
+        }
+    }
+
+    /// Hold the tracks docked to this side (#647), which reach `reach` past
+    /// the band's inner edge: the labels and the title are placed past them
+    /// already, and a side with no labels still keeps them clear of the
+    /// chart edge.
+    fn hold_tracks(&mut self, reach: f32) {
+        if reach > 0.0 {
+            self.reach = Some(self.reach.map_or(reach, |labels| labels.max(reach)));
+        }
+    }
+
     fn required(&self) -> f32 {
         let reach = self.reach.unwrap_or(0.0);
         let held = match self.title {
@@ -342,6 +368,10 @@ impl BandMeasure {
     /// already clears the labels by the gap and stays inside the band.
     fn placed_offset(&self, band: f32, offset: f32, pushed: Option<(f32, f32)>) -> Option<f32> {
         const EPS: f32 = 1e-3;
+        if self.beside && pushed.is_none() {
+            let placed = self.beside_offset(band)?;
+            return (placed != offset).then_some(placed);
+        }
         let (near, far) = self.title?;
         let thickness = far - near;
         let clear = self.reach.unwrap_or(0.0) + self.gap;
@@ -423,12 +453,13 @@ const AUTO_LAYOUT_PASSES: usize = 8;
 /// ([`crate::chrome`] for tick labels, which places the labels the
 /// renderer draws after its pruning), on the panels the renderer draws:
 ///
-/// - **Label format.** An axis whose labels are `Decimal` or `Plain` and not
-///   categorical switches to `LabelFormat::Power` when a drawn label prints
-///   more than five digits (`0.00300`) or is wider than five ems of its font
-///   size. Other formats are left alone (`Auto` already switches to an
-///   exponent form by its own limits, #357), and a format never switches
-///   back.
+/// - **Label format.** An axis whose labels are `Decimal` (the default) and
+///   not categorical switches to `LabelFormat::Power` when a drawn label
+///   prints more than five digits (`0.00300`) or is wider than five ems of
+///   its font size. Other formats are left alone: `Plain` is the host's own
+///   choice of decimals, separator and affixes, and its band grows to hold
+///   its labels (#891); `Auto` already switches to an exponent form by its
+///   own limits (#357). A format never switches back.
 /// - **`out_margin`.** The band of each side is set to exactly what it
 ///   holds, smaller or larger than it was: the reach of its labels past the
 ///   tick, the title gap, the title's thickness and an edge padding to the
@@ -453,8 +484,12 @@ const AUTO_LAYOUT_PASSES: usize = 8;
 ///   (`title_option.offset_y`) that puts its inner edge the gap past the
 ///   labels, rounded outward to a whole pixel. A title that already
 ///   clears them inside its band, centred or offset by the host, is left
-///   where it is. The offset is an ordinary SSOT field: drag, hit testing and
-///   selection follow it.
+///   where it is while the band keeps its width; when the fit resizes the
+///   band, the title is placed as from no offset, so an offset set beside
+///   other labels (in an earlier pass or call, or by a drag) does not carry
+///   over and the result does not depend on what the chart was before
+///   (#897). The offset is an ordinary SSOT field: drag, hit testing and
+///   selection follow it, and nothing else records where it came from.
 /// - **Overlays and the colourbar.** Each overlay axis' band is set the same
 ///   way from its own labels and title (the right margin is the widest band
 ///   of the group's Y axes, the top margin of its X axes), and so is the
@@ -555,6 +590,14 @@ fn fit_once(cfg: &Config, measure: &dyn MeasureText) -> Config {
             .scale_text_sizes(None, cfg.subplot_text_factor(index));
         subplot.text_scale = crate::layer::SubplotTextScale::Fixed;
     }
+    // The bands hold the ticks, labels and titles at the plot edge, also
+    // where they are drawn on a line `cross_at` moved (#797): the working
+    // copy measures them there, so the data area does not move with the
+    // place, and the stored places are put back at the end.
+    set_axis_places(&mut out, None);
+    for subplot in &mut out.subplots {
+        set_axis_places(&mut subplot.config, None);
+    }
     // Laying out each chart and lining up the cells run together until a
     // round changes nothing, so the result is a fixed point of the whole
     // fit (#357): a band raised to line up the plots changes the plot
@@ -578,11 +621,38 @@ fn fit_once(cfg: &Config, measure: &dyn MeasureText) -> Config {
             break;
         }
     }
+    set_axis_places(&mut out, Some(cfg));
     for (subplot, stored) in out.subplots.iter_mut().zip(&cfg.subplots) {
         subplot.config.scale_text_sizes(Some(&stored.config), 1.0);
         subplot.text_scale = stored.text_scale;
+        set_axis_places(&mut subplot.config, Some(&stored.config));
     }
     out
+}
+
+/// Set the places of `cfg`'s four axes' ticks, labels and title (#797) to
+/// `from`'s, or to the edge without it.
+fn set_axis_places(cfg: &mut Config, from: Option<&Config>) {
+    use crate::config::{AxisPlace, AxisTitlePlace, CrossingLabel};
+    for side in SIDES {
+        let (tick, label, title, crossing) = match from {
+            Some(from) => {
+                let a = axis_ref(from, &side);
+                (a.tick_place, a.label_place, a.title_place, a.crossing_label)
+            }
+            None => (
+                AxisPlace::Edge,
+                AxisPlace::Edge,
+                AxisTitlePlace::Edge,
+                CrossingLabel::Omit,
+            ),
+        };
+        let axis = axis_mut(cfg, &side);
+        axis.tick_place = tick;
+        axis.label_place = label;
+        axis.title_place = title;
+        axis.crossing_label = crossing;
+    }
 }
 
 /// Run [`auto_layout`]'s passes on one chart until one changes nothing.
@@ -648,10 +718,11 @@ fn auto_layout_pass(cfg: &mut Config, measure: &dyn MeasureText) -> bool {
 /// for its format: see [`auto_layout`].
 fn labels_too_long(axis: &AxisOptions, labels: &Probe) -> bool {
     axis.categories.is_none()
-        && matches!(
-            axis.label_style.format,
-            LabelFormat::Decimal | LabelFormat::Plain(_)
-        )
+        && axis.genomic.is_none()
+        // `Decimal` is the default; `Plain` is the host's choice, with its
+        // decimals, separator and affixes (#820), and keeps its labels: the
+        // band grows to hold them (#891).
+        && axis.label_style.format == LabelFormat::Decimal
         && (labels.digits > AUTO_LAYOUT_MAX_DIGITS
             || labels.widest > AUTO_LAYOUT_MAX_LABEL_EMS * axis.label_style.font_size)
 }
@@ -791,7 +862,20 @@ fn axis_band_measure(
     };
     let label_size = axis.label_style.font_size;
     let mut band = BandMeasure::of(side, inner, held, &title, label_size, bare);
+    band.hold_tracks(panel.docked_band(side) - tick);
     if let Some(doc) = doc {
+        let index = match side {
+            Side::Top => 0,
+            Side::Bottom => 1,
+            Side::Left => 2,
+            Side::Right => 3,
+        };
+        for item in doc.annotations.items.iter().filter(|item| item.visible) {
+            if let crate::annotation::AnnotationKind::Table(table) = &item.kind {
+                let room = table.room(&table.measure(measure))[index];
+                band.hold_room(room - tick + edge_padding(table.style.font_size));
+            }
+        }
         let legend = Probe::of(panel, &Element::Legend, measure);
         band.hold_legend(side, inner, tick, &legend, &title);
         for layer in 0..doc.overlays.len() {
@@ -812,7 +896,7 @@ fn colorbar_band_measure(
     panel: &Config,
     measure: &dyn MeasureText,
 ) -> Option<(Side, BandMeasure, f32)> {
-    let (bar, strip) = visible_colorbar_rect(panel)?;
+    let (bar, strip) = visible_colorbar_rect(panel, measure)?;
     let inner = band_inner_edge(&bar.side, strip, bar.axis.major_tick_length.max(0.0));
     let labels = Probe::of(panel, &Element::ColorBarLabel, measure);
     let title = Probe::of(panel, &Element::ColorBarTitle, measure);
@@ -919,8 +1003,15 @@ fn fit_band(
     }
     if let Some(axis) = owner.axis(cfg) {
         let sign = outward_sign(side);
-        if let Some(outward) = band.placed_offset(width, sign * axis.title_option.offset_y, pushed)
-        {
+        // A band this fit resized holds other labels than the offset was
+        // set beside: the title is placed from no offset, as in a first
+        // fit, so the result does not depend on what the chart was before
+        // (#897). A band that stays keeps a title that clears its labels
+        // inside it, offset by the host or a drag.
+        let current = sign * axis.title_option.offset_y;
+        let from = if changed { 0.0 } else { current };
+        let outward = band.placed_offset(width, from, pushed).unwrap_or(from);
+        if outward != current {
             axis.title_option.offset_y = sign * outward;
             changed = true;
         }
@@ -1527,6 +1618,7 @@ pub(super) mod tests {
             padding: AUTO_LAYOUT_EDGE_PADDING,
             legend: None,
             blocked: None,
+            beside: false,
         };
         assert_eq!(
             both.required(),
@@ -1539,6 +1631,7 @@ pub(super) mod tests {
             padding,
             legend: None,
             blocked: None,
+            beside: false,
         };
         let wider = band(Some(30.0), Some((40.0, 53.0)), 9.0, 11.0);
         assert_eq!(wider.required(), 30.0 + 9.0 + 13.0 + 11.0);
@@ -1904,6 +1997,55 @@ pub(super) mod tests {
         assert_eq!(auto_layout(&outward, &measure), out);
     }
 
+    // #897: a title placed beside larger labels, on any side, is placed
+    // again when they shrink: fitting the shrunk chart gives what a first
+    // fit of it gives, and the colourbar title too.
+    #[test]
+    fn a_title_offset_set_beside_larger_labels_does_not_carry_over() {
+        let measure = Labels;
+        let titled = |font: f32| {
+            let mut cfg = crate::defaults::config();
+            for side in SIDES {
+                let axis = axis_mut(&mut cfg, &side);
+                axis.title_option.text.segments = crate::text::rich_segments_from_text("Title");
+                axis.title_option.visible = true;
+                axis.label_style.label_visible = true;
+                axis.label_style.font_size = font;
+            }
+            let mut bar = crate::defaults::color_bar_options();
+            bar.axis.title_option.text.segments = crate::text::rich_segments_from_text("z");
+            bar.axis.title_option.visible = true;
+            bar.axis.label_style.font_size = font;
+            cfg.colorbar = Some(bar);
+            cfg
+        };
+        let fresh = auto_layout(&titled(12.0), &measure);
+        let mut shrunk = auto_layout(&titled(30.0), &measure);
+        for side in SIDES {
+            axis_mut(&mut shrunk, &side).label_style.font_size = 12.0;
+        }
+        shrunk.colorbar.as_mut().unwrap().axis.label_style.font_size = 12.0;
+        let refitted = auto_layout(&shrunk, &measure);
+        for side in SIDES {
+            let (got, want) = (axis_ref(&refitted, &side), axis_ref(&fresh, &side));
+            assert_eq!(
+                (got.title_option.offset_y, got.out_margin),
+                (want.title_option.offset_y, want.out_margin),
+                "{side:?}"
+            );
+        }
+        let (got, want) = (
+            &refitted.colorbar.as_ref().unwrap().axis,
+            &fresh.colorbar.as_ref().unwrap().axis,
+        );
+        assert_eq!(
+            (got.title_option.offset_y, got.out_margin),
+            (want.title_option.offset_y, want.out_margin),
+            "colourbar"
+        );
+        assert_eq!(refitted, fresh);
+    }
+
     // Labels printing more than five digits switch an axis to `Power`; a
     // Power, Timestamp or categorical axis and short labels keep theirs.
     #[test]
@@ -1943,6 +2085,40 @@ pub(super) mod tests {
             kept.left_y.label_style.format
         );
         assert_eq!(out.bottom_x.label_style.format, LabelFormat::Decimal);
+    }
+
+    // A `Plain` format is the host's choice (#891): labels longer than five
+    // digits keep it, with its decimals, separator and prefix, and the band
+    // grows to hold them instead. `$80,000.0` on a 0..100 000 axis.
+    #[test]
+    fn auto_layout_keeps_a_plain_format_and_widens_its_band() {
+        use crate::format::{NumberAffix, PlainNumberFormat};
+        let plain = LabelFormat::Plain(
+            PlainNumberFormat::new()
+                .with_decimals(Some(1))
+                .with_thousands(Some(','))
+                .with_prefix(NumberAffix::new("$")),
+        );
+        let mut cfg = crate::defaults::config();
+        cfg.left_y.min = 0.0;
+        cfg.left_y.max = 100_000.0;
+        cfg.left_y.major_spacing = 20_000.0;
+        cfg.left_y.label_style.format = plain.clone();
+        let out = auto_layout(&cfg, &Labels);
+        assert_eq!(out.left_y.label_style.format, plain);
+        assert_eq!(auto_layout(&out, &Labels), out);
+        // The same labels in `Decimal` switch to `Power`, whose shorter
+        // labels need a narrower band.
+        let mut decimal = cfg.clone();
+        decimal.left_y.label_style.format = LabelFormat::Decimal;
+        let switched = auto_layout(&decimal, &Labels);
+        assert_eq!(switched.left_y.label_style.format, LabelFormat::Power);
+        assert!(
+            out.left_y.out_margin > switched.left_y.out_margin,
+            "the band holds `$100,000.0`: {} against {}",
+            out.left_y.out_margin,
+            switched.left_y.out_margin
+        );
     }
 
     // A band that would leave no data area is not set: the 85 px left band

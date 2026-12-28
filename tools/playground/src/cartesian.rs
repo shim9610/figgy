@@ -637,6 +637,8 @@ impl CartesianHost {
 
     fn on_press(&mut self, r: &mut Renderer, d: &Display, p: [f32; 2], add: bool, ppp: f32) {
         let Some(view) = &self.view else { return };
+        // The size legend's hit (#798) reads the series it explains.
+        let series = self.series(r);
         let hitmap = HitMap::for_active_layer(&d.config);
         let measure = CpuTextMeasure::for_style(&d.config.draw_style);
         let routes =
@@ -651,7 +653,7 @@ impl CartesianHost {
             return;
         }
         if let Some(LayerHit::Annotation { index, .. }) =
-            view.hit_test_active_layer(&d.config, &hitmap, p)
+            view.hit_test_active_layer(&d.config, &series, &hitmap, p)
         {
             self.selected = None;
             self.selected_annotation = Some(index);
@@ -1424,6 +1426,7 @@ impl CartesianHost {
                                 .with_width(1.5)
                                 .with_style(renderer::line::LineStylePreset::Solid),
                             label: Some(RichText::plain("x ref", accent, 13.0, "")),
+                            below: false,
                         });
                     }
                     if ui.button("+ H line").clicked() {
@@ -1435,6 +1438,7 @@ impl CartesianHost {
                                 .with_width(1.5)
                                 .with_style(renderer::line::LineStylePreset::Dash),
                             label: None,
+                            below: false,
                         });
                     }
                     if ui.button("+ Span").clicked() {
@@ -1451,6 +1455,7 @@ impl CartesianHost {
                             text: RichText::plain("note", Color::BLACK, 15.0, ""),
                             box_style: Some(Default::default()),
                             align: Default::default(),
+                            angle_degrees: None,
                         });
                     }
                     if ui.button("+ Arrow").clicked() {

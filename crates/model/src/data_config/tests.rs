@@ -388,16 +388,25 @@ mod serde_tests {
 
     fn point_style_mapping_round_trips_with_flattened_override() {
         let scatter = DataScatterStyleConfig {
+            outline_color: None,
+            outline_width: None,
+            ground: None,
             point_color: Color::BLACK,
             point_shape: ScatterShape::Circle,
             point_size: 3.0,
             point_style_table: Some(vec![
                 DataScatterPointStyleConfig {
+                    outline_color: None,
+                    outline_width: None,
+                    ground: None,
                     point_color: Some(Color::from_rgb8(255, 0, 0)),
                     point_shape: None,
                     point_size: Some(5.0),
                 },
                 DataScatterPointStyleConfig {
+                    outline_color: None,
+                    outline_width: None,
+                    ground: None,
                     point_color: None,
                     point_shape: Some(ScatterShape::DiamondFilled),
                     point_size: None,
@@ -407,6 +416,9 @@ mod serde_tests {
             point_style_overrides: Some(vec![DataScatterPointStyleOverride {
                 index: 7,
                 style: DataScatterPointStyleConfig {
+                    outline_color: None,
+                    outline_width: None,
+                    ground: None,
                     point_color: None,
                     point_shape: Some(ScatterShape::StarFilled),
                     point_size: Some(9.0),
@@ -507,6 +519,7 @@ mod serde_tests {
             line_width: 1.5,
             fill: Some(LineFill::ToSeries("lower".into())),
             fill_color: Some(Color::from_rgba(0.5, 0.5, 0.5, 0.25)),
+            fill_pattern: None,
             interpolation: LineInterpolation::StepMid,
         };
         let json = serde_json::to_value(&line).expect("serialize line style");
@@ -573,6 +586,10 @@ mod serde_tests {
             x_column: "x".into(),
             y_column: "y".into(),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
+            highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type: DataRenderType::Vector(VectorSeries {
                 components: VectorComponents::Points {
                     u: "u".into(),
@@ -693,6 +710,9 @@ mod serde_tests {
             mode: FillMode::Bands,
             shading: Shading::Interpolated,
             opacity: 0.8,
+            cell_border: None,
+            cell_gaps: None,
+            outlined_cells: None,
         };
         let contour = ContourConfig {
             levels: vec![1.0, 2.0, 4.0],
@@ -702,6 +722,7 @@ mod serde_tests {
                 line_width: 1.5,
                 fill: None,
                 fill_color: None,
+                fill_pattern: None,
                 interpolation: crate::data_config::LineInterpolation::Linear,
             },
             per_level_color: Some(vec![Color::from_rgb8(255, 0, 0)]),
@@ -750,18 +771,21 @@ mod serde_tests {
                 fill: Some(fill.clone()),
                 contour: None,
                 surface: None,
+                projection: crate::data_config::FieldProjection::Grid,
             }),
             DataRenderType::Field(crate::data_config::FieldSeries {
                 matrix: matrix.clone(),
                 fill: None,
                 contour: Some(contour.clone()),
                 surface: None,
+                projection: crate::data_config::FieldProjection::Grid,
             }),
             DataRenderType::Field(crate::data_config::FieldSeries {
                 matrix,
                 fill: Some(fill),
                 contour: Some(contour),
                 surface: None,
+                projection: crate::data_config::FieldProjection::Grid,
             }),
         ];
         for case in cases {
@@ -786,6 +810,7 @@ mod serde_tests {
                 line_width: 1.0,
                 fill: None,
                 fill_color: None,
+                fill_pattern: None,
                 interpolation: crate::data_config::LineInterpolation::Linear,
             },
             per_level_color: None,
@@ -852,6 +877,7 @@ mod serde_tests {
         super::category_bar_tests::log_ticks_are_additive_on_the_wire();
         super::box_plot_tests::box_plot_series_round_trip_and_omit_their_defaults();
         super::box_plot_tests::violins_and_points_round_trip_and_are_absent_by_default();
+        super::box_plot_tests::box_slots_round_trip_and_are_omitted_when_unset();
         super::radar_tests::radar_series_round_trip_and_omit_their_defaults();
         super::streamline_tests::streamlines_round_trip();
         super::range_bar_tests::range_bars_round_trip_and_omit_unset_options();
@@ -1046,6 +1072,7 @@ mod contour_level_tests {
                 line_width: 1.0,
                 fill: None,
                 fill_color: None,
+                fill_pattern: None,
                 interpolation: crate::data_config::LineInterpolation::Linear,
             },
             per_level_color: None,
@@ -1311,12 +1338,18 @@ mod category_bar_tests {
             x_column: "positions".into(),
             y_column: format!("{id}.values"),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
+            highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type: DataRenderType::CategoryBars(CategoryBarSeries {
+                letter: None,
                 color: Color::from_rgb8(40, 120, 200),
                 style: crate::defaults::category_bar_style(),
                 labels: crate::defaults::category_bar_series_labels(),
                 label_format: CategoryBarLabelFormat::Value,
                 overrides: None,
+                errors: None,
             }),
         }
     }
@@ -1352,6 +1385,229 @@ mod category_bar_tests {
             unreachable!()
         };
         labels
+    }
+
+    /// `chart(3)` with an overlay drawing `overlay` and `bar_groups` in
+    /// `mode` with `across_layers` on.
+    fn across(mode: CategoryBarMode, overlay: &[&str]) -> Config {
+        let mut config = chart(3);
+        config.bar_groups = Some(
+            crate::defaults::bar_groups()
+                .with_mode(mode)
+                .with_across_layers(true),
+        );
+        let mut layer = OverlayLayer::new();
+        layer.series = overlay.iter().map(|s| s.to_string()).collect();
+        config.overlays.push(layer);
+        config
+    }
+
+    #[test]
+    fn bar_slots_follow_the_series_list_across_layers() {
+        let list = [bars("a"), bars("b"), bars("c"), bars("d")];
+        // Grouped: one slot per series, in list order, whichever layer.
+        let config = across(CategoryBarMode::Grouped, &["b", "d"]);
+        let slots: Vec<_> = list
+            .iter()
+            .map(|s| config.bar_slot(&list, &s.series_id))
+            .collect();
+        assert_eq!(slots, [0, 1, 2, 3].map(|k| Some((k, 4))));
+        // Stacked: one slot per layer, by its first bar series; the base
+        // layer's first series comes first here.
+        let config = across(CategoryBarMode::Stacked, &["b", "d"]);
+        for (id, slot) in [("a", 0), ("b", 1), ("c", 0), ("d", 1)] {
+            assert_eq!(config.bar_slot(&list, id), Some((slot, 2)), "{id}");
+        }
+        let config = across(CategoryBarMode::PercentStacked, &["a"]);
+        for (id, slot) in [("a", 0), ("b", 1), ("c", 1), ("d", 1)] {
+            assert_eq!(config.bar_slot(&list, id), Some((slot, 2)), "{id}");
+        }
+        // An overlay without bars takes no slot.
+        let config = across(CategoryBarMode::Stacked, &["x"]);
+        assert_eq!(config.bar_slot(&list, "a"), Some((0, 1)));
+        // Off, or without overlays: each layer places its own.
+        let mut off = across(CategoryBarMode::Grouped, &["b"]);
+        off.bar_groups = Some(crate::defaults::bar_groups());
+        assert_eq!(off.bar_slot(&list, "b"), None);
+        let mut alone = across(CategoryBarMode::Grouped, &[]);
+        alone.overlays.clear();
+        assert_eq!(alone.bar_slot(&list, "a"), None);
+        // Not a bar series, or not in the list.
+        assert_eq!(config.bar_slot(&list, "missing"), None);
+    }
+
+    #[test]
+    fn bar_slots_count_each_kind_on_its_own() {
+        let mut boxes = bars("box");
+        boxes.render_type = DataRenderType::BoxPlot(BoxSeries::new(Color::BLACK));
+        let list = [bars("a"), boxes.clone(), bars("b")];
+        let config = across(CategoryBarMode::Grouped, &["b", "box"]);
+        assert_eq!(config.bar_slot(&list, "a"), Some((0, 2)));
+        assert_eq!(config.bar_slot(&list, "b"), Some((1, 2)));
+        assert_eq!(config.bar_slot(&list, "box"), Some((0, 1)));
+    }
+
+    #[test]
+    fn bars_across_layers_need_the_charts_x_axis() {
+        let list = [bars("a"), bars("b")];
+        let mut config = across(CategoryBarMode::Grouped, &["b"]);
+        assert_eq!(config.validate_category_bars(&list), Ok(()));
+        config.overlays[0].link_x = false;
+        config.overlays[0].x_axis.categories = Some(categories(3).into());
+        assert_eq!(
+            config.validate_category_bars(&list),
+            Err(crate::RuleKind::BarLayersOwnX)
+        );
+        // Off, the overlay is a group of its own as before.
+        config.bar_groups = Some(crate::defaults::bar_groups());
+        assert_eq!(config.validate_category_bars(&list), Ok(()));
+    }
+
+    /// Error bars on bars (#902), symmetric on `{id}.err`.
+    pub(crate) fn bar_errors(id: &str) -> BarErrors {
+        BarErrors::new(
+            ErrorRef::Symmetric {
+                column: format!("{id}.err"),
+            },
+            crate::defaults::data_error_bar_style_config(),
+        )
+    }
+
+    fn with_errors(mut series: SeriesConfig, errors: BarErrors) -> SeriesConfig {
+        let DataRenderType::CategoryBars(bars) = &mut series.render_type else {
+            unreachable!()
+        };
+        bars.errors = Some(errors);
+        series
+    }
+
+    /// Error bars stand on grouped and superimposed bars of a rectangular
+    /// chart (#902); a stack, a percent stack and a rose are refused by
+    /// name.
+    #[test]
+    fn bar_errors_need_grouped_bars_on_a_rectangular_chart() {
+        let list = [with_errors(bars("a"), bar_errors("a")), bars("b")];
+        let mut config = chart(3);
+        assert_eq!(config.validate_category_bars(&list), Ok(()));
+        for (mode, expected) in [
+            (CategoryBarMode::Grouped, Ok(())),
+            (CategoryBarMode::Superimposed, Ok(())),
+            (
+                CategoryBarMode::Stacked,
+                Err(crate::RuleKind::BarErrorsStacked),
+            ),
+            (
+                CategoryBarMode::PercentStacked,
+                Err(crate::RuleKind::BarErrorsStacked),
+            ),
+        ] {
+            config.bar_groups = Some(BarGroups {
+                mode,
+                ..crate::defaults::bar_groups()
+            });
+            assert_eq!(config.validate_category_bars(&list), expected, "{mode:?}");
+        }
+        // A stack without error bars is still drawn.
+        assert_eq!(config.validate_category_bars(&[bars("a")]), Ok(()));
+        let mut polar = chart(3);
+        polar.set_polar(Some(crate::defaults::polar_options()));
+        assert_eq!(
+            polar.validate_category_bars(&list),
+            Err(crate::RuleKind::BarErrorsPolar)
+        );
+    }
+
+    /// The error bars of a bar series take one style and named columns
+    /// (#902).
+    #[test]
+    fn bar_errors_take_one_style_and_named_columns() {
+        let cats = categories(3);
+        let ok = with_errors(bars("a"), bar_errors("a"));
+        assert_eq!(validate_category_bar_series(&ok, &cats), Ok(()));
+        let asymmetric = BarErrors::new(
+            ErrorRef::Asymmetric {
+                lower: "lo".into(),
+                upper: "hi".into(),
+            },
+            crate::defaults::data_error_bar_style_config(),
+        );
+        assert_eq!(
+            validate_category_bar_series(&with_errors(bars("a"), asymmetric), &cats),
+            Ok(())
+        );
+        let unnamed = BarErrors::new(
+            ErrorRef::Asymmetric {
+                lower: "lo".into(),
+                upper: String::new(),
+            },
+            crate::defaults::data_error_bar_style_config(),
+        );
+        assert_eq!(
+            validate_category_bar_series(&with_errors(bars("a"), unnamed), &cats),
+            Err(crate::RuleKind::BarErrorsColumns)
+        );
+        let styles: Vec<Box<dyn Fn(&mut DataErrorBarStyleConfig)>> = vec![
+            Box::new(|s| s.error_bar_width = f32::NAN),
+            Box::new(|s| s.error_bar_width = -1.0),
+            Box::new(|s| s.error_bar_cap_size = f32::INFINITY),
+            Box::new(|s| s.cap_width = -0.5),
+            Box::new(|s| s.error_bar_style_table = Some(Vec::new())),
+            Box::new(|s| s.error_bar_style_index_column = Some("style".into())),
+            Box::new(|s| s.error_bar_style_overrides = Some(Vec::new())),
+        ];
+        for (k, change) in styles.iter().enumerate() {
+            let mut errors = bar_errors("a");
+            change(&mut errors.style);
+            assert_eq!(
+                validate_category_bar_series(&with_errors(bars("a"), errors), &cats),
+                Err(crate::RuleKind::BarErrorsStyle),
+                "style edit {k}"
+            );
+        }
+    }
+
+    /// A bar series names its error columns as columns it reads (#902):
+    /// removing one removes the series, and a streamed one is refused.
+    #[test]
+    fn bar_errors_are_columns_the_series_reads() {
+        let read = |series: &SeriesConfig| {
+            let mut ids = Vec::new();
+            series.visit_columns(&mut |id| ids.push(id.to_owned()));
+            ids
+        };
+        let plain = read(&bars("a"));
+        let symmetric = read(&with_errors(bars("a"), bar_errors("a")));
+        assert_eq!(symmetric[..plain.len()], plain[..]);
+        assert_eq!(symmetric[plain.len()..], ["a.err".to_owned()]);
+        let asymmetric = BarErrors::new(
+            ErrorRef::Asymmetric {
+                lower: "lo".into(),
+                upper: "hi".into(),
+            },
+            crate::defaults::data_error_bar_style_config(),
+        );
+        let both = read(&with_errors(bars("a"), asymmetric));
+        assert_eq!(both[plain.len()..], ["lo".to_owned(), "hi".to_owned()]);
+    }
+
+    /// Bar error bars round-trip through JSON, and a series without them
+    /// writes no `errors` key, so an older document reads and writes as
+    /// before (#902).
+    #[cfg(feature = "serde")]
+    #[test]
+    fn bar_errors_round_trip_and_stay_out_of_older_documents() {
+        let plain = bars("a");
+        let json = serde_json::to_string(&plain).unwrap();
+        assert!(!json.contains("errors"), "{json}");
+        assert_eq!(serde_json::from_str::<SeriesConfig>(&json).unwrap(), plain);
+        let mut errors = bar_errors("a");
+        errors.style.error_bar_cap_size = 7.5;
+        let with = with_errors(bars("a"), errors);
+        let json = serde_json::to_string(&with).unwrap();
+        assert!(json.contains("errors"), "{json}");
+        let back = serde_json::from_str::<SeriesConfig>(&json).unwrap();
+        assert_eq!(back, with);
+        assert_eq!(serde_json::to_string(&back).unwrap(), json);
     }
 
     #[test]
@@ -1454,6 +1710,40 @@ mod category_bar_tests {
         assert_eq!(crate::defaults::bar_groups().validate_rule(), Ok(()));
     }
 
+    /// #826: a baseline is finite and not on a percent stack; a gap
+    /// fraction is in `0..1`; a superimposed group with both is valid.
+    #[test]
+    fn bar_baselines_and_gap_fractions_are_validated() {
+        let g = crate::defaults::bar_groups;
+        let rule = |groups: BarGroups| groups.validate_rule();
+        assert_eq!(
+            rule(g().with_baseline(Some(f64::NAN))),
+            Err(crate::RuleKind::BarBaseline)
+        );
+        assert_eq!(
+            rule(
+                g().with_mode(CategoryBarMode::PercentStacked)
+                    .with_baseline(Some(1.0))
+            ),
+            Err(crate::RuleKind::BarBaselinePercent)
+        );
+        for f in [-0.1, 1.0, f32::NAN] {
+            assert_eq!(
+                rule(g().with_bar_gap_fraction(Some(f))),
+                Err(crate::RuleKind::BarGapFraction),
+                "{f}"
+            );
+        }
+        assert_eq!(
+            rule(
+                g().with_mode(CategoryBarMode::Superimposed)
+                    .with_baseline(Some(-3.5))
+                    .with_bar_gap_fraction(Some(0.0))
+            ),
+            Ok(())
+        );
+    }
+
     #[test]
     fn overlays_and_subplots_hold_groups_of_their_own() {
         let mut config = chart(3);
@@ -1550,7 +1840,10 @@ mod category_bar_tests {
         let cats = categories(2);
         assert_eq!(validate_category_bar_series(&bars("a"), &cats), Ok(()));
         let mut s = bars("a");
+        // A translucent fill is drawn (#823); a channel past 1 is not.
         edit(&mut s, |_, c| c.a = 0.5);
+        assert_eq!(validate_category_bar_series(&s, &cats), Ok(()));
+        edit(&mut s, |_, c| c.a = 1.5);
         assert!(validate_category_bar_series(&s, &cats).is_err());
         let mut s = bars("a");
         edit(&mut s, |style, _| style.material = Material::Toon);
@@ -1610,6 +1903,11 @@ mod category_bar_tests {
         let mut s = bars("a");
         let mut o = CategoryBarOverride::new(CategoryBarTarget::new("c1", "a"));
         o.color = Some(Color::new(1.0, 0.0, 0.0, 0.5));
+        overrides(&mut s).push(o.clone());
+        // A translucent override is drawn (#823); a channel past 1 is not.
+        assert_eq!(validate_category_bar_series(&s, &cats), Ok(()));
+        let mut s = bars("a");
+        o.color = Some(Color::new(1.0, 0.0, 0.0, 1.5));
         overrides(&mut s).push(o);
         assert!(validate_category_bar_series(&s, &cats).is_err());
     }
@@ -1670,7 +1968,7 @@ mod category_bar_tests {
             unreachable!()
         };
         l.offsets = vec![[0.0, 0.0]; 2];
-        assert!(validate_box_plot_series(&boxes, &cats).is_err());
+        assert!(validate_box_series(&boxes, Some(&cats)).is_err());
         let mut radar = radar_tests::radar("r");
         let DataRenderType::Radar(RadarPolygonSeries { labels: l, .. }) = &mut radar.render_type
         else {
@@ -1814,10 +2112,14 @@ mod category_bar_tests {
         assert!(json["bottom_x"].get("cross_at").is_none());
         let mut edited = config.clone();
         edited.bar_groups = Some(BarGroups {
+            stack_order: crate::data_config::StackOrder::Series,
             mode: CategoryBarMode::PercentStacked,
             direction: CategoryBarDirection::Horizontal,
             group_width: 0.5,
             bar_gap: 2.0,
+            across_layers: false,
+            baseline: None,
+            bar_gap_fraction: None,
         });
         edited.bottom_x.cross_at = Some(0.0);
         let text = serde_json::to_string(&edited).unwrap();
@@ -1866,10 +2168,14 @@ mod category_bar_tests {
     fn the_bar_gap_scales_and_the_rest_of_the_groups_stay() {
         let mut config = chart(3);
         config.bar_groups = Some(BarGroups {
+            stack_order: crate::data_config::StackOrder::Series,
             mode: CategoryBarMode::Stacked,
             direction: CategoryBarDirection::Vertical,
             group_width: 0.6,
             bar_gap: 3.0,
+            across_layers: false,
+            baseline: None,
+            bar_gap_fraction: None,
         });
         config.bottom_x.cross_at = Some(1.5);
         let scaled = config.scaled(2.0);
@@ -1913,6 +2219,10 @@ mod box_plot_tests {
             x_column: "positions".into(),
             y_column: format!("{id}.record"),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
+            highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type: DataRenderType::BoxPlot(BoxSeries {
                 color: Color::from_rgb8(40, 120, 200),
                 style: crate::defaults::box_plot_style(),
@@ -1921,6 +2231,8 @@ mod box_plot_tests {
                 overrides: None,
                 violin: None,
                 points: None,
+                slot_width: None,
+                slot_decades: None,
             }),
         }
     }
@@ -1973,6 +2285,151 @@ mod box_plot_tests {
             Ok(())
         );
         assert_eq!(boxes("a").box_plot_columns(), ("positions", "a.record"));
+    }
+
+    fn slots(series: &mut SeriesConfig, width: Option<f64>, decades: Option<f64>) {
+        let DataRenderType::BoxPlot(b) = render(series) else {
+            unreachable!()
+        };
+        b.slot_width = width;
+        b.slot_decades = decades;
+    }
+
+    /// #900: boxes stand on a categorical axis with no slot, on a linear
+    /// numeric one with a `slot_width` and on a logarithmic one with a
+    /// `slot_decades`, in either direction; any other pairing, a scale no
+    /// box stands on and a slot that is not finite and positive are
+    /// refused.
+    #[test]
+    fn boxes_take_the_slot_their_position_axis_needs() {
+        let categorical = chart(3);
+        let linear = crate::defaults::config();
+        let mut log = crate::defaults::config();
+        log.bottom_x.scale = AxisScale::Logarithmic;
+        let none = (None, None);
+        let width = (Some(2.0), None);
+        let decades = (None, Some(0.25));
+        let both = (Some(2.0), Some(0.25));
+        for (config, ok) in [(&categorical, none), (&linear, width), (&log, decades)] {
+            for pair in [none, width, decades, both] {
+                let mut s = boxes("a");
+                slots(&mut s, pair.0, pair.1);
+                let expected = if pair == ok {
+                    Ok(())
+                } else {
+                    Err(crate::RuleKind::BoxPlotSlotAxis)
+                };
+                assert_eq!(config.validate_box_plots(&[s]), expected, "{pair:?}");
+            }
+        }
+        // Horizontal boxes read left_y.
+        let mut horizontal = crate::defaults::config();
+        horizontal.bar_groups = Some(BarGroups {
+            direction: CategoryBarDirection::Horizontal,
+            ..crate::defaults::bar_groups()
+        });
+        horizontal.left_y.scale = AxisScale::Logarithmic;
+        let mut s = boxes("a");
+        slots(&mut s, None, Some(0.5));
+        assert_eq!(
+            horizontal.validate_box_plots(std::slice::from_ref(&s)),
+            Ok(())
+        );
+        // Probability paper is no position axis.
+        let mut paper = crate::defaults::config();
+        paper.bottom_x.scale = AxisScale::Probability(crate::config::ProbabilityScale::Normal);
+        let mut s = boxes("a");
+        slots(&mut s, Some(1.0), None);
+        assert_eq!(
+            paper.validate_box_plots(&[s]),
+            Err(crate::RuleKind::BoxPlotsAxis)
+        );
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let mut s = boxes("a");
+            slots(&mut s, Some(bad), None);
+            assert_eq!(
+                linear.validate_box_plots(&[s]),
+                Err(crate::RuleKind::BoxPlotSlotWidth),
+                "{bad}"
+            );
+            let mut s = boxes("a");
+            slots(&mut s, None, Some(bad));
+            assert_eq!(
+                log.validate_box_plots(&[s]),
+                Err(crate::RuleKind::BoxPlotSlotWidth),
+                "{bad}"
+            );
+        }
+    }
+
+    /// #900: on a numeric axis the boxes are the rows of the positions
+    /// column: labels are one per row, of any count (no cap, rule 10), and
+    /// an override names its box by `row` with an empty category id, once.
+    #[test]
+    fn boxes_on_a_numeric_axis_are_rows() {
+        let linear = crate::defaults::config();
+        let mut s = boxes("a");
+        slots(&mut s, Some(1.0), None);
+        labels(&mut s).text = (0..5000).map(|i| format!("{i}")).collect();
+        labels(&mut s).offsets = vec![[1.0, 2.0]; 5000];
+        overrides(&mut s)
+            .push(BoxPlotOverride::new(BoxPlotTarget::new("", "a")).with_row(Some(4999)));
+        overrides(&mut s).push(BoxPlotOverride::new(BoxPlotTarget::new("", "a")).with_row(Some(7)));
+        assert_eq!(linear.validate_box_plots(std::slice::from_ref(&s)), Ok(()));
+        // Offsets still follow the text.
+        let mut wrong = s.clone();
+        labels(&mut wrong).offsets.pop();
+        assert!(linear.validate_box_plots(&[wrong]).is_err());
+        // A repeated row, a row with a category, or no row is refused.
+        for bad in [
+            BoxPlotOverride::new(BoxPlotTarget::new("", "a")).with_row(Some(7)),
+            BoxPlotOverride::new(BoxPlotTarget::new("c0", "a")).with_row(Some(8)),
+            BoxPlotOverride::new(BoxPlotTarget::new("", "a")),
+            BoxPlotOverride::new(BoxPlotTarget::new("", "other")).with_row(Some(9)),
+        ] {
+            let mut t = s.clone();
+            overrides(&mut t).push(bad.clone());
+            assert_eq!(
+                linear.validate_box_plots(&[t]),
+                Err(crate::RuleKind::BoxOverride),
+                "{bad:?}"
+            );
+        }
+        // On a categorical axis a row is refused.
+        let mut c = boxes("a");
+        overrides(&mut c)
+            .push(BoxPlotOverride::new(BoxPlotTarget::new("c0", "a")).with_row(Some(0)));
+        assert_eq!(
+            chart(3).validate_box_plots(&[c]),
+            Err(crate::RuleKind::BoxOverride)
+        );
+    }
+
+    /// Run by `serde_tests`' one test: the slots and an override's row are
+    /// omitted when unset and round-trip when set (#900).
+    #[cfg(feature = "serde")]
+    pub(super) fn box_slots_round_trip_and_are_omitted_when_unset() {
+        let bare = serde_json::to_value(boxes("a")).unwrap();
+        let fields = bare["render_type"]["BoxPlot"].as_object().unwrap();
+        assert!(!fields.contains_key("slot_width") && !fields.contains_key("slot_decades"));
+        let mut s = boxes("a");
+        slots(&mut s, Some(86_400.0), None);
+        overrides(&mut s).push(BoxPlotOverride::new(BoxPlotTarget::new("", "a")).with_row(Some(3)));
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(
+            json.contains("\"slot_width\":86400.0") && json.contains("\"row\":3"),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<SeriesConfig>(&json).unwrap(), s);
+        let mut d = boxes("a");
+        slots(&mut d, None, Some(0.5));
+        let json = serde_json::to_string(&d).unwrap();
+        assert_eq!(serde_json::from_str::<SeriesConfig>(&json).unwrap(), d);
+        let mut o = boxes("a");
+        overrides(&mut o).push(BoxPlotOverride::new(BoxPlotTarget::new("c0", "a")));
+        let json = serde_json::to_value(&o).unwrap();
+        let first = &json["render_type"]["BoxPlot"]["overrides"][0];
+        assert!(first.get("row").is_none(), "{first}");
     }
 
     #[test]
@@ -2044,11 +2501,13 @@ mod box_plot_tests {
         let config = chart(3);
         let bars = SeriesConfig {
             render_type: DataRenderType::CategoryBars(CategoryBarSeries {
+                letter: None,
                 color: Color::from_rgb8(1, 2, 3),
                 style: crate::defaults::category_bar_style(),
                 labels: crate::defaults::category_bar_series_labels(),
                 label_format: CategoryBarLabelFormat::Value,
                 overrides: None,
+                errors: None,
             }),
             ..boxes("bars")
         };
@@ -2090,6 +2549,7 @@ mod box_plot_tests {
             marker: None,
             text_scale: Default::default(),
             anchor: None,
+            dock: None,
         });
         // The subplot's own groups decide: stacked there is rejected.
         assert!(config.validate_box_plots(&[boxes("a")]).is_ok());
@@ -2103,7 +2563,7 @@ mod box_plot_tests {
         let mut s = boxes("a");
         style(&mut s).material = crate::Material::Toon;
         assert_eq!(
-            validate_box_plot_series(&s, &cats),
+            validate_box_series(&s, Some(&cats)),
             Err(crate::RuleKind::BoxMaterial)
         );
         for edit in [
@@ -2117,7 +2577,7 @@ mod box_plot_tests {
             let mut s = boxes("a");
             edit(style(&mut s));
             assert_eq!(
-                validate_box_plot_series(&s, &cats),
+                validate_box_series(&s, Some(&cats)),
                 Err(crate::RuleKind::BoxStyle)
             );
         }
@@ -2125,41 +2585,47 @@ mod box_plot_tests {
         let DataRenderType::BoxPlot(BoxSeries { color, .. }) = render(&mut s) else {
             unreachable!()
         };
+        // A translucent fill is drawn (#823); a channel past 1 is not.
         color.a = 0.5;
-        assert!(validate_box_plot_series(&s, &cats).is_err());
+        assert_eq!(validate_box_series(&s, Some(&cats)), Ok(()));
+        let DataRenderType::BoxPlot(BoxSeries { color, .. }) = render(&mut s) else {
+            unreachable!()
+        };
+        color.a = 1.5;
+        assert!(validate_box_series(&s, Some(&cats)).is_err());
         let mut s = boxes("a");
         labels(&mut s).decimals = 7;
-        assert!(validate_box_plot_series(&s, &cats).is_err());
+        assert!(validate_box_series(&s, Some(&cats)).is_err());
         let mut s = boxes("a");
         labels(&mut s).text = vec!["1".into(); 2];
         assert_eq!(
-            validate_box_plot_series(&s, &cats),
+            validate_box_series(&s, Some(&cats)),
             Err(crate::RuleKind::BoxLabelTextCount)
         );
         labels(&mut s).text = vec!["1".into(), "two\nlines".into(), "3".into()];
-        assert!(validate_box_plot_series(&s, &cats).is_err());
+        assert!(validate_box_series(&s, Some(&cats)).is_err());
         labels(&mut s).text = vec!["1".into(), "2".into(), String::new()];
-        assert_eq!(validate_box_plot_series(&s, &cats), Ok(()));
+        assert_eq!(validate_box_series(&s, Some(&cats)), Ok(()));
         let mut s = boxes("a");
         s.y_column.clear();
-        assert!(validate_box_plot_series(&s, &cats).is_err());
+        assert!(validate_box_series(&s, Some(&cats)).is_err());
         let mut s = boxes("a");
         let DataRenderType::BoxPlot(BoxSeries { outliers, .. }) = render(&mut s) else {
             unreachable!()
         };
         *outliers = Some(String::new());
-        assert!(validate_box_plot_series(&s, &cats).is_err());
+        assert!(validate_box_series(&s, Some(&cats)).is_err());
         let mut s = boxes("a");
         overrides(&mut s).push(BoxPlotOverride::new(BoxPlotTarget::new("c1", "a")));
-        assert_eq!(validate_box_plot_series(&s, &cats), Ok(()));
+        assert_eq!(validate_box_series(&s, Some(&cats)), Ok(()));
         overrides(&mut s).push(BoxPlotOverride::new(BoxPlotTarget::new("c1", "a")));
-        assert!(validate_box_plot_series(&s, &cats).is_err());
+        assert!(validate_box_series(&s, Some(&cats)).is_err());
         let mut s = boxes("a");
         overrides(&mut s).push(BoxPlotOverride::new(BoxPlotTarget::new("zz", "a")));
-        assert!(validate_box_plot_series(&s, &cats).is_err());
+        assert!(validate_box_series(&s, Some(&cats)).is_err());
         let mut s = boxes("a");
         overrides(&mut s).push(BoxPlotOverride::new(BoxPlotTarget::new("c0", "b")));
-        assert!(validate_box_plot_series(&s, &cats).is_err());
+        assert!(validate_box_series(&s, Some(&cats)).is_err());
         let mut s = boxes("a");
         let mut o = BoxPlotOverride::new(BoxPlotTarget::new("c0", "a"));
         o.style = Some(BoxPlotStyle {
@@ -2167,7 +2633,7 @@ mod box_plot_tests {
             ..crate::defaults::box_plot_style()
         });
         overrides(&mut s).push(o);
-        assert!(validate_box_plot_series(&s, &cats).is_err());
+        assert!(validate_box_series(&s, Some(&cats)).is_err());
         // The chart-level check runs every series' rules.
         assert!(config.validate_box_plots(&[s]).is_err());
     }
@@ -2346,8 +2812,12 @@ mod box_plot_tests {
         assert!(bad_half(|h| h.density_scale = f64::NAN));
         assert!(bad_half(|h| h.density = h.curve.clone()));
         assert!(bad_half(|h| h.style.outline_width = 9.0));
-        assert!(bad_half(
+        // A translucent fill is drawn (#823); a channel past 1 is not.
+        assert!(!bad_half(
             |h| h.style.fill = Some(Color::new(1.0, 0.0, 0.0, 0.5))
+        ));
+        assert!(bad_half(
+            |h| h.style.fill = Some(Color::new(1.0, 0.0, 0.0, 1.5))
         ));
         let bad_points = |edit: fn(&mut BoxPoints)| {
             let mut s = boxes("b");
@@ -2528,6 +2998,10 @@ mod radar_tests {
             x_column: "positions".into(),
             y_column: format!("values.{id}"),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
+            highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type: DataRenderType::Radar(RadarPolygonSeries {
                 color: Color::from_rgb8(40, 120, 200),
                 style: crate::defaults::radar_series_style(),
@@ -2852,6 +3326,10 @@ mod step_selection_tests {
             x_column: x.into(),
             y_column: y.into(),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
+            highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type,
         }
     }
@@ -2882,11 +3360,13 @@ mod step_selection_tests {
 
     fn bars() -> DataRenderType {
         DataRenderType::CategoryBars(CategoryBarSeries {
+            letter: None,
             color: Color::BLACK,
             style: crate::defaults::category_bar_style(),
             labels: crate::defaults::category_bar_series_labels(),
             label_format: crate::defaults::category_bar_label_format(),
             overrides: None,
+            errors: None,
         })
     }
 
@@ -2899,6 +3379,8 @@ mod step_selection_tests {
             overrides: None,
             violin: None,
             points: None,
+            slot_width: None,
+            slot_decades: None,
         })
     }
 
@@ -3130,9 +3612,13 @@ mod step_selection_tests {
                 mode: FillMode::Continuous,
                 shading: Shading::Flat,
                 opacity: 1.0,
+                cell_border: None,
+                cell_gaps: None,
+                outlined_cells: None,
             }),
             contour: None,
             surface: None,
+            projection: crate::data_config::FieldProjection::Grid,
         });
         let grid = vector(VectorComponents::Grid {
             u: matrix(
@@ -3367,6 +3853,10 @@ mod streamline_tests {
             x_column: "x".into(),
             y_column: "y".into(),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
+            highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type: DataRenderType::Streamlines(StreamlineSeries {
                 line: DataLineStyleConfig {
                     line_width: 1.5,
@@ -3514,6 +4004,10 @@ mod range_bar_tests {
             x_column: "pos".into(),
             y_column: format!("{id}.end"),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
+            highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type: DataRenderType::RangeBars(RangeBarSeries {
                 color: Color::from_rgb8(40, 120, 200),
                 style: crate::defaults::category_bar_style(),
@@ -3523,7 +4017,10 @@ mod range_bar_tests {
                 progress: None,
                 connector: None,
                 slot_width: None,
+                slot_decades: None,
                 labels: crate::defaults::category_bar_series_labels(),
+                overrides: None,
+                errors: None,
             }),
         }
     }
@@ -3618,25 +4115,135 @@ mod range_bar_tests {
                 .is_err()
         );
         // A logarithmic value axis is drawn (prices); a logarithmic
-        // position axis is not.
+        // position axis takes its slot in decades (#900), not in data
+        // units.
         let mut log = config.clone();
         log.left_y.scale = AxisScale::Logarithmic;
         assert_eq!(log.validate_range_bars(&[ranges("one")]), Ok(()));
         numeric.bottom_x.scale = AxisScale::Logarithmic;
-        assert!(numeric.validate_range_bars(&[timed]).is_err());
+        assert_eq!(
+            numeric.validate_range_bars(std::slice::from_ref(&timed)),
+            Err(crate::RuleKind::RangeBarSlotWidthAxis)
+        );
+        let mut doses = ranges("t");
+        let DataRenderType::RangeBars(RangeBarSeries { slot_decades, .. }) = edit(&mut doses)
+        else {
+            unreachable!()
+        };
+        *slot_decades = Some(0.5);
+        assert_eq!(
+            numeric.validate_range_bars(std::slice::from_ref(&doses)),
+            Ok(())
+        );
+        // Decades on a linear or categorical axis, or both slots, are
+        // refused; so is a slot that is not finite and positive.
+        let mut linear = numeric.clone();
+        linear.bottom_x.scale = AxisScale::Linear;
+        for chart in [&linear, &config] {
+            assert_eq!(
+                chart.validate_range_bars(std::slice::from_ref(&doses)),
+                Err(crate::RuleKind::RangeBarSlotWidthAxis)
+            );
+        }
+        let mut both = doses.clone();
+        if let DataRenderType::RangeBars(b) = edit(&mut both) {
+            b.slot_width = Some(1.0);
+        }
+        assert_eq!(
+            numeric.validate_range_bars(&[both]),
+            Err(crate::RuleKind::RangeBarSlotWidthAxis)
+        );
+        for bad in [0.0, -0.5, f64::NAN, f64::INFINITY] {
+            let mut b = doses.clone();
+            if let DataRenderType::RangeBars(r) = edit(&mut b) {
+                r.slot_decades = Some(bad);
+            }
+            assert_eq!(
+                numeric.validate_range_bars(&[b]),
+                Err(crate::RuleKind::RangeBarSlotWidth),
+                "{bad}"
+            );
+        }
+        // Probability paper is still no position axis.
+        let mut paper = numeric.clone();
+        paper.bottom_x.scale = AxisScale::Probability(crate::config::ProbabilityScale::Normal);
+        assert_eq!(
+            paper.validate_range_bars(&[timed]),
+            Err(crate::RuleKind::RangeBarsPositionAxis)
+        );
         // A categorical value axis is refused.
         let mut values = config.clone();
         values.left_y.categories = Some(vec![Category::new("x", "X")].into());
         assert!(values.validate_range_bars(&[ranges("one")]).is_err());
     }
 
+    /// Range bars take error bars at their end value (#902), with the
+    /// category bars' style and column rules; a polar chart and a genomic
+    /// value axis refuse them by name.
+    #[test]
+    fn range_bar_errors_hold_their_rules() {
+        let config = chart();
+        let errored = |errors: BarErrors| {
+            let mut series = ranges("one");
+            if let DataRenderType::RangeBars(b) = &mut series.render_type {
+                b.errors = Some(errors);
+            }
+            series
+        };
+        let style = crate::defaults::data_error_bar_style_config;
+        let ok = errored(BarErrors::new(
+            ErrorRef::Symmetric {
+                column: "err".into(),
+            },
+            style(),
+        ));
+        assert_eq!(
+            config.validate_range_bars(std::slice::from_ref(&ok)),
+            Ok(())
+        );
+        let mut ids = Vec::new();
+        ok.visit_columns(&mut |id| ids.push(id.to_owned()));
+        assert_eq!(ids.last().map(String::as_str), Some("err"));
+        let mut table = style();
+        table.error_bar_style_table = Some(Vec::new());
+        assert_eq!(
+            config.validate_range_bars(&[errored(BarErrors::new(
+                ErrorRef::Symmetric {
+                    column: "err".into()
+                },
+                table,
+            ))]),
+            Err(crate::RuleKind::BarErrorsStyle)
+        );
+        let mut polar = config.clone();
+        polar.set_polar(Some(crate::defaults::polar_options()));
+        assert_eq!(
+            polar.validate_series_on_polar(&ok),
+            Err(crate::RuleKind::BarErrorsPolar)
+        );
+        let mut genomic = ok.clone();
+        genomic.y_segment_column = Some("chrom".into());
+        assert_eq!(
+            config.validate_range_bars(&[genomic]),
+            Err(crate::RuleKind::BarErrorsGenomic)
+        );
+    }
+
     #[test]
     fn layer_rules_hold_the_group() {
         let config = chart();
-        // Polar charts draw none.
+        // Polar charts draw them as annular sectors (#666), bodies only.
         let mut polar = config.clone();
         polar.set_polar(Some(crate::defaults::polar_options()));
-        assert!(polar.validate_range_bars(&[ranges("one")]).is_err());
+        assert!(polar.validate_range_bars(&[ranges("one")]).is_ok());
+        let mut whiskered = ranges("one");
+        if let DataRenderType::RangeBars(b) = &mut whiskered.render_type {
+            b.whiskers = Some(crate::data_config::RangeWhiskers::new("lo", "hi", 1.0));
+        }
+        assert_eq!(
+            polar.validate_series_on_polar(&whiskered),
+            Err(crate::RuleKind::PolarRangeBars)
+        );
         // The group stands side by side.
         let mut stacked = config.clone();
         stacked.bar_groups = Some(BarGroups {
@@ -3647,11 +4254,13 @@ mod range_bar_tests {
         // A layer draws one kind of bars.
         let mut bars = ranges("bars");
         bars.render_type = DataRenderType::CategoryBars(CategoryBarSeries {
+            letter: None,
             color: Color::BLACK,
             style: crate::defaults::category_bar_style(),
             labels: crate::defaults::category_bar_series_labels(),
             label_format: CategoryBarLabelFormat::Value,
             overrides: None,
+            errors: None,
         });
         assert!(config.validate_range_bars(&[bars, ranges("one")]).is_err());
         // A connector needs its series alone in its layer.
@@ -3746,7 +4355,7 @@ mod range_bar_tests {
                     *color_by = RangeColor::State {
                         column: "one.state".into(),
                         styles: vec![RangeStateStyle {
-                            color: Color::from_rgba8(0, 0, 0, 10),
+                            color: Color::new(0.0, 0.0, 0.0, f32::NAN),
                         }],
                     };
                 }
@@ -3867,9 +4476,12 @@ mod range_bar_tests {
         assert_eq!(config.validate_range_bars(&[by_row(Vec::new())]), Ok(()));
         let many = by_row((0..1000).map(|k| Color::from_rgb8(k as u8, 0, 0)).collect());
         assert_eq!(config.validate_range_bars(&[many]), Ok(()));
+        // Translucent row colours are drawn (#823); a channel past 1 is not.
         let translucent = by_row(vec![Color::new(1.0, 0.0, 0.0, 0.5)]);
+        assert_eq!(config.validate_range_bars(&[translucent]), Ok(()));
+        let out_of_range = by_row(vec![Color::new(1.0, 0.0, 0.0, 1.5)]);
         assert_eq!(
-            config.validate_range_bars(&[translucent]),
+            config.validate_range_bars(&[out_of_range]),
             Err(crate::RuleKind::RangeBarStateColors)
         );
         let bars = rows.render_type.range_bars().unwrap();
@@ -3935,6 +4547,10 @@ mod range_bar_tests {
             x_column: String::new().into(),
             y_column: String::new().into(),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
+            highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type: DataRenderType::RangeLinks(RangeLinkSeries {
                 bars: "one".into(),
                 color: Color::from_rgb8(212, 162, 76),
@@ -4245,6 +4861,7 @@ mod range_bar_tests {
             "progress",
             "connector",
             "slot_width",
+            "slot_decades",
         ] {
             assert!(!fields.contains_key(absent), "{absent}");
         }
@@ -4314,6 +4931,9 @@ mod hexagonal_tests {
             mode: FillMode::Continuous,
             shading,
             opacity: 1.0,
+            cell_border: None,
+            cell_gaps: None,
+            outlined_cells: None,
         }
     }
 
@@ -4322,6 +4942,10 @@ mod hexagonal_tests {
             series_id: "hex".into(),
             source_id: None,
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
+            highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             label: None,
             x_column: "x".into(),
             y_column: "y".into(),
@@ -4335,6 +4959,7 @@ mod hexagonal_tests {
             fill: Some(fill(shading)),
             contour: None,
             surface: None,
+            projection: crate::data_config::FieldProjection::Grid,
         }))
     }
 
@@ -4347,6 +4972,7 @@ mod hexagonal_tests {
                 line_width: 1.0,
                 fill: None,
                 fill_color: None,
+                fill_pattern: None,
                 interpolation: LineInterpolation::Linear,
             },
             per_level_color: None,
@@ -4376,7 +5002,8 @@ mod hexagonal_tests {
                     matrix: matrix(GridLayout::Hexagonal),
                     fill: None,
                     contour: Some(contour()),
-                    surface: None
+                    surface: None,
+                    projection: crate::data_config::FieldProjection::Grid,
                 }
             ))]),
             Err(crate::RuleKind::HexagonalContours)
@@ -4387,7 +5014,8 @@ mod hexagonal_tests {
                     matrix: matrix(GridLayout::Hexagonal),
                     fill: Some(fill(Shading::Flat)),
                     contour: Some(contour()),
-                    surface: None
+                    surface: None,
+                    projection: crate::data_config::FieldProjection::Grid,
                 }
             ))]),
             Err(crate::RuleKind::HexagonalContours)
@@ -4453,6 +5081,130 @@ mod hexagonal_tests {
             "the 3D rules reject it too, whichever runs first"
         );
     }
+
+    fn diagonal(layout: GridLayout) -> crate::data_config::FieldSeries {
+        crate::data_config::FieldSeries::new(matrix(layout))
+            .with_fill(Some(fill(Shading::Flat)))
+            .with_projection(crate::data_config::FieldProjection::Diagonal)
+    }
+
+    /// A diagonal field (#663) is a heatmap of a rectangular lattice on
+    /// linear, unbroken axes of a flat rectangular chart; every other
+    /// reading of it is named.
+    #[test]
+    fn a_diagonal_field_names_each_rejection() {
+        use crate::data_config::FieldProjection;
+        assert_eq!(diagonal(GridLayout::Centers).validate_rule(), Ok(()));
+        assert_eq!(diagonal(GridLayout::Edges).validate_rule(), Ok(()));
+        assert_eq!(
+            diagonal(GridLayout::Centers)
+                .with_fill(Some(fill(Shading::Interpolated)))
+                .validate_rule(),
+            Ok(()),
+            "interpolated shading reads the same back-mapped cells"
+        );
+        assert_eq!(
+            diagonal(GridLayout::Hexagonal).validate_rule(),
+            Err(crate::RuleKind::DiagonalHexagonalGrid)
+        );
+        assert_eq!(
+            diagonal(GridLayout::Centers)
+                .with_contour(Some(contour()))
+                .validate_rule(),
+            Err(crate::RuleKind::DiagonalContours)
+        );
+        assert_eq!(
+            diagonal(GridLayout::Centers)
+                .with_fill(None)
+                .with_contour(Some(contour()))
+                .validate_rule(),
+            Err(crate::RuleKind::DiagonalContours)
+        );
+
+        let config = crate::defaults::config();
+        let one = [series(DataRenderType::Field(diagonal(GridLayout::Centers)))];
+        assert_eq!(config.validate_diagonal_series(&one), Ok(()));
+        assert_eq!(config.validate_series(&one), Ok(()));
+        let mut inverted = config.clone();
+        inverted.left_y.inverted = true;
+        inverted.bottom_x.inverted = true;
+        assert_eq!(inverted.validate_diagonal_series(&one), Ok(()));
+        for axis in [0, 1] {
+            let mut log = config.clone();
+            let target = if axis == 0 {
+                &mut log.bottom_x
+            } else {
+                &mut log.left_y
+            };
+            target.scale = AxisScale::Logarithmic;
+            assert_eq!(
+                log.validate_diagonal_series(&one),
+                Err(crate::RuleKind::DiagonalAxes)
+            );
+        }
+        for style in [
+            crate::config::AxisBreakStyle::Continuous,
+            crate::config::AxisBreakStyle::Panels,
+        ] {
+            let mut broken = config.clone();
+            broken.left_y.breaks = Some(crate::config::AxisBreaks {
+                ranges: vec![crate::config::AxisBreak::new(0.2, 0.4)],
+                style,
+                ..crate::defaults::axis_breaks()
+            });
+            assert_eq!(
+                broken.validate_diagonal_series(&one),
+                Err(crate::RuleKind::DiagonalAxes),
+                "{style:?}"
+            );
+        }
+        let mut three_d = config.clone();
+        three_d.set_view_3d(Some(crate::defaults::view3d()));
+        assert_eq!(
+            three_d.validate_diagonal_series(&one),
+            Err(crate::RuleKind::DiagonalChart)
+        );
+        let mut polar = config.clone();
+        polar.set_polar(Some(crate::defaults::polar_options()));
+        assert_eq!(
+            polar.validate_diagonal_series(&one),
+            Err(crate::RuleKind::DiagonalChart)
+        );
+        let grid = [heatmap(GridLayout::Centers, Shading::Flat)];
+        assert_eq!(
+            polar.validate_diagonal_series(&grid),
+            Ok(()),
+            "a grid field keeps its freedoms"
+        );
+        assert!(FieldProjection::default().is_grid());
+    }
+
+    /// A diagonal heatmap writes its projection; a grid one writes nothing
+    /// new, so documents of earlier releases read back unchanged.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn a_diagonal_heatmap_round_trips() {
+        let grid = heatmap(GridLayout::Centers, Shading::Flat);
+        let json = serde_json::to_value(&grid).unwrap();
+        assert!(json["render_type"]["Heatmap"].get("projection").is_none());
+        assert_eq!(serde_json::from_value::<SeriesConfig>(json).unwrap(), grid);
+
+        let turned = series(DataRenderType::Field(diagonal(GridLayout::Edges)));
+        let json = serde_json::to_value(&turned).unwrap();
+        assert_eq!(json["render_type"]["Heatmap"]["projection"], "Diagonal");
+        assert_eq!(
+            serde_json::from_value::<SeriesConfig>(json).unwrap(),
+            turned
+        );
+
+        let contoured = series(DataRenderType::Field(
+            diagonal(GridLayout::Centers).with_contour(Some(contour())),
+        ));
+        assert!(
+            serde_json::to_value(&contoured).is_err(),
+            "refused, not written as a grid"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -4475,6 +5227,10 @@ mod image_tests {
             series_id: "img".into(),
             source_id: None,
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
+            highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             label: None,
             x_column: "x".into(),
             y_column: "y".into(),
@@ -4547,6 +5303,438 @@ mod image_tests {
             three_d.validate_view3d_series(&flat),
             Err(crate::RuleKind::View3dImage),
             "the 3D rules reject it too, whichever runs first"
+        );
+    }
+}
+
+#[cfg(test)]
+mod channel_image_tests {
+    use super::{
+        ChannelImageSeries, DataRenderType, GridLayout, ImageChannel, MatrixOrientation, MatrixRef,
+        SeriesConfig,
+    };
+    use crate::color::Color;
+
+    fn channel(k: usize) -> ImageChannel {
+        ImageChannel::new(
+            MatrixRef {
+                columns: vec![format!("c{k}_0"), format!("c{k}_1")],
+                orientation: MatrixOrientation::ColumnsAreX,
+                grid_layout: GridLayout::Centers,
+            },
+            Color::new(0.0, 1.0, 0.0, 1.0),
+            [0.0, 4095.0],
+        )
+    }
+
+    fn image(channels: Vec<ImageChannel>) -> SeriesConfig {
+        SeriesConfig::new(
+            "img",
+            "x",
+            "y",
+            DataRenderType::ChannelImage(ChannelImageSeries::new(channels)),
+        )
+    }
+
+    /// The rules name an image without channels, channels on different
+    /// lattices, a bad window or gamma, and an opacity past 1 (#662).
+    #[test]
+    fn the_rules_name_each_rejection() {
+        let config = crate::defaults::config();
+        let check =
+            |channels: Vec<ImageChannel>| config.validate_rgb_image_series(&[image(channels)]);
+        assert_eq!(check(vec![channel(0), channel(1)]), Ok(()));
+        assert_eq!(check(vec![]), Err(crate::RuleKind::ImageNoChannels));
+        let mut short = channel(1);
+        short.matrix.columns.pop();
+        assert_eq!(
+            check(vec![channel(0), short]),
+            Err(crate::RuleKind::ImageChannelColumns)
+        );
+        let mut edges = channel(1);
+        edges.matrix.grid_layout = GridLayout::Edges;
+        assert_eq!(
+            check(vec![channel(0), edges]),
+            Err(crate::RuleKind::ImageChannelLattice)
+        );
+        for window in [[1.0, 1.0], [2.0, 1.0], [0.0, f64::INFINITY]] {
+            let mut bad = channel(0);
+            bad.window = window;
+            assert_eq!(
+                check(vec![bad]),
+                Err(crate::RuleKind::ImageChannelWindow),
+                "{window:?}"
+            );
+        }
+        for gamma in [0.0, -1.0, f32::INFINITY, f32::NAN] {
+            assert_eq!(
+                check(vec![channel(0).with_gamma(gamma)]),
+                Err(crate::RuleKind::ImageChannelGamma),
+                "{gamma}"
+            );
+        }
+        let mut opaque = image(vec![channel(0)]);
+        if let DataRenderType::ChannelImage(series) = &mut opaque.render_type {
+            series.opacity = 1.5;
+        }
+        assert_eq!(
+            config.validate_rgb_image_series(&[opaque]),
+            Err(crate::RuleKind::ImageOpacity)
+        );
+    }
+
+    /// Every channel's columns are visited, and the image accessors count
+    /// and name the channels in order.
+    #[test]
+    fn every_channel_is_visited_and_counted() {
+        let series = image(vec![channel(0), channel(1), channel(2)]);
+        let mut visited = Vec::new();
+        series.visit_columns(&mut |id| visited.push(id.to_owned()));
+        for k in 0..3 {
+            assert!(visited.contains(&format!("c{k}_1")), "channel {k}");
+        }
+        assert_eq!(series.render_type.image_grid_count(), 3);
+        assert_eq!(
+            series
+                .render_type
+                .image_grid(2)
+                .map(|m| m.columns[0].as_str()),
+            Some("c2_0")
+        );
+        assert_eq!(series.render_type.image_grid(3), None);
+    }
+
+    /// A channel image round trips, writing a channel's name, gamma and
+    /// visibility only when they differ from the defaults.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn a_channel_image_round_trips_and_omits_its_defaults() {
+        let plain = image(vec![channel(0)]);
+        let json = serde_json::to_value(&plain).unwrap();
+        let written = &json["render_type"]["ChannelImage"]["channels"][0];
+        for key in ["name", "gamma", "visible"] {
+            assert!(written.get(key).is_none(), "{key} is a default");
+        }
+        assert!(json["render_type"]["ChannelImage"].get("shading").is_none());
+        assert_eq!(serde_json::from_value::<SeriesConfig>(json).unwrap(), plain);
+        let edited = image(vec![
+            channel(0).with_name("DAPI").with_gamma(0.5),
+            channel(1).with_visible(false),
+        ]);
+        let json = serde_json::to_value(&edited).unwrap();
+        assert_eq!(
+            json["render_type"]["ChannelImage"]["channels"][0]["name"],
+            "DAPI"
+        );
+        assert_eq!(
+            json["render_type"]["ChannelImage"]["channels"][1]["visible"],
+            false
+        );
+        assert_eq!(
+            serde_json::from_value::<SeriesConfig>(json).unwrap(),
+            edited
+        );
+    }
+}
+
+/// A genomic series names its segment columns among the columns it reads,
+/// so removing one removes the series (#645).
+#[test]
+fn segment_columns_are_visited_with_the_series() {
+    let series = SeriesConfig::new(
+        "genes",
+        "pos",
+        "value",
+        DataRenderType::Xy(XySeries::scatter(
+            crate::defaults::data_scatter_style_config(),
+        )),
+    )
+    .with_x_segment_column(Some("chrom".into()))
+    .with_y_segment_column(Some("row".into()));
+    let mut visited = Vec::new();
+    series.visit_columns(&mut |id| visited.push(id));
+    assert_eq!(visited, ["pos", "value", "chrom", "row"]);
+}
+
+/// #796: a box override's violin style and a range bar series' overrides
+/// are omitted from JSON when unset, read back unchanged, and validate.
+#[cfg(all(feature = "serde", feature = "bar"))]
+mod group_style_override_tests {
+    use super::*;
+
+    #[test]
+    fn violin_overrides_are_additive_and_validate() {
+        let plain = BoxPlotOverride::new(BoxPlotTarget::new("a", "s"));
+        let json = serde_json::to_value(&plain).unwrap();
+        assert!(json.get("violin").is_none(), "{json}");
+        let styled = plain.clone().with_violin(Some(
+            ViolinStyle::new()
+                .with_outline(true)
+                .with_outline_width(3.0)
+                .with_outline_color(Color::new(0.0, 0.0, 1.0, 1.0)),
+        ));
+        let text = serde_json::to_string(&styled).unwrap();
+        assert_eq!(
+            serde_json::from_str::<BoxPlotOverride>(&text).unwrap(),
+            styled
+        );
+        let older: BoxPlotOverride =
+            serde_json::from_str(r#"{"target":{"category_id":"a","series_id":"s"},"color":null,"style":null,"labels":null}"#)
+                .unwrap();
+        assert_eq!(older, plain);
+
+        let mut wide = ViolinStyle::new();
+        wide.outline_width = 9.0;
+        assert_eq!(wide.validate_rule(), Err(crate::RuleKind::ViolinOutline));
+    }
+
+    #[test]
+    fn range_bar_overrides_are_additive_and_validate() {
+        let series = |overrides, color_by| {
+            SeriesConfig::new(
+                "r",
+                "pos",
+                "end",
+                DataRenderType::RangeBars(
+                    RangeBarSeries::new(Color::new(1.0, 0.0, 0.0, 1.0), "start")
+                        .with_color_by(color_by)
+                        .with_overrides(overrides),
+                ),
+            )
+        };
+        let plain = series(None, RangeColor::Single);
+        let json = serde_json::to_value(&plain).unwrap();
+        assert!(
+            json["render_type"]["RangeBars"].get("overrides").is_none(),
+            "{json}"
+        );
+        let one = RangeBarOverride::new(2)
+            .with_color(Some(Color::new(0.0, 1.0, 0.0, 1.0)))
+            .with_style(Some(
+                CategoryBarStyle::new().with_material(crate::Material::Hatch),
+            ));
+        let styled = series(Some(vec![one.clone()]), RangeColor::Single);
+        let text = serde_json::to_string(&styled).unwrap();
+        assert_eq!(serde_json::from_str::<SeriesConfig>(&text).unwrap(), styled);
+        let bare = serde_json::to_value(RangeBarOverride::new(4)).unwrap();
+        assert_eq!(bare, serde_json::json!({ "row": 4 }));
+        assert_eq!(validate_range_bar_series(&styled), Ok(()));
+
+        let by_row = series(
+            Some(vec![one.clone()]),
+            RangeColor::ByRow {
+                colors: vec![Color::new(0.0, 0.0, 1.0, 1.0)],
+            },
+        );
+        assert_eq!(
+            validate_range_bar_series(&by_row),
+            Err(crate::RuleKind::RangeBarOverrideColor)
+        );
+        // A style alone is welcome under any mode.
+        let style_only = series(
+            Some(vec![RangeBarOverride::new(0).with_style(one.style.clone())]),
+            RangeColor::ByRow {
+                colors: vec![Color::new(0.0, 0.0, 1.0, 1.0)],
+            },
+        );
+        assert_eq!(validate_range_bar_series(&style_only), Ok(()));
+        let translucent = series(
+            Some(vec![
+                RangeBarOverride::new(0).with_color(Some(Color::new(0.0, 1.0, 0.0, 1.5))),
+            ]),
+            RangeColor::Single,
+        );
+        // A translucent override is drawn (#823); a channel past 1 is not.
+        assert_eq!(
+            validate_range_bar_series(&translucent),
+            Err(crate::RuleKind::RangeBarColor)
+        );
+    }
+}
+
+#[cfg(test)]
+mod pixel_offset_tests {
+    use super::*;
+
+    fn markers(id: &str) -> SeriesConfig {
+        SeriesConfig::new(
+            id,
+            "x",
+            "y",
+            DataRenderType::Xy(XySeries::scatter(DataScatterStyleConfig::new())),
+        )
+    }
+
+    /// `pixel_offset` (#903) is additive: absent at zero, so an older
+    /// document reads as a series drawn at its data and saves unchanged;
+    /// a set offset round-trips.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn the_offset_round_trips_and_is_omitted_at_zero() {
+        let plain = markers("s");
+        let json = serde_json::to_value(&plain).unwrap();
+        assert!(json.get("pixel_offset").is_none(), "{json}");
+        let back: SeriesConfig = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(back, plain);
+        assert_eq!(serde_json::to_value(&back).unwrap(), json);
+
+        let moved = markers("s").with_pixel_offset([3.5, -2.0]);
+        assert!(moved.has_pixel_offset());
+        let json = serde_json::to_value(&moved).unwrap();
+        assert_eq!(json["pixel_offset"], serde_json::json!([3.5, -2.0]));
+        let back: SeriesConfig = serde_json::from_value(json).unwrap();
+        assert_eq!(back, moved);
+    }
+
+    /// The refusals, each by name; a series without an offset is never
+    /// held to them.
+    #[test]
+    fn the_rules() {
+        let config = crate::config::Config::new();
+        let ok = |series: &[SeriesConfig]| config.validate_pixel_offsets(series);
+        assert_eq!(ok(&[markers("s").with_pixel_offset([2.0, 1.0])]), Ok(()));
+        assert_eq!(
+            ok(&[markers("s").with_pixel_offset([f32::NAN, 0.0])]),
+            Err(crate::RuleKind::PixelOffsetValue)
+        );
+        let bars = SeriesConfig::new(
+            "b",
+            "x",
+            "y",
+            DataRenderType::Histogram(HistogramSeries::new()),
+        );
+        assert_eq!(ok(std::slice::from_ref(&bars)), Ok(()));
+        assert_eq!(
+            ok(&[bars.with_pixel_offset([1.0, 0.0])]),
+            Err(crate::RuleKind::PixelOffsetKind)
+        );
+        let mut polar = crate::config::Config::new();
+        polar.set_polar(Some(crate::polar::PolarOptions::new()));
+        assert_eq!(
+            polar.validate_pixel_offsets(&[markers("s").with_pixel_offset([1.0, 0.0])]),
+            Err(crate::RuleKind::PixelOffsetCoordinates)
+        );
+        assert_eq!(polar.validate_pixel_offsets(&[markers("s")]), Ok(()));
+        // A fill to another series needs the same offset on both.
+        let filled = |offset| {
+            SeriesConfig::new(
+                "f",
+                "x",
+                "y",
+                DataRenderType::Xy(XySeries::line(
+                    DataLineStyleConfig::new().with_fill(Some(LineFill::ToSeries("s".into()))),
+                )),
+            )
+            .with_pixel_offset(offset)
+        };
+        assert_eq!(
+            ok(&[markers("s"), filled([2.0, 0.0])]),
+            Err(crate::RuleKind::PixelOffsetFill)
+        );
+        assert_eq!(
+            ok(&[
+                markers("s").with_pixel_offset([2.0, 0.0]),
+                filled([2.0, 0.0])
+            ]),
+            Ok(())
+        );
+    }
+}
+
+/// Fill patterns on violins and line fills, and the median's dash (#901).
+#[cfg(test)]
+mod pattern_901_tests {
+    use super::*;
+    use crate::line::LineStylePreset;
+    use crate::{FillPattern, FillPatternKind};
+
+    fn bad_pattern() -> FillPattern {
+        let mut pattern = FillPattern::new(FillPatternKind::Diagonal);
+        pattern.spacing = 1.0;
+        pattern
+    }
+
+    #[test]
+    fn violin_pattern_validates() {
+        let style = ViolinStyle::new().with_pattern(Some(FillPattern::new(FillPatternKind::Dots)));
+        assert_eq!(style.validate_rule(), Ok(()));
+        let bad = ViolinStyle::new().with_pattern(Some(bad_pattern()));
+        assert_eq!(bad.validate_rule(), Err(crate::RuleKind::ViolinPattern));
+    }
+
+    #[test]
+    fn line_fill_pattern_validates() {
+        let line = DataLineStyleConfig::new()
+            .with_fill(Some(LineFill::ToBaseline(0.0)))
+            .with_fill_pattern(Some(FillPattern::new(FillPatternKind::Cross)));
+        assert_eq!(line.validate_fill_pattern_rule(), Ok(()));
+        let series = XySeries {
+            scatter: None,
+            line: Some(line.clone().with_fill_pattern(Some(bad_pattern()))),
+            errors: None,
+            stem: None,
+        };
+        assert_eq!(
+            series.validate_rule(),
+            Err(crate::RuleKind::LineFillPattern)
+        );
+    }
+
+    #[test]
+    fn median_line_style_defaults_to_solid() {
+        assert_eq!(
+            BoxPlotStyle::new().median_line_style,
+            LineStylePreset::Solid
+        );
+        let dashed = BoxPlotStyle::new().with_median_line_style(LineStylePreset::Dash);
+        assert_eq!(dashed.validate_rule(), Ok(()));
+    }
+
+    /// The new fields are written only when set, and a document written
+    /// before them reads back as the defaults.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn new_fields_round_trip_and_stay_out_of_older_documents() {
+        let plain = serde_json::to_value(BoxPlotStyle::new()).unwrap();
+        assert!(plain.get("median_line_style").is_none());
+        let dashed = BoxPlotStyle::new().with_median_line_style(LineStylePreset::Dot);
+        let text = serde_json::to_string(&dashed).unwrap();
+        assert!(text.contains("\"median_line_style\":\"Dot\""));
+        assert_eq!(serde_json::from_str::<BoxPlotStyle>(&text).unwrap(), dashed);
+        let mut older = plain.clone();
+        older.as_object_mut().unwrap().remove("median_line_style");
+        assert_eq!(
+            serde_json::from_value::<BoxPlotStyle>(older).unwrap(),
+            BoxPlotStyle::new()
+        );
+
+        let violin = serde_json::to_value(ViolinStyle::new()).unwrap();
+        assert!(violin.get("pattern").is_none());
+        let patterned =
+            ViolinStyle::new().with_pattern(Some(FillPattern::new(FillPatternKind::AntiDiagonal)));
+        let text = serde_json::to_string(&patterned).unwrap();
+        assert_eq!(
+            serde_json::from_str::<ViolinStyle>(&text).unwrap(),
+            patterned
+        );
+        assert_eq!(
+            serde_json::from_value::<ViolinStyle>(violin).unwrap(),
+            ViolinStyle::new()
+        );
+
+        let line = serde_json::to_value(DataLineStyleConfig::new()).unwrap();
+        assert!(line.get("fill_pattern").is_none());
+        let filled = DataLineStyleConfig::new()
+            .with_fill(Some(LineFill::ToBaseline(0.0)))
+            .with_fill_pattern(Some(FillPattern::new(FillPatternKind::Horizontal)));
+        let text = serde_json::to_string(&filled).unwrap();
+        assert_eq!(
+            serde_json::from_str::<DataLineStyleConfig>(&text).unwrap(),
+            filled
+        );
+        assert_eq!(
+            serde_json::from_value::<DataLineStyleConfig>(line).unwrap(),
+            DataLineStyleConfig::new()
         );
     }
 }

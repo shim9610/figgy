@@ -1089,7 +1089,7 @@ mod tests {
             &device,
             wgpu::ShaderModuleDescriptor {
                 label: None,
-                source: wgpu::ShaderSource::Wgsl(crate::data_render::FIELD_SHADER.source.into()),
+                source: wgpu::ShaderSource::Wgsl(crate::data_render::FIELD_SHADER.source().into()),
             },
         );
         let budget = Budget {
@@ -1277,6 +1277,9 @@ mod tests {
                             bytemuck::cast_slice(&tables.metadata),
                             wgpu::BufferUsages::STORAGE,
                         );
+                        // The resident fill reaches the image channel
+                        // table (#662); a heatmap binds it as padding.
+                        let padding = buffer(&device, &[0u8; 16], wgpu::BufferUsages::STORAGE);
                         let g0 = bindings(
                             &device,
                             &oracle_pipe.get_bind_group_layout(0),
@@ -1293,8 +1296,10 @@ mod tests {
                             &[
                                 (0, &pool),
                                 (1, &grid),
+                                (2, &padding),
                                 (3, &stops),
                                 (4, &params),
+                                (5, &padding),
                                 (6, &metadata),
                             ],
                         );
@@ -1344,7 +1349,7 @@ mod tests {
             &device,
             wgpu::ShaderModuleDescriptor {
                 label: None,
-                source: wgpu::ShaderSource::Wgsl(crate::data_render::FIELD_SHADER.source.into()),
+                source: wgpu::ShaderSource::Wgsl(crate::data_render::FIELD_SHADER.source().into()),
             },
         );
         let ledger = Arc::new(GpuLedger::new());

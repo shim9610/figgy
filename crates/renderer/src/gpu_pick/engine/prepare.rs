@@ -150,7 +150,8 @@ impl GpuPickEngine {
         let mut size_base = 0u32;
         let mut size_len = 0u32;
         let mut size_domain = [0.0f32; 4];
-        let mut size_px = [0.0f32; 2];
+        // (min px, max px, outline half-width px, outlined), logical.
+        let mut size_px = [0.0f32; 4];
 
         // The marker rows; the error-bar rows follow them in the same
         // buffers.
@@ -161,6 +162,8 @@ impl GpuPickEngine {
             flags |= FLAG_SCATTER;
             base_radius_px = nonnegative(scatter.base_radius_px);
             base_shape_id = scatter.base_shape_id;
+            size_px[2] = nonnegative(scatter.outline_half_px);
+            size_px[3] = if scatter.outlined { 1.0 } else { 0.0 };
             max_extent_px = style_max_extent(&descriptor.series_id, scatter)?;
             if let Some(map) = scatter.style_map.as_ref() {
                 flags |= FLAG_STYLE_MAP;
@@ -202,7 +205,8 @@ impl GpuPickEngine {
                 let (min_hi, min_lo) = crate::data::split_f64_to_f32_pair(size_map.domain_min);
                 let (max_hi, max_lo) = crate::data::split_f64_to_f32_pair(size_map.domain_max);
                 size_domain = [min_hi, min_lo, max_hi, max_lo];
-                size_px = [nonnegative(size_map.min_px), nonnegative(size_map.max_px)];
+                size_px[0] = nonnegative(size_map.min_px);
+                size_px[1] = nonnegative(size_map.max_px);
             }
         }
 
@@ -374,6 +378,7 @@ impl GpuPickEngine {
                 line_half_width_px,
                 line_step_mode,
                 line_closed: descriptor.line_closed && descriptor.line_width_px.is_some(),
+                pixel_offset: descriptor.pixel_offset,
                 path_arrows: descriptor
                     .path_arrows
                     .filter(|_| descriptor.line_width_px.is_some()),

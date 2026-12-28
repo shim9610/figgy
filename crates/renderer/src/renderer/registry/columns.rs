@@ -28,7 +28,9 @@ impl Renderer {
                 .chart_states
                 .get(chart_id)
                 .ok_or(FiggyError::UnknownChart { id: *chart_id })?;
-            if series_list_references_any_column(&state.series, ids.clone()) {
+            if series_list_references_any_column(&state.series, ids.clone())
+                || series_list_highlights_any_row_set(&state.series, ids.clone())
+            {
                 charts.push(ChartColumnInvalidation {
                     id: *chart_id,
                     desired: state
@@ -52,6 +54,20 @@ impl Renderer {
         id: &str,
         config_override: Option<(ChartId, Config)>,
     ) -> Result<ColumnRemovalPlan> {
+        self.prepare_columns_removal(
+            |series| series_references_column(series, id),
+            config_override,
+        )
+    }
+
+    /// The removal plan for a mutation that removes every column `references`
+    /// recognizes in a series (#794): one pass over the charts, whatever the
+    /// number of removed columns.
+    pub(in crate::renderer) fn prepare_columns_removal(
+        &self,
+        references: impl Fn(&SeriesConfig) -> bool,
+        config_override: Option<(ChartId, Config)>,
+    ) -> Result<ColumnRemovalPlan> {
         let mut charts = Vec::new();
         charts.try_reserve(self.chart_count()).map_err(|error| {
             FiggyError::StateAllocationFailed {
@@ -65,10 +81,7 @@ impl Renderer {
                 .chart_states
                 .get(chart_id)
                 .ok_or(FiggyError::UnknownChart { id: *chart_id })?;
-            let remove_referencing_series = state
-                .series
-                .iter()
-                .any(|series| series_references_column(series, id));
+            let remove_referencing_series = state.series.iter().any(&references);
             let replace_config = config_override
                 .as_ref()
                 .is_some_and(|(override_chart, _)| override_chart == chart_id);
@@ -175,7 +188,11 @@ impl Renderer {
                     .map(|(_, config)| config);
                 if removes_series || override_config.is_some() {
                     let candidate = removes_series
-                        .then(|| series_after_column_removal(&state.series, id))
+                        .then(|| {
+                            series_after_column_removal(&state.series, |series| {
+                                series_dropped_with_column(series, id)
+                            })
+                        })
                         .transpose()?;
                     Some((
                         active.chart_id,
@@ -205,7 +222,7 @@ impl Renderer {
             removal.publish(
                 &mut self.chart_states,
                 &mut self.visual_revision,
-                &removed_column,
+                |series| series_dropped_with_column(series, &removed_column),
             );
             if let Some(picker) = picker {
                 picker.commit();
@@ -235,6 +252,99 @@ impl Renderer {
             self.stream_revision_lineage.remove(id);
         }
         Ok(removed)
+    }
+
+    /// [`Self::remove_columns`]: one candidate pool, one removal plan and
+    /// one picker preparation for every registered id (#794).
+    pub(in crate::renderer) fn remove_columns_impl(&mut self, ids: &[&str]) -> Result<usize> {
+        // The ids are checked before anything is planned, so a refusal
+        // changes nothing. `removed` holds the registered ids, `present` the
+        // same in the caller's order for the pool.
+        let mut removed: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        removed
+            .try_reserve(ids.len())
+            .map_err(|error| FiggyError::StateAllocationFailed {
+                resource: "column batch removal ids",
+                reason: error.to_string(),
+            })?;
+        let mut present: Vec<&str> = Vec::new();
+        present.try_reserve_exact(ids.len()).map_err(|error| {
+            FiggyError::StateAllocationFailed {
+                resource: "column batch removal ids",
+                reason: error.to_string(),
+            }
+        })?;
+        let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        seen.try_reserve(ids.len())
+            .map_err(|error| FiggyError::StateAllocationFailed {
+                resource: "column batch removal ids",
+                reason: error.to_string(),
+            })?;
+        for &id in ids {
+            if !seen.insert(id) {
+                return Err(crate::AllocError::DuplicateId(id.to_owned()).into());
+            }
+            if self.streaming_sources.contains_key(id) {
+                return Err(FiggyError::ColumnNotResident { id: id.to_owned() });
+            }
+            if self.pool.slot(id).is_none() {
+                continue;
+            }
+            if self.pool.is_member_column(id) || self.monotonic.owns_column(id) {
+                return Err(FiggyError::ReservedColumnId { id: id.to_owned() });
+            }
+            removed.insert(id);
+            present.push(id);
+        }
+        drop(seen);
+        if present.is_empty() {
+            return Ok(0);
+        }
+        let references = |series: &SeriesConfig| {
+            let mut found = false;
+            visit_series_columns(series, &mut |column| found |= removed.contains(column));
+            found
+        };
+        let dropped = |series: &SeriesConfig| series.monotonic().is_none() && references(series);
+
+        let active_plan = match self.picker.active.as_ref() {
+            Some(active) => {
+                let state =
+                    self.chart_states
+                        .get(&active.chart_id)
+                        .ok_or(FiggyError::UnknownChart {
+                            id: active.chart_id,
+                        })?;
+                if state.series.iter().any(&references) {
+                    let candidate = series_after_column_removal(&state.series, dropped)?;
+                    Some((
+                        active.chart_id,
+                        PickChartPlan::for_active_layer_in(&self.pool, &state.config, &candidate)?,
+                    ))
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
+        let removal = self.prepare_columns_removal(references, None)?;
+        let inner = self.pool.begin_remove_columns(&present)?;
+        let picker = if let Some((chart_id, plan)) = active_plan {
+            self.picker
+                .prepare_active_pool_mutation(inner.pool(), chart_id, plan, &[])?
+        } else {
+            None
+        };
+        inner.commit();
+        removal.publish(&mut self.chart_states, &mut self.visual_revision, dropped);
+        if let Some(picker) = picker {
+            picker.commit();
+        }
+        self.pending_defrag = true;
+        for id in &present {
+            self.stream_revision_lineage.remove(*id);
+        }
+        Ok(present.len())
     }
 
     /// The revision of column `id`: a streamed source's declared revision, or
@@ -419,7 +529,7 @@ impl Renderer {
     where
         F: FnOnce(&ColumnPool) -> Result<(Config, Vec<SeriesConfig>)>,
     {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         for (id, source) in uploads {
             match source {
                 BatchSource::Column(_) => self.reject_streamed_id(id)?,
@@ -562,7 +672,7 @@ impl Renderer {
         id: impl Into<ColumnId>,
         source: &dyn ColumnSource,
     ) -> Result<ColumnHandle> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let id = id.into();
         if self.pool.slot(&id).is_some() {
             return Err(data_render::AllocError::DuplicateId(id).into());
@@ -584,7 +694,7 @@ impl Renderer {
         id: impl Into<ColumnId>,
         source: &dyn HiLoColumnSource,
     ) -> Result<ColumnHandle> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let id = id.into();
         if self.pool.slot(&id).is_some() {
             return Err(data_render::AllocError::DuplicateId(id).into());
@@ -625,7 +735,7 @@ impl Renderer {
         &mut self,
         columns: &[(&str, &dyn ColumnSource)],
     ) -> Result<()> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         for (id, _) in columns {
             self.reject_streamed_id(id)?;
         }
@@ -683,7 +793,7 @@ impl Renderer {
         id: impl Into<ColumnId>,
         source: &dyn ColumnSource,
     ) -> Result<RendererColumnUpsert<'_>> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let id = id.into();
         self.reject_streamed_id(&id)?;
         let invalidation = self.prepare_column_invalidation(&id)?;
@@ -728,7 +838,7 @@ impl Renderer {
         id: impl Into<ColumnId>,
         source: &dyn HiLoColumnSource,
     ) -> Result<RendererColumnUpsert<'_>> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         let id = id.into();
         self.reject_streamed_id(&id)?;
         let invalidation = self.prepare_column_invalidation(&id)?;
@@ -774,7 +884,7 @@ impl Renderer {
         encoding: crate::StreamEncoding,
         expected_revision: Option<u64>,
     ) -> Result<ColumnUpload> {
-        self.health.check()?;
+        self.check_device()?;
         let id = id.into();
         self.reject_streamed_id(&id)?;
         self.check_upload_revision(&id, expected_revision)?;
@@ -785,7 +895,7 @@ impl Renderer {
         )?;
         // The staging buffer was created on this device; an error scope that
         // caught a failure is reported here.
-        self.health.check()?;
+        self.check_device()?;
         Ok(ColumnUpload {
             id,
             staging,
@@ -812,7 +922,7 @@ impl Renderer {
         &mut self,
         upload: ColumnUpload,
     ) -> Result<ColumnHandle> {
-        self.health.check()?;
+        self.check_device_and_pool()?;
         self.check_column_upload(&upload)?;
         let ColumnUpload { id, staging, .. } = upload;
         let health = self.health.clone();

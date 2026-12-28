@@ -23,14 +23,16 @@ pub mod annotation;
 pub mod layer;
 pub use annotation::{
     Anchor, AnchorKind, Annotation, AnnotationAxis, AnnotationElement, AnnotationHandle,
-    AnnotationKind, AnnotationLineStyle, AnnotationSpace, ArrowStyle, AxisMap, AxisSpace, BoxStyle,
-    MeasuredText, NoteAlign, PixelSpace, ShapeStyle,
+    AnnotationKind, AnnotationLineStyle, AnnotationSpace, ArrowHead, ArrowStyle, AxisMap,
+    AxisSpace, BoxStyle, MeasuredText, NoteAlign, PixelSpace, ShapeArea, ShapeStyle,
+    TableAnnotation, TableLine, TableMetrics, TableStyle,
 };
 pub use layer::{
-    AnnotationLayer, CellRef, InsetAnchor, InsetMarker, LayerRef, OverlayLayer, Subplot,
-    SubplotTextScale,
+    AnnotationLayer, CellRef, DockSide, InsetAnchor, InsetMarker, LayerRef, OverlayLayer, Subplot,
+    SubplotTextScale, TrackDock,
 };
 pub mod format;
+pub mod genomic;
 /// The renderer's machinery, not a host API (#496).
 #[doc(hidden)]
 pub mod internal;
@@ -39,6 +41,8 @@ pub(crate) use internal::{chrome, sink};
 pub mod layout;
 pub mod legend;
 pub mod line;
+#[cfg(feature = "map")]
+pub mod map;
 pub mod monotonic;
 pub mod preset;
 pub mod probability;
@@ -46,6 +50,7 @@ pub mod radial;
 pub mod resize;
 pub mod rule;
 pub mod select;
+pub mod size_legend;
 pub mod text;
 pub mod tick;
 pub use rule::RuleKind;
@@ -67,15 +72,15 @@ pub use config::{
 pub use data::ColumnId;
 pub use data_config::{
     BarGroups, BoxPlotSeriesLabels, BoxSeries, CategoryBarSeries, CategoryBarSeriesLabels,
-    DataBarBinStyleConfig, DataBarStyleOverride, DataErrorBarPointStyleConfig,
+    ChannelImageSeries, DataBarBinStyleConfig, DataBarStyleOverride, DataErrorBarPointStyleConfig,
     DataErrorBarPointStyleOverride, DataErrorBarStyleConfig, DataLineStyleConfig, DataRenderType,
     DataScatterPointStyleConfig, DataScatterPointStyleOverride, DataScatterStyleConfig, ErrorBars,
-    ErrorRef, FieldSeries, HistogramSeries, LineFill, LineInterpolation, LineOffsets,
-    MAX_CONTOUR_LABEL_ANCHORS, MAX_CONTOUR_LEVELS, ParallelSeries, PointColorMap, PointSizeMap,
-    RadarPolygonSeries, RadarSeriesLabels, RangeBarSeries, RgbImageSeries, ScatterShape,
-    SeriesConfig, SeriesRef, SizeScale, StreamlineArrows, StreamlineSeries, TernarySeries,
-    VectorColorMap, VectorComponents, VectorPivot, VectorScale, VectorSeries, VectorStyle,
-    XySeries,
+    ErrorRef, FieldProjection, FieldSeries, HistogramSeries, ImageChannel, LineFill,
+    LineInterpolation, LineOffsets, MAX_CONTOUR_LABEL_ANCHORS, MAX_CONTOUR_LEVELS, ParallelSeries,
+    PointColorMap, PointSizeMap, RadarPolygonSeries, RadarSeriesLabels, RangeBarSeries,
+    RgbImageSeries, ScatterShape, SeriesConfig, SeriesRef, SizeScale, StreamlineArrows,
+    StreamlineSeries, TernarySeries, VectorColorMap, VectorComponents, VectorPivot, VectorScale,
+    VectorSeries, VectorStyle, XySeries,
 };
 pub use drag::Draggable;
 pub use preset::{AxisPreset, ColorCycle};
@@ -87,10 +92,10 @@ pub use select::{
     OverlayLegendElement, OverlayXAxisElement, OverlayXAxisLabelElement, OverlayXAxisTitleElement,
     Selectable, SelectionBox, SelectionGeometry, SelectionOutline, SubplotElement,
 };
-pub use text::{MeasureText, TextAlign, TextExtents};
+pub use text::{MeasureText, SwatchOutline, TextAlign, TextExtents};
 
 pub mod material;
-pub use material::Material;
+pub use material::{FillPattern, FillPatternKind, Material};
 
 pub use categorical::CategoricalChart;
 pub use radial::{
@@ -117,16 +122,24 @@ pub mod boxplot {
     #[deprecated(note = "renamed to `box_plot::BoxPlotTarget`")]
     pub type BoxPlotTarget = crate::box_plot::BoxPlotTarget;
 }
+pub mod cartoon;
 pub mod energy_levels;
 pub mod feynman;
+pub mod fish;
+pub mod hierarchy;
 /// The series, selection and style types of the legacy chart documents,
 /// kept as readers for documents written before 0.13 (#496).
 pub mod legacy;
+pub mod molecule;
+pub mod network;
 pub mod parallel;
 pub mod polar;
+pub mod polygon;
+pub mod ribbon;
 pub mod ternary;
 pub mod tri_mesh;
 pub mod view3d;
+pub use cartoon::{CartoonColor, CartoonHelix, CartoonSeries, CartoonStyle, SecondaryStructure};
 pub use energy_levels::{
     EnergyLevel, EnergyLevelSeries, EnergyLevelStyle, IonizationLimit, LabelPart, LevelLabelSide,
     LevelRole, LevelStrokeStyle, LevelView, SpectralColors, Transition, TransitionArrowStyle,
@@ -137,10 +150,24 @@ pub use feynman::{
     FeynmanVertex, MomentumArrow, MomentumSide, ParticleLine, Propagator, TimeDirection,
     VertexMarker, VertexRole, Wiggle,
 };
+pub use fish::{FishLayout, FishSeries};
+pub use hierarchy::{
+    TreeAxis, TreeColors, TreeDepth, TreeNodeSet, TreeNodes, TreeSeries, TreeShape,
+};
+pub use molecule::{
+    MoleculeBonds, MoleculeColor, MoleculeRepresentation, MoleculeSeries, MoleculeStyle,
+};
+pub use network::{EdgeHead, EdgeSeries};
 pub use parallel::{ParallelAxis, ParallelOptions};
 pub use polar::{
     AngleMap, AngleUnit, GridShape, MAX_POLAR_ARC_PIECES, PolarGeometry, PolarInterpolation,
     PolarOptions,
+};
+pub use polygon::{PolygonCategory, PolygonColor, PolygonOutline, PolygonSeries};
+pub use ribbon::{
+    ArcSide, ChordLayout, FlowColor, FlowLayout, FlowNode, FlowPart, MAX_RIBBON_STROKE_WIDTH,
+    RibbonAxis, RibbonEnd, RibbonFlow, RibbonLane, RibbonMode, RibbonOutline, RibbonSeries,
+    SankeyLayout,
 };
 pub use tri_mesh::{MeshValueLocation, MeshValues, TriMeshSeries};
 pub mod radar;

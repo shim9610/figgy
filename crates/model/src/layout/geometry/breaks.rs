@@ -9,6 +9,24 @@ pub(crate) const LOG_RANGE_FALLBACK_MIN: f64 = 1.0e-12;
 /// a probability range (#209): 0.1 % to 99.9 %.
 pub(crate) const PROBABILITY_RANGE_FALLBACK: (f64, f64) = (0.001, 0.999);
 
+/// The range a Web Mercator axis falls back to where its stored range is
+/// not a latitude range inside the square world (#699): ±85°.
+pub(crate) const MERCATOR_RANGE_FALLBACK: (f64, f64) = (-85.0, 85.0);
+
+/// A Web Mercator axis range the renderer, the ticks and the annotation
+/// space can place values in (#699): both ends within
+/// ±[`AxisScale::MERCATOR_MAX_LATITUDE`] and ordered, else
+/// `MERCATOR_RANGE_FALLBACK`. Validation refuses such a range on a drawn
+/// chart; this keeps the paths that read an unvalidated range finite.
+pub fn guarded_mercator_range(min: f64, max: f64) -> (f64, f64) {
+    let inside = |v: f64| v.is_finite() && v.abs() <= AxisScale::MERCATOR_MAX_LATITUDE;
+    if inside(min) && inside(max) && min < max {
+        (min, max)
+    } else {
+        MERCATOR_RANGE_FALLBACK
+    }
+}
+
 /// A probability axis range the renderer, the ticks and the annotation space
 /// can place values in: both ends strictly inside `(0, 1)` and ordered, else
 /// `PROBABILITY_RANGE_FALLBACK`. Validation refuses such a range on a drawn
@@ -23,13 +41,15 @@ pub fn guarded_probability_range(min: f64, max: f64) -> (f64, f64) {
 }
 
 /// The range of `axis` its scale can place values in: as stored on a linear
-/// axis, [`guarded_log_range`] on a logarithmic one and
-/// [`guarded_probability_range`] on a probability one.
+/// axis, [`guarded_log_range`] on a logarithmic one,
+/// [`guarded_probability_range`] on a probability one and
+/// [`guarded_mercator_range`] on a Web Mercator one.
 fn guarded_axis_range(axis: &AxisOptions) -> (f64, f64) {
     match axis.scale {
         AxisScale::Linear => (axis.min, axis.max),
         AxisScale::Logarithmic => guarded_log_range(axis.min, axis.max),
         AxisScale::Probability(_) => guarded_probability_range(axis.min, axis.max),
+        AxisScale::WebMercator => guarded_mercator_range(axis.min, axis.max),
     }
 }
 
@@ -98,7 +118,7 @@ pub(super) fn raw_axis_t(value: f64, axis: &AxisOptions) -> Option<f64> {
 fn value_at_raw_t(t: f64, axis: &AxisOptions) -> Option<f64> {
     let v = match axis.scale {
         AxisScale::Linear => axis.min + t * (axis.max - axis.min),
-        AxisScale::Logarithmic | AxisScale::Probability(_) => {
+        AxisScale::Logarithmic | AxisScale::Probability(_) | AxisScale::WebMercator => {
             let (min, max) = guarded_axis_range(axis);
             let (low, high) = (axis.scale.forward(min)?, axis.scale.forward(max)?);
             axis.scale.inverse(low + t * (high - low))?
@@ -546,6 +566,122 @@ mod break_map_tests {
         assert!(!majors.iter().any(|v| *v > 0.25 && *v < 19.6), "{majors:?}");
         // Sized by value, the axis walks one grid.
         assert!(crate::tick::piece_ticks(&axis(-0.15, 25.2, &[(0.25, 19.6)], 0.04)).is_none());
+    }
+
+    // #831: a cut sets the tick interval of the piece above it; the other
+    // pieces plan their own, and an axis without one keeps one grid.
+    #[test]
+    fn a_cut_sets_the_tick_interval_of_the_piece_above_it() {
+        let mut a = axis(0.0, 1000.0, &[(10.0, 500.0)], 0.04);
+        a.major_spacing = 2.0;
+        assert!(crate::tick::piece_ticks(&a).is_none());
+        a.breaks.as_mut().unwrap().ranges[0].interval_after = Some(100.0);
+        let (pieces, count) = crate::tick::piece_ticks(&a).expect("pieces of their own");
+        assert_eq!(count, 2);
+        assert_eq!(pieces[0].spacing, 2.0, "{:?}", &pieces[..count]);
+        assert_eq!(pieces[1].spacing, 100.0, "{:?}", &pieces[..count]);
+        let majors: Vec<f64> = crate::tick::major_ticks(&a).collect();
+        assert_eq!(
+            majors,
+            vec![
+                0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 500.0, 600.0, 700.0, 800.0, 900.0, 1000.0
+            ]
+        );
+        // An interval the piece cannot walk falls back to a nice step of
+        // its own.
+        a.breaks.as_mut().unwrap().ranges[0].interval_after = Some(-1.0);
+        let (pieces, count) = crate::tick::piece_ticks(&a).expect("pieces of their own");
+        assert!(
+            pieces[1].spacing > 2.0 && pieces[1].spacing <= 500.0,
+            "{:?}",
+            &pieces[..count]
+        );
+        // An inverted axis, and a cut written high to low, pair the interval with the same piece.
+        let mut r = axis(0.0, 1000.0, &[(500.0, 10.0)], 0.04);
+        r.inverted = true;
+        r.major_spacing = 2.0;
+        r.breaks.as_mut().unwrap().ranges[0].interval_after = Some(100.0);
+        let majors: Vec<f64> = crate::tick::major_ticks(&r).collect();
+        assert!(
+            majors.contains(&600.0) && majors.contains(&4.0),
+            "{majors:?}"
+        );
+        assert!(!majors.contains(&502.0), "{majors:?}");
+        // A cut moved wholly below the range (a zoom) is dropped from the
+        // map: its interval is not the lowest piece's.
+        let mut z = axis(20.0, 1000.0, &[(1.0, 10.0), (100.0, 500.0)], 0.04);
+        z.major_spacing = 20.0;
+        z.breaks.as_mut().unwrap().ranges[0].interval_after = Some(7.0);
+        z.breaks.as_mut().unwrap().ranges[1].interval_after = Some(100.0);
+        let (pieces, count) = crate::tick::piece_ticks(&z).expect("pieces of their own");
+        assert_eq!(count, 2);
+        assert_eq!(pieces[0].spacing, 20.0, "{:?}", &pieces[..count]);
+    }
+
+    // #938: a cut sets the minor count of the piece above it; the lowest
+    // piece keeps the axis' count, and an axis whose cuts set none draws
+    // the minors it drew before, also with pieces of their own.
+    #[test]
+    fn a_cut_sets_the_minor_count_of_the_piece_above_it() {
+        let minors =
+            |a: &crate::config::AxisOptions| crate::internal::chrome::minor_tick_values_of(a, None);
+        // A control at 0 alone below the cut, doses from 10 up.
+        let mut a = axis(-1.0, 100.0, &[(1.0, 10.0)], 0.04);
+        a.major_spacing = 10.0;
+        a.minor_count = 4;
+        let before = minors(&a);
+        assert!(before.iter().any(|v| *v < 1.0) && before.iter().any(|v| *v > 10.0));
+        // Unset counts change nothing, nor does a count equal to the axis'.
+        a.breaks.as_mut().unwrap().ranges[0].minor_count_after = Some(4);
+        assert_eq!(minors(&a), before);
+        // No minors below the cut; four per major above it.
+        a.minor_count = 0;
+        let after = minors(&a);
+        assert!(!after.iter().any(|v| *v < 1.0), "{after:?}");
+        assert_eq!(
+            after,
+            before
+                .iter()
+                .copied()
+                .filter(|v| *v > 10.0)
+                .collect::<Vec<_>>()
+        );
+        assert!(!after.is_empty());
+        // The other way round: minors below the cut only, and a cut whose
+        // count is 0 on an axis that draws them.
+        a.minor_count = 4;
+        a.breaks.as_mut().unwrap().ranges[0].minor_count_after = Some(0);
+        let below = minors(&a);
+        assert_eq!(
+            below,
+            before
+                .iter()
+                .copied()
+                .filter(|v| *v < 1.0)
+                .collect::<Vec<_>>()
+        );
+        // Pieces with intervals of their own (#831) take the counts too.
+        a.breaks.as_mut().unwrap().ranges[0].interval_after = Some(20.0);
+        a.breaks.as_mut().unwrap().ranges[0].minor_count_after = Some(1);
+        let own = minors(&a);
+        assert!(own.contains(&30.0) && !own.contains(&20.0), "{own:?}");
+        assert!(!own.contains(&25.0), "{own:?}");
+        // The pairing follows the value on an inverted axis.
+        let mut r = a.clone();
+        r.inverted = true;
+        assert_eq!(minors(&r), own);
+        // A cut moved wholly below the range (a zoom) is dropped from the
+        // map and leaves the lowest piece the axis' count.
+        let mut z = axis(20.0, 100.0, &[(1.0, 10.0), (40.0, 60.0)], 0.04);
+        z.major_spacing = 10.0;
+        z.minor_count = 0;
+        z.breaks.as_mut().unwrap().ranges[0].minor_count_after = Some(4);
+        assert!(minors(&z).is_empty(), "{:?}", minors(&z));
+        // A cut whose top is just inside the range stays in the map and
+        // keeps its count for the piece above it.
+        z.min = 10.0 - 1e-12;
+        z.minor_count = 0;
+        assert!(!minors(&z).is_empty(), "a cut just inside lost its count");
     }
 
     #[test]

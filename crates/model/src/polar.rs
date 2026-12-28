@@ -437,11 +437,33 @@ impl PolarOptions {
     /// A categorical axis with `n` categories puts category `i` at `i / n`
     /// of the full turn from `zero_angle_degrees`, or at `i / n` of the
     /// sector from its start; its window is then `[0, n]` in category
-    /// values.
+    /// values. A genomic axis (#645) winds its drawn extent likewise: the
+    /// drawn segments and the gap after each, the last included.
     pub fn angle_map(&self, angle_axis: &AxisOptions) -> AngleMap {
         let zero = self.zero_angle_degrees.to_radians();
         let unit = self.angle_unit.radians_per_unit();
         let direction = self.direction();
+        // A genomic angle axis (#645) winds its drawn extent, the gap after
+        // the last segment included, once round the circle or the sector.
+        if let Some(extent) = angle_axis
+            .genomic
+            .as_ref()
+            .map(|genomic| genomic.layout().extent())
+            .filter(|extent| extent.is_finite() && *extent > 0.0)
+        {
+            return match self.sector {
+                None => AngleMap {
+                    zero_radians: zero,
+                    radians_per_value: direction * std::f64::consts::TAU / extent,
+                    window: None,
+                },
+                Some([start, end]) => AngleMap {
+                    zero_radians: zero + direction * start * unit,
+                    radians_per_value: direction * (end - start) * unit / extent,
+                    window: Some([0.0, extent]),
+                },
+            };
+        }
         match angle_axis.category_count() {
             None => AngleMap {
                 zero_radians: zero,
@@ -547,6 +569,19 @@ impl Config {
             area.y as f32 + area.height as f32 * 0.5,
         ];
         let half = (area.width.min(area.height) as f32) * 0.5;
+        // The rings docked outside this chart (#666) stand between its ring
+        // and its angle labels.
+        let radius = (half - self.polar_label_band() - self.docked_ring_band()).max(0.0);
+        Some(PolarGeometry {
+            center,
+            radius,
+            inner_radius: radius * self.polar_inner_fraction(),
+        })
+    }
+
+    /// The band of angular tick marks and labels a polar chart keeps
+    /// inside its data area round its ring, in logical pixels.
+    pub(crate) fn polar_label_band(&self) -> f32 {
         let axis = &self.bottom_x;
         let labels = &axis.label_style;
         // One band of angular tick labels fits inside the data area on every
@@ -557,18 +592,12 @@ impl Config {
         // third of one as clearance (6 px at the default 18 px); without them,
         // a ninth of the font size (2 px at 18 px).
         let font_size = labels.font_size.max(0.0);
-        let band = axis.major_tick_length.max(0.0)
+        axis.major_tick_length.max(0.0)
             + if labels.visible && labels.label_visible {
                 font_size * 1.4 + font_size / 3.0
             } else {
                 font_size / 9.0
-            };
-        let radius = (half - band).max(0.0);
-        Some(PolarGeometry {
-            center,
-            radius,
-            inner_radius: radius * self.polar()?.inner_radius_fraction,
-        })
+            }
     }
 
     /// Validate `polar` against the axes it reads; `None` always passes.

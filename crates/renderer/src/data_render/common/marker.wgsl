@@ -3,15 +3,32 @@
 // nothing a marker draws lies outside `visual_shape_radius + QUAD_MARGIN_PX`
 // on either axis.
 const QUAD_MARGIN_PX: f32 = 2.0;
-// Half-width of the ~1.5 px contour stroke (outline shapes and Cross).
+// Half-width of the default 1.5 px contour stroke (outline shapes, plus,
+// cross and tick) in logical pixels. A draw strokes at its own half-width,
+// this times the display or export scale or the series' `outline_width`
+// (#821, #822); the constant is the floor of a filled plus's arm.
 const STROKE_HALF_PX: f32 = 0.75;
+// Least anti-aliasing width of a marker's coverage, in pixels: each marker
+// fragment takes `max(fwidth(d), MARKER_AA_MIN_PX)`. A real edge of the
+// pixel-space distance moves about 1 px per pixel, so the floor acts only
+// where the derivative is degenerate: coarse derivatives (one difference per
+// 2x2 block) read exactly zero across a crease of the distance, such as a
+// square's diagonal, and `smoothstep` with equal edges is undefined, which
+// SwiftShader draws as no coverage (#751).
+const MARKER_AA_MIN_PX: f32 = 0.5;
 
 const MARKER_PI: f32 = 3.14159265359;
 const MARKER_HALF_PI: f32 = 1.57079632679;
 const STAR_INNER_RATIO: f32 = 0.5;
 
 fn shape_is_filled(shape_id: u32) -> bool {
-    return (shape_id >= 5u && shape_id <= 8u) || shape_id >= 17u;
+    return (shape_id >= 5u && shape_id <= 8u) || (shape_id >= 17u && shape_id <= 25u);
+}
+
+/// Whether the base shape has an inside a ground fills: not the plus, the
+/// cross or the tick, whose distance is to their strokes.
+fn shape_is_closed(base: u32) -> bool {
+    return base != 4u && base != 8u && base != 13u;
 }
 
 fn base_shape_id(shape_id: u32) -> u32 {
@@ -37,6 +54,7 @@ fn base_shape_id(shape_id: u32) -> u32 {
         case 23u: { return 10u; } // HexagonFilled
         case 24u: { return 11u; } // OctagonFilled
         case 25u: { return 12u; } // StarFilled
+        case 26u: { return 13u; } // Tick
         default: { return shape_id; }
     }
 }
@@ -185,6 +203,9 @@ fn shape_distance(base: u32, p: vec2<f32>, r: f32, filled: bool) -> f32 {
         case 9u: { d = sd_regular_polygon(p, 5u, r, MARKER_HALF_PI); }
         case 10u: { d = sd_regular_polygon(p, 6u, r, MARKER_HALF_PI); }
         case 11u: { d = sd_regular_polygon(p, 8u, r, MARKER_HALF_PI); }
+        case 13u: { // Tick: an upright stroke of the marker's height (#821)
+            d = sd_segment(p, vec2<f32>(0.0, -r), vec2<f32>(0.0, r));
+        }
         default: { // 12u: Star
             d = sd_star(p, r);
         }
@@ -192,13 +213,66 @@ fn shape_distance(base: u32, p: vec2<f32>, r: f32, filled: bool) -> f32 {
     return d;
 }
 
+/// The quad margin of a marker stroked at half-width `half` pixels: the
+/// stroke and its anti-aliasing reach `half + 1.25` past the contour, and
+/// never less than `QUAD_MARGIN_PX`, which the default stroke at 1x fills
+/// exactly.
+fn marker_quad_margin(half: f32) -> f32 {
+    return max(QUAD_MARGIN_PX, half + 1.25);
+}
+
 /// The coverage edge of a marker at shape distance `d`: a filled marker
-/// covers `d < 0`; an outline (and an open plus or cross) is a stroke of
-/// half-width `STROKE_HALF_PX` centred on `d == 0`. A fragment draws where
+/// covers `d < 0`; an outline (and an open plus, cross or tick) is a stroke
+/// of half-width `half` pixels centred on `d == 0`. A fragment draws where
 /// this is below its anti-aliasing width, and the picker's hit distance is
-/// `max(marker_edge(d, filled), 0)`.
-fn marker_edge(d: f32, filled: bool) -> f32 {
-    return select(abs(d) - STROKE_HALF_PX, d, filled);
+/// `max(marker_edge(d, filled, half), 0)`.
+fn marker_edge(d: f32, filled: bool, half: f32) -> f32 {
+    return select(abs(d) - half, d, filled);
+}
+
+/// The hit edge of a marker that may carry an outline over its fill (#821):
+/// a filled shape with an outline reaches `half` past its contour.
+fn marker_hit_edge(d: f32, filled: bool, outlined: bool, half: f32) -> f32 {
+    if (filled && outlined) {
+        return d - half;
+    }
+    return marker_edge(d, filled, half);
+}
+
+/// `MarkerPaint::flags` bits (#821): a filled shape draws its outline; the
+/// outline has a colour of its own (otherwise the point's).
+const MARKER_OUTLINED: u32 = 1u;
+const MARKER_OUTLINE_COLOR: u32 = 2u;
+
+/// A marker's colours, premultiplied, and its stroke (#821, #822): the
+/// point's colour, the outline's, the ground under an open shape's outline
+/// (transparent for none), the stroke's half-width in pixels and the
+/// `MARKER_*` flags.
+struct MarkerPaint {
+    fill: vec4<f32>,
+    outline: vec4<f32>,
+    ground: vec4<f32>,
+    half: f32,
+    flags: u32,
+};
+
+/// A marker's colour at shape distance `d` with anti-aliasing width `aa`,
+/// composited from one distance in one fragment, so an outline over its own
+/// fill leaves no seam: a filled shape's fill, an open shape's ground, and
+/// the outline stroke over either. A filled shape without an outline and an
+/// open shape without a ground draw as they always have.
+fn marker_paint(d: f32, aa: f32, base: u32, filled: bool, paint: MarkerPaint) -> vec4<f32> {
+    let outline = select(paint.fill, paint.outline, (paint.flags & MARKER_OUTLINE_COLOR) != 0u);
+    let inside = 1.0 - smoothstep(-aa, aa, d);
+    let stroke = 1.0 - smoothstep(-aa, aa, abs(d) - paint.half);
+    if (filled) {
+        if ((paint.flags & MARKER_OUTLINED) == 0u) {
+            return paint.fill * inside;
+        }
+        return outline * stroke + paint.fill * (inside * (1.0 - stroke));
+    }
+    let ground = select(vec4<f32>(0.0), paint.ground, shape_is_closed(base));
+    return outline * stroke + ground * (inside * (1.0 - stroke));
 }
 
 /// The marker radius for a size-map value `sv` (a hi/lo pair) over the

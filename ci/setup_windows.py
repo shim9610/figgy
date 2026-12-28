@@ -27,6 +27,9 @@ def main():
         "cf658aacf070d3045e31b8f1f8a696c2945f37c1095019481ef7c513368db3b4",
         ["bin/x64/dxcompiler.dll", "bin/x64/dxil.dll"], destination,
     )
+    # WARP stays at 1.0.20: 1.0.22 draws no ink for a line under the
+    # milkyway theme on log and broken axes (theme_matrix, run 52166629588).
+    # That is being looked into; going back is not a fix for it.
     extract_verified(
         "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.warp/"
         "1.0.20/microsoft.direct3d.warp.1.0.20.nupkg",

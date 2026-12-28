@@ -216,10 +216,14 @@ fn upload_phase(
 ) -> Result<GpuPhaseChunk, PackUploadError> {
     let row_count = phase.chunk.rows.len();
     let source_runs = runs_from_rows(&phase.chunk.rows)?;
+    // Each column's header (#630) and its pairs.
     let mut pair_bytes = 0u64;
     for column in &phase.chunk.columns {
         pair_bytes = pair_bytes
             .checked_add(column.len() as u64)
+            .and_then(|bytes| {
+                bytes.checked_add(crate::data_render::column_pool::COLUMN_HEADER_BYTES)
+            })
             .ok_or(PackReject::WorkingSetExceeded)?;
     }
     let total = pair_bytes;
@@ -268,11 +272,19 @@ fn upload_phase(
             len,
             encoding: SourceEncoding::HiLoF32,
         };
+        // The header every pool column carries (#630): pairs, `len` values.
+        queue.write_buffer(
+            &work,
+            offset,
+            &crate::streaming_upload::stream_column_header(len),
+        );
+        offset += crate::data_render::column_pool::COLUMN_HEADER_BYTES;
         queue.write_buffer(&work, offset, bytes);
         columns.push(UploadedColumn {
             range,
             offset_bytes: offset,
             pair_bytes: bytes.len() as u64,
+            first: 0,
             statistics: None,
         });
         ranges.push(range);
@@ -816,6 +828,8 @@ impl AxisProjection {
             // A streamed series on a probability axis is refused (rule 8,
             // #209): no residency projection.
             AxisScale::Probability(_) => return None,
+            // Likewise a Web Mercator axis (rule 8, #699).
+            AxisScale::WebMercator => return None,
             // #551: a variant this renderer does not know; covered by
             // `AxisScale::ALL`. No residency projection.
             _ => return None,
@@ -979,6 +993,7 @@ mod tests {
             },
             offset_bytes: column * len * 8,
             pair_bytes: len * 8,
+            first: 0,
             statistics: None,
         })
     }
@@ -1180,6 +1195,7 @@ mod tests {
             },
             offset_bytes: column * 8,
             pair_bytes: 8,
+            first: 0,
             statistics: None,
         });
         let packed = pack_visible_chunk(

@@ -10,6 +10,7 @@
 
 use super::*;
 use crate::{EnergyLevelSeries, energy_levels::PickedRow};
+#[cfg(feature = "energy_levels")]
 use model::internal::energy_levels::LevelPlacement;
 
 /// One energy-level series' raster in the scratch cache
@@ -106,20 +107,28 @@ pub(crate) fn emit_energy_levels(
     scale: f32,
     sink: &mut dyn crate::sink::Sink,
 ) {
-    let space = logical_space(config, valid_scale(scale));
-    let placement = LevelPlacement {
-        space: &space,
-        categories: config.bottom_x.categories.as_deref().unwrap_or(&[]),
-        view: levels.show,
-        colorbar: config.colorbar.as_ref(),
-        picked,
-    };
-    let policy = crate::text_render::FontPolicy::for_style(&config.draw_style);
-    let measure = crate::text_render::CpuTextMeasure::with_policy(policy);
-    placement.emit(records, &levels.style, &measure, sink);
+    // A build without the `energy_levels` feature refuses the series at
+    // validation, so there is nothing to draw (#620).
+    #[cfg(not(feature = "energy_levels"))]
+    let _ = (config, levels, records, picked, scale, sink);
+    #[cfg(feature = "energy_levels")]
+    {
+        let space = logical_space(config, valid_scale(scale));
+        let placement = LevelPlacement {
+            space: &space,
+            categories: config.bottom_x.categories.as_deref().unwrap_or(&[]),
+            view: levels.show,
+            colorbar: config.colorbar.as_ref(),
+            picked,
+        };
+        let policy = crate::text_render::FontPolicy::for_style(&config.draw_style);
+        let measure = crate::text_render::CpuTextMeasure::with_policy(policy);
+        placement.emit(records, &levels.style, &measure, sink);
+    }
 }
 
 /// The part of the Feynman series `cfg` the panel's typed selection picks.
+#[cfg(feature = "feynman")]
 pub(crate) fn feynman_picked(config: &Config, cfg: &SeriesConfig) -> Option<crate::FeynmanHit> {
     use crate::FeynmanHit;
     use crate::config::PickedDataRef;
@@ -157,6 +166,7 @@ fn logical_space(config: &Config, scale: f32) -> model::annotation::PixelSpace {
 /// parts to `sink`, as [`emit_energy_levels`] does an energy-level series
 /// (#234): the vertices at their positions or the layout's, computed in the
 /// model's transient buffers and dropped.
+#[cfg_attr(not(feature = "feynman"), allow(unused_variables))]
 pub(crate) fn emit_feynman(
     config: &Config,
     cfg: &SeriesConfig,
@@ -167,9 +177,12 @@ pub(crate) fn emit_feynman(
     let space = logical_space(config, valid_scale(scale));
     let policy = crate::text_render::FontPolicy::for_style(&config.draw_style);
     let measure = crate::text_render::CpuTextMeasure::with_policy(policy);
-    diagram
-        .emit(&space, feynman_picked(config, cfg), &measure, sink)
-        .map_err(|error| feynman_error(&cfg.series_id, error))
+    crate::kind_call!(
+        "feynman",
+        (),
+        diagram.emit(&space, feynman_picked(config, cfg), &measure, sink)
+    )
+    .map_err(|error| feynman_error(&cfg.series_id, error))
 }
 
 /// The renderer error of a Feynman series' model error (its working memory

@@ -85,6 +85,21 @@ fn decode_png(bytes: &[u8]) -> RasterImage {
     }
 }
 
+/// Whether the written PNG `bytes` show the pixels of `expected`: equal
+/// alpha everywhere and equal colour where a pixel is not fully
+/// transparent. A transparent pixel's colour is the writer's choice: it
+/// takes a near kept colour so a smoothing viewer shows no dark rim (#828).
+fn shows_pixels(bytes: &[u8], expected: &RasterImage) -> bool {
+    let written = decode_png(bytes);
+    written.width == expected.width
+        && written.height == expected.height
+        && written
+            .rgba
+            .chunks_exact(4)
+            .zip(expected.rgba.chunks_exact(4))
+            .all(|(w, e)| w[3] == e[3] && (e[3] == 0 || w == e))
+}
+
 fn crop(image: &RasterImage, r: Rect) -> RasterImage {
     let mut rgba = Vec::with_capacity(r.width as usize * r.height as usize * 4);
     for y in r.y..r.y + r.height {
@@ -141,6 +156,12 @@ fn assert_composite(export: &RasterImage, images: &[(Rect, Vec<u8>)], context: &
                 continue;
             }
             let i = ((y * export.width + x) * 4) as usize;
+            if stack[top][3] == 0 {
+                // A transparent pixel's colour is the writer's (#828).
+                assert_eq!(export.rgba[i + 3], 0, "{context}: ({x}, {y}) is clear");
+                checked += 1;
+                continue;
+            }
             assert_eq!(
                 &export.rgba[i..i + 4],
                 stack[top],
@@ -303,6 +324,62 @@ fn every_catalogue_scene_reads_back_as_its_emitted_parts_within_budget() {
     eprintln!("{report}");
 }
 
+// A patterned series' legend swatch (#790) writes its pattern as paths in
+// the legend's text block: every kind, in the SVG and the PDF, reads back
+// as the parts the export was handed, at both scales.
+#[test]
+fn patterned_legend_swatches_read_back() {
+    use renderer::data_config::{CategoryBarSeries, DataRenderType};
+    use renderer::{FillPattern, FillPatternKind};
+    let gpu = gpu();
+    let mut r = renderer(&gpu);
+    let mut scene = scenes::build(&mut r, SceneKind::Categorical, BIG_DATA_POINTS).unwrap();
+    let mut kinds = FillPatternKind::ALL.iter().cycle();
+    let mut patterned = 0;
+    for s in &mut scene.series {
+        if let DataRenderType::CategoryBars(CategoryBarSeries { style, .. }) = &mut s.render_type {
+            let kind = *kinds.next().unwrap();
+            style.pattern = Some(FillPattern::new(kind).with_spacing(5.0));
+            patterned += 1;
+        }
+    }
+    assert!(patterned >= 2, "the scene has bars to pattern");
+    scenes::rebuild_legends(&mut scene.config, &scene.series);
+    let chart = Chart::new(scene.config.clone());
+    let plain_parts = {
+        let mut n = 0;
+        let mut plain = scene.series.clone();
+        for s in &mut plain {
+            if let DataRenderType::CategoryBars(CategoryBarSeries { style, .. }) =
+                &mut s.render_type
+            {
+                style.pattern = None;
+            }
+        }
+        let mut config = scene.config.clone();
+        scenes::rebuild_legends(&mut config, &plain);
+        written_document_parts(&Chart::new(config), &plain, 1.0, &mut |_| n += 1).unwrap();
+        n
+    };
+    let mut parts = 0;
+    written_document_parts(&chart, &scene.series, 1.0, &mut |_| parts += 1).unwrap();
+    assert!(
+        parts > plain_parts + 2 * patterned,
+        "the swatches add their pattern: {parts} parts, {plain_parts} plain"
+    );
+    for scale in SCALES {
+        check_document(
+            &mut r,
+            &format!("patterned swatches at {scale}x"),
+            &chart,
+            &scene.series,
+            &scene.monotonic,
+            scale,
+            0.0,
+        );
+    }
+}
+
 // The sketch stroker's curves and the Milkyway backdrop: a sketch stroke
 // reads back as a curve from near its segment's ends, with the sketch
 // width floor; the backdrop is an image of the panel under its chrome.
@@ -462,7 +539,7 @@ fn the_data_images_are_the_png_exports_pixels() {
             }
             for (rect, bytes) in &svg.images {
                 assert!(
-                    nested || *bytes == encode_png(&crop(&export, *rect)).unwrap(),
+                    nested || shows_pixels(bytes, &crop(&export, *rect)),
                     "{context}: the data image at {rect:?} is not the export's crop"
                 );
                 for y in rect.y..rect.y + rect.height {
@@ -598,7 +675,7 @@ fn a_dataless_series_is_written_between_the_gpu_data_and_the_value_labels() {
         let body = export(&mut r, &unlabelled, scale);
         let (rect, bytes) = &svg.images[0];
         assert!(
-            *bytes == encode_png(&crop(&body, *rect)).unwrap(),
+            shows_pixels(bytes, &crop(&body, *rect)),
             "{context}: the first image is the boxes without their labels"
         );
         let labels = decode_png(&svg.images[1].1);
@@ -1001,6 +1078,7 @@ fn radial_cases() -> Vec<(&'static str, RadialChart)> {
             text: renderer::text::RichText::plain("note", Color::BLACK, 14.0, ""),
             box_style: None,
             align: Default::default(),
+            angle_degrees: None,
         }));
     annotated.decorations.selected = Some(DecorationId::ChartTitle);
     vec![
@@ -1416,5 +1494,201 @@ fn a_scaled_subplot_exports_the_text_sizes_it_draws() {
             0.0,
             &format!("a scaled subplot at {export}x"),
         );
+    }
+}
+
+/// Where the export's pixels go on a page of `paper` for a chart of
+/// `natural` points (#904): uniformly scaled to fit and centred, or the
+/// whole page when the height follows the chart.
+fn paper_content(natural: [f32; 2], paper: renderer::PaperSize) -> ([f32; 2], [f32; 4]) {
+    let width = paper.width();
+    let Some(height) = paper.height() else {
+        let page = [width, width * natural[1] / natural[0]];
+        return (page, [0.0, 0.0, page[0], page[1]]);
+    };
+    let fit = (width / natural[0]).min(height / natural[1]);
+    let drawn = [natural[0] * fit, natural[1] * fit];
+    (
+        [width, height],
+        [
+            (width - drawn[0]) * 0.5,
+            (height - drawn[1]) * 0.5,
+            drawn[0],
+            drawn[1],
+        ],
+    )
+}
+
+fn near_page(a: [f32; 2], b: [f32; 2]) -> bool {
+    (a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3
+}
+
+/// The SVG after its `<svg>` element's start tag.
+fn svg_body(svg: &str) -> &str {
+    let start = svg.find("<svg ").unwrap();
+    &svg[start + svg[start..].find(">\n").unwrap()..]
+}
+
+// #904: a size on paper sets the PDF's MediaBox and the SVG's width and
+// height; the viewBox, the body and every part stay as they are. A paper of
+// another aspect centres the chart, scaled uniformly; the width alone
+// takes the chart's aspect. Millimetres are 72 / 25.4 points.
+#[test]
+fn a_paper_size_sets_the_page_and_keeps_the_drawing() {
+    let gpu = gpu();
+    let mut r = renderer(&gpu);
+    let scene = scenes::build(&mut r, SceneKind::Annotations, BIG_DATA_POINTS).unwrap();
+    let chart = Chart::new(scene.config.clone());
+    let logical = chart.config().document_area();
+    let natural = [logical.width as f32 * 0.75, logical.height as f32 * 0.75];
+    let mm = 72.0 / 25.4;
+    let papers = [
+        renderer::PaperSize::width_millimetres(85.0),
+        renderer::PaperSize::points(natural[0] * 2.0, natural[1] * 2.0),
+        renderer::PaperSize::millimetres(85.0, 200.0),
+        renderer::PaperSize::points(1000.0, 100.0),
+    ];
+    assert!((papers[0].width() - 85.0 * mm).abs() < 1e-3);
+    for scale in SCALES {
+        let options = renderer::ExportOptions::document(scale);
+        let source = renderer::ExportSource::chart(&chart, &scene.series);
+        let plain_svg = r.export_svg(source, options).block_on().unwrap();
+        let plain = svg_parts::read(&plain_svg);
+        let plain_pdf = pdf_structure::read(&r.export_pdf(source, options).block_on().unwrap());
+        let plain_parts = pdf_structure::content_parts(&plain_pdf, plain.size);
+        for paper in papers {
+            let context = format!("{paper:?} at {scale}x");
+            let (page, content) = paper_content(natural, paper);
+            let options = options.with_paper(paper);
+            let svg = r.export_svg(source, options).block_on().unwrap();
+            let file = svg_parts::read(&svg);
+            assert_eq!(file.size, plain.size, "{context}: viewBox");
+            assert!(near_page(file.page, page), "{context}: {:?}", file.page);
+            assert_eq!(svg_body(&svg), svg_body(&plain_svg), "{context}: SVG body");
+            assert_eq!(file.parts, plain.parts, "{context}");
+
+            let pdf = pdf_structure::read(&r.export_pdf(source, options).block_on().unwrap());
+            assert!(
+                near_page(pdf.page, page),
+                "{context}: MediaBox {:?}",
+                pdf.page
+            );
+            assert_eq!(
+                pdf_structure::content_parts_on(&pdf, plain.size, content),
+                plain_parts,
+                "{context}: PDF parts"
+            );
+        }
+    }
+    // A paper of the chart's own size in points writes the bytes of no
+    // paper at all.
+    let source = renderer::ExportSource::chart(&chart, &scene.series);
+    let options = renderer::ExportOptions::document(1.0);
+    let same = options.with_paper(renderer::PaperSize::points(natural[0], natural[1]));
+    assert_eq!(
+        r.export_svg(source, same).block_on().unwrap(),
+        r.export_svg(source, options).block_on().unwrap()
+    );
+    assert!(
+        r.export_pdf(source, same).block_on().unwrap()
+            == r.export_pdf(source, options).block_on().unwrap()
+    );
+    r.end_gpu_frame();
+}
+
+// #904: a paper side that is not finite or not above zero fails the
+// vector exports before anything is drawn; the raster exports do not read
+// the paper.
+#[test]
+fn an_invalid_paper_size_is_refused() {
+    let gpu = gpu();
+    let mut r = renderer(&gpu);
+    let scene = scenes::build(&mut r, SceneKind::Annotations, BIG_DATA_POINTS).unwrap();
+    let chart = Chart::new(scene.config.clone());
+    let source = renderer::ExportSource::chart(&chart, &scene.series);
+    for paper in [
+        renderer::PaperSize::points(0.0, 100.0),
+        renderer::PaperSize::points(100.0, -1.0),
+        renderer::PaperSize::millimetres(f32::NAN, 10.0),
+        renderer::PaperSize::width_points(f32::INFINITY),
+    ] {
+        let options = renderer::ExportOptions::document(1.0).with_paper(paper);
+        assert!(
+            matches!(
+                r.export_svg(source, options).block_on(),
+                Err(FiggyError::InvalidPaperSize { .. })
+            ),
+            "{paper:?}"
+        );
+        assert!(
+            matches!(
+                r.export_pdf(source, options).block_on(),
+                Err(FiggyError::InvalidPaperSize { .. })
+            ),
+            "{paper:?}"
+        );
+        assert!(r.export_rgba(source, options).block_on().is_ok());
+    }
+    r.end_gpu_frame();
+}
+
+// #904: a radial chart's SVG and PDF take the paper the same way.
+#[test]
+fn a_radial_chart_exports_on_paper() {
+    let gpu = gpu();
+    let mut rr =
+        harness::RadialHost::with_format(gpu.clone(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
+    let size = (800, 520);
+    let natural = [600.0, 390.0];
+    let chart = scenes::radial::radial_chart();
+    for scale in SCALES {
+        let options = renderer::ExportOptions::document(scale);
+        let plain_svg = rr
+            .radial_with(&chart)
+            .export_svg(size, options)
+            .block_on()
+            .unwrap();
+        let plain = svg_parts::read(&plain_svg);
+        let plain_pdf = pdf_structure::read(
+            &rr.radial_with(&chart)
+                .export_pdf(size, options)
+                .block_on()
+                .unwrap(),
+        );
+        let plain_parts = pdf_structure::content_parts(&plain_pdf, plain.size);
+        for paper in [
+            renderer::PaperSize::width_millimetres(40.0),
+            renderer::PaperSize::millimetres(60.0, 60.0),
+        ] {
+            let context = format!("{paper:?} at {scale}x");
+            let (page, content) = paper_content(natural, paper);
+            let options = options.with_paper(paper);
+            let svg = rr
+                .radial_with(&chart)
+                .export_svg(size, options)
+                .block_on()
+                .unwrap();
+            let file = svg_parts::read(&svg);
+            assert_eq!(file.size, plain.size, "{context}: viewBox");
+            assert!(near_page(file.page, page), "{context}: {:?}", file.page);
+            assert_eq!(svg_body(&svg), svg_body(&plain_svg), "{context}: SVG body");
+            let pdf = pdf_structure::read(
+                &rr.radial_with(&chart)
+                    .export_pdf(size, options)
+                    .block_on()
+                    .unwrap(),
+            );
+            assert!(
+                near_page(pdf.page, page),
+                "{context}: MediaBox {:?}",
+                pdf.page
+            );
+            assert_eq!(
+                pdf_structure::content_parts_on(&pdf, plain.size, content),
+                plain_parts,
+                "{context}: PDF parts"
+            );
+        }
+        rr.end_gpu_frame();
     }
 }

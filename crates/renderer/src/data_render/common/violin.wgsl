@@ -209,6 +209,9 @@ struct ViolinVsOut {
     @location(5) @interpolate(flat) outline_color: vec4<f32>,
     /// x = outline width, y = emphasis.
     @location(6) @interpolate(flat) metrics: vec4<f32>,
+    /// The fill pattern and its colour (#901, §5.37).
+    @location(7) @interpolate(flat) pattern: vec4<f32>,
+    @location(8) @interpolate(flat) pattern_color: vec4<f32>,
 };
 
 fn violin_vs_empty() -> ViolinVsOut {
@@ -221,6 +224,8 @@ fn violin_vs_empty() -> ViolinVsOut {
     out.fill = vec4<f32>(0.0);
     out.outline_color = vec4<f32>(0.0);
     out.metrics = vec4<f32>(0.0);
+    out.pattern = vec4<f32>(0.0);
+    out.pattern_color = vec4<f32>(0.0);
     return out;
 }
 
@@ -232,6 +237,8 @@ fn violin_vertex(vi: u32, h: u32, seg: ViolinSegment, resolved: ResolvedBarStyle
     out.fill = resolved.fill_color_premul;
     out.outline_color = resolved.border_color_premul;
     out.metrics = vec4<f32>(outline, resolved.finish.y, 0.0, 0.0);
+    out.pattern = resolved.pattern;
+    out.pattern_color = resolved.pattern_color;
     let sign = violin_side_sign(h);
     out.segment = vec4<f32>(seg.a.along, seg.a.width, seg.b.along, seg.b.width);
     out.neighbours = vec4<f32>(seg.prev.along, seg.prev.width, seg.next.along, seg.next.width);
@@ -263,25 +270,6 @@ fn violin_vertex(vi: u32, h: u32, seg: ViolinSegment, resolved: ResolvedBarStyle
     out.local = p;
     out.pos = box_px_to_clip(p);
     return out;
-}
-
-@vertex
-fn vs_violin(@builtin(vertex_index) vi: u32, @builtin(instance_index) inst: u32) -> ViolinVsOut {
-    let at = violin_instance(inst);
-    if (at.x >= category_lanes[VIOLIN_LANE_HALVES]) {
-        return violin_vs_empty();
-    }
-    // The geometry first, for the group whose overrides style it.
-    let seg0 = violin_segment(at.x, at.y, category_geometry_style());
-    if (!seg0.valid) {
-        return violin_vs_empty();
-    }
-    let resolved = violin_style(at.x, seg0.group);
-    let seg = violin_segment(at.x, at.y, resolved);
-    if (!seg.valid) {
-        return violin_vs_empty();
-    }
-    return violin_vertex(vi, at.x, seg, resolved, max(resolved.border_width_px, 0.0));
 }
 
 /// The distance from `q` to the segment from `a` to `b`, all `(along,
@@ -381,17 +369,6 @@ fn violin_coverage(p: vec2<f32>, in: ViolinVsOut, width: f32) -> vec2<f32> {
     return vec2<f32>(max(fill, ring), ring);
 }
 
-@fragment
-fn fs_violin(in: ViolinVsOut) -> @location(0) vec4<f32> {
-    let cover = violin_coverage(in.local, in, in.metrics.x);
-    if (cover.x <= 0.0) {
-        discard;
-    }
-    let fill = in.fill * max(cover.x - cover.y, 0.0);
-    let ring = in.outline_color + in.fill * (1.0 - in.outline_color.a);
-    return fill + ring * cover.y;
-}
-
 // ───── Violin selection ─────
 //
 // The picked violin's highlight: the outline in the selection's colour
@@ -400,37 +377,8 @@ fn fs_violin(in: ViolinVsOut) -> @location(0) vec4<f32> {
 // keeps those of the selected category (`style.dash_len`), and of the
 // selected half (`style.primitive_flags`: 0 every half, else the half's
 // `VIOLIN_SIDE_*`).
-
-@vertex
-fn vs_violin_selection(@builtin(vertex_index) vi: u32, @builtin(instance_index) inst: u32) -> ViolinVsOut {
-    let at = violin_instance(inst);
-    if (at.x >= category_lanes[VIOLIN_LANE_HALVES]) {
-        return violin_vs_empty();
-    }
-    let half = style.primitive_flags;
-    if (half != 0u && half != violin_lane(at.x, VIOLIN_HALF_SIDE)) {
-        return violin_vs_empty();
-    }
-    let resolved = violin_style(at.x, style.dash_len);
-    let seg = violin_segment(at.x, at.y, resolved);
-    if (!seg.valid || seg.group != style.dash_len) {
-        return violin_vs_empty();
-    }
-    var out = violin_vertex(vi, at.x, seg, resolved, max(style.line_width_px, 0.0));
-    out.fill = style.color_premul;
-    return out;
-}
-
-@fragment
-fn fs_violin_selection(in: ViolinVsOut) -> @location(0) vec4<f32> {
-    let cover = violin_coverage(in.local, in, in.metrics.x);
-    if (cover.x <= 0.0) {
-        discard;
-    }
-    let ring = in.fill * cover.y;
-    let brighten = vec3<f32>(max(in.metrics.y, 0.0) * max(cover.x - cover.y, 0.0));
-    return vec4<f32>(ring.rgb + brighten, ring.a);
-}
+//
+// The entries are in `violin_entry.wgsl` (#752).
 
 // ───── Violin data pick (compute entry) ─────
 //
@@ -588,25 +536,6 @@ fn violin_pick_row(g: u32) -> DataPickCandidate {
     );
 }
 
-@compute @workgroup_size(DATA_PICK_WORKGROUP_SIZE)
-fn pick_violin(
-    @builtin(local_invocation_index) local_index: u32,
-    @builtin(workgroup_id) workgroup_id: vec3<u32>,
-    @builtin(num_workgroups) groups: vec3<u32>,
-) {
-    figgy_zero_workgroup(local_index);
-    let group = data_pick_group(workgroup_id, groups);
-    let g = data_pick_row(group, local_index);
-    var best = data_pick_invalid();
-    if (g < category_params.count) {
-        let candidate = violin_pick_row(g);
-        if (data_pick_better(candidate, best)) {
-            best = candidate;
-        }
-    }
-    data_pick_store(local_index, group, best);
-}
-
 // ───── Raw points ─────
 //
 // The draw's params are the box group's layout with `positions` the
@@ -622,13 +551,15 @@ struct BoxRawPoint {
     radius: f32,
     shape: u32,
     filled: bool,
+    // An open point's stroke half-width in render pixels (#822).
+    half: f32,
 };
 
 fn box_points_slot() -> BarStyleSlot {
     if (bar_style_meta.style_count > 0u) {
         return bar_style_slots[0];
     }
-    return BarStyleSlot(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+    return BarStyleSlot(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
 }
 
 /// Raw point `i`: its marker at its member's middle, jittered.
@@ -655,6 +586,7 @@ fn box_raw_point(i: u32) -> BoxRawPoint {
     let code = u32(round(max(slot.finish.w, 0.0)));
     out.filled = code >= 100u;
     out.shape = code % 100u;
+    out.half = max(slot.params.x, 0.0);
     out.valid = bar_finite(cross);
     return out;
 }
@@ -665,7 +597,8 @@ struct BoxPointVsOut {
     /// `(centre x, centre y, radius, shape)`.
     @location(1) @interpolate(flat) marker: vec4<f32>,
     @location(2) @interpolate(flat) fill: vec4<f32>,
-    /// x = 1 when filled, y = the ring width of a highlight (0 in the draw).
+    /// x = 1 when filled, y = the ring width of a highlight (0 in the draw),
+    /// z = the stroke's half-width (#822).
     @location(3) @interpolate(flat) metrics: vec4<f32>,
 };
 
@@ -675,20 +608,15 @@ fn box_point_vertex(vi: u32, m: BoxRawPoint, color: vec4<f32>, ring: f32) -> Box
     out.local = vec2<f32>(0.0);
     out.marker = vec4<f32>(m.centre, m.radius, f32(m.shape));
     out.fill = color;
-    out.metrics = vec4<f32>(select(0.0, 1.0, m.filled), ring, 0.0, 0.0);
+    out.metrics = vec4<f32>(select(0.0, 1.0, m.filled), ring, m.half, 0.0);
     if (!m.valid) {
         return out;
     }
-    let reach = m.radius * 1.6 + ring + QUAD_MARGIN_PX;
+    let reach = m.radius * 1.6 + ring + marker_quad_margin(m.half);
     let p = box_quad_corner(vi, vec4<f32>(m.centre - vec2<f32>(reach), m.centre + vec2<f32>(reach)), 0.0);
     out.local = p;
     out.pos = box_px_to_clip(p);
     return out;
-}
-
-@vertex
-fn vs_box_points(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> BoxPointVsOut {
-    return box_point_vertex(vi, box_raw_point(i), box_points_slot().fill_color_premul, 0.0);
 }
 
 /// The marker's signed distance at `p`, the scatter shader's rule (the
@@ -701,39 +629,10 @@ fn box_point_distance(in: BoxPointVsOut) -> f32 {
     return shape_distance(shape, local, visual_shape_radius(shape, in.marker.z), filled);
 }
 
-@fragment
-fn fs_box_points(in: BoxPointVsOut) -> @location(0) vec4<f32> {
-    let filled = in.metrics.x > 0.5;
-    let d = box_point_distance(in);
-    let aa = fwidth(d);
-    let alpha = 1.0 - smoothstep(-aa, aa, marker_edge(d, filled));
-    if (alpha <= 0.0) {
-        discard;
-    }
-    return in.fill * alpha;
-}
-
 // ───── Raw point selection ─────
 //
 // The picked point's highlight: a ring of the selection's width
 // (`style.line_width_px`) and colour around its marker, the instance the
 // selected point.
-
-@vertex
-fn vs_box_point_selection(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> BoxPointVsOut {
-    return box_point_vertex(vi, box_raw_point(i), style.color_premul, max(style.line_width_px, 0.0));
-}
-
-@fragment
-fn fs_box_point_selection(in: BoxPointVsOut) -> @location(0) vec4<f32> {
-    let d = box_point_distance(in);
-    let aa = max(fwidth(d), 1e-4);
-    // Outside the drawn marker, `ring` pixels wide.
-    let outer = 1.0 - smoothstep(-aa, aa, d - in.metrics.y);
-    let inner = smoothstep(-aa, aa, d);
-    let alpha = outer * inner;
-    if (alpha <= 0.0) {
-        discard;
-    }
-    return in.fill * alpha;
-}
+//
+// The entry is in `violin_entry.wgsl` (#752).

@@ -192,6 +192,10 @@ impl TriMeshSeries {
             return Err(crate::RuleKind::TriMeshSurfaceWithoutFill);
         }
         if let Some(fill) = &self.fill {
+            // Cell borders, gaps and outlines follow a heat map's cells (#827).
+            if fill.has_cell_style() {
+                return Err(crate::RuleKind::HeatmapCellStyleLattice);
+            }
             match (self.values.at, &fill.shading) {
                 (MeshValueLocation::Vertices, Shading::Flat) => {
                     return Err(crate::RuleKind::TriMeshVertexValuesFlat);
@@ -293,6 +297,9 @@ mod tests {
             mode: FillMode::Continuous,
             shading,
             opacity: 1.0,
+            cell_border: None,
+            cell_gaps: None,
+            outlined_cells: None,
         }
     }
 
@@ -305,6 +312,7 @@ mod tests {
                 line_width: 1.0,
                 fill: None,
                 fill_color: None,
+                fill_pattern: None,
                 interpolation: LineInterpolation::Linear,
             },
             per_level_color: None,
@@ -336,6 +344,10 @@ mod tests {
             x_column: "x".into(),
             y_column: "y".into(),
             z_column: None,
+            x_segment_column: None,
+            y_segment_column: None,
+            highlight_rows: None,
+            pixel_offset: [0.0, 0.0],
             render_type: DataRenderType::TriMesh(mesh),
         }
     }

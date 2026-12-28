@@ -169,7 +169,8 @@ pub(crate) fn nice_log_step(decades: f64, target: usize) -> Option<f64> {
 /// the rule cannot measure gets 1.0.
 pub fn axis_major_spacing(scale: &AxisScale, min: f64, max: f64) -> f64 {
     match scale {
-        AxisScale::Linear => {
+        // Degrees of latitude step like a linear axis (#699).
+        AxisScale::Linear | AxisScale::WebMercator => {
             nice_linear_step(max - min, AXIS_LINEAR_TARGET, LooseRange::Above).unwrap_or(1.0)
         }
         AxisScale::Logarithmic => {
@@ -232,6 +233,20 @@ fn compute_linear(
         data_max
     };
     checked_plan(nice_min, nice_max, step, 4, data_min, data_max, false)
+}
+
+/// [`compute_linear`] in degrees of latitude (#699), the widened range kept
+/// inside the square world: an end the widening would carry past
+/// ±[`AxisScale::MERCATOR_MAX_LATITUDE`] stays at that latitude.
+fn compute_mercator(
+    data_min: f64,
+    data_max: f64,
+    target_count: usize,
+) -> Result<TickPlan, TickError> {
+    let mut plan = compute_linear(data_min, data_max, target_count)?;
+    plan.min = plan.min.max(-AxisScale::MERCATOR_MAX_LATITUDE);
+    plan.max = plan.max.min(AxisScale::MERCATOR_MAX_LATITUDE);
+    Ok(plan)
 }
 
 /// `p` widened to the next tail decade below it (#209): `10^⌊log₁₀ p⌋` in
@@ -311,8 +326,15 @@ impl AxisOptions {
         if matches!(scale, AxisScale::Probability(_)) && !(data_min > 0.0 && data_max < 1.0) {
             return Err(TickError::OutsideProbability);
         }
+        if matches!(scale, AxisScale::WebMercator)
+            && !(data_min >= -AxisScale::MERCATOR_MAX_LATITUDE
+                && data_max <= AxisScale::MERCATOR_MAX_LATITUDE)
+        {
+            return Err(TickError::InvalidRange);
+        }
         match scale {
             AxisScale::Linear => compute_linear(data_min, data_max, target_count),
+            AxisScale::WebMercator => compute_mercator(data_min, data_max, target_count),
             AxisScale::Logarithmic => compute_log(data_min, data_max, target_count),
             AxisScale::Probability(_) => compute_probability(data_min, data_max),
         }
@@ -973,7 +995,8 @@ pub fn log_label_ladders(axis: &AxisOptions) -> &'static [u16] {
             _ => &[],
         };
     }
-    if axis.scale != AxisScale::Logarithmic {
+    // Powers of 2 or e are thinned by stride alone (#820).
+    if axis.scale != AxisScale::Logarithmic || axis.log_base != crate::config::LogBase::Ten {
         return &[];
     }
     match log_ladder(axis) {
@@ -1013,7 +1036,7 @@ pub fn log_multiple(value: f64) -> Option<u8> {
 /// `None` on a linear axis.
 pub(crate) fn ladder_multiple(value: f64, scale: &AxisScale) -> Option<u8> {
     match scale {
-        AxisScale::Linear => None,
+        AxisScale::Linear | AxisScale::WebMercator => None,
         AxisScale::Logarithmic => log_multiple(value),
         AxisScale::Probability(_) => {
             if !(value.is_finite() && value > 0.0 && value < 1.0) {
@@ -1181,8 +1204,33 @@ enum MajorWalk {
         decades: LogDecades,
         left: usize,
     },
+    /// Whole powers `base^k` of a logarithmic axis of base 2 or e (#820),
+    /// `decades` walking the exponents.
+    Powers {
+        decades: LogDecades,
+        base: f64,
+        left: usize,
+    },
     LogMultiples(LogMultiples),
     Probability(ProbabilityTicks),
+    /// A genomic axis' segment boundaries inside the range (#645).
+    #[cfg(feature = "genomic")]
+    Genomic {
+        boundaries: crate::genomic::GenomicBoundaries,
+        min: f64,
+        max: f64,
+    },
+    /// Positions inside the one segment a genomic axis' range overlaps
+    /// (#665): the grid walks base pairs from the segment's start.
+    #[cfg(feature = "genomic")]
+    GenomicPositions {
+        grid: LinearGridIter,
+        start: f64,
+        /// On a compressed axis (#670): the axis and the segment, whose
+        /// squeezed spans the walk skips and whose kept positions it
+        /// places through the compression.
+        compressed: Option<(crate::genomic::GenomicAxis, u32)>,
+    },
 }
 
 /// One piece of a broken linear axis whose pieces have scales of their own
@@ -1195,12 +1243,18 @@ pub struct PieceTicks {
     pub low: f64,
     pub high: f64,
     pub spacing: f64,
+    /// The piece's lower edge in data units, before a unit (#938): the
+    /// value the cut below it ends at, which pairs the piece with that cut.
+    pub data_low: f64,
 }
 
 /// The pieces of a broken linear axis whose pieces have scales of their
-/// own (#205), each with the spacing its ticks walk, in axis order; `None`
-/// when the pieces share one scale (they walk the axis' one grid) or the
-/// axis is not a walkable linear one. A piece's target is its share of
+/// own (#205) or whose cuts set tick intervals (#831), each with the
+/// spacing its ticks walk, in axis order; `None` when the pieces share one
+/// scale and no cut sets an interval (they walk the axis' one grid) or the
+/// axis is not a walkable linear one. A piece above a cut that sets a
+/// walkable interval walks it, and with intervals on the cuts the lowest
+/// piece walks the axis' `major_spacing` when it can. A piece's target is its share of
 /// `AXIS_LINEAR_TARGET` majors, at least two. It walks the axis'
 /// `major_spacing` when that places between half and twice its target in
 /// it, otherwise the nice step for its own span and target: a short span
@@ -1212,18 +1266,19 @@ pub fn piece_ticks(
         return None;
     }
     let map = crate::layout::BreakMap::cuts(axis);
-    if !map.is_broken() || !map.per_piece() {
+    let cuts = axis.breaks.as_ref().map_or(&[][..], |b| &b.ranges[..]);
+    let own_intervals = cuts.iter().any(|cut| cut.interval_after.is_some());
+    if !map.is_broken() || !(map.per_piece() || own_intervals) {
         return None;
     }
     let span = axis.max - axis.min;
-    let mut out = [PieceTicks {
-        low: 0.0,
-        high: 0.0,
-        spacing: 1.0,
-    }; crate::config::MAX_AXIS_BREAKS + 1];
+    let mut out = [EMPTY_PIECE; crate::config::MAX_AXIS_BREAKS + 1];
     let mut count = 0;
     for (drawn, raw) in map.pieces().zip(map.raw_pieces()) {
         let (a, b) = (axis.min + raw.0 * span, axis.min + raw.1 * span);
+        let data_low = a.min(b);
+        let given = cut_below(cuts, data_low, axis.min.min(axis.max), span.abs())
+            .map(|cut| cut.interval_after);
         let (a, b) = axis.shown_interval(a, b);
         let (low, high) = (a.min(b), a.max(b));
         if !(high > low) {
@@ -1239,10 +1294,106 @@ pub fn piece_ticks(
                 let n = grid.last_index() - grid.first_index() + 1.0;
                 n >= (target as f64 / 2.0).max(1.0) && n <= 2.0 * target as f64
             });
+        let walks = |step: f64| {
+            step.is_finite()
+                && step > 0.0
+                && LinearGrid::new(low, high, step, MAX_MAJOR_INTERVALS).is_some()
+        };
         out[count] = PieceTicks {
             low,
             high,
-            spacing: if fits { host } else { own },
+            data_low,
+            spacing: match given {
+                Some(Some(step)) if walks(step) => step,
+                // With intervals set on the cuts, the axis' own interval is
+                // the lowest piece's (#831).
+                None if own_intervals && walks(host) => host,
+                _ if fits => host,
+                _ => own,
+            },
+        };
+        count += 1;
+    }
+    (count > 0).then_some((out, count))
+}
+
+const EMPTY_PIECE: PieceTicks = PieceTicks {
+    low: 0.0,
+    high: 0.0,
+    spacing: 1.0,
+    data_low: 0.0,
+};
+
+/// The cut below a piece, whose settings are the piece's (#831, #938): the
+/// highest cut whose upper edge is at or below `low`, the piece's lower
+/// edge in data units, or `None` for the lowest piece, which has no cut
+/// below. Matching by value keeps the pairing on a reversed axis and when
+/// a cut outside the range is dropped from the map; a cut whose upper edge
+/// is at or below the axis' lower end, `floor`, is outside it and never
+/// pairs (the map drops it, by the same strict test), so the lowest piece
+/// keeps the axis' settings.
+fn cut_below(
+    cuts: &[crate::config::AxisBreak],
+    low: f64,
+    floor: f64,
+    span: f64,
+) -> Option<&crate::config::AxisBreak> {
+    let tolerance = 1e-9 * span.max(f64::MIN_POSITIVE);
+    cuts.iter()
+        .filter(|cut| {
+            let top = cut.from.max(cut.to);
+            top > floor && top <= low + tolerance
+        })
+        .max_by(|x, y| x.from.max(x.to).total_cmp(&y.from.max(y.to)))
+}
+
+/// The minor ticks per major interval the piece whose lower edge is
+/// `data_low` draws (#938): the `minor_count_after` of the cut below it,
+/// else the axis' `minor_count`, clamped as [`drawn_minor_count`] clamps
+/// the axis' own.
+fn piece_minor_count(
+    axis: &AxisOptions,
+    cuts: &[crate::config::AxisBreak],
+    data_low: f64,
+) -> usize {
+    let floor = axis.min.min(axis.max);
+    cut_below(cuts, data_low, floor, (axis.max - axis.min).abs())
+        .and_then(|cut| cut.minor_count_after)
+        .unwrap_or(axis.minor_count)
+        .min(MAX_MINOR_SUBDIVISIONS - 1)
+}
+
+/// The pieces of a broken walkable linear axis that walk the axis' one
+/// grid ([`piece_ticks`] is `None`), each with that grid's spacing: the
+/// pieces minor counts of their own split (#938). `None` on an axis that
+/// is not broken, linear and walkable.
+fn shared_pieces(
+    axis: &AxisOptions,
+) -> Option<([PieceTicks; crate::config::MAX_AXIS_BREAKS + 1], usize)> {
+    if axis.scale != AxisScale::Linear || axis.categories.is_some() || !walkable_range(axis) {
+        return None;
+    }
+    let map = crate::layout::BreakMap::cuts(axis);
+    if !map.is_broken() {
+        return None;
+    }
+    let span = axis.max - axis.min;
+    let spacing = effective_major_spacing(axis);
+    let mut out = [EMPTY_PIECE; crate::config::MAX_AXIS_BREAKS + 1];
+    let mut count = 0;
+    for raw in map.raw_pieces() {
+        let (a, b) = (axis.min + raw.0 * span, axis.min + raw.1 * span);
+        let data_low = a.min(b);
+        let (a, b) = axis.shown_interval(a, b);
+        let (low, high) = (a.min(b), a.max(b));
+        if !(high > low) || count == out.len() {
+            continue;
+        }
+        out[count] = PieceTicks {
+            low,
+            high,
+            spacing,
+            data_low,
         };
         count += 1;
     }
@@ -1266,6 +1417,37 @@ fn log_major_walk(ladder: LogLadder, min: f64, max: f64) -> MajorWalk {
             MajorWalk::LogMultiples(LogMultiples::new(min, max, ladder.multiples()))
         }
     }
+}
+
+/// The fewest powers inside the range at which a logarithmic axis of base
+/// 2 or e under [`LogTickPolicy::Adaptive`](crate::config::LogTickPolicy)
+/// takes every power; a wider range takes every `n`-th, so about this many
+/// majors show (#820).
+const LOG_POWER_TARGET: f64 = 8.0;
+
+/// The majors of a logarithmic axis of `base` (2 or e) over the guarded
+/// range `min..max` (#820): whole powers `base^k`, every
+/// [`effective_log_decade_step`]-th under `Decades`, or every `n`-th so
+/// about [`LOG_POWER_TARGET`] show under `Adaptive`. At most
+/// [`MAX_LOG_DECADES`] are walked.
+fn log_power_walk(axis: &AxisOptions, base: f64, min: f64, max: f64) -> MajorWalk {
+    let ln_base = base.ln();
+    let first = clamped_exponent((min.ln() / ln_base - 1e-9).ceil());
+    let last = clamped_exponent((max.ln() / ln_base + 1e-9).floor());
+    let step = match axis.log_ticks {
+        crate::config::LogTickPolicy::Adaptive => {
+            let count = (f64::from(last) - f64::from(first) + 1.0).max(1.0);
+            (count / LOG_POWER_TARGET)
+                .ceil()
+                .clamp(1.0, f64::from(MAX_LOG_DECADE_STEP)) as i32
+        }
+        _ => effective_log_decade_step(axis),
+    };
+    LogDecades::new(first, last, step).map_or(MajorWalk::Empty, |decades| MajorWalk::Powers {
+        decades,
+        base,
+        left: MAX_LOG_DECADES,
+    })
 }
 
 /// The major tick values of an axis, from [`major_ticks`].
@@ -1317,16 +1499,113 @@ impl MajorWalk {
                     return Some(value);
                 }
             },
+            MajorWalk::Powers {
+                decades,
+                base,
+                left,
+            } => loop {
+                if *left == 0 {
+                    return None;
+                }
+                *left -= 1;
+                let (exponent, _) = decades.next()?;
+                let value = base.powf(f64::from(exponent));
+                if value.is_finite() && value > 0.0 {
+                    return Some(value);
+                }
+            },
             MajorWalk::LogMultiples(multiples) => multiples.next(),
             MajorWalk::Probability(ticks) => ticks.next(),
+            #[cfg(feature = "genomic")]
+            MajorWalk::Genomic {
+                boundaries,
+                min,
+                max,
+            } => boundaries
+                .take_while(|value| *value <= *max)
+                .find(|value| *value >= *min),
+            #[cfg(feature = "genomic")]
+            MajorWalk::GenomicPositions {
+                grid,
+                start,
+                compressed,
+            } => match compressed {
+                None => grid.next().map(|(_, position)| *start + position),
+                Some((genomic, index)) => grid
+                    .find(|(_, position)| genomic.is_kept(*index, *position))
+                    .map(|(_, position)| *start + genomic.compress_position(*index, position)),
+            },
         }
     }
+}
+
+/// The grid of base pairs a genomic axis walks when its range overlaps one
+/// drawn segment only ([`crate::genomic::GenomicAxis::segment_in_view`],
+/// #665), with that segment: nice steps over the part of the segment in
+/// view, counted from the segment's start, as a linear axis picks its
+/// automatic spacing. `None` on any other axis or range.
+#[cfg(feature = "genomic")]
+pub(crate) fn genomic_position_grid(
+    axis: &AxisOptions,
+) -> Option<(LinearGrid, crate::genomic::DrawnSegment)> {
+    let genomic = axis.genomic.as_ref()?;
+    let (min, max) = axis.data_range();
+    let segment = genomic.segment_in_view(min, max)?;
+    // The walk runs in base pairs: through the compression (#670) on a
+    // compressed segment.
+    // The step follows the drawn width, so a compressed view ticks its
+    // kept base pairs as densely as an uncompressed one; a walk past the
+    // tick budget falls back to the step of the base-pair extent.
+    let drawn_low = (min.min(max) - segment.start).max(0.0);
+    let drawn_high = (min.max(max) - segment.start).min(segment.length);
+    let low = genomic.expand_position(segment.index, drawn_low);
+    let high = genomic.expand_position(segment.index, drawn_high);
+    let step = axis_major_spacing(&AxisScale::Linear, drawn_low, drawn_high);
+    LinearGrid::new(low, high, step, MAX_MAJOR_INTERVALS)
+        .or_else(|| {
+            let step = axis_major_spacing(&AxisScale::Linear, low, high);
+            LinearGrid::new(low, high, step, MAX_MAJOR_INTERVALS)
+        })
+        .map(|grid| (grid, segment))
+}
+
+/// The label of the major tick at drawn coordinate `value` of a genomic
+/// axis that walks positions ([`genomic_position_grid`], #665): its
+/// position in the segment in Mb, kb or bp
+/// ([`crate::genomic::position_text`]), the first tick of the walk led by
+/// the segment's name (`chr7:55.10 Mb`). `None` on any other axis.
+#[cfg(feature = "genomic")]
+pub(crate) fn genomic_position_label(axis: &AxisOptions, value: f64) -> Option<String> {
+    let (grid, segment) = genomic_position_grid(axis)?;
+    let step = grid.step();
+    let position = axis
+        .genomic
+        .as_ref()
+        .map_or(value - segment.start, |genomic| {
+            genomic.expand_position(segment.index, value - segment.start)
+        });
+    let text = crate::genomic::position_text(position, step);
+    // Compared in grid indices: `value` went through the drawn coordinate,
+    // whose rounding past 3 Gbp can exceed any fixed share of a fine step.
+    if (position / step - grid.first_index()).abs() < 0.5 {
+        let name = axis
+            .genomic
+            .as_ref()
+            .and_then(|genomic| genomic.segments.get(segment.index as usize))
+            .map_or("", |segment| segment.name.as_str());
+        if !name.is_empty() {
+            return Some(format!("{name}:{text}"));
+        }
+    }
+    Some(text)
 }
 
 /// The major tick values an axis draws, in increasing order.
 ///
 /// Categorical ([`AxisOptions::categories`]): every category position
-/// `0, 1, …, n - 1`, whatever the scale and spacing. Linear: absolute multiples of [`effective_major_spacing`] inside the
+/// `0, 1, …, n - 1`, whatever the scale and spacing. Genomic
+/// ([`AxisOptions::genomic`], #645): the start and end of each drawn
+/// segment inside the range, one tick where two meet. Linear: absolute multiples of [`effective_major_spacing`] inside the
 /// range, at most [`MAX_MAJOR_INTERVALS`] + 1, none on a range that is not
 /// [`walkable_range`]. Logarithmic: the [`log_ladder`] inside the
 /// [`crate::layout::guarded_log_range`] of the axis range, over at most
@@ -1341,6 +1620,34 @@ impl MajorWalk {
 /// scale walks the shown grid downward). [`shown_tick_value`] gives back
 /// the walked shown value a label prints.
 pub fn major_ticks(axis: &AxisOptions) -> MajorTicks {
+    // A genomic axis (#645) ticks the boundaries of its drawn segments: the
+    // walk is bounded by the segment count, which has no cap (rule 10).
+    #[cfg(feature = "genomic")]
+    if let Some(genomic) = &axis.genomic {
+        // Inside one segment (#665) it walks base pairs in that segment.
+        if let Some((grid, segment)) = genomic_position_grid(axis) {
+            return MajorTicks(
+                MajorWalk::GenomicPositions {
+                    grid: grid.iter(),
+                    start: segment.start,
+                    compressed: genomic
+                        .compress
+                        .is_some()
+                        .then(|| (genomic.clone(), segment.index)),
+                },
+                None,
+            );
+        }
+        let (min, max) = axis.data_range();
+        return MajorTicks(
+            MajorWalk::Genomic {
+                boundaries: genomic.boundaries(),
+                min,
+                max,
+            },
+            None,
+        );
+    }
     if let Some(categories) = &axis.categories {
         // One tick per category: the walk is bounded by the category count,
         // which has no cap (#107), not by the numeric tick budget.
@@ -1364,7 +1671,8 @@ pub fn major_ticks(axis: &AxisOptions) -> MajorTicks {
         return MajorTicks(MajorWalk::Pieces { grids, at: 0 }, unit);
     }
     let walk = match axis.scale {
-        AxisScale::Linear => {
+        // Degrees of latitude, placed by the scale (#699).
+        AxisScale::Linear | AxisScale::WebMercator => {
             if !walkable_range(axis) {
                 MajorWalk::Empty
             } else {
@@ -1379,7 +1687,10 @@ pub fn major_ticks(axis: &AxisOptions) -> MajorTicks {
             // Decades of the shown value; a log unit's scale is positive.
             let (min, max) = axis.shown_range();
             let (min, max) = guarded_log_range(min, max);
-            log_major_walk(log_ladder(axis), min, max)
+            match axis.log_base {
+                crate::config::LogBase::Ten => log_major_walk(log_ladder(axis), min, max),
+                base => log_power_walk(axis, base.value(), min, max),
+            }
         }
         AxisScale::Probability(_) => {
             let (min, max) = guarded_probability_range(axis.min, axis.max);
@@ -1467,11 +1778,12 @@ enum MinorWalk {
         grid: LinearGridIter,
         subdivisions: f64,
     },
-    /// One minor grid per piece (#205), as [`MajorWalk::Pieces`].
+    /// One minor grid per piece (#205), as [`MajorWalk::Pieces`], each
+    /// with the subdivisions of its own major interval (#938).
     Pieces {
         grids: [Option<LinearGridIter>; crate::config::MAX_AXIS_BREAKS + 1],
         at: usize,
-        subdivisions: f64,
+        subdivisions: [f64; crate::config::MAX_AXIS_BREAKS + 1],
     },
     Log(LogMinors),
     LogMultiples(LogMultiples),
@@ -1523,7 +1835,7 @@ impl MinorWalk {
                 let grid = grids.get_mut(*at)?;
                 match grid.as_mut().and_then(|g| g.next()) {
                     Some((index, value)) => {
-                        if index.rem_euclid(*subdivisions) != 0.0 {
+                        if index.rem_euclid(subdivisions[*at]) != 0.0 {
                             return Some(value);
                         }
                     }
@@ -1549,38 +1861,53 @@ impl MinorWalk {
 /// [`LogLadder::Decades`], 3, 4, 6, 7, 8 and 9 × 10^k for
 /// [`LogLadder::OneTwoFive`], none for [`LogLadder::AllMantissas`].
 pub(crate) fn minor_ticks(axis: &AxisOptions) -> MinorTicks {
-    if axis.minor_count == 0 || axis.categories.is_some() {
+    let cuts = axis.breaks.as_ref().map_or(&[][..], |b| &b.ranges[..]);
+    let piece_counts = cuts.iter().any(|cut| cut.minor_count_after.is_some());
+    let any = axis.minor_count > 0 || cuts.iter().any(|cut| cut.minor_count_after > Some(0));
+    if !any || axis.categories.is_some() || axis.genomic.is_some() {
         return MinorTicks(MinorWalk::Empty, None);
     }
     let unit = axis.effective_unit();
     let descending = unit.is_some_and(|unit| unit.scale < 0.0);
-    if let Some((pieces, count)) = piece_ticks(axis) {
-        let subdivisions = drawn_minor_count(axis) + 1;
-        let max_intervals = MAX_MAJOR_INTERVALS
-            .saturating_mul(subdivisions)
-            .saturating_add(1);
+    // A broken linear axis whose pieces walk majors of their own (#205,
+    // #831), or whose cuts set minor counts (#938), walks one minor grid
+    // per piece, each with its own count.
+    let pieces = piece_ticks(axis).or_else(|| piece_counts.then(|| shared_pieces(axis)).flatten());
+    if let Some((pieces, count)) = pieces {
         let mut grids: [Option<LinearGridIter>; crate::config::MAX_AXIS_BREAKS + 1] =
             [None, None, None, None];
+        let mut subdivisions = [1.0; crate::config::MAX_AXIS_BREAKS + 1];
         for (k, piece) in pieces[..count].iter().enumerate() {
-            grids[piece_slot(k, count, descending)] = LinearGrid::new(
-                piece.low,
-                piece.high,
-                piece.spacing / subdivisions as f64,
-                max_intervals,
-            )
-            .map(|grid| grid.walk(descending));
+            let slot = piece_slot(k, count, descending);
+            let n = piece_minor_count(axis, cuts, piece.data_low) + 1;
+            subdivisions[slot] = n as f64;
+            let max_intervals = MAX_MAJOR_INTERVALS.saturating_mul(n).saturating_add(1);
+            grids[slot] = (n > 1)
+                .then(|| {
+                    LinearGrid::new(
+                        piece.low,
+                        piece.high,
+                        piece.spacing / n as f64,
+                        max_intervals,
+                    )
+                })
+                .flatten()
+                .map(|grid| grid.walk(descending));
         }
         return MinorTicks(
             MinorWalk::Pieces {
                 grids,
                 at: 0,
-                subdivisions: subdivisions as f64,
+                subdivisions,
             },
             unit,
         );
     }
+    if axis.minor_count == 0 {
+        return MinorTicks(MinorWalk::Empty, None);
+    }
     let walk = match axis.scale {
-        AxisScale::Linear => {
+        AxisScale::Linear | AxisScale::WebMercator => {
             if !walkable_range(axis) {
                 MinorWalk::Empty
             } else {
@@ -1598,6 +1925,8 @@ pub(crate) fn minor_ticks(axis: &AxisOptions) -> MinorTicks {
                 })
             }
         }
+        // A logarithmic axis of base 2 or e draws no minors (#820).
+        AxisScale::Logarithmic if axis.log_base != crate::config::LogBase::Ten => MinorWalk::Empty,
         AxisScale::Logarithmic => {
             let (min, max) = axis.shown_range();
             let (min, max) = guarded_log_range(min, max);
@@ -2122,6 +2451,41 @@ mod tests {
         for value in LogMinors::new(1e-5, 1e5) {
             assert!(all.contains(&value.to_bits()), "{value:?}");
         }
+    }
+
+    /// A logarithmic axis of base 2 or e (#820) ticks whole powers of its
+    /// base, every `major_spacing`-th under `Decades` and about eight under
+    /// `Adaptive`, with no minors and stride-only label thinning; base 10 is
+    /// unchanged.
+    #[test]
+    fn log_axes_of_base_two_and_e_tick_powers_of_their_base() {
+        use crate::config::{LogBase, LogTickPolicy};
+        let two = axis(AxisScale::Logarithmic, 0.2, 70.0, 1.0, 8).with_log_base(LogBase::Two);
+        let majors: Vec<f64> = major_ticks(&two).collect();
+        assert_eq!(majors, [0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0]);
+        assert_eq!(minor_ticks(&two).count(), 0);
+        assert!(log_label_ladders(&two).is_empty());
+        let every_other =
+            axis(AxisScale::Logarithmic, 1.0, 1024.0, 2.0, 8).with_log_base(LogBase::Two);
+        let majors: Vec<f64> = major_ticks(&every_other).collect();
+        assert_eq!(majors, [1.0, 4.0, 16.0, 64.0, 256.0, 1024.0]);
+        let adaptive = axis(AxisScale::Logarithmic, 1.0, 2f64.powi(40), 1.0, 8)
+            .with_log_base(LogBase::Two)
+            .with_log_ticks(LogTickPolicy::Adaptive);
+        let majors: Vec<f64> = major_ticks(&adaptive).collect();
+        assert!((5..=9).contains(&majors.len()), "{majors:?}");
+        assert!(majors.iter().all(|v| v.log2().fract() == 0.0));
+        let e = axis(AxisScale::Logarithmic, 0.5, 100.0, 1.0, 8).with_log_base(LogBase::E);
+        let majors: Vec<f64> = major_ticks(&e).collect();
+        let exponents: Vec<f64> = majors.iter().map(|v| v.ln().round()).collect();
+        assert_eq!(exponents, [0.0, 1.0, 2.0, 3.0, 4.0]);
+        // Base 10 walks its decades and minors as before.
+        let ten = axis(AxisScale::Logarithmic, 1.0, 1000.0, 1.0, 8);
+        assert_eq!(
+            major_ticks(&ten).collect::<Vec<_>>(),
+            [1.0, 10.0, 100.0, 1000.0]
+        );
+        assert!(minor_ticks(&ten).count() > 0);
     }
 
     #[test]

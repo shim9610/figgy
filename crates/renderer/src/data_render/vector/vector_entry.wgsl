@@ -80,6 +80,8 @@ fn fs_main(in: VectorVsOut) -> @location(0) vec4<f32> {
     if (coverage <= 0.0) {
         discard;
     }
-    return in.color * coverage;
+    // The projection layer's fade: none on a flat chart, the depth cue on
+    // a 3D one (#564).
+    return arrow_fade(in.color * coverage, in.pos.z);
 }
 

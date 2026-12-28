@@ -156,7 +156,10 @@ pub(crate) fn format_tick_auto(
     range_max: f64,
 ) -> AutoTickText {
     match scale {
-        AxisScale::Linear => auto.linear_tick(value, major_spacing, range_min, range_max),
+        // Degrees of latitude print as a linear axis' values (#699).
+        AxisScale::Linear | AxisScale::WebMercator => {
+            auto.linear_tick(value, major_spacing, range_min, range_max)
+        }
         AxisScale::Logarithmic => auto.log_tick(value, sig_digits),
         AxisScale::Probability(_) => AutoTickText {
             mantissa: format_probability_tick(
@@ -301,6 +304,7 @@ pub(crate) fn format_tick_auto_power(text: &AutoTickText, ls: &LabelStyle) -> Ri
 /// `segments` in the label style's colour, size and font.
 fn power_label(segments: Vec<RichSegment>, ls: &LabelStyle) -> RichText {
     RichText {
+        line_height_em: None,
         segments,
         color: ls.color,
         font_size: ls.font_size,
@@ -309,9 +313,42 @@ fn power_label(segments: Vec<RichSegment>, ls: &LabelStyle) -> RichText {
     }
 }
 
+/// A tick of a logarithmic axis of base 2 or e in the power form (#820):
+/// `2³`, `2⁻¹`, `e²`, `e⁰` for a whole power of the base as the walker
+/// writes it; `None` for any other value, which keeps its plain text.
+pub(crate) fn format_tick_base_power(
+    value: f64,
+    base: crate::config::LogBase,
+    ls: &LabelStyle,
+) -> Option<RichText> {
+    if !(value.is_finite() && value > 0.0) {
+        return None;
+    }
+    let b = base.value();
+    let exponent = (value.ln() / b.ln()).round();
+    let exact = b.powf(exponent);
+    if (exact - value).abs() > exact * 1e-9 {
+        return None;
+    }
+    let base_text = match base {
+        crate::config::LogBase::Two => "2",
+        crate::config::LogBase::E => "e",
+        _ => "10",
+    };
+    Some(power_label(
+        base_power_segments("", base_text, exponent as i32),
+        ls,
+    ))
+}
+
 /// `lead × 10^exp`: `lead` and a `×` before the power, only a sign when
 /// `lead` is `-`, and the bare power when `lead` is empty.
 fn power_segments(lead: &str, exp: i32) -> Vec<RichSegment> {
+    base_power_segments(lead, "10", exp)
+}
+
+/// `lead × base^exp`, as [`power_segments`] writes `10^exp`.
+fn base_power_segments(lead: &str, base: &str, exp: i32) -> Vec<RichSegment> {
     let mut segs: Vec<RichSegment> = lead.chars().map(plain_seg).collect();
     if !(lead.is_empty() || lead == "-") {
         segs.push(plain_seg('×'));
@@ -330,8 +367,9 @@ fn power_segments(lead: &str, exp: i32) -> Vec<RichSegment> {
         math_parent: Some(MathSlot { id: 0, slot }),
         ..plain_seg(c)
     };
-    segs.push(slot(0, '1'));
-    segs.push(slot(0, '0'));
+    for c in base.chars() {
+        segs.push(slot(0, c));
+    }
     let exp_str = format!("{}", exp);
     for c in exp_str.chars() {
         segs.push(slot(1, c));

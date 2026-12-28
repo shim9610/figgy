@@ -14,6 +14,7 @@ impl PrepareContext<'_> {
             view,
             chart_config,
             series_specs,
+            bar_slots,
             pipelines,
             column_buffer,
             phase,
@@ -42,9 +43,10 @@ impl PrepareContext<'_> {
                 chart_config,
                 group.clone(),
                 cfg,
+                bar_slots,
                 series.style.display_scale,
                 &mut lookup,
-                |id| self.pool.slot(id).map(|slot| slot.min),
+                self.pool,
             )?;
             let style_map = crate::renderer::style::category_bar_style_map(
                 &self.device,
@@ -53,25 +55,53 @@ impl PrepareContext<'_> {
                 bars,
                 series.style.display_scale,
             )?;
+            // A letter's outline follows the group's value lanes (#671),
+            // and an error record goes last (#902).
+            let letter_words = category_bar_letter_words(cfg)?;
+            let errors = category_bar_error_record(
+                chart_config,
+                cfg,
+                series.style.display_scale,
+                &mut lookup,
+            )?;
+            let record = errors.as_ref().map_or(&[][..], |r| &r[..]);
             let data = data_render::create_category_bar_data_bind_group(
                 &self.device,
                 self.gpu_ledger,
                 self.category_bar_data_bgl,
                 column_buffer,
                 &params,
-                params.members as usize,
-                |push| category_bar_lanes(chart_config, group, cfg, &mut lookup, push),
+                (params.members as usize)
+                    .saturating_add(letter_words)
+                    .saturating_add(record.len()),
+                |push| {
+                    category_bar_lanes(chart_config, group, cfg, &mut lookup, &mut *push)?;
+                    push_category_bar_letter(cfg, push);
+                    record.iter().for_each(|&word| push(word));
+                    Ok(())
+                },
                 style_map,
             )?;
+            let kind = if letter_words > 0 {
+                PrecisePipeline::CategoryBarLetter
+            } else {
+                PrecisePipeline::CategoryBar
+            };
             Some((
                 data,
                 params.count,
+                data_render::BarLayerKind::CategoryBars,
                 data_render::CATEGORY_BAR_VERTICES,
-                pipelines
-                    .precise(PrecisePipeline::CategoryBar)
-                    .ok_or(FiggyError::internal(
-                        "prepare ensured category bar pipeline",
-                    ))?,
+                pipelines.precise(kind).ok_or(FiggyError::internal(
+                    "prepare ensured category bar pipeline",
+                ))?,
+                errors
+                    .map(|_| {
+                        pipelines.precise(PrecisePipeline::CategoryBarErrors).ok_or(
+                            FiggyError::internal("prepare ensured the bar error pipeline"),
+                        )
+                    })
+                    .transpose()?,
             ))
         } else if primitives.box_plot && phase.is_none() {
             // Box plots: the group is this panel's box plot series; the
@@ -91,6 +121,7 @@ impl PrepareContext<'_> {
                     })
                     .map(|s| s.config),
                 cfg,
+                bar_slots,
                 series.style.display_scale,
                 self.pool,
                 &mut lookup,
@@ -118,10 +149,12 @@ impl PrepareContext<'_> {
             Some((
                 data,
                 params.count,
+                data_render::BarLayerKind::BoxPlot,
                 vertices,
                 pipelines
                     .precise(PrecisePipeline::BoxPlot)
                     .ok_or(FiggyError::internal("prepare ensured box plot pipeline"))?,
+                None,
             ))
         } else if primitives.range_bars && phase.is_none() {
             // Range bars: the group is this panel's range bar series; the
@@ -142,16 +175,55 @@ impl PrepareContext<'_> {
                     })
                     .map(|s| s.config),
                 cfg,
+                bar_slots,
                 series.style.display_scale,
                 &mut lookup,
             )?;
+            // On a genomic value axis the genomic entry places each value
+            // at its row's segment start (#645); on a polar chart each bar
+            // is a sector, through entries of its own (#666).
+            let polar = chart_config.polar().is_some();
+            let pipeline = if crate::renderer::device::series_on_genomic_axis(cfg) {
+                pipelines
+                    .genomic_lanes(
+                        if polar {
+                            GenomicPipeline::RangeBarPolar
+                        } else {
+                            GenomicPipeline::RangeBar
+                        }
+                        .on(crate::data_render::genomic_compressed(chart_config)),
+                    )
+                    .ok_or(FiggyError::internal(
+                        "prepare ensured the genomic range bar pipeline",
+                    ))?
+                    .pairs
+            } else {
+                pipelines
+                    .precise(if polar {
+                        PrecisePipeline::RangeBarPolar
+                    } else {
+                        PrecisePipeline::RangeBar
+                    })
+                    .ok_or(FiggyError::internal("prepare ensured range bar pipeline"))?
+            };
+            // Error bars (#902) on the rectangular plain range bars the
+            // model lets carry them.
+            let errors =
+                rt.range_bars()
+                    .is_some_and(|bars| bars.errors.is_some())
+                    .then(|| {
+                        pipelines.precise(PrecisePipeline::RangeBarErrors).ok_or(
+                            FiggyError::internal("prepare ensured the bar error pipeline"),
+                        )
+                    })
+                    .transpose()?;
             Some((
                 data,
                 count,
+                data_render::BarLayerKind::RangeBars,
                 data_render::RANGE_BAR_VERTICES,
-                pipelines
-                    .precise(PrecisePipeline::RangeBar)
-                    .ok_or(FiggyError::internal("prepare ensured range bar pipeline"))?,
+                pipeline,
+                errors,
             ))
         } else if primitives.range_links && phase.is_none() {
             // Range links (#357): routed from the panel's range bar series
@@ -171,30 +243,117 @@ impl PrepareContext<'_> {
                     })
                     .map(|s| s.config),
                 cfg,
+                bar_slots,
                 series.style.display_scale,
                 &mut lookup,
             )?;
             Some((
                 data,
                 count,
+                data_render::BarLayerKind::RangeLinks,
                 data_render::RANGE_LINK_VERTICES,
                 pipelines
                     .precise(PrecisePipeline::RangeLink)
                     .ok_or(FiggyError::internal("prepare ensured range link pipeline"))?,
+                None,
             ))
+        } else if primitives.ribbon && phase.is_none() {
+            // Ribbons (#649): the series' own group 3 over the pool, its
+            // links rebuilt from its columns on every draw. No streamed
+            // form.
+            #[cfg(feature = "ribbon")]
+            {
+                let ribbon = ribbon_data(
+                    &self.device,
+                    self.gpu_ledger,
+                    self.category_bar_data_bgl,
+                    self.per_point_style_map_bgl,
+                    column_buffer,
+                    self.pool,
+                    chart_config,
+                    cfg,
+                    &|id| {
+                        series_specs
+                            .iter()
+                            .map(|s| s.config)
+                            .find(|s| s.series_id == id)
+                    },
+                    series.style.display_scale,
+                    &mut lookup,
+                )?;
+                let kind = crate::renderer::device::RibbonPipeline::for_series(
+                    false,
+                    cfg,
+                    crate::data_render::genomic_compressed(chart_config),
+                );
+                Some((
+                    ribbon.data,
+                    ribbon.count,
+                    data_render::BarLayerKind::Ribbons,
+                    ribbon.vertices,
+                    pipelines.ribbon[kind as usize]
+                        .as_ref()
+                        .ok_or(FiggyError::internal("prepare ensured the ribbon pipeline"))?,
+                    None,
+                ))
+            }
+            #[cfg(not(feature = "ribbon"))]
+            None
         } else {
             None
         };
-        Ok(category_bars.map(|(data, count, vertices, pipeline)| {
-            data_render::ColumnCategoryBarLayer {
-                pipeline,
-                transform_bg: &view.transform_bg,
-                style_bg: &series.style.bar_bg,
-                data,
-                count,
-                vertices,
+        // A tile matrix (#648): its cells and glyphs from its own group 3
+        // and glyph table, through its own module. No streamed form.
+        #[cfg(feature = "tile_matrix")]
+        let category_bars = match category_bars {
+            None if primitives.tile_matrix && phase.is_none() => {
+                let (data, counts) = tile_matrix_data(
+                    &self.device,
+                    self.gpu_ledger,
+                    self.category_bar_data_bgl,
+                    self.per_point_style_map_bgl,
+                    column_buffer,
+                    self.pool,
+                    chart_config,
+                    cfg,
+                    series.style.display_scale,
+                    &mut lookup,
+                )?;
+                Some((
+                    data,
+                    counts.instances(),
+                    data_render::BarLayerKind::TileMatrix,
+                    data_render::tile_matrix::TILE_MATRIX_VERTICES,
+                    pipelines
+                        .precise(PrecisePipeline::TileMatrix)
+                        .ok_or(FiggyError::internal("prepare ensured tile matrix pipeline"))?,
+                    None,
+                ))
             }
-        }))
+            other => other,
+        };
+        let genomic = crate::renderer::device::series_on_genomic_axis(cfg)
+            || crate::renderer::device::ribbon_on_genomic_axis(cfg);
+        let transform_bg = if genomic && category_bars.is_some() {
+            genomic_group0(view, chart_config)?
+        } else {
+            &view.transform_bg
+        };
+        Ok(
+            category_bars.map(|(data, count, kind, vertices, pipeline, errors)| {
+                data_render::ColumnCategoryBarLayer {
+                    kind,
+                    pipeline,
+                    errors,
+                    genomic,
+                    transform_bg,
+                    style_bg: &series.style.bar_bg,
+                    data,
+                    count,
+                    vertices,
+                }
+            }),
+        )
     }
 
     /// A box plot series' violins and raw points.
@@ -207,6 +366,7 @@ impl PrepareContext<'_> {
             view,
             chart_config,
             series_specs,
+            bar_slots,
             pipelines,
             column_buffer,
             phase,
@@ -227,6 +387,11 @@ impl PrepareContext<'_> {
                 .map(|s| s.config)
         };
         let mut box_extra = |points: bool, pipeline: Option<&'a wgpu::RenderPipeline>| {
+            let kind = if points {
+                data_render::BarLayerKind::BoxPoints
+            } else {
+                data_render::BarLayerKind::Violins
+            };
             box_extras_data(
                 &self.device,
                 self.gpu_ledger,
@@ -237,12 +402,16 @@ impl PrepareContext<'_> {
                 chart_config,
                 box_group(),
                 cfg,
+                bar_slots,
                 series.style.display_scale,
                 &mut lookup,
                 points,
             )
             .and_then(|(data, count, _)| {
                 Ok(data_render::ColumnCategoryBarLayer {
+                    genomic: false,
+                    kind,
+                    errors: None,
                     pipeline: pipeline
                         .ok_or(FiggyError::internal("prepare ensured the violin pipelines"))?,
                     transform_bg: &view.transform_bg,
@@ -291,6 +460,20 @@ impl PrepareContext<'_> {
                 crate::data_config::BarOrientation::Horizontal => (y_h, x_h),
             };
             let style_map = series.style.bar_map.as_ref();
+            // The variant the slots' lanes need (#630), resolved before the
+            // envelope's GPU work: a miss drops the layer, and the frame
+            // builds it again once the variant is created.
+            let Some(pipeline) = match style_map {
+                None => pipelines
+                    .precise_lanes(PrecisePipeline::Bar)
+                    .ok_or(FiggyError::internal("prepare ensured bar pipeline"))?,
+                Some(_) => pipelines
+                    .precise_lanes(PrecisePipeline::BarMapped)
+                    .ok_or(FiggyError::internal("prepare ensured mapped bar pipeline"))?,
+            }
+            .get(data_render::bar_lanes(&edges, &values)) else {
+                return Ok(None);
+            };
             Some(data_render::ColumnBarLayer {
                 envelope: Some(
                     pipelines
@@ -319,14 +502,7 @@ impl PrepareContext<'_> {
                             style_map.map(|map| &map.bind_group),
                         )?,
                 ),
-                pipeline: match style_map {
-                    None => pipelines
-                        .precise(PrecisePipeline::Bar)
-                        .ok_or(FiggyError::internal("prepare ensured bar pipeline"))?,
-                    Some(_) => pipelines
-                        .precise(PrecisePipeline::BarMapped)
-                        .ok_or(FiggyError::internal("prepare ensured mapped bar pipeline"))?,
-                },
+                pipeline,
                 transform_bg: &view.transform_bg,
                 style_bg: &series.style.bar_bg,
                 style_map_bg: style_map.map(|map| &map.bind_group),

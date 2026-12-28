@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::gpu_readback::{GpuReadback, ReadbackError};
+pub use crate::vector_export::VECTOR_MARKS_CHUNK_BYTES;
 
 /// Lower bound for export scale. 1.0 is screen-equivalent (96 DPI baseline,
 /// `scale = dpi / 96`); 0.25 corresponds to ~24 DPI (thumbnails).
@@ -183,12 +184,122 @@ pub enum ExportScope {
 ///   [`FiggyError::GpuResourceLimit`].
 /// - `clear` is the background, fully transparent by default. A vector
 ///   export draws it as a rectangle under everything.
+/// - `vector_data` is how an SVG or PDF export writes the data layer
+///   ([`VectorData`]); the raster exports do not read it.
+/// - `text` is how an SVG or PDF export writes text ([`VectorText`]); the
+///   raster exports do not read it.
+/// - `paper` is the size an SVG or PDF page has on paper ([`PaperSize`],
+///   #904); `None`, the default, is the logical size at 1 px = 0.75 pt.
+///   The raster exports do not read it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ExportOptions {
     pub scope: ExportScope,
     pub scale: f32,
     pub clear: crate::color::Color,
+    pub vector_data: VectorData,
+    pub text: VectorText,
+    pub paper: Option<PaperSize>,
+}
+
+/// The size of an SVG or PDF export on paper (#904), in points (1/72 in).
+///
+/// A PDF's `MediaBox` is this size; an SVG's `width` and `height` are, in
+/// `pt`, and its `viewBox` stays the export's physical pixels. The chart
+/// is scaled uniformly to fit the paper and centred on it: a paper of
+/// another aspect than the chart leaves the rest of the page empty, and
+/// the chart is never stretched or cut (an SVG viewer places a `viewBox`
+/// the same way, `preserveAspectRatio="xMidYMid meet"`). A width or height
+/// that is not finite or not above zero fails the export with
+/// [`FiggyError::InvalidPaperSize`] before anything is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaperSize {
+    width: f32,
+    height: Option<f32>,
+}
+
+impl PaperSize {
+    /// Points in a millimetre: 72 / 25.4.
+    const POINTS_PER_MM: f32 = 72.0 / 25.4;
+
+    /// `width` by `height` points.
+    pub fn points(width: f32, height: f32) -> Self {
+        Self {
+            width,
+            height: Some(height),
+        }
+    }
+
+    /// `width` by `height` millimetres.
+    pub fn millimetres(width: f32, height: f32) -> Self {
+        Self::points(width * Self::POINTS_PER_MM, height * Self::POINTS_PER_MM)
+    }
+
+    /// `width` points wide, as tall as the chart's aspect makes it: a
+    /// journal's column width.
+    pub fn width_points(width: f32) -> Self {
+        Self {
+            width,
+            height: None,
+        }
+    }
+
+    /// `width` millimetres wide, as tall as the chart's aspect makes it.
+    pub fn width_millimetres(width: f32) -> Self {
+        Self::width_points(width * Self::POINTS_PER_MM)
+    }
+
+    /// The width in points.
+    pub fn width(&self) -> f32 {
+        self.width
+    }
+
+    /// The height in points, or `None` when it follows the chart's aspect.
+    pub fn height(&self) -> Option<f32> {
+        self.height
+    }
+}
+
+/// How a vector export writes text (#793).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum VectorText {
+    /// Each glyph as its outline path: the bytes every earlier release
+    /// wrote. The file needs no font, and its text cannot be selected.
+    #[default]
+    Outlines,
+    /// Each glyph of a text label as text in the face it is drawn with, at
+    /// the pen the layout computed, so a reader selects, searches and
+    /// copies it; needs the `vector-text` feature. A PDF embeds each face
+    /// as a subset of the glyphs it draws with a `ToUnicode` map, whatever
+    /// `embed_fonts` says (a reader has no other way to find the face). An
+    /// SVG writes `<text>` runs with an `x` and a `y` per character, the
+    /// faces embedded as web fonts with `embed_fonts` and named by family
+    /// without it. Embedding a face whose licence forbids it fails the
+    /// export with
+    /// [`FiggyError::FontEmbeddingRestricted`](crate::FiggyError::FontEmbeddingRestricted).
+    /// Glyphs a formula's math layout assembles (stretched delimiters,
+    /// radicals) stay outlines.
+    Text { embed_fonts: bool },
+}
+
+/// How a vector export writes the data the GPU draws (#752).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum VectorData {
+    /// Each panel group's data as an embedded image of the pixels the PNG
+    /// export draws: every chart, the bytes every earlier release wrote.
+    #[default]
+    Image,
+    /// The data marks as vector content, placed and styled on the GPU by
+    /// the draw's own shader code and read back in chunks of
+    /// [`VECTOR_MARKS_CHUNK_BYTES`], in the SVG and the PDF export alike
+    /// (the PDF since #752's phase 6); the series that can be
+    /// written this way are listed in `USAGE.md`, and a document with any
+    /// other series fails with [`FiggyError::VectorDataUnsupported`]
+    /// instead of falling back to an image. A radial chart's export fails
+    /// the same way (#792): its slices are an image.
+    Marks,
 }
 
 impl ExportOptions {
@@ -201,6 +312,9 @@ impl ExportOptions {
             scope: ExportScope::Panel,
             scale,
             clear: Self::TRANSPARENT,
+            vector_data: VectorData::Image,
+            text: VectorText::Outlines,
+            paper: None,
         }
     }
 
@@ -210,6 +324,9 @@ impl ExportOptions {
             scope: ExportScope::Document,
             scale,
             clear: Self::TRANSPARENT,
+            vector_data: VectorData::Image,
+            text: VectorText::Outlines,
+            paper: None,
         }
     }
 
@@ -226,6 +343,28 @@ impl ExportOptions {
     /// These options at another scale.
     pub fn with_scale(self, scale: f32) -> Self {
         Self { scale, ..self }
+    }
+
+    /// These options writing the data layer of a vector export as
+    /// `vector_data` (#752).
+    pub fn with_vector_data(self, vector_data: VectorData) -> Self {
+        Self {
+            vector_data,
+            ..self
+        }
+    }
+
+    /// These options with text written as `text` says (#793).
+    pub fn with_text(self, text: VectorText) -> Self {
+        Self { text, ..self }
+    }
+
+    /// These options with an SVG or PDF page of `paper`'s size (#904).
+    pub fn with_paper(self, paper: PaperSize) -> Self {
+        Self {
+            paper: Some(paper),
+            ..self
+        }
     }
 }
 
@@ -250,6 +389,8 @@ pub enum ExportSource<'a> {
     /// whose envelope already matches is drawn from it (an export at the
     /// screen's mapping takes `&[]`). Without its group's source here, such
     /// a series fails the export with [`FiggyError::MonotonicSourceRequired`].
+    /// With the `monotonic` feature (#620).
+    #[cfg(feature = "monotonic")]
     Monotonic {
         chart: crate::renderer::MonotonicChartId,
         monotonic: &'a [crate::renderer::MonotonicGroupRef<'a>],
@@ -264,7 +405,7 @@ impl<'a> ExportSource<'a> {
 }
 
 /// `config` scaled by the (clamped) export `scale` and placed at the origin
-/// of the export target, as [`Renderer::prepare_export`] draws it: the
+/// of the export target, as [`Renderer::prepare_export_frame`] draws it: the
 /// whole document, or the parent's area alone for a panel export.
 /// The size in physical pixels of the target an export of `config` at
 /// `scale` (already clamped) renders into: the whole document, or the
@@ -277,6 +418,141 @@ fn export_target_size(config: &Config, scale: f32, scope: ExportScope) -> (u32, 
     let w = ((orig.width as f32) * scale).round().max(1.0) as u32;
     let h = ((orig.height as f32) * scale).round().max(1.0) as u32;
     (w, h)
+}
+
+/// [`export_target_size`] at the export's requested `scale`, clamped as the
+/// export clamps it.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+fn export_size(config: &Config, scale: f32, scope: ExportScope) -> (u32, u32) {
+    export_target_size(config, clamp_export_scale(scale), scope)
+}
+
+/// The descriptor of an export's one-sample target, which the readback
+/// copies from: what the export creates, and what a browser export fits
+/// before it draws (#862).
+fn export_target_descriptor(width: u32, height: u32) -> wgpu::TextureDescriptor<'static> {
+    wgpu::TextureDescriptor {
+        label: Some("figgy export target"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: EXPORT_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    }
+}
+
+/// `error`, the failure to create an export target of `width x height`
+/// pixels at `samples` samples, with that size in its reason, so a host can
+/// propose a lower resolution (#862). Other errors are returned as they
+/// are.
+fn with_export_target_size(error: FiggyError, width: u32, height: u32, samples: u32) -> FiggyError {
+    match error {
+        FiggyError::GpuResourceAllocationFailed { resource, reason } => {
+            FiggyError::GpuResourceAllocationFailed {
+                resource,
+                reason: export_target_reason(width, height, samples, &reason),
+            }
+        }
+        other => other,
+    }
+}
+
+/// The reason of a refused export target: its size, its sample count and
+/// its bytes, then what the device said.
+fn export_target_reason(width: u32, height: u32, samples: u32, reason: &str) -> String {
+    let bytes = u64::from(width) * u64::from(height) * 4 * u64::from(samples);
+    format!(
+        "an export target of {width} x {height} pixels at {samples} sample(s), {} MB: {reason}",
+        bytes.div_ceil(1_000_000)
+    )
+}
+
+/// The sample count a browser export found its target can hold at one
+/// size, or why even one sample did not fit (#862). A browser learns that
+/// a texture could not be created only when the error scope around it
+/// resolves, later than the call; the export therefore fits its targets in
+/// its readiness step ([`ExportReadiness`]), where it can wait, and draws
+/// with what this records.
+#[cfg(target_arch = "wasm32")]
+pub(crate) struct ExportFit {
+    size: (u32, u32),
+    samples: std::result::Result<u32, String>,
+}
+
+/// The renderer's record of the last export size fitted, shared with the
+/// readiness step that writes it. Browser only: one thread, no lock.
+#[cfg(target_arch = "wasm32")]
+pub(crate) type ExportFitSlot = std::rc::Rc<std::cell::Cell<Option<ExportFit>>>;
+
+/// The fit of one export size, run by [`ExportReadiness::ready`]: create the
+/// one-sample target, then the multisampled one beside it, each through
+/// awaited error scopes; destroy both and record the sample count that fit.
+#[cfg(target_arch = "wasm32")]
+struct ExportFitProbe {
+    device: wgpu::Device,
+    size: (u32, u32),
+    /// The sample count the export prefers.
+    samples: u32,
+    slot: ExportFitSlot,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl ExportFitProbe {
+    async fn run(self) {
+        let (width, height) = self.size;
+        let device = &self.device;
+        let single = export_target_descriptor(width, height);
+        let created = gpu_checked_awaited(device, "figgy export target", || {
+            device.create_texture(&single)
+        })
+        .await;
+        let samples = match created {
+            Err(error) => Err(match error {
+                FiggyError::GpuResourceAllocationFailed { reason, .. }
+                | FiggyError::GpuValidation { reason, .. } => reason,
+                other => other.to_string(),
+            }),
+            Ok(target) => {
+                let samples = if self.samples > 1 {
+                    let desc = msaa_target_descriptor(
+                        "figgy export msaa target",
+                        width,
+                        height,
+                        EXPORT_FORMAT,
+                        self.samples,
+                    );
+                    match gpu_checked_awaited(device, "figgy export msaa target", || {
+                        device.create_texture(&desc)
+                    })
+                    .await
+                    {
+                        Ok(msaa) => {
+                            msaa.destroy();
+                            self.samples
+                        }
+                        // The multisampled target does not fit beside the
+                        // target: the export draws with one sample, as the
+                        // native export falls back at once.
+                        Err(_) => 1,
+                    }
+                } else {
+                    1
+                };
+                target.destroy();
+                Ok(samples)
+            }
+        };
+        self.slot.set(Some(ExportFit {
+            size: self.size,
+            samples,
+        }));
+    }
 }
 
 /// Fails with [`FiggyError::GpuResourceLimit`] when the export target of
@@ -311,6 +587,23 @@ pub(super) fn export_placed_config(config: &Config, scale: f32, scope: ExportSco
             panel
         }
     }
+}
+
+/// Keeps, of `panels` (one per panel `document` draws as, in
+/// [`Config::panel_layers`] order), the ones a panel export draws: the base
+/// panel and the panels of the line offset members it scales, which are
+/// its own series drawn shifted. Overlay and subplot panels, and the
+/// members an overlay scales, are left out. Before, only the first panel
+/// was kept, so a panel export of a chart with line offsets drew none of
+/// its members (#681).
+fn retain_base_panels<T>(panels: &mut Vec<T>, document: &Config) {
+    let layers = document.panel_layers();
+    let mut index = 0;
+    panels.retain(|_| {
+        let keep = index == 0 || layers.get(index) == Some(&crate::LayerRef::Base);
+        index += 1;
+        keep
+    });
 }
 
 /// Owned storage for the internal panels of a prepare or export call: the
@@ -373,6 +666,7 @@ impl<'a> PanelDrawStorage<'a> {
                     view: item.view,
                     chart_config: item.chart_config,
                     series: item.series,
+                    bar_slots: item.bar_slots,
                 });
                 continue;
             }
@@ -384,6 +678,9 @@ impl<'a> PanelDrawStorage<'a> {
                     view: self.views[index],
                     chart_config: &self.configs[index],
                     series: &self.series[index],
+                    // The panels' bars count across the chart's layers
+                    // (#770) from the item's whole series list.
+                    bar_slots: BarSlotScope::Drawn(item.chart_config, item.series),
                 });
             }
             next += count;
@@ -412,7 +709,7 @@ impl PanelDrawStorage<'_> {
     }
 }
 
-/// What [`Renderer::prepare_export`] builds for one export: its panels'
+/// What [`Renderer::prepare_export_frame`] builds for one export: its panels'
 /// prepared draws and the target they render into, with every resource
 /// those draws read kept alive until the export ends.
 pub(crate) struct ExportFrame {
@@ -429,11 +726,10 @@ pub(crate) struct ExportFrame {
     panel_configs: Vec<Config>,
     /// One prepared draw per panel, in panel order.
     pub(super) items: Vec<PreparedItem>,
-    target: TrackedTexture,
+    target: std::sync::Arc<TrackedTexture>,
     msaa: Option<MsaaTarget>,
     _view: ChartView,
     _styles: Vec<ChartStyle>,
-    _pipelines: TargetPipelines,
     #[cfg(target_arch = "wasm32")]
     browser_scopes: Option<BrowserErrorScopes>,
 }
@@ -495,6 +791,7 @@ impl Renderer {
                 )
                 .await
             }
+            #[cfg(feature = "monotonic")]
             ExportSource::Monotonic { chart, monotonic } => {
                 let (chart, series, transient) =
                     self.registered_export_with(chart.0, monotonic, options.scale, options.scope)?;
@@ -510,6 +807,561 @@ impl Renderer {
                 self.end_monotonic_export(&transient);
                 result
             }
+        }
+    }
+
+    /// Compile and keep what an export of `source` with `options` draws
+    /// with, without drawing it (#795): the export target's pipelines (and
+    /// in a browser the background compiles the export waits for), so the
+    /// export that follows, for example after a host's export dialog,
+    /// compiles nothing. It builds the export's views, styles and target as
+    /// the export does and drops them; the pipelines stay with the renderer
+    /// until [`Self::release_export_pipelines`] or a change of shader set.
+    /// A streamed series is rejected as by the export.
+    pub async fn prepare_export(
+        &mut self,
+        source: ExportSource<'_>,
+        options: ExportOptions,
+    ) -> Result<()> {
+        loop {
+            match self.begin_prepare_export(source, options)? {
+                Some(readiness) => readiness.ready().await,
+                None => return Ok(()),
+            }
+        }
+    }
+
+    /// [`Self::prepare_export`] in steps (#722): `None` once the export's
+    /// pipelines are prepared, or, in a browser, the compiles it still
+    /// waits for: await [`ExportReadiness::ready`] and call again. Never
+    /// waits on native.
+    pub fn begin_prepare_export(
+        &mut self,
+        source: ExportSource<'_>,
+        options: ExportOptions,
+    ) -> Result<Option<ExportReadiness>> {
+        match source {
+            ExportSource::Chart { chart, series } => {
+                self.begin_prepare_export_of(chart, series, options)
+            }
+            ExportSource::Registered(id) => {
+                let (chart, series) = self.registered_export_state(id)?;
+                self.begin_prepare_export_of(&chart, &series, options)
+            }
+            #[cfg(feature = "monotonic")]
+            ExportSource::Monotonic { chart, monotonic } => {
+                #[cfg(target_arch = "wasm32")]
+                if let Some(readiness) =
+                    self.export_readiness(chart.0, options.scale, options.scope)?
+                {
+                    return Ok(Some(readiness));
+                }
+                let (chart, series, transient) =
+                    self.registered_export_with(chart.0, monotonic, options.scale, options.scope)?;
+                let result = self.begin_prepare_export_of(&chart, &series, options);
+                self.end_monotonic_export(&transient);
+                result
+            }
+        }
+    }
+
+    /// Drop the export target's pipelines the renderer keeps between
+    /// exports (#795). The next export compiles them again; nothing else
+    /// changes.
+    pub fn release_export_pipelines(&mut self) {
+        self.export_pipelines = None;
+    }
+
+    fn begin_prepare_export_of(
+        &mut self,
+        chart: &Chart,
+        series: &[SeriesConfig],
+        options: ExportOptions,
+    ) -> Result<Option<ExportReadiness>> {
+        self.export_begin(series)?;
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.admit_shaders(config_shader_set(chart.config()));
+            let size = export_size(chart.config(), options.scale, options.scope);
+            if let Some(readiness) = self.schedule_export_compiles(size) {
+                return Ok(Some(readiness));
+            }
+        }
+        let prepare = |renderer: &mut Self| {
+            renderer
+                .prepare_export_frame(chart, series, options.scale, options.scope)
+                .map(drop)
+        };
+        #[cfg(target_arch = "wasm32")]
+        let prepared = prepare(self);
+        #[cfg(not(target_arch = "wasm32"))]
+        let prepared = {
+            let device = self.device.clone();
+            native_export_scoped_blocking(&device, || prepare(self), std::convert::identity)
+        };
+        self.export_end(prepared).map(|()| None)
+    }
+
+    /// [`Self::export_rgba`] in two halves (#722): draw and submit the
+    /// export now, and return a ticket that reads it back without
+    /// borrowing the renderer, so a host that shares one renderer between
+    /// several charts keeps drawing the others while the image is read.
+    ///
+    /// In a browser the export first waits for its background compiles:
+    /// while any is still compiling this returns
+    /// [`ExportStep::NotReady`]; await it and call again. The image the
+    /// ticket resolves to is the one `export_rgba` returns.
+    pub fn begin_export_rgba(
+        &mut self,
+        source: ExportSource<'_>,
+        options: ExportOptions,
+    ) -> Result<ExportStep> {
+        match source {
+            ExportSource::Chart { chart, series } => {
+                self.begin_export_rgba_scoped(chart, series, options)
+            }
+            ExportSource::Registered(id) => {
+                let (chart, series) = self.registered_export_state(id)?;
+                self.begin_export_rgba_scoped(&chart, &series, options)
+            }
+            #[cfg(feature = "monotonic")]
+            ExportSource::Monotonic { chart, monotonic } => {
+                // Wait for the compiles before the transient envelopes are
+                // built, so a step that is not ready leaves nothing behind.
+                #[cfg(target_arch = "wasm32")]
+                if let Some(readiness) =
+                    self.export_readiness(chart.0, options.scale, options.scope)?
+                {
+                    return Ok(ExportStep::NotReady(readiness));
+                }
+                let (chart, series, transient) =
+                    self.registered_export_with(chart.0, monotonic, options.scale, options.scope)?;
+                // Submitted work reads the envelopes in queue order, so
+                // they may go as soon as the export is submitted.
+                let result = self.begin_export_rgba_scoped(&chart, &series, options);
+                self.end_monotonic_export(&transient);
+                result
+            }
+        }
+    }
+
+    /// The compiles a registered chart's export waits for, if any.
+    #[cfg(target_arch = "wasm32")]
+    fn export_readiness(
+        &mut self,
+        id: ChartId,
+        scale: f32,
+        scope: ExportScope,
+    ) -> Result<Option<ExportReadiness>> {
+        let config = &self
+            .chart_states
+            .get(&id)
+            .ok_or(FiggyError::UnknownChart { id })?
+            .config;
+        let needed = config_shader_set(config);
+        let size = export_size(config, scale, scope);
+        self.admit_shaders(needed);
+        Ok(self.schedule_export_compiles(size))
+    }
+
+    fn begin_export_rgba_scoped(
+        &mut self,
+        chart: &Chart,
+        series: &[SeriesConfig],
+        options: ExportOptions,
+    ) -> Result<ExportStep> {
+        self.export_begin(series)?;
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.admit_shaders(config_shader_set(chart.config()));
+            let size = export_size(chart.config(), options.scale, options.scope);
+            if let Some(readiness) = self.schedule_export_compiles(size) {
+                return Ok(ExportStep::NotReady(readiness));
+            }
+        }
+        // The ticket keeps the target: dropping its tracked owner destroys
+        // the texture the readback copies from.
+        let draw =
+            |renderer: &mut Self| -> Result<(ExportReadback, std::sync::Arc<TrackedTexture>)> {
+                let mut frame =
+                    renderer.prepare_export_frame(chart, series, options.scale, options.scope)?;
+                let panels = 0..frame.items.len();
+                let readback =
+                    renderer.paint_export_draw(&mut frame, panels, true, options.clear, &|_| {
+                        super::composite::DataSteps::ALL
+                    })?;
+                Ok((readback, frame.target))
+            };
+        #[cfg(target_arch = "wasm32")]
+        let drawn = draw(self).map(|(mut readback, target)| {
+            // Popped before returning to JS, so the scopes do not stay on
+            // the device's stack while another chart draws.
+            let pending = readback
+                .draw_scopes
+                .take()
+                .map(BrowserErrorScopes::request_all);
+            (readback, target, pending)
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        let drawn = {
+            let device = self.device.clone();
+            native_export_scoped_blocking(&device, || draw(self), std::convert::identity)
+        };
+        // The draw is submitted: what it retired goes once the queue is
+        // past it, as at the end of `export_rgba`.
+        self.retire_outside_frame();
+        #[cfg(target_arch = "wasm32")]
+        let (readback, target, draw) = drawn?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let (readback, target) = drawn?;
+        Ok(ExportStep::Submitted(self.export_ticket(
+            readback,
+            target,
+            #[cfg(target_arch = "wasm32")]
+            draw,
+        )))
+    }
+
+    /// [`Self::export_svg`] in steps (#722): each data image is drawn and
+    /// submitted by one step, read back through its [`ExportTicket`]
+    /// without borrowing the renderer, and handed to
+    /// [`Self::continue_vector_export`], which writes it and takes the next
+    /// step. The document is the one `export_svg` writes.
+    ///
+    /// The export reads the columns as they were when it began: a column
+    /// upload or a pool relocation between two steps fails the next step
+    /// with [`FiggyError::StaleStateToken`], and the host begins again.
+    pub fn begin_export_svg(
+        &mut self,
+        source: ExportSource<'_>,
+        options: ExportOptions,
+    ) -> Result<VectorExportStep> {
+        self.begin_vector_export(false, source, options)
+    }
+
+    /// [`Self::begin_export_svg`] for [`Self::export_pdf`]'s document.
+    pub fn begin_export_pdf(
+        &mut self,
+        source: ExportSource<'_>,
+        options: ExportOptions,
+    ) -> Result<VectorExportStep> {
+        self.begin_vector_export(true, source, options)
+    }
+
+    /// Write the image the last step of `export` submitted, then take the
+    /// next step (#722). `image` is what that step's ticket resolved to.
+    pub fn continue_vector_export(
+        &mut self,
+        export: VectorExport,
+        image: RasterImage,
+    ) -> Result<VectorExportStep> {
+        let mut job = match export.0 {
+            VectorJob::Chart(job) => job,
+            #[cfg(feature = "radial")]
+            VectorJob::Radial(_) => {
+                return Err(FiggyError::StaleStateToken {
+                    reason: "a radial chart's vector export continues on its radial chart".into(),
+                });
+            }
+        };
+        let written = if job.stamp != self.vector_export_stamp() {
+            Err(FiggyError::StaleStateToken {
+                reason: "columns were uploaded or moved during a vector export".into(),
+            })
+        } else {
+            match job.pending.take() {
+                Some(area) => {
+                    crate::vector_export::DocumentWriter::write_image(job.out.out(), area, image)
+                }
+                None => Err(FiggyError::StaleStateToken {
+                    reason: "the vector export step submitted no image".into(),
+                }),
+            }
+        };
+        match written {
+            Ok(()) => self.vector_export_step(job),
+            Err(error) => {
+                self.end_monotonic_export(&job.transient);
+                Err(error)
+            }
+        }
+    }
+
+    /// Write the chunk of data marks the last step of `export` submitted,
+    /// then take the next step (#752). `marks` is what that step's ticket
+    /// resolved to.
+    pub fn continue_vector_export_marks(
+        &mut self,
+        export: VectorExport,
+        marks: VectorMarks,
+    ) -> Result<VectorExportStep> {
+        let mut job = match export.0 {
+            VectorJob::Chart(job) => job,
+            #[cfg(feature = "radial")]
+            VectorJob::Radial(_) => {
+                return Err(FiggyError::StaleStateToken {
+                    reason: "a radial chart's vector export writes no data marks".into(),
+                });
+            }
+        };
+        let written = if job.stamp != self.vector_export_stamp() {
+            Err(FiggyError::StaleStateToken {
+                reason: "columns were uploaded or moved during a vector export".into(),
+            })
+        } else if !std::mem::take(&mut job.marks_pending) {
+            Err(FiggyError::StaleStateToken {
+                reason: "the vector export step submitted no data marks".into(),
+            })
+        } else {
+            marks.0.write(job.out.out())
+        };
+        match written {
+            Ok(()) => self.vector_export_step(job),
+            Err(error) => {
+                self.end_monotonic_export(&job.transient);
+                Err(error)
+            }
+        }
+    }
+
+    /// Abandon a stepped vector export and release what it holds (a
+    /// monotonic chart's transient envelopes).
+    pub fn cancel_vector_export(&mut self, export: VectorExport) {
+        match export.0 {
+            VectorJob::Chart(job) => self.end_monotonic_export(&job.transient),
+            // A radial export holds nothing in the renderer.
+            #[cfg(feature = "radial")]
+            VectorJob::Radial(_) => {}
+        }
+    }
+
+    fn begin_vector_export(
+        &mut self,
+        pdf: bool,
+        source: ExportSource<'_>,
+        options: ExportOptions,
+    ) -> Result<VectorExportStep> {
+        check_vector_scope(options)?;
+        // Wait for the compiles before anything is built, so a step that is
+        // not ready leaves nothing behind.
+        #[cfg(target_arch = "wasm32")]
+        {
+            let readiness = match &source {
+                ExportSource::Chart { chart, .. } => {
+                    self.admit_shaders(config_shader_set(chart.config()));
+                    self.schedule_export_compiles(export_size(
+                        chart.config(),
+                        options.scale,
+                        ExportScope::Document,
+                    ))
+                }
+                ExportSource::Registered(id) => {
+                    self.export_readiness(*id, options.scale, ExportScope::Document)?
+                }
+                #[cfg(feature = "monotonic")]
+                ExportSource::Monotonic { chart, .. } => {
+                    self.export_readiness(chart.0, options.scale, ExportScope::Document)?
+                }
+            };
+            if let Some(readiness) = readiness {
+                return Ok(VectorExportStep::NotReady(readiness));
+            }
+        }
+        // Configuration only is copied (rule 2): the steps prepare through
+        // `&mut self`, so the job cannot borrow the registry.
+        let (chart, series, transient) = match source {
+            ExportSource::Chart { chart, series } => (
+                Chart::stored(chart.config().clone()),
+                series.to_vec(),
+                Vec::new(),
+            ),
+            ExportSource::Registered(id) => {
+                let (chart, series) = self.registered_export_state(id)?;
+                (chart, series, Vec::new())
+            }
+            #[cfg(feature = "monotonic")]
+            ExportSource::Monotonic { chart, monotonic } => self.registered_export_with(
+                chart.0,
+                monotonic,
+                options.scale,
+                ExportScope::Document,
+            )?,
+        };
+        let prepare = |renderer: &mut Self| {
+            renderer.export_begin(&series)?;
+            let frame = renderer.prepare_export_frame(
+                &chart,
+                &series,
+                options.scale,
+                ExportScope::Document,
+            )?;
+            let marks = check_vector_data(&frame, &series, options)?;
+            let buffers = match marks {
+                true => {
+                    renderer.ensure_vector_emit(super::vector_marks::EmitFamilies::of(&frame))?;
+                    Some(renderer.marks_buffers()?)
+                }
+                false => None,
+            };
+            let out = crate::vector_export::VectorFileOut::create(
+                pdf,
+                &frame,
+                options.clear,
+                options.text,
+                options.paper,
+            )?;
+            Ok((frame, out, buffers))
+        };
+        #[cfg(target_arch = "wasm32")]
+        let begun = prepare(self);
+        #[cfg(not(target_arch = "wasm32"))]
+        let begun = {
+            let device = self.device.clone();
+            native_export_scoped_blocking(&device, || prepare(self), std::convert::identity)
+        };
+        let (frame, out, marks_buffers) = match begun {
+            Ok(begun) => begun,
+            Err(error) => {
+                self.end_monotonic_export(&transient);
+                return Err(error);
+            }
+        };
+        let job = Box::new(VectorExportJob {
+            frame,
+            writer: crate::vector_export::DocumentWriter::new().with_marks(marks_buffers.is_some()),
+            out,
+            series,
+            pending: None,
+            marks: None,
+            marks_buffers,
+            marks_pending: false,
+            stamp: self.vector_export_stamp(),
+            transient,
+        });
+        self.vector_export_step(job)
+    }
+
+    /// What a vector export's frame was prepared against: the pool's
+    /// uploads and layout, and the target pipelines. Generations, never
+    /// identities ("Identity and staleness checks").
+    fn vector_export_stamp(&self) -> [u64; 3] {
+        [
+            self.pool.allocation_epoch_counter(),
+            self.pool.layout_generation(),
+            self.target_pipeline_generation,
+        ]
+    }
+
+    /// Write passes up to the next data image and submit it, or finish the
+    /// file once every pass is written.
+    fn vector_export_step(&mut self, mut job: Box<VectorExportJob>) -> Result<VectorExportStep> {
+        let drawn = self.vector_export_draw(&mut job);
+        // The draw is submitted: what it retired goes once the queue is
+        // past it, as at the end of an export.
+        self.retire_outside_frame();
+        match drawn {
+            Ok(Some(VectorTicket::Image(ticket))) => Ok(VectorExportStep::Image(
+                VectorExport(VectorJob::Chart(job)),
+                ticket,
+            )),
+            Ok(Some(VectorTicket::Marks(ticket))) => Ok(VectorExportStep::Marks(
+                VectorExport(VectorJob::Chart(job)),
+                ticket,
+            )),
+            Ok(None) => {
+                self.end_monotonic_export(&job.transient);
+                self.check_device_and_pool()?;
+                let job = *job;
+                Ok(VectorExportStep::Done(job.out.finish()?))
+            }
+            Err(error) => {
+                self.end_monotonic_export(&job.transient);
+                Err(error)
+            }
+        }
+    }
+
+    fn vector_export_draw(&self, job: &mut VectorExportJob) -> Result<Option<VectorTicket>> {
+        let VectorExportJob {
+            frame,
+            writer,
+            out,
+            series,
+            pending,
+            marks,
+            marks_buffers,
+            marks_pending,
+            ..
+        } = job;
+        let data = loop {
+            if let Some(cursor) = marks.as_mut() {
+                let buffers = marks_buffers
+                    .as_ref()
+                    .ok_or(FiggyError::internal("a marks export holds its buffers"))?;
+                match self.next_marks_chunk(frame, cursor, buffers, out.out())? {
+                    Some(chunk) => {
+                        *marks_pending = true;
+                        return Ok(Some(VectorTicket::Marks(VectorMarksTicket {
+                            chunk,
+                            health: self.health.clone(),
+                        })));
+                    }
+                    None => *marks = None,
+                }
+            }
+            match writer.next_data(frame, series, out.out())? {
+                None => return Ok(None),
+                Some(crate::vector_export::DataPart::Image(data)) => break data,
+                Some(crate::vector_export::DataPart::Marks(panel)) => {
+                    *marks = Some(super::vector_marks::MarksCursor::new(panel));
+                }
+            }
+        };
+        let mut draw = |renderer: &Self| {
+            renderer.paint_export_draw(
+                frame,
+                data.range.clone(),
+                false,
+                crate::vector_export::DATA_IMAGE_CLEAR,
+                &|index| data.steps(index),
+            )
+        };
+        #[cfg(target_arch = "wasm32")]
+        let ticket = {
+            let mut readback = draw(self)?;
+            let scopes = readback
+                .draw_scopes
+                .take()
+                .map(BrowserErrorScopes::request_all);
+            self.export_ticket(readback, std::sync::Arc::clone(&frame.target), scopes)
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let ticket = {
+            let readback =
+                native_export_scoped_blocking(&self.device, || draw(self), std::convert::identity)?;
+            self.export_ticket(readback, std::sync::Arc::clone(&frame.target))
+        };
+        *pending = Some(data.area);
+        Ok(Some(VectorTicket::Image(ticket)))
+    }
+
+    /// The ticket that reads `readback` back without the renderer.
+    fn export_ticket(
+        &self,
+        readback: ExportReadback,
+        target: std::sync::Arc<TrackedTexture>,
+        #[cfg(target_arch = "wasm32")] draw: Option<super::device::BrowserPendingErrorScopes>,
+    ) -> ExportTicket {
+        ExportTicket {
+            read: TicketRead::Chart {
+                readback,
+                _target: target,
+                device: self.device.clone(),
+                queue: self.queue.clone(),
+            },
+            health: self.health.clone(),
+            #[cfg(target_arch = "wasm32")]
+            draw,
         }
     }
 
@@ -570,6 +1422,7 @@ impl Renderer {
         options: ExportOptions,
     ) -> Result<RasterImage> {
         let (chart, series);
+        #[cfg_attr(not(feature = "monotonic"), allow(unused_mut))]
         let mut transient = Vec::new();
         let (chart, series) = match source {
             ExportSource::Chart { chart, series } => (chart, series),
@@ -577,6 +1430,7 @@ impl Renderer {
                 (chart, series) = self.registered_export_state(id)?;
                 (&chart, series.as_slice())
             }
+            #[cfg(feature = "monotonic")]
             ExportSource::Monotonic {
                 chart: id,
                 monotonic,
@@ -594,7 +1448,8 @@ impl Renderer {
         let result = native_export_scoped_blocking(
             &device,
             || {
-                let mut frame = self.prepare_export(chart, series, options.scale, options.scope)?;
+                let mut frame =
+                    self.prepare_export_frame(chart, series, options.scale, options.scope)?;
                 let panels = 0..frame.items.len();
                 self.paint_export_blocking(&mut frame, panels, true, options.clear, &|_| {
                     super::composite::DataSteps::ALL
@@ -646,6 +1501,7 @@ impl Renderer {
     ) -> Result<F::Output> {
         check_vector_scope(options)?;
         let (chart, series);
+        #[cfg_attr(not(feature = "monotonic"), allow(unused_mut))]
         let mut transient = Vec::new();
         let (chart, series) = match source {
             ExportSource::Chart { chart, series } => (chart, series),
@@ -653,6 +1509,7 @@ impl Renderer {
                 (chart, series) = self.registered_export_state(id)?;
                 (&chart, series.as_slice())
             }
+            #[cfg(feature = "monotonic")]
             ExportSource::Monotonic {
                 chart: id,
                 monotonic,
@@ -675,12 +1532,19 @@ impl Renderer {
             &device,
             || {
                 let mut frame =
-                    self.prepare_export(chart, series, options.scale, ExportScope::Document)?;
+                    self.prepare_export_frame(chart, series, options.scale, ExportScope::Document)?;
+                let marks = check_vector_data(&frame, series, options)?;
+                if marks {
+                    self.ensure_vector_emit(super::vector_marks::EmitFamilies::of(&frame))?;
+                }
                 crate::vector_export::document_file_blocking::<F>(
                     self,
                     &mut frame,
                     series,
                     options.clear,
+                    marks,
+                    options.text,
+                    options.paper,
                 )
             },
             std::convert::identity,
@@ -691,8 +1555,8 @@ impl Renderer {
     }
 
     /// The checks every export makes before it renders.
-    fn export_begin(&self, series: &[SeriesConfig]) -> Result<()> {
-        self.health.check()?;
+    fn export_begin(&mut self, series: &[SeriesConfig]) -> Result<()> {
+        self.check_device_and_pool()?;
         for item in series {
             self.require_resident_series(item)?;
         }
@@ -706,7 +1570,7 @@ impl Renderer {
     fn export_end<T>(&mut self, result: Result<T>) -> Result<T> {
         self.retire_outside_frame();
         let value = result?;
-        self.health.check()?;
+        self.check_device_and_pool()?;
         Ok(value)
     }
 
@@ -718,14 +1582,14 @@ impl Renderer {
         check_vector_scope(options)?;
         match source {
             ExportSource::Chart { chart, series } => {
-                self.export_vector_scoped::<F>(chart, series, options.scale, options.clear)
-                    .await
+                self.export_vector_scoped::<F>(chart, series, options).await
             }
             ExportSource::Registered(id) => {
                 let (chart, series) = self.registered_export_state(id)?;
-                self.export_vector_scoped::<F>(&chart, &series, options.scale, options.clear)
+                self.export_vector_scoped::<F>(&chart, &series, options)
                     .await
             }
+            #[cfg(feature = "monotonic")]
             ExportSource::Monotonic { chart, monotonic } => {
                 let (chart, series, transient) = self.registered_export_with(
                     chart.0,
@@ -734,7 +1598,7 @@ impl Renderer {
                     ExportScope::Document,
                 )?;
                 let result = self
-                    .export_vector_scoped::<F>(&chart, &series, options.scale, options.clear)
+                    .export_vector_scoped::<F>(&chart, &series, options)
                     .await;
                 self.end_monotonic_export(&transient);
                 result
@@ -748,6 +1612,7 @@ impl Renderer {
     /// [`Self::registered_export_state`] with the transient monotonic
     /// envelopes `monotonic` builds at the export's own mapping (#271), and
     /// the transient columns to remove once the export is done.
+    #[cfg(feature = "monotonic")]
     fn registered_export_with(
         &mut self,
         id: ChartId,
@@ -765,7 +1630,9 @@ impl Renderer {
         Ok((chart, series, transient))
     }
 
-    fn registered_export_state(&self, id: ChartId) -> Result<(Chart, Vec<SeriesConfig>)> {
+    fn registered_export_state(&mut self, id: ChartId) -> Result<(Chart, Vec<SeriesConfig>)> {
+        // A chart linked to a map exports the view the link gives it.
+        self.sync_chart_map_links(id)?;
         let state = self
             .chart_states
             .get(&id)
@@ -780,21 +1647,18 @@ impl Renderer {
         &mut self,
         chart: &Chart,
         series: &[SeriesConfig],
-        scale: f32,
-        clear: crate::color::Color,
+        options: ExportOptions,
     ) -> Result<F::Output> {
         self.export_begin(series)?;
         #[cfg(target_arch = "wasm32")]
-        let result = self
-            .export_vector_inner::<F>(chart, series, scale, clear)
-            .await;
+        let result = self.export_vector_inner::<F>(chart, series, options).await;
 
         #[cfg(not(target_arch = "wasm32"))]
         let result = {
             let device = self.device.clone();
             native_export_scoped(
                 &device,
-                self.export_vector_inner::<F>(chart, series, scale, clear),
+                self.export_vector_inner::<F>(chart, series, options),
                 std::convert::identity,
             )
             .await
@@ -806,11 +1670,37 @@ impl Renderer {
         &mut self,
         chart: &Chart,
         series: &[SeriesConfig],
-        scale: f32,
-        clear: crate::color::Color,
+        options: ExportOptions,
     ) -> Result<F::Output> {
-        let mut frame = self.prepare_export(chart, series, scale, ExportScope::Document)?;
-        crate::vector_export::document_file::<F>(self, &mut frame, series, clear).await
+        // As the raster export: wait for the compiles and the target's fit
+        // (#862) before the synchronous prepare.
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.admit_shaders(config_shader_set(chart.config()));
+            self.compile_for_export(export_size(
+                chart.config(),
+                options.scale,
+                ExportScope::Document,
+            ))
+            .await;
+        }
+        let mut frame =
+            self.prepare_export_frame(chart, series, options.scale, ExportScope::Document)?;
+        let marks = check_vector_data(&frame, series, options)?;
+        if marks {
+            // After the prepare, which picks the shader set the emit uses.
+            self.ensure_vector_emit(super::vector_marks::EmitFamilies::of(&frame))?;
+        }
+        crate::vector_export::document_file::<F>(
+            self,
+            &mut frame,
+            series,
+            options.clear,
+            marks,
+            options.text,
+            options.paper,
+        )
+        .await
     }
 
     pub(super) async fn export_rgba_with_clear_scoped(
@@ -849,17 +1739,18 @@ impl Renderer {
         scope: ExportScope,
     ) -> Result<RasterImage> {
         // In a browser, compile what this export draws with in the
-        // background first and wait for it (#299): `prepare_export`, which
+        // background first and wait for it (#299): `prepare_export_frame`, which
         // must stay synchronous, then finds the browser's cache instead of
         // compiling on the main thread. A chart that needs the full shader
         // set moves the renderer first, so the background compiles are of
-        // the set `prepare_export` draws with.
+        // the set `prepare_export_frame` draws with.
         #[cfg(target_arch = "wasm32")]
         {
-            self.admit_full_shaders(config_needs_full_shaders(chart.config()));
-            self.compile_for_export().await;
+            self.admit_shaders(config_shader_set(chart.config()));
+            self.compile_for_export(export_size(chart.config(), scale, scope))
+                .await;
         }
-        let mut frame = self.prepare_export(chart, series, scale, scope)?;
+        let mut frame = self.prepare_export_frame(chart, series, scale, scope)?;
         let panels = 0..frame.items.len();
         self.paint_export(&mut frame, panels, true, clear, &|_| {
             super::composite::DataSteps::ALL
@@ -873,7 +1764,7 @@ impl Renderer {
     /// once per export; [`Self::paint_export`] renders from what it returns.
     /// Synchronous, so the browser error scopes it pushes are still open
     /// when the first paint pops them.
-    pub(crate) fn prepare_export(
+    pub(crate) fn prepare_export_frame(
         &mut self,
         chart: &Chart,
         series: &[SeriesConfig],
@@ -886,7 +1777,9 @@ impl Renderer {
         // An export draws through its own pipeline set, of the renderer's
         // shader set, and the renderer's label and scan pipelines
         // (#299).
-        self.admit_full_shaders(config_needs_full_shaders(chart.config()));
+        self.admit_shaders(config_shader_set(chart.config()));
+        // The category order tables the chart draws on (#647).
+        self.ensure_category_orders(chart.config())?;
         // The rules an export of a held chart has always checked, read from
         // the model (#160). The full series rules run per panel where the
         // chart is registered; a document's subplots and line offsets are
@@ -929,6 +1822,20 @@ impl Renderer {
         let export_format = EXPORT_FORMAT;
         let mut export_sample_count = preferred_msaa_sample_count(self.caps, export_format);
         validate_target_sample_count(self.caps, export_format, export_sample_count)?;
+        // In a browser, what the export's readiness step found the targets
+        // of this size can hold (#862); an export that did not wait for it
+        // falls back as on native, where the error is known at once.
+        #[cfg(target_arch = "wasm32")]
+        match self.export_fit((w, h)) {
+            Some(Ok(samples)) => export_sample_count = samples,
+            Some(Err(reason)) => {
+                return Err(FiggyError::GpuResourceAllocationFailed {
+                    resource: "figgy export target",
+                    reason: export_target_reason(w, h, 1, &reason),
+                });
+            }
+            None => {}
+        }
         let export_features = export_format.guaranteed_format_features(self.caps.features);
         if !export_features
             .allowed_usages
@@ -948,11 +1855,7 @@ impl Renderer {
         let scaled_chart = Chart::stored(scaled_config);
 
         // 2) Temp ChartView with scaled axis textures, at the export scale.
-        let view = self.create_chart_view(
-            &scaled_chart,
-            panel_rect,
-            crate::ViewOptions::new().with_display_scale(scale),
-        )?;
+        let view = self.create_chart_view_scaled(&scaled_chart, series, panel_rect, scale)?;
 
         // 3) Series styles — line_width also scales (extracted from render_type).
         let scaled_styles: Vec<ChartStyle> = series
@@ -971,13 +1874,15 @@ impl Renderer {
             view: &view,
             chart_config: scaled_chart.config(),
             series: &series_objs,
+            bar_slots: BarSlotScope::Panel,
         }];
         // One expansion path with `prepare`: the layered document becomes one
-        // item per panel. A panel export keeps the base panel only.
+        // item per panel. A panel export keeps the base panel and the line
+        // offset members it scales.
         let storage = PanelDrawStorage::expand(&document)?;
         let mut items = storage.items(&document)?;
         if scope == ExportScope::Panel {
-            items.truncate(1);
+            retain_base_panels(&mut items, scaled_chart.config());
         }
         let items = items.as_slice();
         // A monotonic series is drawn only from an envelope built for the
@@ -1007,26 +1912,14 @@ impl Renderer {
         // dispatch) — submitted before the render pass below, so queue order
         // sequences them.
         // 4) Offscreen target.
-        let target_desc = wgpu::TextureDescriptor {
-            label: Some("figgy export target"),
-            size: wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: export_format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        };
+        let target_desc = export_target_descriptor(w, h);
         // Charged for the length of the export, so a concurrent pool growth
         // sees the export's bytes in its budget rather than after the fact.
         let target_tex = TrackedTexture::new(
             &self.gpu_ledger,
             GpuResourceKind::ExportTarget,
-            create_texture_checked(&self.device, &target_desc, "figgy export target")?,
+            create_texture_checked(&self.device, &target_desc, "figgy export target")
+                .map_err(|error| with_export_target_size(error, w, h, 1))?,
         );
         let msaa_export_target = match create_msaa_target(
             &self.device,
@@ -1045,20 +1938,27 @@ impl Renderer {
             }
             Err(e) => return Err(e),
         };
-        // Per-call set against the export format. The same prepare-phase
-        // ensure as `paint` fills the styled cache, so styled variants
-        // compile only when this export actually draws with them.
-        let mut export_target_pipelines = create_target_pipelines(
-            &self.device,
-            self.pipeline_cache.as_ref(),
-            &self.texture_bgl,
-            &self.transform_bgl,
-            &self.style_bgl,
-            &self.per_point_style_map_bgl,
-            export_format,
-            export_sample_count,
-            self.pipelines.shaders.set,
-        );
+        // The set against the export format that the last export kept, of
+        // the renderer's shader set and this sample count, or a new one over
+        // the renderer's own shader modules, so a module the screen compiled
+        // is not compiled again (#795). The same prepare-phase ensure as
+        // `paint` adds what this export draws with, so styled variants
+        // compile only when an export first draws with them.
+        let set = self.pipelines.shaders.set;
+        let mut export_target_pipelines = match self.export_pipelines.take() {
+            Some(kept) if kept.shaders.set == set && kept.sample_count == export_sample_count => {
+                kept
+            }
+            _ => target_pipelines_with_shaders(
+                &self.device,
+                self.pipeline_cache.as_ref(),
+                &self.texture_bgl,
+                self.pipelines.shaders.clone(),
+                export_format,
+                export_sample_count,
+                &mut |_| {},
+            ),
+        };
         self.ensure_contour_label_pipelines(items);
         export_target_pipelines.ensure_surface_pipelines(
             &self.device,
@@ -1070,6 +1970,38 @@ impl Renderer {
             export_format,
             items,
         );
+        export_target_pipelines.ensure_molecule_pipelines(
+            &self.device,
+            self.pipeline_cache.as_ref(),
+            [
+                &self.transform_bgl,
+                &self.style_bgl,
+                &self.molecule_bgl,
+                &self.surface_bgl,
+            ],
+            export_format,
+            items,
+        );
+        export_target_pipelines.ensure_cartoon_pipelines(
+            &self.device,
+            self.pipeline_cache.as_ref(),
+            [
+                &self.transform_bgl,
+                &self.style_bgl,
+                &self.molecule_bgl,
+                &self.surface_bgl,
+            ],
+            export_format,
+            items,
+        );
+        // The lighting pass of a 3D panel (#564): an export waits for it,
+        // so the image always carries the effect.
+        export_target_pipelines.ensure_lighting_pipeline(
+            &self.device,
+            self.pipeline_cache.as_ref(),
+            export_format,
+            items,
+        );
         export_target_pipelines.ensure_ternary_region_pipelines(
             &self.device,
             self.pipeline_cache.as_ref(),
@@ -1077,6 +2009,23 @@ impl Renderer {
             &self.region_bgl,
             export_format,
             items,
+        );
+        // The polygon edge index build is a compute pipeline: the target's
+        // format does not enter it, so the export reuses the renderer's.
+        if export_target_pipelines.polygon_index.is_none() {
+            export_target_pipelines
+                .polygon_index
+                .clone_from(&self.pipelines.polygon_index);
+        }
+        export_target_pipelines.ensure_polygon_pipelines(
+            &self.device,
+            self.pipeline_cache.as_ref(),
+            &self.transform_bgl,
+            &self.data_selection_bgl,
+            &self.polygon_bgl,
+            export_format,
+            items,
+            |cfg| super::prepare::polygon_indexed(&self.pool, cfg),
         );
         export_target_pipelines.ensure_styles_for_items(
             &self.device,
@@ -1091,8 +2040,10 @@ impl Renderer {
         // Export renders immediately rather than handing out a token, so the
         // receipts have nothing to be held for.
         let _ = self.ensure_field_scratches(items)?;
-        self.ensure_value_map_scratches(items, scale)?;
+        self.ensure_value_map_scratches(items, Some(scale))?;
         let _ = self.ensure_vector_scratches(items, Some(scale))?;
+        let _ = self.ensure_molecule_scratches(items)?;
+        let _ = self.ensure_cartoon_scratches(items)?;
         let _ = self.ensure_contour_scratches(items, scale, &mut panels)?;
         // Compiled once the contour scratches know which labelled series
         // fall back to the plain contour pass, as in `prepare` (#465).
@@ -1115,24 +2066,72 @@ impl Renderer {
             items,
             Some(&panels),
         );
+        export_target_pipelines.ensure_mark_pipeline(
+            &self.device,
+            self.pipeline_cache.as_ref(),
+            &self.mark_bindings,
+            export_format,
+            items,
+        );
         let _ = self.ensure_mesh_scratches(items, scale)?;
         self.prepare_arc_items(items, &mut panels)?;
-        let (mut prepared_items, _) =
-            self.resolve_prepared_items(items, &panels, &export_target_pipelines)?;
+        // A layer asked for a lane variant (#630) not created yet: create
+        // it and build the layers once more. A layer built only beside
+        // another (an area fill beside its line) asks on the next build, so
+        // build until no layer misses; each round creates a variant, so the
+        // rounds end.
+        let mut built = self.resolve_prepared_items(items, &panels, &export_target_pipelines)?;
+        while export_target_pipelines.has_missed_lanes()
+            && export_target_pipelines.ensure_missed_lanes_for_items(
+                &self.device,
+                self.pipeline_cache.as_ref(),
+                &self.transform_bgl,
+                &self.style_bgl,
+                &self.per_point_style_map_bgl,
+                &self.point_value_map_bgl,
+                [&self.surface_bgl, &self.view3d_value_map_bgl],
+                &self.data_selection_bgl,
+                &self.field_bgl,
+                &self.vector_bgl,
+                &self.star_data_bgl,
+                &self.category_bar_data_bgl,
+                &self.parallel_bgl,
+                self.contour_label_pipelines.as_ref(),
+                export_format,
+            )
+        {
+            built = self.resolve_prepared_items(items, &panels, &export_target_pipelines)?;
+        }
+        let (mut prepared_items, _) = built;
+        // The modules this export compiled serve the screen and the next
+        // export (#795).
+        self.pipelines
+            .shaders
+            .adopt(&export_target_pipelines.shaders);
+        if self.pipelines.polygon_index.is_none() {
+            self.pipelines
+                .polygon_index
+                .clone_from(&export_target_pipelines.polygon_index);
+        }
         self.attach_export_composites(
             items,
             &mut prepared_items,
             export_format,
             export_sample_count,
+            export_target_pipelines.lighting.as_ref(),
         );
+        // The prepared draws hold their own pipeline handles: the set is
+        // kept for the next export (#795).
+        self.export_pipelines = Some(export_target_pipelines);
         let PanelDrawStorage {
             configs: mut panel_configs,
             ..
         } = storage;
-        // A panel export draws the base panel only: its panels are its one
-        // item's, so no pass indexes `items` past the end (#152).
+        // A panel export draws the base panel and its line offset members:
+        // its panels are the items kept above, so no pass indexes `items`
+        // past the end (#152).
         if scope == ExportScope::Panel {
-            panel_configs.truncate(1);
+            retain_base_panels(&mut panel_configs, scaled_chart.config());
         }
         Ok(ExportFrame {
             size: (w, h),
@@ -1141,11 +2140,10 @@ impl Renderer {
             chart: scaled_chart,
             panel_configs,
             items: prepared_items,
-            target: target_tex,
+            target: std::sync::Arc::new(target_tex),
             msaa: msaa_export_target,
             _view: view,
             _styles: scaled_styles,
-            _pipelines: export_target_pipelines,
             #[cfg(target_arch = "wasm32")]
             browser_scopes: Some(browser_scopes),
         })
@@ -1163,6 +2161,7 @@ impl Renderer {
         prepared: &mut [PreparedItem],
         format: wgpu::TextureFormat,
         sample_count: u32,
+        lighting_pipeline: Option<&data_render::lighting::LightingPipeline>,
     ) {
         let max = self.caps.max_texture_dimension_2d;
         let mut encoder: Option<wgpu::CommandEncoder> = None;
@@ -1210,11 +2209,22 @@ impl Renderer {
             );
             let msaa = (sample_count > 1)
                 .then(|| target(sample_count, wgpu::TextureUsages::RENDER_ATTACHMENT));
+            // A 3D panel's lighting pass (#564), at the export's scale.
+            let lighting = lighting_pipeline.zip(
+                super::prepare::panel_camera(input.chart_config, panel).and_then(|camera| {
+                    data_render::lighting::lighting_params(
+                        input.chart_config,
+                        input.view.display_scale,
+                        &camera,
+                    )
+                }),
+            );
             let depth = super::prepare::create_composite_depth(
                 &self.device,
                 &self.gpu_ledger,
                 (w, h),
                 sample_count,
+                lighting.is_some(),
             );
             let view = texture.create_view(&Default::default());
             let msaa_view = msaa
@@ -1236,6 +2246,7 @@ impl Renderer {
                     resolve: msaa_view.as_ref().map(|_| &view),
                     depth: Some(&depth_view),
                     depth_carried: None,
+                    post: lighting.is_some(),
                     clip: None,
                 },
                 (w, h),
@@ -1253,6 +2264,26 @@ impl Renderer {
                 super::composite::PieceSeries::of(&series_list, &own),
                 super::prepare::CompositeSteps::All,
             );
+            if let Some((pipeline, params)) = &lighting {
+                pipeline.record(
+                    &self.device,
+                    &self.gpu_ledger,
+                    encoder,
+                    msaa_view.as_ref().unwrap_or(&view),
+                    msaa_view.as_ref().map(|_| &view),
+                    &depth,
+                    params,
+                    super::prepare::lighting_scissor(
+                        Rect {
+                            x: data_x,
+                            y: data_y,
+                            width: item.data_area.width,
+                            height: item.data_area.height,
+                        },
+                        (w, h),
+                    ),
+                );
+            }
             let bind_group = data_render::create_texture_bind_group(
                 &self.device,
                 &self.texture_bgl,
@@ -1297,7 +2328,7 @@ impl Renderer {
         if let Some(scopes) = job.draw_scopes.take() {
             scopes.request_all().finish().await?;
         }
-        while let Some(mut chunk) = job.next_chunk(self)? {
+        while let Some(mut chunk) = job.next_chunk(&self.device, &self.queue, &self.health)? {
             #[cfg(target_arch = "wasm32")]
             if let Some(scopes) = chunk.scopes.take() {
                 scopes.request_all().finish().await?;
@@ -1322,7 +2353,7 @@ impl Renderer {
         steps: &dyn Fn(usize) -> super::composite::DataSteps,
     ) -> Result<RasterImage> {
         let mut job = self.paint_export_draw(frame, panels, chrome, clear, steps)?;
-        while let Some(mut chunk) = job.next_chunk(self)? {
+        while let Some(mut chunk) = job.next_chunk(&self.device, &self.queue, &self.health)? {
             chunk
                 .readback
                 .wait_blocking()
@@ -1499,22 +2530,24 @@ pub(crate) struct ExportChunk {
 impl ExportReadback {
     /// Copy the next chunk of rows into the readback buffer and request its
     /// map; `None` once every row has been read.
-    fn next_chunk(&mut self, renderer: &Renderer) -> Result<Option<ExportChunk>> {
+    fn next_chunk(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        health: &DeviceHealth,
+    ) -> Result<Option<ExportChunk>> {
         let (w, h) = self.size;
         if self.y0 >= h {
             return Ok(None);
         }
         #[cfg(target_arch = "wasm32")]
-        let scopes = BrowserErrorScopes::push(&renderer.device, "figgy export readback")?;
+        let scopes = BrowserErrorScopes::push(device, "figgy export readback")?;
 
         let rows = self.rows_per_chunk.min(h - self.y0);
         let chunk_size = u64::from(self.padded_bpr) * u64::from(rows);
-        let mut copy_encoder =
-            renderer
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("figgy export copy encoder"),
-                });
+        let mut copy_encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("figgy export copy encoder"),
+        });
         copy_encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.target,
@@ -1540,15 +2573,8 @@ impl ExportReadback {
                 depth_or_array_layers: 1,
             },
         );
-        renderer
-            .queue
-            .submit(std::iter::once(copy_encoder.finish()));
-        let readback = GpuReadback::map(
-            &renderer.device,
-            &renderer.health,
-            &self.readback,
-            Some(chunk_size),
-        );
+        queue.submit(std::iter::once(copy_encoder.finish()));
+        let readback = GpuReadback::map(device, health, &self.readback, Some(chunk_size));
         Ok(Some(ExportChunk {
             readback,
             rows,
@@ -1592,6 +2618,28 @@ impl ExportReadback {
     }
 }
 
+/// Whether a vector export of `frame` writes its data as marks (#752):
+/// with [`VectorData::Marks`], once every series of the document can be
+/// written as marks, else [`FiggyError::VectorDataUnsupported`].
+fn check_vector_data(
+    frame: &ExportFrame,
+    series: &[SeriesConfig],
+    options: ExportOptions,
+) -> Result<bool> {
+    if options.vector_data != VectorData::Marks {
+        return Ok(false);
+    }
+    let (document, panels) = (frame.chart.config(), frame.panels());
+    for cfg in series {
+        let panel = super::series_panel_index(document, panels.len(), &cfg.series_id);
+        let config = panels
+            .get(panel)
+            .ok_or(FiggyError::internal("every series draws on a panel"))?;
+        crate::vector_export::check_marks_series(config, cfg)?;
+    }
+    Ok(true)
+}
+
 /// A vector export renders the whole document.
 fn check_vector_scope(options: ExportOptions) -> Result<()> {
     if options.scope != ExportScope::Document {
@@ -1614,6 +2662,362 @@ fn export_readback_error(error: ReadbackError) -> FiggyError {
     FiggyError::GpuResourceAllocationFailed {
         resource: "figgy export readback mapping",
         reason,
+    }
+}
+
+/// The compute pipelines an export waits for on the screen's queue: they do
+/// not depend on the target.
+#[cfg(target_arch = "wasm32")]
+fn export_compute_label(set: crate::shader_assembly::AssemblySet) -> impl Fn(&str) -> bool {
+    move |label: &str| data_render::browser_on_demand_compute_source(set, label).is_some()
+}
+
+/// What [`Renderer::begin_export_rgba`] did (#722).
+#[must_use = "a submitted export is read by resolving its ticket"]
+pub enum ExportStep {
+    /// Pipelines the export draws with are still compiling in the
+    /// browser's background compiler: await [`ExportReadiness::ready`],
+    /// then call `begin_export_rgba` again. Never returned on native.
+    NotReady(ExportReadiness),
+    /// The export is drawn and submitted; its ticket reads it back.
+    Submitted(ExportTicket),
+}
+
+/// What a step of a vector export did (#722).
+#[must_use = "a submitted image is read by resolving its ticket"]
+pub enum VectorExportStep {
+    /// Pipelines the export draws with are still compiling in the
+    /// browser's background compiler: await [`ExportReadiness::ready`],
+    /// then begin again. Only the first step returns it, never on native.
+    NotReady(ExportReadiness),
+    /// One data image is drawn and submitted: resolve the ticket and hand
+    /// the image to [`Renderer::continue_vector_export`].
+    Image(VectorExport, ExportTicket),
+    /// One chunk of data marks is emitted and submitted (#752, with
+    /// [`VectorData::Marks`]): resolve the ticket and hand the marks to
+    /// [`Renderer::continue_vector_export_marks`].
+    Marks(VectorExport, VectorMarksTicket),
+    /// The finished document.
+    Done(VectorDocument),
+}
+
+/// A vector export between two steps (#722): the prepared export frame,
+/// the document written so far and the configuration it was prepared from.
+/// It holds no borrow of the renderer.
+#[must_use = "continue or cancel the vector export"]
+pub struct VectorExport(pub(crate) VectorJob);
+
+/// What a vector export step submitted.
+enum VectorTicket {
+    Image(ExportTicket),
+    Marks(VectorMarksTicket),
+}
+
+/// A chart's or a radial chart's vector export between two steps.
+pub(crate) enum VectorJob {
+    Chart(Box<VectorExportJob>),
+    #[cfg(feature = "radial")]
+    Radial(Box<crate::radial::RadialVectorJob>),
+}
+
+pub(crate) struct VectorExportJob {
+    frame: ExportFrame,
+    writer: crate::vector_export::DocumentWriter,
+    out: crate::vector_export::VectorFileOut,
+    series: Vec<SeriesConfig>,
+    /// Where the image the last step submitted goes.
+    pending: Option<Rect>,
+    /// The panel whose marks are being written, and the chunk buffers of
+    /// an export with data marks (#752).
+    marks: Option<super::vector_marks::MarksCursor>,
+    marks_buffers: Option<super::vector_marks::MarksBuffers>,
+    /// The last step submitted a chunk of marks.
+    marks_pending: bool,
+    stamp: [u64; 3],
+    /// A monotonic chart's transient envelope columns.
+    transient: Vec<ColumnId>,
+}
+
+/// A finished vector export: what [`Renderer::export_svg`] or
+/// [`Renderer::export_pdf`] return, by format.
+#[derive(Debug)]
+pub enum VectorDocument {
+    Svg(String),
+    Pdf(Vec<u8>),
+}
+
+/// The background compiles an export waits for before it draws (#722).
+/// Holds the compile queues, not the renderer: the renderer may draw other
+/// charts, take edits or be dropped while this is awaited.
+#[must_use = "await `ready` before beginning the export again"]
+pub struct ExportReadiness {
+    #[cfg(target_arch = "wasm32")]
+    compiles: Option<ExportCompiles>,
+    /// The fit of the export's target, when its size has none yet (#862).
+    #[cfg(target_arch = "wasm32")]
+    fit: Option<ExportFitProbe>,
+}
+
+/// The compile queues an export waits for.
+#[cfg(target_arch = "wasm32")]
+struct ExportCompiles {
+    export: crate::browser_compile::CompileQueue,
+    screen: crate::browser_compile::CompileQueue,
+    set: crate::shader_assembly::AssemblySet,
+}
+
+impl ExportReadiness {
+    /// Resolves once every compile the export waits for has ended, ready or
+    /// not, and, in a browser, once the export's target has been fitted
+    /// (#862). Every compile and fit ends, so this always resolves.
+    pub async fn ready(self) {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(fit) = self.fit {
+            fit.run().await;
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let Some(compiles) = self.compiles {
+            use crate::compile_schedule::Scope;
+            if compiles
+                .export
+                .wait_scope(compiles.set, Scope::Screen)
+                .await
+                .is_err()
+            {
+                // A compile that failed is created by the export, which
+                // reports the error through the usual path.
+            }
+            if compiles
+                .screen
+                .wait_for(
+                    compiles.set,
+                    export_compute_label(compiles.set),
+                    &mut |_| {},
+                )
+                .await
+                .is_err()
+            {
+                // As above: the export creates it and reports the error.
+            }
+        }
+    }
+}
+
+/// A submitted chunk of a vector export's data marks (#752): its readback
+/// and a handle onto the device, so it is read back without borrowing the
+/// renderer. Dropping it abandons the readback.
+#[must_use = "resolve the ticket to read the marks back"]
+pub struct VectorMarksTicket {
+    chunk: super::vector_marks::MarksChunk,
+    health: DeviceHealth,
+}
+
+/// A chunk of data marks read back (#752), mapped until
+/// [`Renderer::continue_vector_export_marks`] writes it into the document.
+#[must_use = "hand the marks to continue_vector_export_marks"]
+pub struct VectorMarks(super::vector_marks::MarksChunk);
+
+impl VectorMarksTicket {
+    /// Wait for the chunk's map. On native the bundle's poll thread
+    /// completes it, as for [`ExportTicket::resolve`].
+    pub async fn resolve(mut self) -> Result<VectorMarks> {
+        self.chunk
+            .readback
+            .wait()
+            .await
+            .map_err(super::vector_marks::marks_readback_error)?;
+        self.health.check()?;
+        Ok(VectorMarks(self.chunk))
+    }
+}
+
+/// A submitted raster export (#722): the export's target and readback, and
+/// handles onto the device, so it reads the image back without borrowing
+/// the renderer. Dropping it abandons the readback.
+#[must_use = "resolve the ticket to read the image back"]
+pub struct ExportTicket {
+    read: TicketRead,
+    health: DeviceHealth,
+    /// The draw's browser error scopes, popped when the draw was submitted.
+    #[cfg(target_arch = "wasm32")]
+    draw: Option<super::device::BrowserPendingErrorScopes>,
+}
+
+/// What an [`ExportTicket`] reads back.
+enum TicketRead {
+    /// A chart's export target, read in chunks of rows.
+    Chart {
+        readback: ExportReadback,
+        /// The target's tracked owner, held until the readback is done.
+        _target: std::sync::Arc<TrackedTexture>,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+    },
+    /// A radial chart's export, copied and mapped at submission.
+    #[cfg(feature = "radial")]
+    Radial(crate::radial::RadialTicket),
+    /// A map chart's export, copied and mapped at submission.
+    #[cfg(feature = "map")]
+    Map(crate::map::MapTicket),
+    /// A map's export and the exports of the charts linked to it (#699
+    /// phase 4), each drawn over the one before, in link order, when read.
+    #[cfg(feature = "map")]
+    Linked {
+        map: Box<ExportTicket>,
+        charts: Vec<ExportTicket>,
+    },
+}
+
+impl ExportTicket {
+    #[cfg(feature = "map")]
+    pub(crate) fn map(
+        ticket: crate::map::MapTicket,
+        health: DeviceHealth,
+        #[cfg(target_arch = "wasm32")] draw: Option<super::device::BrowserPendingErrorScopes>,
+    ) -> Self {
+        Self {
+            read: TicketRead::Map(ticket),
+            health,
+            #[cfg(target_arch = "wasm32")]
+            draw,
+        }
+    }
+
+    /// The map's export `map` with the linked charts' `charts` over it
+    /// (#699 phase 4).
+    #[cfg(feature = "map")]
+    pub(crate) fn linked(map: ExportTicket, charts: Vec<ExportTicket>) -> Self {
+        let health = map.health.clone();
+        Self {
+            read: TicketRead::Linked {
+                map: Box::new(map),
+                charts,
+            },
+            health,
+            #[cfg(target_arch = "wasm32")]
+            draw: None,
+        }
+    }
+
+    #[cfg(feature = "radial")]
+    pub(crate) fn radial(
+        ticket: crate::radial::RadialTicket,
+        health: DeviceHealth,
+        #[cfg(target_arch = "wasm32")] draw: Option<super::device::BrowserPendingErrorScopes>,
+    ) -> Self {
+        Self {
+            read: TicketRead::Radial(ticket),
+            health,
+            #[cfg(target_arch = "wasm32")]
+            draw,
+        }
+    }
+
+    /// Read the export back as straight-alpha RGBA8: the image the
+    /// awaited export of the same chart returns ([`Renderer::export_rgba`],
+    /// or the radial chart's). On native the bundle's poll thread completes
+    /// each map, as for the awaited export.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(unused_mut))]
+    pub async fn resolve(mut self) -> Result<RasterImage> {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(draw) = self.draw.take() {
+            draw.finish().await?;
+        }
+        let image = match self.read {
+            TicketRead::Chart {
+                mut readback,
+                device,
+                queue,
+                ..
+            } => {
+                while let Some(mut chunk) = readback.next_chunk(&device, &queue, &self.health)? {
+                    #[cfg(target_arch = "wasm32")]
+                    if let Some(scopes) = chunk.scopes.take() {
+                        scopes.request_all().finish().await?;
+                    }
+                    chunk.readback.wait().await.map_err(export_readback_error)?;
+                    readback.consume(chunk)?;
+                }
+                readback.into_image()
+            }
+            #[cfg(feature = "radial")]
+            TicketRead::Radial(ticket) => ticket.resolve().await?,
+            #[cfg(feature = "map")]
+            TicketRead::Map(ticket) => ticket.resolve().await?,
+            #[cfg(feature = "map")]
+            TicketRead::Linked { map, charts } => {
+                let mut image = Box::pin(map.resolve()).await?;
+                for chart in charts {
+                    composite_over(&mut image, &Box::pin(chart.resolve()).await?);
+                }
+                image
+            }
+        };
+        self.health.check()?;
+        Ok(image)
+    }
+
+    /// [`Self::resolve`], polling the device on this thread for each map.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn resolve_blocking(self) -> Result<RasterImage> {
+        let image = match self.read {
+            TicketRead::Chart {
+                mut readback,
+                device,
+                queue,
+                ..
+            } => {
+                while let Some(mut chunk) = readback.next_chunk(&device, &queue, &self.health)? {
+                    chunk
+                        .readback
+                        .wait_blocking()
+                        .map_err(export_readback_error)?;
+                    readback.consume(chunk)?;
+                }
+                readback.into_image()
+            }
+            #[cfg(feature = "radial")]
+            TicketRead::Radial(ticket) => ticket.resolve_blocking()?,
+            #[cfg(feature = "map")]
+            TicketRead::Map(ticket) => ticket.resolve_blocking()?,
+            #[cfg(feature = "map")]
+            TicketRead::Linked { map, charts } => {
+                let mut image = map.resolve_blocking()?;
+                for chart in charts {
+                    composite_over(&mut image, &chart.resolve_blocking()?);
+                }
+                image
+            }
+        };
+        self.health.check()?;
+        Ok(image)
+    }
+}
+
+/// `top` drawn over `image` at its origin, both straight-alpha RGBA8 in
+/// their encoding, as a GPU blend into the export target composes them;
+/// the part of `top` past `image`'s edges is cut (rule 11). A linked map
+/// export's charts over its map (#699 phase 4).
+#[cfg(feature = "map")]
+fn composite_over(image: &mut RasterImage, top: &RasterImage) {
+    let width = image.width.min(top.width) as usize;
+    let rows = image.height.min(top.height) as usize;
+    for y in 0..rows {
+        let under = &mut image.rgba[y * image.width as usize * 4..][..width * 4];
+        let over = &top.rgba[y * top.width as usize * 4..][..width * 4];
+        for (d, s) in under.chunks_exact_mut(4).zip(over.chunks_exact(4)) {
+            let sa = f32::from(s[3]) / 255.0;
+            if sa <= 0.0 {
+                continue;
+            }
+            let da = f32::from(d[3]) / 255.0;
+            let a = sa + da * (1.0 - sa);
+            for c in 0..3 {
+                let v = (f32::from(s[c]) * sa + f32::from(d[c]) * da * (1.0 - sa)) / a;
+                d[c] = v.round().clamp(0.0, 255.0) as u8;
+            }
+            d[3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
     }
 }
 
@@ -1679,13 +3083,55 @@ impl Renderer {
     /// renderer without background compiles does nothing here. A pipeline
     /// the screen did not draw, a compile that fails or a queue that cannot
     /// be made leaves the export to create the pipeline, as before.
-    pub(super) async fn compile_for_export(&mut self) {
+    pub(super) async fn compile_for_export(&mut self, size: (u32, u32)) {
+        // The first step may only fit the target (#862); the next one
+        // schedules the compiles at the sample count it found.
+        while let Some(readiness) = self.schedule_export_compiles(size) {
+            readiness.ready().await;
+        }
+    }
+
+    /// What the last fit found for an export target of `size`, if the last
+    /// size fitted is this one (#862).
+    #[cfg(target_arch = "wasm32")]
+    fn export_fit(&self, size: (u32, u32)) -> Option<std::result::Result<u32, String>> {
+        let fit = self.export_fit.take();
+        let found = fit
+            .as_ref()
+            .filter(|fit| fit.size == size)
+            .map(|fit| fit.samples.clone());
+        self.export_fit.set(fit);
+        found
+    }
+
+    /// The synchronous half of [`Self::compile_for_export`] (#722): issue
+    /// the export's compiles and hand back what to wait for, or `None` when
+    /// none of them is still waiting or compiling (a compile that failed is
+    /// created by the export, as before).
+    ///
+    /// An export target of `size` that has not been fitted yet is fitted
+    /// first (#862): the readiness then holds only that fit, and the next
+    /// call schedules the compiles for the sample count it found.
+    pub(super) fn schedule_export_compiles(&mut self, size: (u32, u32)) -> Option<ExportReadiness> {
         use crate::compile_schedule::{LabelReadiness, Scope};
-        let Some(screen) = self.compile_queue.clone() else {
-            return;
-        };
         let format = EXPORT_FORMAT;
-        let samples = preferred_msaa_sample_count(self.caps, format);
+        let samples = match self.export_fit(size) {
+            Some(Ok(samples)) => samples,
+            // Even one sample did not fit: the export reports it.
+            Some(Err(_)) => return None,
+            None => {
+                return Some(ExportReadiness {
+                    compiles: None,
+                    fit: Some(ExportFitProbe {
+                        device: self.device.clone(),
+                        size,
+                        samples: preferred_msaa_sample_count(self.caps, format),
+                        slot: std::rc::Rc::clone(&self.export_fit),
+                    }),
+                });
+            }
+        };
+        let screen = self.compile_queue.clone()?;
         let queue = match &self.export_compile_queue {
             Some(queue) if queue.serves(format, samples) => queue.clone(),
             _ => match crate::browser_compile::CompileQueue::new(&self.device, format, samples) {
@@ -1694,7 +3140,7 @@ impl Renderer {
                     queue
                 }
                 // No queue: the export creates its pipelines as before.
-                Err(_) => return,
+                Err(_) => return None,
             },
         };
         let set = self.pipelines.shaders.set;
@@ -1712,16 +3158,15 @@ impl Renderer {
             queue.mark_wanted(set, label);
             queue.prioritize(set, label);
         });
-        if queue.wait_scope(set, Scope::Screen).await.is_err() {
-            // A compile that failed is created by the export, which reports
-            // the error through the usual path.
-        }
-        // Compute pipelines do not depend on the target: the screen's queue
-        // compiles them, and the export waits for those it has scheduled.
-        let compute =
-            |label: &str| data_render::browser_on_demand_compute_source(set, label).is_some();
-        if screen.wait_for(set, compute, &mut |_| {}).await.is_err() {
-            // As above: the export creates it and reports the error.
-        }
+        let pending = queue.scope_pending(set, Scope::Screen)
+            || screen.pending_where(set, export_compute_label(set));
+        pending.then_some(ExportReadiness {
+            compiles: Some(ExportCompiles {
+                export: queue,
+                screen,
+                set,
+            }),
+            fit: None,
+        })
     }
 }

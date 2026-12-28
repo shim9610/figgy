@@ -33,7 +33,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
+        # macOS runs the same shards in `packages_macos`, a few at a time.
+        os: [ubuntu-24.04, windows-2025]
         # The checks in jobs per backend that run at once (`ci/verify.py`
         # LAYOUTS): `static` the formatting, native and WASM checks and API
         # docs; `lib` and `lib-rest` the library tests, split by module;
@@ -58,24 +59,16 @@ jobs:
             shard: picks-rest
           - os: ubuntu-24.04
             shard: vector-export
-          - os: macos-15
-            shard: main-rest
-          - os: macos-15
-            shard: shader-scenes
-          - os: macos-15
-            shard: vector-export
         include:
           - os: ubuntu-24.04
             backend: vulkan
           - os: windows-2025
             backend: dx12
-          - os: macos-15
-            backend: metal
-    env:
+    env: &package-env
       WGPU_BACKEND: ${{ matrix.backend }}
       # A fixed extraction path, so the package build can be cached.
       FIGGY_PACKAGE_DIR: ${{ github.workspace }}/../figgy-packages
-    steps:
+    steps: &package-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -150,6 +143,28 @@ jobs:
           path: target/ci-results/
           retention-days: 7
           if-no-files-found: warn
+  packages_macos:
+    # The macOS shards of `packages`, with its environment and steps. The
+    # hosted macOS arm64 pool is small: when every shard of two or three
+    # overlapping runs was requested at once, GitHub cancelled the jobs it
+    # could not place within the hour ("not acquired by Runner of type
+    # hosted even after multiple attempts", 2026-12-23). `max-parallel`
+    # requests two at a time, longest first, so every shard still runs.
+    if: github.event.repository.private == false && (github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false)
+    name: ${{ matrix.os }} / ${{ matrix.backend }}${{ matrix.shard != 'main' && format(' / {0}', matrix.shard) || '' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        os: [macos-15]
+        shard: [picks-rest, picks, main, lib-rest, static, lib, decorations, scenes]
+        include:
+          - os: macos-15
+            backend: metal
+    env: *package-env
+    steps: *package-steps
   semver:
     # The published packages' public API against their latest versions on
     # crates.io (#584): a breaking change under a patch bump fails. A job of

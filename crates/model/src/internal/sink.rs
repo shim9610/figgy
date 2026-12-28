@@ -176,6 +176,18 @@ pub trait Sink {
     /// The colourbar strip: `rect` is its placement, the colour bands inside
     /// it are coverage the canvas sink paints from `bar`.
     fn ramp(&mut self, slot: Slot, rect: RectF, bar: &ColorBarOptions);
+    /// A picture (#830): the PNG file `png` stretched over `rect`, drawn
+    /// only inside `clip`. A sink that paints no pictures places the part
+    /// they share, the visible rectangle, as a rectangle that paints
+    /// nothing, so bounds, hit tests and selection boxes hold it. The
+    /// bytes are lent as the document's own `Arc`, so a painting sink can
+    /// key what it decoded from them by allocation identity.
+    fn image(&mut self, slot: Slot, rect: RectF, clip: RectF, png: &std::sync::Arc<[u8]>) {
+        let _ = png;
+        if let Some(shown) = crate::annotation::intersection(rect, clip) {
+            self.rect(slot, shown, None, None);
+        }
+    }
 }
 
 /// The stored form of one emitted part, in the chart frame: what the

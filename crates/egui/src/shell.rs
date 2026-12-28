@@ -118,15 +118,15 @@ pub(crate) trait PlotKind {
         Ok(())
     }
 
-    /// The x of the newest sample of a live plot; `None` for a plot that
-    /// follows nothing.
-    fn newest_x(&self) -> Option<f64> {
+    /// The x of the newest sample of a live plot's shown lines, with the
+    /// items `hidden` hides; `None` for a plot that follows nothing.
+    fn newest_x(&self, _hidden: &[u64]) -> Option<f64> {
         None
     }
 
-    /// The x of the oldest sample a live plot's sources hold; `None` for a
-    /// plot that follows nothing.
-    fn oldest_x(&self) -> Option<f64> {
+    /// The x of the oldest sample a live plot's sources hold for its shown
+    /// lines, as [`Self::newest_x`]; `None` for a plot that follows nothing.
+    fn oldest_x(&self, _hidden: &[u64]) -> Option<f64> {
         None
     }
 }
@@ -247,6 +247,10 @@ struct PlotMemory {
     last_selected: Option<DataIndex>,
     /// The axes the box zoom in progress moves.
     box_axes: [bool; 2],
+    /// The lasso (`true`) or selection box being dragged (#684) and its
+    /// path in points: the lasso's every move, a box's two corners. Host
+    /// chrome, drawn by the widget and never part of the document.
+    region: Option<(bool, Vec<egui::Pos2>)>,
     /// The toolbox's Fit, applied on the next frame.
     fit: bool,
     /// Which axes hold bounds the user set (here or in a linked plot), as
@@ -326,8 +330,20 @@ struct CursorMemory {
     at: Option<[f64; 2]>,
 }
 
+/// A lasso or selection box released this frame (#684).
+#[derive(Clone, Debug)]
+struct RegionAsk {
+    /// A lasso, or a box from the first to the last point of `path`.
+    lasso: bool,
+    /// The path in physical pixels.
+    path: Vec<[f32; 2]>,
+    /// How it joins the selection: Shift adds, Alt subtracts, both
+    /// intersect.
+    mode: renderer::SelectionMode,
+}
+
 /// egui_plot's navigation input of one frame.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Nav {
     /// Zoom factors in x and y around a point, in physical pixels.
     zoom: Option<([f32; 2], [f32; 2])>,
@@ -339,6 +355,8 @@ struct Nav {
     boxed_axes: [bool; 2],
     /// A secondary drag bound to `DragAction::Pan`, in physical pixels.
     drag_pan: [f32; 2],
+    /// A lasso or selection box released this frame.
+    region: Option<RegionAsk>,
     /// The wheel the widget's own zoom modifiers turned into a zoom: it
     /// also sits in egui's scroll delta, which the widget then takes.
     wheel_zoom: bool,
@@ -361,6 +379,8 @@ struct Shown {
     selected_in_view: Option<bool>,
     /// The automatic bounds were fitted this frame (a reset, new data).
     fitted: bool,
+    /// The region selection was made or cleared this frame.
+    region_selected: bool,
     /// The plot was evicted and uploaded again this frame.
     reloaded: bool,
 }
@@ -516,8 +536,8 @@ pub(crate) fn show<R, K: PlotKind>(
 
     // A live plot follows its newest samples until the user pans back, and
     // again when the host asks or the user returns to the newest sample.
-    let live = kind.newest_x();
-    let oldest = kind.oldest_x();
+    let live = kind.newest_x(&memory.hidden);
+    let oldest = kind.oldest_x(&memory.hidden);
     let request: Option<bool> = ui
         .ctx()
         .data_mut(|data| data.remove_temp(follow_request_id(id)));
@@ -525,9 +545,9 @@ pub(crate) fn show<R, K: PlotKind>(
     let mut following = live.is_some() && request.unwrap_or(was_following);
     let resume = following && !was_following;
 
-    // Where the chart is prepared and how far the paint moves it: a widget
-    // scrolled out through the top or left of the window has a corner the
-    // unsigned chart area cannot name (`place_px`).
+    // Where the chart is prepared and how far the paint moves it: at the
+    // corner (0, 0), moved to the widget's place by the paint offset alone,
+    // so a scroll edits nothing (`place_px`).
     // The toolbox has its own band above the chart, so a legend in a top
     // corner never sits under it.
     let chart_rect = if shows_toolbox(options, rect) {
@@ -787,6 +807,7 @@ pub(crate) fn show<R, K: PlotKind>(
             following: live.map(|_| following),
             selected_in_view,
             fitted: slot.fits != fits_before || nav.reset,
+            region_selected: std::mem::take(&mut slot.region_changed),
             reloaded,
         }
     };
@@ -983,6 +1004,7 @@ pub(crate) fn show<R, K: PlotKind>(
         view_changed: moved[0] || moved[1] || nav.reset,
         tool_changed,
         picked,
+        region_selected: shown.region_selected,
         consumed,
     };
     if let Some(text) = &shown.tooltip
@@ -1040,6 +1062,7 @@ fn failed(error: Error) -> Shown {
         following: None,
         selected_in_view: None,
         fitted: false,
+        region_selected: false,
         reloaded: false,
     }
 }
@@ -1184,6 +1207,9 @@ fn update<K: PlotKind>(
     // An upload is refused in `sync` above, before this: the shell's
     // eviction retry (A1) relies on it.
     let outcome = input::handle(renderer, slot, events)?;
+    if let Some(ask) = &nav.region {
+        input::select_region(renderer, slot, &ask.path, ask.lasso, ask.mode)?;
+    }
     slot.input_pass = frame.pass;
     if let Some(plot) = outcome.plot_resize {
         kind.resize_plot(renderer, target, frame.panel, plot)?;
@@ -1737,6 +1763,10 @@ fn navigation(
                 }
                 continue;
             }
+            if let Some(lasso) = action.region_lasso() {
+                region_drag(ui, response, space, memory, &mut nav, button, lasso);
+                continue;
+            }
             let Some(axes) = action.box_axes() else {
                 continue;
             };
@@ -1769,6 +1799,55 @@ fn navigation(
         }
     }
     nav
+}
+
+/// One frame of a lasso or selection box dragged with `button` (#684):
+/// the path grows while the button is held; on release it is asked of the
+/// plot (`nav.region`), joined by the modifiers held then.
+fn region_drag(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    space: Space,
+    memory: &mut PlotMemory,
+    nav: &mut Nav,
+    button: egui::PointerButton,
+    lasso: bool,
+) {
+    if response.drag_started_by(button) {
+        // From where the button went down, as a box zoom.
+        let start = ui
+            .input(|input| input.pointer.press_origin())
+            .or_else(|| response.interact_pointer_pos());
+        memory.region = start.map(|start| (lasso, vec![start]));
+    }
+    let at = response.interact_pointer_pos();
+    if (response.dragged_by(button) || response.drag_stopped_by(button))
+        && let (Some((lasso, path)), Some(at)) = (memory.region.as_mut(), at)
+    {
+        if !*lasso {
+            path.truncate(1);
+            path.push(at);
+        } else if path.last().is_none_or(|last| last.distance(at) >= 1.0) {
+            // A point per point moved: the path is as fine as the pointer.
+            path.push(at);
+        }
+    }
+    if response.drag_stopped_by(button)
+        && let Some((lasso, path)) = memory.region.take()
+    {
+        let held = ui.input(|input| input.modifiers);
+        let mode = match (held.shift, held.alt) {
+            (true, true) => renderer::SelectionMode::Intersect,
+            (true, false) => renderer::SelectionMode::Add,
+            (false, true) => renderer::SelectionMode::Subtract,
+            (false, false) => renderer::SelectionMode::Replace,
+        };
+        nav.region = Some(RegionAsk {
+            lasso,
+            path: path.into_iter().map(|at| space.px(at)).collect(),
+            mode,
+        });
+    }
 }
 
 /// The toolbox in the plot's top right corner: Pan, Box, X, Y, Sx and Sy
@@ -1920,6 +1999,22 @@ fn overlays(
         );
         painter.rect_stroke(boxed, 0.0, stroke, egui::StrokeKind::Inside);
     }
+    // The lasso or selection box being dragged, closed back to its start.
+    // A drag whose release the widget missed draws nothing.
+    if let Some((lasso, path)) = memory.region.as_ref().filter(|_| response.dragged())
+        && let (Some(&first), Some(&last)) = (path.first(), path.last())
+    {
+        if *lasso {
+            for pair in path.windows(2) {
+                painter.line_segment([pair[0], pair[1]], stroke);
+            }
+            let closing = egui::Stroke::new(stroke.width, stroke.color.gamma_multiply(0.5));
+            painter.line_segment([last, first], closing);
+        } else {
+            let boxed = egui::Rect::from_two_pos(first, last);
+            painter.rect_stroke(boxed, 0.0, stroke, egui::StrokeKind::Inside);
+        }
+    }
     if let (Some((Some(shared), axes)), Some(plot), Some(bounds)) = (cursor, plot_rect, bounds)
         && shared.owner != id
         && let Some([x, y]) = shared.at
@@ -2044,21 +2139,26 @@ fn px_to_points(rect: Rect, pixels_per_point: f32) -> egui::Rect {
 /// Where the chart of a widget at `rect` is prepared, in the target's
 /// physical pixels, and the offset its paint moves it by.
 ///
-/// A chart area is unsigned, and a widget scrolled out through the top or
-/// left of the window has a negative corner. The chart is prepared at its
-/// true size with the negative coordinates of its corner replaced by 0, and
-/// the paint moves it back by the difference (`PaintTarget::place`, [#581](https://github.com/shim9610/figgy/issues/581)),
-/// so it keeps its place and size and the target cuts it.
+/// The chart is prepared at the corner `(0, 0)` and its whole position on
+/// the target is the paint offset (`PaintTarget::with_offset`, [#586](https://github.com/shim9610/figgy/issues/586)).
+/// A scroll then changes only the offset: the document is not edited, and
+/// nothing is laid out or rastered again. The corner may be negative, left
+/// of or above the window ([#581](https://github.com/shim9610/figgy/issues/581)): the chart keeps its place and size and
+/// the target cuts it. The offset is snapped to whole pixels, and the size
+/// is the widget's own, whatever its corner, so a scroll by a fraction of
+/// a pixel neither resizes nor resamples the chart.
 pub(crate) fn place_px(rect: egui::Rect, pixels_per_point: f32) -> (Rect, [i32; 2]) {
     let x0 = (rect.min.x * pixels_per_point).round();
     let y0 = (rect.min.y * pixels_per_point).round();
-    let x1 = (rect.max.x * pixels_per_point).round().max(x0 + 1.0);
-    let y1 = (rect.max.y * pixels_per_point).round().max(y0 + 1.0);
-    // The size is the widget's, whatever its corner: `place` only moves it.
-    // The target's size plays no part in the split.
-    let (panel, placed) = renderer::PaintTarget::new((0, 0))
-        .place([x0 as i32, y0 as i32], ((x1 - x0) as u32, (y1 - y0) as u32));
-    (panel, placed.offset())
+    let width = (rect.width() * pixels_per_point).round().max(1.0);
+    let height = (rect.height() * pixels_per_point).round().max(1.0);
+    let panel = Rect {
+        x: 0,
+        y: 0,
+        width: width as u32,
+        height: height as u32,
+    };
+    (panel, [x0 as i32, y0 as i32])
 }
 
 /// The chart's pixel space: the target's physical pixels, less the offset

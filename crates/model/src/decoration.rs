@@ -46,6 +46,8 @@ pub enum DecorationId {
     },
     /// An item of the annotation layer by index into its item list.
     Annotation(usize),
+    /// A map chart's scale bar (#699).
+    ScaleBar,
 }
 impl DecorationId {
     pub fn element_id(&self) -> String {
@@ -79,6 +81,7 @@ impl DecorationId {
             }
             Self::Overlay { layer, inner } => format!("overlay_{layer}:{}", inner.element_id()),
             Self::Annotation(index) => format!("annotation_{index}"),
+            Self::ScaleBar => "scale_bar".into(),
         }
     }
 }

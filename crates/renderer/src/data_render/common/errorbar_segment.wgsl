@@ -93,7 +93,26 @@ fn errorbar_segment_enabled(flags: u32, seg: u32) -> bool {
     return select(has_x, has_y, seg < 3u);
 }
 
-// All segments are axis-aligned, so `perp` needs no normalization.
+// Whether quad `seg` of sample `s` is drawn as far as its error goes: a
+// cap whose error is 0, a bound at the value, has none (#902), so a
+// one-sided error draws no cap across its marker or its bar. A stem, and
+// a cap of any other error (NaN included), is.
+fn errorbar_cap_open(seg: u32, s: ErrorBarSample) -> bool {
+    var e = vec2<f32>(1.0, 0.0);
+    if (seg == 1u) {
+        e = s.err_y_lo;
+    } else if (seg == 2u) {
+        e = s.err_y_hi;
+    } else if (seg == 4u) {
+        e = s.err_x_lo;
+    } else if (seg == 5u) {
+        e = s.err_x_hi;
+    }
+    return !(e.x + e.y == 0.0);
+}
+
+// All segments are axis-aligned, so `perp` needs no normalization. A cap
+// `errorbar_cap_open` closes collapses at its bound: no length, no width.
 fn errorbar_segment(seg: u32, s: ErrorBarSample, stroke: ErrorBarStroke) -> ErrorBarSegment {
     let y_lo = pair_sub(s.y, s.err_y_lo);
     let y_hi = pair_sum(s.y, s.err_y_hi);
@@ -147,6 +166,11 @@ fn errorbar_segment(seg: u32, s: ErrorBarSample, stroke: ErrorBarStroke) -> Erro
         g.b_px = vec2<f32>(0.0,  stroke.cap_half);
         g.perp = vec2<f32>(1.0, 0.0);
         g.half_stroke = stroke.cap_stroke_half;
+    }
+    if (!errorbar_cap_open(seg, s)) {
+        g.a_px = vec2<f32>(0.0, 0.0);
+        g.b_px = vec2<f32>(0.0, 0.0);
+        g.half_stroke = 0.0;
     }
     return g;
 }
@@ -218,6 +242,54 @@ fn errorbar_corner_ndc(t: Transform, g: ErrorBarSegment, at_a: bool, across_px: 
 fn errorbar_sketch_offset(amp: f32, seed: u32, seg: u32, at_a: bool) -> f32 {
     let lattice = f32(seg * 2u + select(1u, 0u, at_a));
     return amp * sketch_noise(lattice, seed);
+}
+
+// ───── one-pixel floor (#765) ─────
+// A flat stroke quad thinner than one device pixel is drawn one pixel wide
+// across, its colour weighed by its width: an axis-aligned quad one pixel
+// wide covers exactly one pixel centre across wherever it falls, so a
+// stroke `w < 1` px wide leaves `w` px of ink on a single-sample target
+// instead of vanishing between pixel centres. A stroke of zero (or NaN)
+// width draws nothing; one a pixel or wider is drawn as given. Only draw
+// entries apply it: picks and the vector export measure the bare quad.
+// Error bars and stems, box plot strokes, range bar whiskers and
+// connectors and histogram bars use it.
+
+// The drawn extent of a stroke `extent_px` wide (its magnitude) and the
+// weight of its colour.
+struct StrokeFloor {
+    extent: f32,
+    weight: f32,
+};
+
+fn stroke_floor(extent_px: f32) -> StrokeFloor {
+    let e = abs(extent_px);
+    if (!(e > 0.0)) {
+        return StrokeFloor(0.0, 0.0);
+    }
+    return StrokeFloor(max(e, 1.0), min(e, 1.0));
+}
+
+// `rect` (x0, y0, x1, y1), `px_per_unit` pixels per unit along x and y,
+// with each side that `across` names (its stroke's width: x, y or both)
+// grown about its centre to one pixel when it is under one (its corners
+// keep their order), and the product of those sides' weights. A side a
+// pixel or wider, and a side `across` does not name (a stroke's length),
+// keeps its coordinates exactly.
+struct RectFloor {
+    rect: vec4<f32>,
+    weight: f32,
+};
+
+fn rect_floor(rect: vec4<f32>, px_per_unit: vec2<f32>, across: vec2<bool>) -> RectFloor {
+    let size = (rect.zw - rect.xy) * px_per_unit;
+    let fx = stroke_floor(size.x);
+    let fy = stroke_floor(size.y);
+    // Half the growth in units, signed with the side's direction; zero for
+    // a side a pixel or wider, of zero width or not named.
+    let grow = select(vec2<f32>(0.0), (vec2<f32>(fx.extent, fy.extent) - abs(size)) * 0.5 / px_per_unit, across & (abs(size) > vec2<f32>(0.0))) * sign(size);
+    let weight = select(1.0, fx.weight, across.x) * select(1.0, fy.weight, across.y);
+    return RectFloor(vec4<f32>(rect.xy - grow, rect.zw + grow), weight);
 }
 
 // ───── per-point error-bar styles (Precise) ─────

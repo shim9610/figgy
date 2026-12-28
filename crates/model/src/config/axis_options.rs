@@ -12,6 +12,13 @@ pub enum AxisScale {
     /// probabilities in `(0, 1)`, placed at `F⁻¹(p)` of the scale
     /// ([`crate::probability`]). JSON `{"Probability": "Normal"}`.
     Probability(ProbabilityScale),
+    /// Web Mercator latitude (#699): the range and the values are
+    /// latitudes in degrees, placed at `atanh(sin φ)`, the y of the map
+    /// chart's projection, so series on this axis line up with a map
+    /// ([`crate::map::mercator`] projects the map itself). A y axis only;
+    /// the range lies within ±[`AxisScale::MERCATOR_MAX_LATITUDE`]. JSON
+    /// `"WebMercator"`.
+    WebMercator,
 }
 
 impl AxisScale {
@@ -25,7 +32,13 @@ impl AxisScale {
         Self::Probability(crate::probability::ProbabilityScale::Normal),
         Self::Probability(crate::probability::ProbabilityScale::Weibull),
         Self::Probability(crate::probability::ProbabilityScale::Logistic),
+        Self::WebMercator,
     ];
+
+    /// The latitude where Web Mercator's square world ends, in degrees:
+    /// `atan(sinh π)`. A [`Self::WebMercator`] axis range lies within ±
+    /// this.
+    pub const MERCATOR_MAX_LATITUDE: f64 = 85.051_128_779_806_59;
 }
 
 /// [`AxisScale::ALL`] lists every variant once, in declaration order. A new
@@ -34,13 +47,14 @@ impl AxisScale {
 #[cfg(test)]
 #[test]
 fn axis_scale_all_lists_every_variant() {
-    const ARMS: usize = 5;
+    const ARMS: usize = 6;
     let position = |value: &AxisScale| match value {
         AxisScale::Linear => 0,
         AxisScale::Logarithmic => 1,
         AxisScale::Probability(crate::probability::ProbabilityScale::Normal) => 2,
         AxisScale::Probability(crate::probability::ProbabilityScale::Weibull) => 3,
         AxisScale::Probability(crate::probability::ProbabilityScale::Logistic) => 4,
+        AxisScale::WebMercator => 5,
     };
     let positions: Vec<usize> = AxisScale::ALL.iter().map(position).collect();
     assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
@@ -49,9 +63,11 @@ fn axis_scale_all_lists_every_variant() {
 impl AxisScale {
     /// The transformed position of `value` on this scale, in which the axis
     /// is linear: the value itself on a linear axis, `log10` on a
-    /// logarithmic one, `F⁻¹(p)` on a probability axis. `None` for a value
-    /// with no position: non-finite, non-positive on a logarithmic axis, or
-    /// outside `(0, 1)` on a probability axis. The one CPU scale map: the
+    /// logarithmic one, `F⁻¹(p)` on a probability axis, `atanh(sin φ)` of
+    /// the latitude `φ` on a Web Mercator one. `None` for a value with no
+    /// position: non-finite, non-positive on a logarithmic axis, outside
+    /// `(0, 1)` on a probability axis, or at or past a pole on a Web
+    /// Mercator axis. The one CPU scale map: the
     /// geometry, the ticks, the annotation space and the range helpers read
     /// it.
     pub fn forward(&self, value: f64) -> Option<f64> {
@@ -62,6 +78,7 @@ impl AxisScale {
             AxisScale::Linear => Some(value),
             AxisScale::Logarithmic => (value > 0.0).then(|| value.log10()),
             AxisScale::Probability(scale) => scale.forward(value),
+            AxisScale::WebMercator => mercator_forward(value),
         }
     }
 
@@ -72,8 +89,48 @@ impl AxisScale {
             AxisScale::Linear => t,
             AxisScale::Logarithmic => 10f64.powf(t),
             AxisScale::Probability(scale) => return scale.inverse(t),
+            AxisScale::WebMercator => t.sinh().atan().to_degrees(),
         };
         (t.is_finite() && value.is_finite()).then_some(value)
+    }
+}
+
+/// `atanh(sin φ)` of latitude `value` in degrees, `None` at or past a pole.
+fn mercator_forward(value: f64) -> Option<f64> {
+    (value.abs() < 90.0).then(|| value.to_radians().sin().atanh())
+}
+
+/// The base of a logarithmic axis' ticks and labels ([`AxisOptions::log_base`],
+/// #820). Positions do not depend on it: a logarithm of any base places
+/// the values on the same line, so only the ticks (whole powers of the base)
+/// and the power labels (`2³`, `e²`) follow it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum LogBase {
+    /// Decades, `10^k`: every axis before the option existed.
+    #[default]
+    Ten,
+    /// Powers of two, `2^k`: fold changes on log2.
+    Two,
+    /// Powers of e, `e^k`: natural logarithms.
+    E,
+}
+
+impl LogBase {
+    /// The base as a number.
+    pub fn value(self) -> f64 {
+        match self {
+            LogBase::Ten => 10.0,
+            LogBase::Two => 2.0,
+            LogBase::E => std::f64::consts::E,
+        }
+    }
+
+    /// Whether this is [`LogBase::Ten`], omitted from JSON.
+    #[cfg(feature = "serde")]
+    fn is_ten(&self) -> bool {
+        *self == LogBase::Ten
     }
 }
 
@@ -95,6 +152,75 @@ pub enum LogTickPolicy {
     /// that puts at least [`crate::tick::LOG_LADDER_MIN_MAJORS`] majors
     /// inside it. `major_spacing` is ignored.
     Adaptive,
+}
+
+/// Where an axis whose line `cross_at` moves draws its ticks or its tick
+/// labels (#797).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum AxisPlace {
+    /// At the plot edge, where the axis stands without `cross_at` (the
+    /// default).
+    #[default]
+    Edge,
+    /// On the line `cross_at` moved, on its outer side: below a bottom
+    /// axis' line, left of a left axis' line.
+    Line,
+}
+
+impl AxisPlace {
+    /// `true` for the default, `Edge`: kept out of serialized JSON.
+    #[cfg(feature = "serde")]
+    fn is_edge(&self) -> bool {
+        *self == AxisPlace::Edge
+    }
+}
+
+/// Where an axis whose line `cross_at` moves draws its title (#797).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum AxisTitlePlace {
+    /// In the axis' margin band at the plot edge (the default).
+    #[default]
+    Edge,
+    /// At the far end of the moved line, not rotated: an x title
+    /// right-aligned above the line's right end (below it for a top axis),
+    /// a y title right of the line's top end (left of it for a right axis).
+    End,
+}
+
+impl AxisTitlePlace {
+    /// `true` for the default, `Edge`: kept out of serialized JSON.
+    #[cfg(feature = "serde")]
+    fn is_edge(&self) -> bool {
+        *self == AxisTitlePlace::Edge
+    }
+}
+
+/// What an axis whose labels stand on its moved line does with the label
+/// where the other axis' line crosses it (#797).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum CrossingLabel {
+    /// Leave it out (the default): the other line runs through it.
+    #[default]
+    Omit,
+    /// Draw it beside the crossing, past the other axis' line on the
+    /// low side: an x label left of the other line, a y label below it.
+    /// Where both axes keep it, the x axis' label stands for both, so the
+    /// crossing's value is drawn once.
+    Keep,
+}
+
+impl CrossingLabel {
+    /// `true` for the default, `Omit`: kept out of serialized JSON.
+    #[cfg(feature = "serde")]
+    fn is_omit(&self) -> bool {
+        *self == CrossingLabel::Omit
+    }
 }
 
 impl LogTickPolicy {
@@ -238,11 +364,53 @@ impl PieceSizing {
 pub struct AxisBreak {
     pub from: f64,
     pub to: f64,
+    /// The major tick interval of the piece above this cut in value, in the
+    /// units the axis shows (#831). Once any cut of a linear axis sets one,
+    /// every piece walks ticks of its own: a piece whose cut sets an
+    /// interval walks it, the lowest piece walks the axis'
+    /// `major_spacing` when that suits its length, and any other piece the
+    /// nice step for its own span. An interval the piece cannot walk
+    /// (non-finite, not positive, or too many ticks) falls back the same
+    /// way. `None` (the default, omitted from JSON) leaves the axis'
+    /// tick plan as it was.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub interval_after: Option<f64>,
+    /// The minor ticks per major interval of the piece above this cut in
+    /// value, on a linear axis (#938): `Some(0)` draws none there. The
+    /// lowest piece, which has no cut below, draws the axis' `minor_count`,
+    /// and so does a piece whose cut leaves this `None` (the default,
+    /// omitted from JSON). Clamped as `minor_count` is; the grid lines
+    /// follow the ticks.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub minor_count_after: Option<usize>,
 }
 
 impl AxisBreak {
     pub fn new(from: f64, to: f64) -> Self {
-        Self { from, to }
+        Self {
+            from,
+            to,
+            interval_after: None,
+            minor_count_after: None,
+        }
+    }
+
+    /// This cut with the tick interval of the piece above it (#831).
+    pub fn with_interval_after(mut self, interval: f64) -> Self {
+        self.interval_after = Some(interval);
+        self
+    }
+
+    /// This cut with the minor tick count of the piece above it (#938).
+    pub fn with_minor_count_after(mut self, count: usize) -> Self {
+        self.minor_count_after = Some(count);
+        self
     }
 }
 
@@ -301,6 +469,19 @@ pub struct AxisTitleOptions {
     pub visible: bool,
     pub offset_x: f32,
     pub offset_y: f32,
+    /// The title's angle in degrees, clockwise on screen, `-90..=90`
+    /// (#819): `0` stands the title upright, `-90` reads it bottom to top.
+    /// `None` (the default, omitted from JSON) keeps the side's own angle:
+    /// level on an x axis, `-90` on the left and `90` on the right. The
+    /// title turns about its centre; its offsets keep the side's frame, so
+    /// a drag moves a turned title as it moves an untouched one. Drawn on a
+    /// rectangular chart's own axes; the colourbar's title keeps its side's
+    /// angle.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub angle_degrees: Option<f32>,
 }
 
 impl AxisTitleOptions {
@@ -320,6 +501,12 @@ impl AxisTitleOptions {
     /// Sets [`Self::visible`], for chained construction.
     pub fn with_visible(mut self, visible: bool) -> Self {
         self.visible = visible;
+        self
+    }
+
+    /// Sets [`Self::angle_degrees`], for chained construction.
+    pub fn with_angle_degrees(mut self, angle_degrees: Option<f32>) -> Self {
+        self.angle_degrees = angle_degrees;
         self
     }
 
@@ -361,6 +548,19 @@ pub struct LabelStyle {
         serde(default, skip_serializing_if = "LabelClearanceMode::is_auto")
     )]
     pub clearance: LabelClearanceMode,
+    /// The tick labels' angle in degrees, clockwise on screen, `-90..=90`
+    /// (#819). Each turned label meets its tick with the end nearest it:
+    /// on an x axis, `-45` reads up toward the tick from the lower left
+    /// (the usual look for long category names) and `45` reads down from
+    /// it; on a y axis the labels turn about their end at the tick. `None`
+    /// or `0` (the default, omitted from JSON when `None`) keeps them
+    /// level. The margins hold the turned labels. Drawn on a rectangular
+    /// chart and its colourbar only.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub angle_degrees: Option<f32>,
 }
 
 impl LabelStyle {
@@ -403,6 +603,12 @@ impl LabelStyle {
     /// Sets [`Self::label_font`], for chained construction.
     pub fn with_label_font(mut self, label_font: String) -> Self {
         self.label_font = label_font;
+        self
+    }
+
+    /// Sets [`Self::angle_degrees`], for chained construction.
+    pub fn with_angle_degrees(mut self, angle_degrees: Option<f32>) -> Self {
+        self.angle_degrees = angle_degrees;
         self
     }
 
@@ -562,6 +768,23 @@ pub struct AxisOptions {
     )]
     pub category_window: Option<[f64; 2]>,
 
+    /// The drawing order of a categorical axis' categories (#648): slot `s`
+    /// draws category `category_order[s]`, so a dendrogram's leaf order or a
+    /// sort by frequency is a configuration edit and re-uploads no column.
+    /// It names every category exactly once. Data, picks and the tick labels
+    /// follow it; `category_window` counts slots. Only tile matrix and
+    /// category bar series (#647) are drawn on an axis with an order, and
+    /// a tree whose leaf axis it is: leaf `r` stands in slot `r`, so the
+    /// tree has one leaf per category. It has no category groups. Docked tracks share it through their
+    /// link, and the renderer keeps one GPU table per order.
+    /// `None` (the default, omitted from JSON) draws category `i` in slot
+    /// `i`. Shared storage, like `categories`.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub category_order: Option<std::sync::Arc<[u32]>>,
+
     /// Group headers over runs of this axis' categories (#203). Drawn on a
     /// categorical `bottom_x` or `top_x`; refused on a numeric axis and on
     /// the y axes. `None` (omitted from JSON) draws none.
@@ -577,9 +800,11 @@ pub struct AxisOptions {
     /// on `left_y` it draws the left line at `bottom_x = 0`. `None` (the
     /// default) keeps the line on the plot edge. A value outside the
     /// perpendicular axis' range puts the line on the nearer edge, and the
-    /// line keeps its half-pixel snap. Only the line moves: the ticks, tick
-    /// labels and axis title stay at the edge. A polar chart ignores it; the
-    /// renderer rejects a value that is not finite.
+    /// line keeps its half-pixel snap. The ticks, tick labels and axis
+    /// title stay at the edge unless [`Self::tick_place`],
+    /// [`Self::label_place`] and [`Self::title_place`] move them to the
+    /// line (#797). A polar chart ignores it; the renderer rejects a value
+    /// that is not finite.
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
@@ -602,6 +827,19 @@ pub struct AxisOptions {
         )
     )]
     pub log_ticks: LogTickPolicy,
+
+    /// The base of a logarithmic axis' ticks and power labels (#820):
+    /// majors at whole powers of the base (every `major_spacing`-th power
+    /// under [`LogTickPolicy::Decades`], a step from the range under
+    /// [`LogTickPolicy::Adaptive`]), no minor ticks for base 2 and e, and
+    /// `Power` labels written `2³` or `e²`. [`LogBase::Ten`] (the default,
+    /// omitted from JSON) is every axis before the option. A linear axis
+    /// ignores it.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "LogBase::is_ten")
+    )]
+    pub log_base: LogBase,
 
     /// Ranges cut out of a value axis (#200). `None` (the default, omitted
     /// from JSON) draws the whole range. Allowed on `bottom_x`, `left_y` and
@@ -651,6 +889,172 @@ pub struct AxisOptions {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub category_bands: Option<CategoryBands>,
+
+    /// The segment table of a genomic coordinate axis (#645): named
+    /// segments (chromosomes, contigs) laid end to end, each series naming
+    /// a row's segment in its segment column
+    /// ([`crate::data_config::SeriesConfig::x_segment_column`]) and its
+    /// position in base pairs in its value column. `min` and `max` are
+    /// values of the drawn genome coordinate ([`crate::genomic`]). `None`
+    /// (the default, omitted from JSON) is an ordinary axis.
+    ///
+    /// Over two or more segments the axis ticks their boundaries and names
+    /// each at its midpoint. When its range overlaps one drawn segment only
+    /// (#665) it ticks positions in that segment at nice steps, labelled in
+    /// Mb, kb or bp, the first led by the segment's name (`chr7:55.10 Mb`);
+    /// `major_spacing` is not read.
+    ///
+    /// Taken by `bottom_x` and `left_y` of a rectangular chart and by the
+    /// angle axis (`bottom_x`) of a polar one, on a linear scale, with no
+    /// categories, breaks or unit; streamed series refuse it.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub genomic: Option<crate::genomic::GenomicAxis>,
+
+    /// Ticks at chosen values (#772), on top of the ticks the axis walks:
+    /// a cutoff, an EC50, a control's place on a log dose axis. An extra
+    /// tick at the value of a walked tick replaces it, so an extra tick
+    /// with an empty text hides one label. Empty (the default, omitted from
+    /// JSON) adds none. See [`ExtraTick`] for what each entry draws and
+    /// [`AxisOptions::validate_extra_ticks`] for the axes that take them.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub extra_ticks: Vec<ExtraTick>,
+
+    /// Where the ticks stand when [`Self::cross_at`] moves the line (#797):
+    /// at the plot edge (the default, omitted from JSON) or on the line,
+    /// their [`TickVisibility`] read from it. Without `cross_at`, or on a
+    /// polar, ternary or 3D chart, the axis stands at its edge and this
+    /// changes nothing.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "AxisPlace::is_edge")
+    )]
+    pub tick_place: AxisPlace,
+    /// Where the tick labels stand when [`Self::cross_at`] moves the line
+    /// (#797): at the plot edge (the default, omitted from JSON) or on the
+    /// line's outer side, as far from it as from the edge. On the line a
+    /// label the other axis' moved line runs through is left out (see
+    /// [`Self::crossing_label`]), and where both axes' labels meet the
+    /// labels of a y axis yield as they do at a corner. The margins still
+    /// hold the edge band, so the data area does not move.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "AxisPlace::is_edge")
+    )]
+    pub label_place: AxisPlace,
+    /// Where the title stands when [`Self::cross_at`] moves the line
+    /// (#797): in the margin band (the default, omitted from JSON) or at
+    /// the line's far end. Its offsets and drag apply either way.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "AxisTitlePlace::is_edge")
+    )]
+    pub title_place: AxisTitlePlace,
+    /// With [`Self::label_place`] `Line`: the label where the other axis'
+    /// moved line crosses this axis, left out (the default, omitted from
+    /// JSON) or kept beside the crossing (#797).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "CrossingLabel::is_omit")
+    )]
+    pub crossing_label: CrossingLabel,
+}
+
+/// A tick at a chosen value of an axis ([`AxisOptions::extra_ticks`],
+/// #772).
+///
+/// It is a major tick: it draws its mark, its label and its grid line as a
+/// walked tick does, each of them switchable. Its label is always kept: a
+/// walked label that crowds it is left out instead. Two extra ticks that
+/// crowd each other both stay. An extra tick outside the axis range,
+/// inside a cut of a broken axis or, on a logarithmic axis, at a value
+/// that is not positive is not drawn.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct ExtraTick {
+    /// The tick's place on the axis, in data units; finite.
+    pub value: f64,
+    /// The label's own text. `None` (the default, omitted from JSON)
+    /// prints the value as a walked tick would, in the axis' format and
+    /// unit; an empty text draws no label.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub text: Option<crate::text::RichText>,
+    /// Draw the tick mark (`true` by default, omitted from JSON).
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default = "crate::config::axis_options::yes",
+            skip_serializing_if = "is_yes"
+        )
+    )]
+    pub mark: bool,
+    /// Draw a major grid line at the value where the axis' major grid is
+    /// on (`true` by default, omitted from JSON).
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default = "crate::config::axis_options::yes",
+            skip_serializing_if = "is_yes"
+        )
+    )]
+    pub grid: bool,
+}
+
+#[cfg(feature = "serde")]
+pub(crate) fn yes() -> bool {
+    true
+}
+
+#[cfg(feature = "serde")]
+fn is_yes(value: &bool) -> bool {
+    *value
+}
+
+impl ExtraTick {
+    /// A tick at `value` that prints the value, with its mark and grid
+    /// line.
+    pub fn new(value: f64) -> Self {
+        Self {
+            value,
+            text: None,
+            mark: true,
+            grid: true,
+        }
+    }
+
+    /// Sets [`Self::text`], for chained construction.
+    pub fn with_text(mut self, text: Option<crate::text::RichText>) -> Self {
+        self.text = text;
+        self
+    }
+
+    /// Sets [`Self::mark`], for chained construction.
+    pub fn with_mark(mut self, mark: bool) -> Self {
+        self.mark = mark;
+        self
+    }
+
+    /// Sets [`Self::grid`], for chained construction.
+    pub fn with_grid(mut self, grid: bool) -> Self {
+        self.grid = grid;
+        self
+    }
+
+    /// Whether the label draws nothing: an empty own text.
+    pub fn hides_label(&self) -> bool {
+        self.text
+            .as_ref()
+            .is_some_and(|text| text.segments.is_empty())
+    }
 }
 
 impl AxisOptions {
@@ -783,6 +1187,21 @@ impl AxisOptions {
         self
     }
 
+    /// Sets [`Self::category_order`], for chained construction.
+    pub fn with_category_order(mut self, order: Option<std::sync::Arc<[u32]>>) -> Self {
+        self.category_order = order;
+        self
+    }
+
+    /// The category drawn in slot `slot`: `category_order[slot]`, or `slot`
+    /// without an order.
+    pub fn category_in_slot(&self, slot: usize) -> usize {
+        match &self.category_order {
+            Some(order) => order.get(slot).map_or(slot, |&c| c as usize),
+            None => slot,
+        }
+    }
+
     /// Sets [`Self::category_groups`], for chained construction.
     pub fn with_category_groups(mut self, category_groups: Option<CategoryGroups>) -> Self {
         self.category_groups = category_groups;
@@ -792,6 +1211,36 @@ impl AxisOptions {
     /// Sets [`Self::cross_at`], for chained construction.
     pub fn with_cross_at(mut self, cross_at: Option<f64>) -> Self {
         self.cross_at = cross_at;
+        self
+    }
+
+    /// Sets [`Self::tick_place`], for chained construction.
+    pub fn with_tick_place(mut self, tick_place: AxisPlace) -> Self {
+        self.tick_place = tick_place;
+        self
+    }
+
+    /// Sets [`Self::label_place`], for chained construction.
+    pub fn with_label_place(mut self, label_place: AxisPlace) -> Self {
+        self.label_place = label_place;
+        self
+    }
+
+    /// Sets [`Self::title_place`], for chained construction.
+    pub fn with_title_place(mut self, title_place: AxisTitlePlace) -> Self {
+        self.title_place = title_place;
+        self
+    }
+
+    /// Sets [`Self::crossing_label`], for chained construction.
+    pub fn with_crossing_label(mut self, crossing_label: CrossingLabel) -> Self {
+        self.crossing_label = crossing_label;
+        self
+    }
+
+    /// Sets [`Self::log_base`], for chained construction (#820).
+    pub fn with_log_base(mut self, log_base: LogBase) -> Self {
+        self.log_base = log_base;
         self
     }
 
@@ -816,6 +1265,12 @@ impl AxisOptions {
     /// Sets [`Self::category_bands`], for chained construction.
     pub fn with_category_bands(mut self, category_bands: Option<CategoryBands>) -> Self {
         self.category_bands = category_bands;
+        self
+    }
+
+    /// Sets [`Self::genomic`], for chained construction.
+    pub fn with_genomic(mut self, genomic: Option<crate::genomic::GenomicAxis>) -> Self {
+        self.genomic = genomic;
         self
     }
 }
@@ -1172,6 +1627,9 @@ impl AxisOptions {
         if matches!(self.scale, AxisScale::Probability(_)) {
             return Some(crate::RuleKind::AxisUnitProbability);
         }
+        if matches!(self.scale, AxisScale::WebMercator) {
+            return Some(crate::RuleKind::AxisUnitWebMercator);
+        }
         if matches!(self.label_style.format, LabelFormat::Timestamp(_)) {
             return Some(crate::RuleKind::AxisUnitTimestamp);
         }
@@ -1250,6 +1708,46 @@ impl AxisOptions {
         self.shown_interval(self.min, self.max)
     }
 
+    /// The rules [`Self::extra_ticks`] is held to (#772); an axis without
+    /// extra ticks always passes. A linear or logarithmic value axis
+    /// (not categorical, genomic, probability, Web Mercator or with timestamp
+    /// labels), each value finite and each own text within
+    /// [`crate::text::RichText::within_limits`]. The chart adds that the
+    /// colourbar and the axes of a polar, ternary, 3D or parallel chart take
+    /// none. The list has no length limit.
+    pub fn validate_extra_ticks(&self) -> Result<(), crate::ConfigError> {
+        self.validate_extra_ticks_rule()
+            .map_err(|kind| crate::ConfigError::chart("extra_ticks", kind))
+    }
+
+    /// The rule behind [`Self::validate_extra_ticks`], as a bare
+    /// [`crate::RuleKind`].
+    pub(crate) fn validate_extra_ticks_rule(&self) -> Result<(), crate::RuleKind> {
+        if self.extra_ticks.is_empty() {
+            return Ok(());
+        }
+        // A genomic axis (#645) labels its segments, not values.
+        if self.categories.is_some()
+            || self.genomic.is_some()
+            || !matches!(self.scale, AxisScale::Linear | AxisScale::Logarithmic)
+            || matches!(
+                self.label_style.format,
+                crate::format::LabelFormat::Timestamp(_)
+            )
+        {
+            return Err(crate::RuleKind::ExtraTicksAxis);
+        }
+        for tick in &self.extra_ticks {
+            if !tick.value.is_finite() {
+                return Err(crate::RuleKind::ExtraTickValue);
+            }
+            if tick.text.as_ref().is_some_and(|text| !text.within_limits()) {
+                return Err(crate::RuleKind::ExtraTickText);
+            }
+        }
+        Ok(())
+    }
+
     /// The rules [`Self::breaks`] is held to (#200); an axis without breaks
     /// always passes. At most [`MAX_AXIS_BREAKS`] finite ranges with
     /// `from < to`, sorted and not touching, positive on a logarithmic
@@ -1284,6 +1782,13 @@ impl AxisOptions {
             }
             if probability && !(cut.from > 0.0 && cut.to < 1.0) {
                 return Err(crate::RuleKind::BreakProbabilityRange);
+            }
+            // A cut on a Web Mercator axis (#699) lies in the square world.
+            if matches!(self.scale, AxisScale::WebMercator)
+                && !(cut.from >= -AxisScale::MERCATOR_MAX_LATITUDE
+                    && cut.to <= AxisScale::MERCATOR_MAX_LATITUDE)
+            {
+                return Err(crate::RuleKind::WebMercatorAxisBounds);
             }
             if cut.from <= last {
                 return Err(crate::RuleKind::BreakOrder);
@@ -1329,6 +1834,10 @@ impl AxisOptions {
     /// The rule behind [`Self::validate_categories`], as a bare [`crate::RuleKind`].
     pub(crate) fn validate_categories_rule(&self) -> Result<(), crate::RuleKind> {
         let Some(categories) = &self.categories else {
+            // An order needs categories to order (#648).
+            if self.category_order.is_some() {
+                return Err(crate::RuleKind::CategoryOrderLength);
+            }
             return Ok(());
         };
         if categories.is_empty() {
@@ -1356,6 +1865,23 @@ impl AxisOptions {
                 }
             }
         }
+        if let Some(order) = &self.category_order {
+            if order.len() != categories.len() {
+                return Err(crate::RuleKind::CategoryOrderLength);
+            }
+            // Each category once: a transient mark per category (rule 3,
+            // dropped on return).
+            let mut seen = vec![false; categories.len()];
+            for &category in order.iter() {
+                match seen.get_mut(category as usize) {
+                    Some(mark) if !*mark => *mark = true,
+                    _ => return Err(crate::RuleKind::CategoryOrderLength),
+                }
+            }
+            if self.category_groups.is_some() {
+                return Err(crate::RuleKind::CategoryOrderGroups);
+            }
+        }
         if let Some(groups) = &self.category_groups {
             groups.validate_rule(categories)?;
         }
@@ -1365,6 +1891,7 @@ impl AxisOptions {
             AxisScale::Probability(_) => {
                 return Err(crate::RuleKind::CategoricalProbabilityAxis);
             }
+            AxisScale::WebMercator => return Err(crate::RuleKind::WebMercatorAxis),
         }
         Ok(())
     }
@@ -1457,6 +1984,7 @@ pub(super) mod category_axis_tests {
             AxisScale::Linear => Ok(()),
             AxisScale::Logarithmic => Err(crate::RuleKind::CategoricalLogAxis),
             AxisScale::Probability(_) => Err(crate::RuleKind::CategoricalProbabilityAxis),
+            AxisScale::WebMercator => Err(crate::RuleKind::WebMercatorAxis),
         }
     }
 
@@ -1623,6 +2151,23 @@ pub(super) mod category_axis_tests {
         cfg.bottom_x = categorical(5);
         let scaled = cfg.scaled(2.0);
         assert_eq!(scaled.bottom_x.categories, cfg.bottom_x.categories);
+    }
+
+    /// Run by `serde_tests`' one test (#938): a cut's minor count is
+    /// omitted when unset, so documents without one keep their JSON.
+    #[cfg(feature = "serde")]
+    pub(in crate::config) fn a_cuts_minor_count_is_additive_on_the_wire() {
+        let plain = super::AxisBreak::new(1.0, 10.0);
+        let json = serde_json::to_value(&plain).expect("serialize");
+        assert!(json.get("minor_count_after").is_none(), "{json}");
+        let old: super::AxisBreak =
+            serde_json::from_value(serde_json::json!({"from": 1.0, "to": 10.0})).expect("parse");
+        assert_eq!(old, plain);
+        let set = plain.with_minor_count_after(0);
+        let json = serde_json::to_value(&set).expect("serialize");
+        assert_eq!(json["minor_count_after"], serde_json::json!(0));
+        let back: super::AxisBreak = serde_json::from_value(json).expect("parse");
+        assert_eq!(back, set);
     }
 
     /// Run by `serde_tests`' one test.
@@ -2177,5 +2722,110 @@ mod axis_unit_tests {
         let back: Config = serde_json::from_str(&text).unwrap();
         assert_eq!(back, config);
         assert_eq!(serde_json::to_string(&back).unwrap(), text);
+    }
+}
+
+#[cfg(test)]
+mod web_mercator_tests {
+    //! The Web Mercator scale (#699): its map, its ticks, the rules that
+    //! keep it to a continuous Cartesian y axis, and its wire form.
+    use super::AxisScale;
+
+    #[test]
+    fn forward_and_inverse_are_the_mercator_map() {
+        let scale = AxisScale::WebMercator;
+        assert_eq!(scale.forward(0.0), Some(0.0));
+        // The square world: ±MERCATOR_MAX_LATITUDE is ±π, to an ulp of libm.
+        let edge = scale.forward(AxisScale::MERCATOR_MAX_LATITUDE).unwrap();
+        assert!((edge - std::f64::consts::PI).abs() < 1e-12, "{edge}");
+        for lat in [-85.0, -60.0, -1e-9, 1e-9, 37.566_5, 70.0, 85.05] {
+            let m = scale.forward(lat).unwrap();
+            let expected = lat.to_radians().tan().asinh();
+            assert!((m - expected).abs() < 1e-12, "{lat}: {m} vs {expected}");
+            let back = scale.inverse(m).unwrap();
+            assert!((back - lat).abs() < 1e-11, "{lat}: back {back}");
+        }
+        // The poles and past them have no position.
+        for lat in [90.0, -90.0, 95.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(scale.forward(lat), None, "{lat}");
+        }
+    }
+
+    #[test]
+    fn ticks_are_linear_in_degrees_and_stay_in_the_square_world() {
+        let plan =
+            super::AxisOptions::compute_nice_ticks(AxisScale::WebMercator, -84.0, 84.0, 6).unwrap();
+        let linear =
+            super::AxisOptions::compute_nice_ticks(AxisScale::Linear, -84.0, 84.0, 6).unwrap();
+        assert_eq!(plan.major_spacing, linear.major_spacing);
+        assert!(linear.min < -AxisScale::MERCATOR_MAX_LATITUDE);
+        assert_eq!(plan.min, -AxisScale::MERCATOR_MAX_LATITUDE);
+        assert_eq!(plan.max, AxisScale::MERCATOR_MAX_LATITUDE);
+        // A city window keeps the linear plan.
+        let city = super::AxisOptions::compute_nice_ticks(AxisScale::WebMercator, 37.51, 37.53, 5)
+            .unwrap();
+        let city_linear =
+            super::AxisOptions::compute_nice_ticks(AxisScale::Linear, 37.51, 37.53, 5).unwrap();
+        assert_eq!(city, city_linear);
+        assert!(
+            super::AxisOptions::compute_nice_ticks(AxisScale::WebMercator, -86.0, 10.0, 5).is_err()
+        );
+    }
+
+    #[cfg(feature = "helpers")]
+    #[test]
+    fn only_a_continuous_cartesian_y_axis_takes_the_scale() {
+        use super::AxisUnit;
+        use crate::RuleKind;
+        let base = || {
+            let mut config = crate::default::default_config();
+            config.left_y.scale = AxisScale::WebMercator;
+            config.left_y.min = -60.0;
+            config.left_y.max = 70.0;
+            config
+        };
+        base()
+            .validate_chart()
+            .expect("a Mercator y axis validates");
+        let refused = |config: crate::Config| config.validate_chart().unwrap_err().kind;
+        // Bounds outside the square world.
+        let mut config = base();
+        config.left_y.max = 86.0;
+        assert_eq!(refused(config), RuleKind::WebMercatorAxisBounds);
+        // An x axis.
+        let mut config = base();
+        config.bottom_x.scale = AxisScale::WebMercator;
+        config.bottom_x.min = -10.0;
+        config.bottom_x.max = 10.0;
+        assert_eq!(refused(config), RuleKind::WebMercatorAxis);
+        // A unit.
+        let mut config = base();
+        config.left_y.unit = Some(AxisUnit::new(1.0, 0.0));
+        assert_eq!(refused(config), RuleKind::AxisUnitWebMercator);
+        // A categorical axis.
+        let mut config = base();
+        config.left_y.categories = Some(
+            vec![
+                super::Category::new("a", "a"),
+                super::Category::new("b", "b"),
+            ]
+            .into(),
+        );
+        config.left_y.min = -0.5;
+        config.left_y.max = 1.5;
+        assert!(config.validate_chart().is_err());
+        // Polar coordinates.
+        let mut config = base();
+        config.set_polar(Some(Default::default()));
+        assert!(config.validate_chart().is_err());
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn the_wire_form_is_a_bare_string() {
+        let json = serde_json::to_string(&AxisScale::WebMercator).unwrap();
+        assert_eq!(json, "\"WebMercator\"");
+        let back: AxisScale = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, AxisScale::WebMercator);
     }
 }

@@ -91,6 +91,8 @@ pub(in crate::renderer) struct PickSeriesResource {
     pub(in crate::renderer) stem: Option<crate::gpu_pick::GpuPickStem>,
     /// Whether the line is a closed polygon (a radar outline).
     pub(in crate::renderer) line_closed: bool,
+    /// Where the series is drawn beside its data (#903), logical pixels.
+    pub(in crate::renderer) pixel_offset: [f32; 2],
     /// A streamline series' arrowheads along its line.
     pub(in crate::renderer) path_arrows: Option<crate::data_config::StreamlineArrows>,
     /// A box plot's raw points, placed in their category slot.
@@ -99,6 +101,10 @@ pub(in crate::renderer) struct PickSeriesResource {
     pub(in crate::renderer) ternary_c: Option<ColumnId>,
     /// Whether the ternary series fills the regions its samples outline.
     pub(in crate::renderer) ternary_region: bool,
+    /// A molecule's bond slot (#560): `x_column` and `y_column` are the
+    /// bond endpoint columns, placed by the bond kernel; or a cartoon's
+    /// trace slot (#562), placed by its trace mode.
+    pub(in crate::renderer) molecule_bonds: bool,
 }
 
 /// A series' error bars in the plan (`GpuPickErrorBar` without its rows,
@@ -130,10 +136,12 @@ impl PartialEq for PickSeriesResource {
             area,
             stem,
             line_closed,
+            pixel_offset,
             path_arrows,
             category_jitter,
             ternary_c,
             ternary_region,
+            molecule_bonds,
         } = self;
         let Self {
             x_column: other_x_column,
@@ -147,10 +155,12 @@ impl PartialEq for PickSeriesResource {
             area: other_area,
             stem: other_stem,
             line_closed: other_line_closed,
+            pixel_offset: other_pixel_offset,
             path_arrows: other_path_arrows,
             category_jitter: other_category_jitter,
             ternary_c: other_ternary_c,
             ternary_region: other_ternary_region,
+            molecule_bonds: other_molecule_bonds,
         } = other;
         let jitter_bits = |jitter: &Option<crate::gpu_pick::GpuPickCategoryJitter>| {
             jitter.map(|j| {
@@ -186,11 +196,13 @@ impl PartialEq for PickSeriesResource {
             })
         };
         line_closed == other_line_closed
+            && pixel_offset.map(f32::to_bits) == other_pixel_offset.map(f32::to_bits)
             && stem_bits(stem) == stem_bits(other_stem)
             && arrow_bits(path_arrows) == arrow_bits(other_path_arrows)
             && jitter_bits(category_jitter) == jitter_bits(other_category_jitter)
             && ternary_c == other_ternary_c
             && ternary_region == other_ternary_region
+            && molecule_bonds == other_molecule_bonds
             && x_column == other_x_column
             && y_column == other_y_column
             && scatter == other_scatter
@@ -229,10 +241,12 @@ impl PickSeriesResource {
             area,
             stem: _,
             line_closed: _,
+            pixel_offset: _,
             path_arrows: _,
             category_jitter: _,
             ternary_c,
             ternary_region: _,
+            molecule_bonds: _,
         } = self;
         x_column == id
             || ternary_c.as_deref() == Some(id)
@@ -400,6 +414,10 @@ pub(super) fn same_pick_size_map(
 pub(in crate::renderer) struct OwnedGpuPickScatter {
     pub(in crate::renderer) base_radius_px: f32,
     pub(in crate::renderer) base_shape_id: u32,
+    /// The marker outline's half-width in logical pixels and whether a
+    /// filled marker is outlined (#821, #822).
+    pub(in crate::renderer) outline_half_px: f32,
+    pub(in crate::renderer) outlined: bool,
     pub(in crate::renderer) style_index_column: Option<ColumnId>,
     /// The marker rows (`style_meta.style_count` of them), then the error
     /// bars' slot rows.
@@ -416,6 +434,8 @@ impl PartialEq for OwnedGpuPickScatter {
         let Self {
             base_radius_px,
             base_shape_id,
+            outline_half_px,
+            outlined,
             style_index_column,
             style_slots,
             style_overrides,
@@ -425,6 +445,8 @@ impl PartialEq for OwnedGpuPickScatter {
         let Self {
             base_radius_px: other_base_radius_px,
             base_shape_id: other_base_shape_id,
+            outline_half_px: other_outline_half_px,
+            outlined: other_outlined,
             style_index_column: other_style_index_column,
             style_slots: other_style_slots,
             style_overrides: other_style_overrides,
@@ -433,6 +455,8 @@ impl PartialEq for OwnedGpuPickScatter {
         } = other;
         base_radius_px.to_bits() == other_base_radius_px.to_bits()
             && base_shape_id == other_base_shape_id
+            && outline_half_px.to_bits() == other_outline_half_px.to_bits()
+            && outlined == other_outlined
             && style_index_column == other_style_index_column
             && bytemuck::cast_slice::<_, u8>(style_slots)
                 == bytemuck::cast_slice::<_, u8>(other_style_slots)
@@ -461,6 +485,8 @@ impl OwnedGpuPickScatter {
         let Self {
             base_radius_px,
             base_shape_id,
+            outline_half_px,
+            outlined,
             style_index_column,
             style_slots,
             style_overrides,
@@ -471,6 +497,8 @@ impl OwnedGpuPickScatter {
         crate::gpu_pick::GpuPickScatter {
             base_radius_px: *base_radius_px,
             base_shape_id: *base_shape_id,
+            outline_half_px: *outline_half_px,
+            outlined: *outlined,
             style_map: style_meta.map(|style_meta| crate::gpu_pick::GpuPickScatterStyle {
                 style_index_column: style_index_column.clone(),
                 style_slots: &style_slots[..marker_slots],
@@ -501,10 +529,12 @@ impl OwnedGpuPickSeriesDescriptor {
             area,
             stem,
             line_closed,
+            pixel_offset,
             path_arrows,
             category_jitter,
             ternary_c,
             ternary_region,
+            molecule_bonds: _,
         } = resource;
         crate::gpu_pick::GpuPickSeriesDescriptor {
             source_id: source_id.clone(),
@@ -554,6 +584,7 @@ impl OwnedGpuPickSeriesDescriptor {
             area: area.clone(),
             stem: stem.clone(),
             line_closed: *line_closed,
+            pixel_offset: *pixel_offset,
             path_arrows: *path_arrows,
             category_jitter: *category_jitter,
             ternary_c: ternary_c.clone(),
@@ -565,10 +596,12 @@ impl OwnedGpuPickSeriesDescriptor {
 /// The pick slot of a box plot series' raw points (`vs_box_points`): its
 /// points' columns as the descriptor's x and y (the category positions on
 /// the category axis' side), its markers and its place in the box group of
-/// `config`'s `series`, as `box_plot_params` places its boxes.
+/// `config`'s `series` (or across the chart `slots` names), as
+/// `box_plot_params` places its boxes.
 pub(super) fn box_points_pick_descriptor(
     config: &Config,
     series: &[SeriesConfig],
+    slots: BarSlotScope<'_>,
     item: &SeriesConfig,
     points: &crate::data_config::BoxPoints,
 ) -> OwnedGpuPickSeriesDescriptor {
@@ -580,6 +613,9 @@ pub(super) fn box_points_pick_descriptor(
         .position(|s| s.series_id == item.series_id)
         .unwrap_or(0);
     let members = boxes().count();
+    // The slot the boxes take (#770): across the chart's layers when it
+    // counts them there.
+    let (member, members) = slots.of(&item.series_id).unwrap_or((member, members));
     let style = &points.style;
     let shape = match (style.shape, style.filled) {
         (BoxOutlierShape::Circle, false) => ScatterShape::Circle,
@@ -611,6 +647,8 @@ pub(super) fn box_points_pick_descriptor(
                 style_overrides: Vec::new(),
                 style_meta: None,
                 size_map: None,
+                outline_half_px: crate::data_render::MARKER_STROKE_HALF_PX,
+                outlined: false,
             }),
             line_width_px: None,
             line_interpolation: LineInterpolation::Linear,
@@ -620,6 +658,7 @@ pub(super) fn box_points_pick_descriptor(
             area: None,
             stem: None,
             line_closed: false,
+            pixel_offset: [0.0, 0.0],
             path_arrows: None,
             category_jitter: Some(crate::gpu_pick::GpuPickCategoryJitter {
                 member: member as u32,
@@ -633,6 +672,7 @@ pub(super) fn box_points_pick_descriptor(
             }),
             ternary_c: None,
             ternary_region: false,
+            molecule_bonds: false,
         },
     }
 }

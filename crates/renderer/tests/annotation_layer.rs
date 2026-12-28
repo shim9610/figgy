@@ -42,6 +42,7 @@ fn boxed_text(anchor: Anchor) -> Annotation {
                 .with_padding(10.),
         ),
         align: Default::default(),
+        angle_degrees: None,
     })
 }
 /// A point on the first part the raster places for an item: a stroke's
@@ -651,6 +652,7 @@ fn radial_data_anchors_are_warnings() {
             value: f64::NAN,
             style: Default::default(),
             label: None,
+            below: false,
         }),
         boxed_text(Anchor::Ratio { x: 0.02, y: 0.02 }),
     ];

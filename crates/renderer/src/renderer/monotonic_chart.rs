@@ -26,7 +26,9 @@ pub struct MonotonicChartDrawItem<'a> {
 /// The calls of one monotonic chart (#271), from
 /// [`Renderer::monotonic_chart`]. Four move its x-to-pixel mapping, and each
 /// takes the groups' source: [`Self::set_monotonic`],
-/// [`Self::append_monotonic`], [`Self::resize`] and [`Self::fit_layout`].
+/// [`Self::append_monotonic`], [`Self::resize`] and [`Self::fit_layout`]
+/// (the first two also for several groups at once,
+/// [`Self::set_monotonic_groups`] and [`Self::append_monotonic_groups`]).
 /// Everything else (the document through [`Self::edit_config`], the series,
 /// the selection, picks) works with no source.
 pub struct MonotonicChart<'r> {
@@ -63,6 +65,7 @@ impl Renderer {
         let mut config = config;
         config.layout_state = crate::LayoutState::Fixed;
         let result = super::registry::refuse_feynman_series(&series)
+            .and_then(|()| refuse_docked_tracks(&config))
             .and_then(|()| self.register_chart_unreported(config, series, true, false))
             .map(MonotonicChartId);
         self.reported(result)
@@ -118,6 +121,19 @@ impl Renderer {
     }
 }
 
+/// A monotonic chart has no docked tracks (#647): a track's frame is
+/// derived from its parent's plot, which no call but the chart's own four
+/// may move (M4). Its subplot editor cannot add a dock.
+fn refuse_docked_tracks(config: &Config) -> Result<()> {
+    if config.subplots.iter().any(|subplot| subplot.dock.is_some()) {
+        return Err(FiggyError::InvalidConfig {
+            field: "subplots",
+            kind: crate::RuleKind::SubplotDockMonotonic,
+        });
+    }
+    Ok(())
+}
+
 impl<'r> MonotonicChartRef<'r> {
     /// The chart's handle.
     pub fn id(&self) -> MonotonicChartId {
@@ -137,6 +153,11 @@ impl<'r> MonotonicChartRef<'r> {
     /// The selected element.
     pub fn selection(&self) -> Option<HitId> {
         self.state.selected
+    }
+
+    /// The selected part of the size legend (#798).
+    pub fn size_legend_selection(&self) -> Option<crate::size_legend::SizeLegendRef> {
+        self.state.size_legend_selected
     }
 
     /// The series whose group was never supplied: they draw nothing until
@@ -171,6 +192,12 @@ impl<'r> MonotonicChartRef<'r> {
     /// What one series draws ([`ChartRef::series_draw_info`]).
     pub fn series_draw_info(&self, series_id: &str) -> Result<SeriesDrawInfo> {
         self.renderer.series_draw_info(self.id, series_id)
+    }
+
+    /// The selected rows of one series ([`ChartRef::selected_rows`], #651):
+    /// a monotonic line's rows are logical sample indices (M6).
+    pub fn selected_rows(&self, series_id: &str) -> Result<impl Iterator<Item = u32> + 'r> {
+        self.renderer.selected_rows(self.id, series_id)
     }
 }
 
@@ -265,6 +292,44 @@ impl MonotonicChart<'_> {
         self.renderer.append_monotonic(self.id, group, new, options)
     }
 
+    /// The full call of several groups at once (#618), for groups that
+    /// share an x axis (series sampled at other rates or starts on one time
+    /// axis): every group in `sources` is reduced in full from its source,
+    /// in one atomic call. [`MonotonicRange::X`] writes the range to the
+    /// axes their series are drawn against; [`MonotonicRange::Autoscale`]
+    /// fits it to the union of the sources' spans and each y axis to every
+    /// monotonic series on it. A group on a moved axis left out of
+    /// `sources` refuses the call with
+    /// [`FiggyError::MonotonicSourceRequired`] and nothing changes; a group
+    /// named twice is refused (`RuleKind::MonotonicGroupRepeated`). Returns
+    /// each group's update, in `sources`' order. Keeps no reference to a
+    /// source. [`Self::set_monotonic`] is this call with one group.
+    pub fn set_monotonic_groups(
+        &mut self,
+        sources: &[MonotonicGroupRef<'_>],
+        range: MonotonicRange,
+    ) -> Result<Vec<MonotonicUpdate>> {
+        self.renderer.set_monotonic_groups(self.id, sources, range)
+    }
+
+    /// The append call of several groups at once (#618): each entry of
+    /// `new` holds only that group's new samples, which continue its own
+    /// full call's grid (an entry may hold none). With
+    /// [`MonotonicAppend::sliding`] every group moves by the same distance,
+    /// the largest span (`new samples × interval`) among the entries, so
+    /// groups of other rates appended for the same time slide together. A
+    /// group on a moved axis left out of `new` refuses the call and nothing
+    /// changes; a group named twice is refused
+    /// (`RuleKind::MonotonicGroupRepeated`). Returns each group's update, in
+    /// `new`'s order. Never reads earlier samples.
+    pub fn append_monotonic_groups(
+        &mut self,
+        new: &[MonotonicGroupRef<'_>],
+        options: MonotonicAppend,
+    ) -> Result<Vec<MonotonicUpdate>> {
+        self.renderer.append_monotonic_groups(self.id, new, options)
+    }
+
     /// The resize (#271): the chart area, the plot area (data area, in
     /// document pixels) a plot-area resize proposes (`None` keeps the
     /// margins), and the display surface (`None`: no display). Each group
@@ -301,6 +366,15 @@ impl MonotonicChart<'_> {
     /// Selects a chart element ([`ChartMut::set_selection`]).
     pub fn set_selection(&mut self, selected: Option<HitId>) -> Result<()> {
         self.renderer.set_chart_selection(self.id, selected)
+    }
+
+    /// Selects a part of the size legend
+    /// ([`ChartMut::set_size_legend_selection`], #798).
+    pub fn set_size_legend_selection(
+        &mut self,
+        part: Option<crate::size_legend::SizeLegendRef>,
+    ) -> Result<()> {
+        self.renderer.set_chart_size_legend_selection(self.id, part)
     }
 
     /// Shows the snap guides of the decoration drag in progress with the

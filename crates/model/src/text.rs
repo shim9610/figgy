@@ -41,6 +41,17 @@ pub struct RichText {
         )
     )]
     pub align: TextAlign,
+    /// The least baseline-to-baseline distance between two lines, in font
+    /// sizes (`0.8..=4`, #825): the space between the entries of a legend,
+    /// or between the lines of any other multi-line text. A line whose ink
+    /// reaches further still never overlaps its neighbour. `None` keeps the
+    /// spacing every text had before the field existed (1.15, and an ink
+    /// gap of 0.2 font sizes), so older documents draw unchanged.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub line_height_em: Option<f32>,
 }
 
 impl RichText {
@@ -52,6 +63,7 @@ impl RichText {
         font: impl Into<String>,
     ) -> Self {
         Self {
+            line_height_em: None,
             segments,
             color,
             font_size,
@@ -261,6 +273,43 @@ pub struct RichSegment {
     /// no entry. `None` on every other segment, and on symbols written
     /// before the field existed.
     pub series_id: Option<String>,
+    /// The fill pattern a legend swatch draws over its glyph's square
+    /// (#790): a patterned bar's, box's, violin's or range bar's mark
+    /// ([`crate::legend::series_symbol_segments`] sets it). On a rule it is
+    /// drawn over the rule's band: a line's patterned fill (#901); a rule
+    /// without a band ignores it. `None` on every other segment.
+    pub swatch_pattern: Option<crate::FillPattern>,
+    /// The outline a legend mark draws around its glyph (#825, #921): an
+    /// outlined bar's, box's, polygon's or marker's mark
+    /// ([`crate::legend::series_symbol_segments`] sets it). On the filled
+    /// square, and on a swatch widened by [`Self::swatch_width_em`], it is
+    /// drawn inside the box; on any other glyph it is a ring `width_em` wide
+    /// outside the glyph's edge, drawn under the glyph. `None` on every
+    /// other segment. Ignored on rules.
+    pub swatch_outline: Option<SwatchOutline>,
+    /// The inside of an open marker glyph (`○ □ △ ▽ ◁ ▷ ◊`), drawn under
+    /// the glyph (#921): the mark of a marker with a
+    /// [`ground`](crate::data_config::DataScatterStyleConfig::ground).
+    /// Other glyphs and rules ignore it. `None` on every other segment.
+    pub swatch_ground: Option<Color>,
+    /// The width, in em of the segment's font size, of a swatch wider than
+    /// its square (#924): the glyph is drawn as a rectangle this wide and
+    /// as high as the glyph's ink, centred in its field, with the pattern
+    /// and outline filling it; the segment advances by the larger of its
+    /// field and this width. `0.1..=8`. `None` draws the glyph itself.
+    /// Ignored on rules and on segments without a field.
+    pub swatch_width_em: Option<f32>,
+}
+
+/// The outline of a legend swatch (#825): its colour and its width in em
+/// of the segment's font size, as a rule's thickness is
+/// ([`RichSegment::rule_thickness_em`]), so the mark keeps its proportions
+/// at every text size and export scale. Drawn inside the swatch's square.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct SwatchOutline {
+    pub color: Color,
+    pub width_em: f32,
 }
 
 impl RichSegment {
@@ -396,6 +445,14 @@ mod segment_serde {
         math_parent: Option<&'a MathSlot>,
         #[serde(skip_serializing_if = "Option::is_none")]
         series_id: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        swatch_pattern: Option<&'a crate::FillPattern>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        swatch_outline: Option<&'a super::SwatchOutline>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        swatch_ground: Option<&'a Color>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        swatch_width_em: Option<f32>,
     }
 
     impl<'a> From<&'a RichSegment> for RichSegmentOut<'a> {
@@ -419,6 +476,10 @@ mod segment_serde {
                 math_node: seg.math_node.as_ref(),
                 math_parent: seg.math_parent.as_ref(),
                 series_id: seg.series_id.as_deref(),
+                swatch_pattern: seg.swatch_pattern.as_ref(),
+                swatch_outline: seg.swatch_outline.as_ref(),
+                swatch_ground: seg.swatch_ground.as_ref(),
+                swatch_width_em: seg.swatch_width_em,
             }
         }
     }
@@ -461,6 +522,22 @@ mod segment_serde {
         /// named their series.
         #[serde(default)]
         series_id: Option<String>,
+        /// Additive: absent in every document written before patterned
+        /// swatches (#790).
+        #[serde(default)]
+        swatch_pattern: Option<crate::FillPattern>,
+        /// Additive: absent in every document written before outlined
+        /// swatches (#825).
+        #[serde(default)]
+        swatch_outline: Option<super::SwatchOutline>,
+        /// Additive: absent in every document written before marker grounds
+        /// in legends (#921).
+        #[serde(default)]
+        swatch_ground: Option<Color>,
+        /// Additive: absent in every document written before wide swatches
+        /// (#924).
+        #[serde(default)]
+        swatch_width_em: Option<f32>,
     }
 
     /// The error for a segment that names two character sets.
@@ -495,6 +572,10 @@ mod segment_serde {
                 math_node: wire.math_node,
                 math_parent: wire.math_parent,
                 series_id: wire.series_id,
+                swatch_pattern: wire.swatch_pattern,
+                swatch_outline: wire.swatch_outline,
+                swatch_ground: wire.swatch_ground,
+                swatch_width_em: wire.swatch_width_em,
             })
         }
     }
@@ -518,6 +599,9 @@ mod rich_text_serde {
         font: String,
         #[serde(default = "crate::defaults::text_align")]
         align: TextAlign,
+        /// Additive: absent in every document written before #825.
+        #[serde(default)]
+        line_height_em: Option<f32>,
     }
 
     impl TryFrom<RichTextIn> for RichText {
@@ -530,6 +614,7 @@ mod rich_text_serde {
                 font_size: wire.font_size,
                 font: wire.font,
                 align: wire.align,
+                line_height_em: wire.line_height_em,
             };
             text.validate_math()?;
             Ok(text)
@@ -571,6 +656,10 @@ impl RichSegment {
             math_node: None,
             math_parent: None,
             series_id: None,
+            swatch_pattern: None,
+            swatch_outline: None,
+            swatch_ground: None,
+            swatch_width_em: None,
         }
     }
 
@@ -613,6 +702,38 @@ impl RichSegment {
         }
     }
 
+    /// Sets [`Self::swatch_pattern`], for chained construction (#790).
+    pub fn with_swatch_pattern(self, pattern: Option<crate::FillPattern>) -> Self {
+        Self {
+            swatch_pattern: pattern,
+            ..self
+        }
+    }
+
+    /// Sets [`Self::swatch_outline`], for chained construction (#825).
+    pub fn with_swatch_outline(self, outline: Option<SwatchOutline>) -> Self {
+        Self {
+            swatch_outline: outline,
+            ..self
+        }
+    }
+
+    /// Sets [`Self::swatch_ground`], for chained construction (#921).
+    pub fn with_swatch_ground(self, ground: Option<Color>) -> Self {
+        Self {
+            swatch_ground: ground,
+            ..self
+        }
+    }
+
+    /// Sets [`Self::swatch_width_em`], for chained construction (#924).
+    pub fn with_swatch_width(self, width_em: Option<f32>) -> Self {
+        Self {
+            swatch_width_em: width_em,
+            ..self
+        }
+    }
+
     /// A glyph centered inside a fixed `width_em × font_size` advance.
     pub fn fielded(text: char, width_em: f32, color: Option<Color>) -> Self {
         Self {
@@ -630,7 +751,8 @@ impl RichText {
     /// segments and eight lines, no control characters but line breaks and
     /// tabs, and finite per-segment styles (size 6..160, colour, `field_em`
     /// 0..32, at most 32 dash entries of 0.01..32, a rule thickness of
-    /// 0.01..4 em; a space inside a math
+    /// 0.01..4 em, a swatch outline of 0.01..1 em; a line height of
+    /// 0.8..4 font sizes; a space inside a math
     /// node may take a negative `field_em` down to −32, the negative thin
     /// space `\!`). Chart titles and annotation texts are validated with it,
     /// after [`RichText::validate_math`].
@@ -642,6 +764,7 @@ impl RichText {
             [c.r, c.g, c.b, c.a].into_iter().all(|v| range(v, 0., 1.))
         }
         range(self.font_size, 6., 160.)
+            && self.spacing_and_swatches_valid()
             && color(self.color)
             && self.font.chars().count() <= 160
             && !self.font.chars().any(char::is_control)
@@ -658,6 +781,29 @@ impl RichText {
                     || s.rule_thickness_em.is_some_and(|v| !range(v, 0.01, 4.))
             })
             && self.negative_fields_are_math_spaces()
+    }
+
+    /// Whether the text's line height (`0.8..=4` font sizes) and its
+    /// swatches' outlines (`0.01..=1` em, a colour of finite components in
+    /// 0..1), grounds (such a colour, #921), widths (`0.1..=8` em, #924)
+    /// and patterns are in range (#825): the part of
+    /// [`Self::within_limits`] a legend, which holds any number of entries,
+    /// is also held to.
+    pub fn spacing_and_swatches_valid(&self) -> bool {
+        fn range(v: f32, lo: f32, hi: f32) -> bool {
+            v.is_finite() && (lo..=hi).contains(&v)
+        }
+        fn color_valid(c: &Color) -> bool {
+            [c.r, c.g, c.b, c.a].into_iter().all(|v| range(v, 0., 1.))
+        }
+        self.line_height_em.is_none_or(|v| range(v, 0.8, 4.))
+            && self.segments.iter().all(|s| {
+                s.swatch_pattern.is_none_or(|p| p.is_valid())
+                    && s.swatch_outline
+                        .is_none_or(|o| range(o.width_em, 0.01, 1.) && color_valid(&o.color))
+                    && s.swatch_ground.is_none_or(|c| color_valid(&c))
+                    && s.swatch_width_em.is_none_or(|w| range(w, 0.1, 8.))
+            })
     }
 
     /// Every negative `field_em` is on a space inside a `Math` node.
@@ -679,6 +825,7 @@ impl RichText {
 
     pub fn plain(text: &str, color: Color, font_size: f32, font: impl Into<String>) -> Self {
         Self {
+            line_height_em: None,
             segments: rich_segments_from_text(text),
             color,
             font_size,
@@ -692,6 +839,7 @@ impl RichText {
     /// [`rich_segments_from_label`] in `color`, `font_size` and `font`.
     pub fn from_label(text: &str, color: Color, font_size: f32, font: impl Into<String>) -> Self {
         Self {
+            line_height_em: None,
             segments: rich_segments_from_label(text),
             color,
             font_size,
@@ -754,6 +902,7 @@ pub trait MeasureText {
     /// chrome it paints.
     fn measure_plain(&self, text: &str, family: &str, size: f32) -> TextExtents {
         self.measure_rich(&RichText {
+            line_height_em: None,
             segments: text.chars().map(RichSegment::plain).collect(),
             color: crate::color::Color::BLACK,
             font_size: size,
@@ -954,6 +1103,41 @@ pub fn greek_char(c: char) -> char {
 
 #[cfg(test)]
 mod tests {
+
+    /// #825: a line height and a swatch outline round-trip, are omitted
+    /// when unset (older documents re-serialize unchanged), and are held to
+    /// their ranges.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn line_height_and_swatch_outline_round_trip_and_hold_their_ranges() {
+        let plain = RichText::plain("a\nb", Color::BLACK, 14.0, "");
+        let json = serde_json::to_string(&plain).unwrap();
+        assert!(!json.contains("line_height_em") && !json.contains("swatch_outline"));
+        let mut styled = plain.clone();
+        styled.line_height_em = Some(1.6);
+        styled.segments[0] = styled.segments[0]
+            .clone()
+            .with_swatch_outline(Some(SwatchOutline {
+                color: Color::BLACK,
+                width_em: 0.1,
+            }));
+        let json = serde_json::to_string(&styled).unwrap();
+        let back: RichText = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, styled);
+        assert_eq!(serde_json::to_string(&back).unwrap(), json);
+        assert!(styled.within_limits() && styled.spacing_and_swatches_valid());
+        for bad in [0.5, 5.0, f32::NAN] {
+            let mut t = styled.clone();
+            t.line_height_em = Some(bad);
+            assert!(!t.spacing_and_swatches_valid() && !t.within_limits());
+        }
+        let mut wide = styled.clone();
+        wide.segments[0].swatch_outline = Some(SwatchOutline {
+            color: Color::BLACK,
+            width_em: 2.0,
+        });
+        assert!(!wide.spacing_and_swatches_valid());
+    }
     use super::*;
 
     #[test]
@@ -1183,6 +1367,10 @@ mod tests {
             rule_dash: Some(vec![0.5, 0.25]),
             rule_thickness_em: Some(0.25),
             rule_band: Some(Color::BLACK),
+            swatch_pattern: Some(
+                crate::FillPattern::new(crate::FillPatternKind::Dots)
+                    .with_color(Some(Color::new(0.0, 0.5, 0.0, 1.0))),
+            ),
             ..RichSegment::plain('q')
         };
         let json = serde_json::to_string(&seg).unwrap();
@@ -1216,6 +1404,16 @@ mod tests {
         assert!(!text(4.5).within_limits());
         assert!(!text(0.0).within_limits());
         assert!(!text(f32::NAN).within_limits());
+
+        // A swatch pattern (#790) is held to the pattern's own rules.
+        let swatch = |spacing| RichText {
+            segments: vec![RichSegment::plain('■').with_swatch_pattern(Some(
+                crate::FillPattern::new(crate::FillPatternKind::Cross).with_spacing(spacing),
+            ))],
+            ..RichText::plain("", Color::BLACK, 14.0, "")
+        };
+        assert!(swatch(8.0).within_limits());
+        assert!(!swatch(1.0).within_limits());
     }
 
     // `align` is additive schema too: a document written before it existed

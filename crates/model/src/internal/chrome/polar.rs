@@ -111,30 +111,82 @@ fn stroke_arc(
 
 /// The pixel radius of a radius-axis `value`: the inner ring at the axis
 /// start, the outer ring at its end.
-fn ring_radius(
-    polar: &PolarOptions,
-    geometry: &PolarGeometry,
-    axis: &AxisOptions,
-    value: f64,
-) -> f32 {
-    let inner = geometry.radius * polar.inner_radius_fraction;
+fn ring_radius(geometry: &PolarGeometry, axis: &AxisOptions, value: f64) -> f32 {
+    let inner = geometry.inner_radius;
     inner + (geometry.radius - inner) * crate::layout::axis_fraction(value, axis, geometry.radius)
 }
 
-/// Whether an angle-axis `value` draws: inside the sector, and on a full
-/// circle not on the same spoke as an earlier value in `earlier`.
-fn angle_drawn(map: &AngleMap, value: f64, earlier: &[f64]) -> bool {
-    if !map.contains(value) {
-        return false;
-    }
-    if map.window.is_some() {
-        return true;
-    }
+/// Whether each angle-axis value of `values` draws, in order: inside the
+/// sector, and on a full circle not on the same spoke as an earlier value
+/// of `values`.
+///
+/// The tick walkers yield ascending values, so an earlier value on the
+/// same spoke is a whole number of turns below or at the value and is
+/// found by binary search (#589); comparing each tick with every earlier
+/// one made a categorical angle axis cost the square of its categories.
+/// Values that do not ascend are compared with every earlier one, as
+/// before. The test is the same either way ([`same_spoke`]).
+fn drawn_angles<'a>(map: &'a AngleMap, values: &'a [f64]) -> impl Iterator<Item = bool> + 'a {
     let turn = map.values_per_turn();
-    !earlier.iter().any(|other| {
-        let turns = (value - other) / turn;
-        (turns - turns.round()).abs() * turn < 1e-6 * turn.max(1.0)
+    let mut ascending = true;
+    values.iter().enumerate().map(move |(i, &value)| {
+        if i >= 2 {
+            ascending &= values[i - 2] <= values[i - 1];
+        }
+        if !map.contains(value) {
+            return false;
+        }
+        if map.window.is_some() {
+            return true;
+        }
+        !on_an_earlier_spoke(turn, value, &values[..i], ascending)
     })
+}
+
+/// Whether `value` and `other` are on the same spoke of a full circle of
+/// `turn` values: a whole number of turns apart.
+fn same_spoke(turn: f64, value: f64, other: f64) -> bool {
+    let turns = (value - other) / turn;
+    (turns - turns.round()).abs() * turn < 1e-6 * turn.max(1.0)
+}
+
+/// Whether one of `earlier` is on the spoke of `value` ([`same_spoke`]).
+/// With `ascending` values the candidates are the ones within the test's
+/// tolerance of `value` less a whole number of turns, each found by
+/// binary search and then put to the same test.
+fn on_an_earlier_spoke(turn: f64, value: f64, earlier: &[f64], ascending: bool) -> bool {
+    let scan = || earlier.iter().any(|&other| same_spoke(turn, value, other));
+    let (Some(&lo), Some(&hi)) = (earlier.first(), earlier.last()) else {
+        return false;
+    };
+    if !ascending || !(turn > 0.0 && turn.is_finite() && value.is_finite()) {
+        return scan();
+    }
+    // The whole turns between the value and the earlier ones, with one to
+    // spare at each end.
+    let (first, last) = (
+        ((value - hi) / turn).floor() - 1.0,
+        ((value - lo) / turn).ceil() + 1.0,
+    );
+    if !(first.is_finite() && last.is_finite()) || last - first > 64.0 {
+        return scan();
+    }
+    // Twice the test's tolerance, so rounding cannot hide a candidate.
+    let reach = 2e-6 * turn.max(1.0);
+    let mut turns = first;
+    while turns <= last {
+        let target = value - turns * turn;
+        let from = earlier.partition_point(|&other| other < target - reach);
+        if earlier[from..]
+            .iter()
+            .take_while(|&&other| other <= target + reach)
+            .any(|&other| same_spoke(turn, value, other))
+        {
+            return true;
+        }
+        turns += 1.0;
+    }
+    false
 }
 
 /// Rings at the radius ticks and spokes at the angle ticks, from the grid
@@ -154,7 +206,7 @@ pub(crate) fn emit_polar_grid(
     };
     let g = &config.grid;
     let corners = polygon_corners(polar, &config.bottom_x);
-    let inner = geometry.radius * polar.inner_radius_fraction;
+    let inner = geometry.inner_radius;
     let rings = |sink: &mut dyn Sink,
                  values: Vec<f64>,
                  color: &Color,
@@ -162,7 +214,7 @@ pub(crate) fn emit_polar_grid(
                  style: &LineStylePreset,
                  prefix: &str| {
         for (i, value) in values.into_iter().enumerate() {
-            let radius = ring_radius(polar, &geometry, &config.left_y, value);
+            let radius = ring_radius(&geometry, &config.left_y, value);
             if radius > inner + 0.5 && radius <= geometry.radius + 0.5 {
                 let tag = format!("{prefix}_{i}");
                 stroke_ring(
@@ -188,8 +240,8 @@ pub(crate) fn emit_polar_grid(
                   width: f32,
                   style: &LineStylePreset,
                   prefix: &str| {
-        for (i, value) in values.iter().enumerate() {
-            if !angle_drawn(&map, *value, &values[..i]) {
+        for ((i, value), drawn) in values.iter().enumerate().zip(drawn_angles(&map, &values)) {
+            if !drawn {
                 continue;
             }
             let angle = map.screen_angle(*value);
@@ -273,7 +325,25 @@ pub(crate) fn tick_text(
     measure: &dyn MeasureText,
 ) -> (NumericTickText, TextExtents) {
     let ls = &axis.label_style;
+    // A genomic axis inside one segment prints positions (#665).
+    #[cfg(feature = "genomic")]
+    if let Some(text) = crate::tick::genomic_position_label(axis, value) {
+        let metrics = measure.measure_plain(&text, &ls.label_font, ls.font_size);
+        return (NumericTickText::Plain(text), metrics);
+    }
     let shown = crate::tick::shown_tick_value(axis, value);
+    // A logarithmic axis of base 2 or e writes its powers as `2³` or `e²`
+    // in the power forms (#820).
+    if axis.scale == AxisScale::Logarithmic
+        && axis.log_base != crate::config::LogBase::Ten
+        && (matches!(ls.format, LabelFormat::Power)
+            || matches!(&ls.format, LabelFormat::Auto(auto)
+                if auto.notation == crate::format::ExponentNotation::Power))
+        && let Some(text) = format_tick_base_power(shown, axis.log_base, ls)
+    {
+        let metrics = measure.measure_rich(&text);
+        return (NumericTickText::Power(text), metrics);
+    }
     if matches!(ls.format, LabelFormat::Power) {
         let text = format_tick_power(shown, ls.significant_digits, ls);
         let metrics = measure.measure_rich(&text);
@@ -423,26 +493,27 @@ fn emit_polar_ring(config: &Config, da: &DataArea, measure: &dyn MeasureText, si
     let majors = major_tick_values_for_axis(axis, Side::Bottom, &data_area_rect(da), measure);
     let minors = minor_tick_values_for_axis(axis, Side::Bottom, &data_area_rect(da), measure);
     if axis.tick != TickVisibility::None {
-        for (i, (value, length)) in majors
+        // A major is compared with the earlier majors, a minor with the
+        // earlier minors.
+        let drawn = drawn_angles(&map, &majors).chain(drawn_angles(&map, &minors));
+        for ((i, (value, length)), drawn) in majors
             .iter()
             .map(|v| (*v, axis.major_tick_length))
             .chain(minors.iter().map(|v| (*v, axis.minor_tick_length)))
             .enumerate()
+            .zip(drawn)
         {
-            let earlier = if i < majors.len() {
-                &majors[..i]
-            } else {
-                &minors[..i - majors.len()]
-            };
-            if !angle_drawn(&map, value, earlier) {
+            if !drawn {
                 continue;
             }
             let angle = map.screen_angle(value);
+            // Past the rings docked outside the chart (#666).
+            let edge = geometry.radius + config.docked_ring_band();
             let (inside, outside) = match axis.tick {
                 TickVisibility::None => continue,
-                TickVisibility::Outside => (geometry.radius, geometry.radius + length),
-                TickVisibility::Inside => (geometry.radius - length, geometry.radius),
-                TickVisibility::Both => (geometry.radius - length, geometry.radius + length),
+                TickVisibility::Outside => (edge, edge + length),
+                TickVisibility::Inside => (edge - length, edge),
+                TickVisibility::Both => (edge - length, edge + length),
             };
             let tag = format!("tick_bottom_{i}");
             let a = point(&geometry, angle, inside);
@@ -487,7 +558,7 @@ fn polar_chrome_bounds(config: &Config, measure: &dyn MeasureText) -> Option<Rec
         &geometry,
         &map,
         polygon_corners(polar, &config.bottom_x),
-        geometry.radius + outward_tick(&config.bottom_x),
+        geometry.radius + config.docked_ring_band() + outward_tick(&config.bottom_x),
         &StrokeStyle {
             width: 0.0,
             color: Color::BLACK,
@@ -565,7 +636,7 @@ pub(crate) fn emit_polar_angle_labels(
     let ls = &axis.label_style;
     each_angle_label(
         &map,
-        &geometry,
+        &angle_label_geometry(config, geometry),
         axis,
         &majors,
         measure,
@@ -595,7 +666,7 @@ pub(crate) fn emit_polar_category_label(
     let ls = &axis.label_style;
     each_angle_label(
         &map,
-        &geometry,
+        &angle_label_geometry(config, geometry),
         axis,
         &majors,
         measure,
@@ -620,7 +691,12 @@ pub(crate) fn polar_angle_label_ring(config: &Config) -> Option<([f32; 2], f32)>
     if !(ls.visible && ls.label_visible) {
         return None;
     }
-    let radius = geometry.radius + outward_tick(axis) + 4.0 + PolarOptions::angle_label_offset(ls);
+    // Past the rings docked outside the chart (#666).
+    let radius = geometry.radius
+        + config.docked_ring_band()
+        + outward_tick(axis)
+        + 4.0
+        + PolarOptions::angle_label_offset(ls);
     Some((geometry.center, radius.max(0.0)))
 }
 
@@ -708,18 +784,22 @@ fn radius_label_walk(
             major_tick_values_for_axis(&config.bottom_x, Side::Bottom, &data_area_rect(da), measure)
         })
         .unwrap_or_default();
-    let angle_boxes = |each: &mut dyn FnMut(RectF)| {
-        if let Some(map) = &map {
-            each_angle_label(
-                map,
-                &geometry,
-                &config.bottom_x,
-                &angle_majors,
-                measure,
-                |_, _, center, m| each(centered_rect(center, m)),
-            );
-        }
-    };
+    // Walked once (#589): the boxes of the labels the stride keeps, a
+    // scratch list every radius label's clearance reads, dropped when the
+    // walk returns. Walking the angle labels again for each radius label
+    // and each of its moves measured every angle label each time.
+    let mut kept_angle_boxes: Vec<RectF> = Vec::new();
+    if let Some(map) = &map {
+        each_angle_label(
+            map,
+            &angle_label_geometry(config, geometry),
+            &config.bottom_x,
+            &angle_majors,
+            measure,
+            |_, _, center, m| kept_angle_boxes.push(centered_rect(center, m)),
+        );
+    }
+    let angle_boxes = |each: &mut dyn FnMut(RectF)| kept_angle_boxes.iter().copied().for_each(each);
     each_radius_label(
         polar,
         &geometry,
@@ -809,7 +889,6 @@ fn arcs_meet(a: (f64, f64), b: (f64, f64)) -> bool {
 /// it draws nothing: the slot of its positions, the centred `width_ratio`
 /// share of it, between the radii of its values.
 fn row_wedge(
-    polar: &PolarOptions,
     geometry: &PolarGeometry,
     map: &AngleMap,
     axis: &AxisOptions,
@@ -834,8 +913,8 @@ fn row_wedge(
         lo
     };
     let inner = geometry.inner_radius;
-    let r0 = ring_radius(polar, geometry, axis, v0).max(inner);
-    let r1 = ring_radius(polar, geometry, axis, v1).max(inner);
+    let r0 = ring_radius(geometry, axis, v0).max(inner);
+    let r1 = ring_radius(geometry, axis, v1).max(inner);
     let (r_in, r_out) = (r0.min(r1), r0.max(r1));
     (share > 0.0 && r_out > r_in).then_some(((start, share + extra), r_in, r_out))
 }
@@ -866,7 +945,7 @@ pub fn choose_radial_label_ray(
     let n = config.bottom_x.category_count().filter(|n| *n > 0)?;
     let da = config.data_area().ok()?;
     let axis = &config.left_y;
-    let wedge = |row| row_wedge(polar, &geometry, &map, axis, width_ratio, row);
+    let wedge = |row| row_wedge(&geometry, &map, axis, width_ratio, row);
     let mut any = false;
     rows(&mut |row| any |= wedge(row).is_some());
     if !any {
@@ -1015,6 +1094,14 @@ fn clearance_along(
 /// The text of the angle-axis label at `value`, with its extents: the
 /// category label of a categorical axis (`None` past its categories), else
 /// the value in the axis' label format.
+/// Whether the angle axis has a label at `value`: whether
+/// [`angle_label_text`] gives one, found without measuring it.
+fn has_angle_label(axis: &AxisOptions, value: f64) -> bool {
+    axis.categories
+        .as_deref()
+        .is_none_or(|categories| categories.get(value as usize).is_some())
+}
+
 fn angle_label_text<'a>(
     axis: &'a AxisOptions,
     value: f64,
@@ -1060,6 +1147,15 @@ impl AngleLabelText<'_> {
     }
 }
 
+/// The circle the angle labels stand outside: the chart's ring pushed
+/// past the rings docked outside it (#666).
+fn angle_label_geometry(config: &Config, geometry: PolarGeometry) -> PolarGeometry {
+    PolarGeometry {
+        radius: geometry.radius + config.docked_ring_band(),
+        ..geometry
+    }
+}
+
 /// The angle axis' tick labels as [`emit_polar_angle_labels`] places them: `place`
 /// gets each kept label's text, its centre on screen and its extents. A
 /// categorical axis' labels are its category labels at the categories (its
@@ -1082,39 +1178,72 @@ fn each_angle_label(
     // ring: the same 1/2/5 stride rule the straight axes use.
     let gap = ls.font_size * 0.5;
     let circumference = (geometry.radius as f64 * sweep.abs()) as f32;
+    // A genomic angle axis (#645) names each drawn segment at its
+    // midpoint, with the same stride rule.
+    // Inside one segment its positions are labelled as numbers are (#665).
+    #[cfg(feature = "genomic")]
+    if let Some(genomic) = &axis.genomic
+        && crate::tick::genomic_position_grid(axis).is_none()
+    {
+        let names = || {
+            genomic
+                .labels()
+                .filter(|&(_, middle)| map.contains(middle))
+                .map(|(name, middle)| {
+                    let m = measure.measure_plain(name, &ls.label_font, ls.font_size);
+                    (name, middle, m)
+                })
+        };
+        let (total, count) = names().fold((0.0f32, 0usize), |(total, count), (_, _, m)| {
+            (total + m.width + gap, count + 1)
+        });
+        let stride = label_stride(total, count, circumference);
+        let band = outward_tick(axis) + 4.0;
+        let radial = PolarOptions::angle_label_offset(ls);
+        for (name, middle, m) in names().step_by(stride) {
+            if name.is_empty() {
+                continue;
+            }
+            let angle = map.screen_angle(middle);
+            let (dx, dy) = (angle.cos() as f32, -(angle.sin() as f32));
+            let reach = band + dx.abs() * m.width * 0.5 + dy.abs() * m.height() * 0.5;
+            place(
+                None,
+                TickText::Plain(name),
+                (
+                    geometry.center[0] + dx * (geometry.radius + reach + radial),
+                    geometry.center[1] + dy * (geometry.radius + reach + radial),
+                ),
+                m,
+            );
+        }
+        return;
+    }
     let mut total = 0.0f32;
     let mut count = 0usize;
-    for (i, value) in majors.iter().enumerate() {
-        if angle_drawn(map, *value, &majors[..i])
-            && let Some((_, m)) = angle_label_text(axis, *value, measure)
-        {
+    for (value, drawn) in majors.iter().zip(drawn_angles(map, majors)) {
+        if drawn && let Some((_, m)) = angle_label_text(axis, *value, measure) {
             total += m.width + gap;
             count += 1;
         }
     }
-    let mut stride = 1usize;
-    while count > 0 && total / stride as f32 > circumference.max(1.0) {
-        let decade = 10usize.pow(stride.ilog10());
-        stride = match stride / decade {
-            1 => 2 * decade,
-            2 => 5 * decade,
-            _ => 10 * decade,
-        };
-    }
+    let stride = label_stride(total, count, circumference);
     let band = outward_tick(axis) + 4.0;
     let radial = PolarOptions::angle_label_offset(ls);
     let mut drawn = 0usize;
-    for (i, value) in majors.iter().enumerate() {
-        if !angle_drawn(map, *value, &majors[..i]) {
+    for (value, is_drawn) in majors.iter().zip(drawn_angles(map, majors)) {
+        // A label the stride drops keeps its place in the count and is not
+        // measured again (#589).
+        if !is_drawn || !has_angle_label(axis, *value) {
+            continue;
+        }
+        drawn += 1;
+        if (drawn - 1) % stride != 0 {
             continue;
         }
         let Some((text, m)) = angle_label_text(axis, *value, measure) else {
             continue;
         };
-        drawn += 1;
-        if (drawn - 1) % stride != 0 {
-            continue;
-        }
         let text = text.as_tick_text();
         let empty = match &text {
             TickText::Plain(plain) => plain.is_empty(),
@@ -1145,6 +1274,21 @@ fn each_angle_label(
             m,
         );
     }
+}
+
+/// The 1/2/5 stride that keeps `count` labels whose widths and gaps sum
+/// to `total` round `circumference` without overlap.
+fn label_stride(total: f32, count: usize, circumference: f32) -> usize {
+    let mut stride = 1usize;
+    while count > 0 && total / stride as f32 > circumference.max(1.0) {
+        let decade = 10usize.pow(stride.ilog10());
+        stride = match stride / decade {
+            1 => 2 * decade,
+            2 => 5 * decade,
+            _ => 10 * decade,
+        };
+    }
+    stride
 }
 
 /// The radius axis' tick labels as [`emit_polar_radius_labels`] places them, beside
@@ -1198,7 +1342,7 @@ fn each_radius_label(
         axis,
         measure,
         majors,
-        |value| point(geometry, ray, ring_radius(polar, geometry, axis, value)),
+        |value| point(geometry, ray, ring_radius(geometry, axis, value)),
         |position, m| centered_rect(center(position, m), m),
     );
     let radius_of = |position: (f32, f32)| {
@@ -1265,7 +1409,7 @@ fn each_radius_axis_stroke(
         .chain(minors.iter().map(|v| (*v, axis.minor_tick_length)))
         .enumerate()
     {
-        let radius = ring_radius(polar, geometry, axis, value);
+        let radius = ring_radius(geometry, axis, value);
         if radius < inner - 0.5 || radius > geometry.radius + 0.5 {
             continue;
         }
@@ -1296,6 +1440,47 @@ mod tests {
     use super::*;
     use crate::layout::{Element, auto_layout};
     use crate::polar::{AngleUnit, PolarOptions};
+
+    /// A logarithmic axis of base 2 or e writes its powers in the power
+    /// forms as `2^k` and `e^k` (#820): the base in the script's base slot
+    /// and the exponent in its superscript slot; a value between powers
+    /// keeps the decimal power form and the plain formats their text.
+    #[test]
+    fn log_base_powers_write_their_base() {
+        use crate::config::LogBase;
+        let text = |axis: &AxisOptions, value: f64| -> (String, String) {
+            match tick_text(axis, value, &HalfEm).0 {
+                NumericTickText::Power(rich) => {
+                    let slot = |k: u8| -> String {
+                        rich.segments
+                            .iter()
+                            .filter(|seg| seg.math_parent.is_some_and(|p| p.slot == k))
+                            .map(|seg| seg.text.clone())
+                            .collect()
+                    };
+                    (slot(0), slot(1))
+                }
+                NumericTickText::Plain(text) => (text, String::new()),
+            }
+        };
+        let mut axis = crate::defaults::config().left_y;
+        axis.scale = AxisScale::Logarithmic;
+        axis.label_style.format = LabelFormat::Power;
+        axis.log_base = LogBase::Two;
+        assert_eq!(text(&axis, 8.0), ("2".into(), "3".into()));
+        assert_eq!(text(&axis, 0.5), ("2".into(), "-1".into()));
+        assert_ne!(text(&axis, 3.0).0, "2", "between powers: not a power of 2");
+        axis.log_base = LogBase::E;
+        assert_eq!(
+            text(&axis, std::f64::consts::E.powi(2)),
+            ("e".into(), "2".into())
+        );
+        axis.log_base = LogBase::Ten;
+        assert_eq!(text(&axis, 1000.0), ("10".into(), "3".into()));
+        axis.log_base = LogBase::Two;
+        axis.label_style.format = LabelFormat::Decimal;
+        assert_eq!(text(&axis, 8.0), ("8".into(), String::new()));
+    }
 
     /// Half an em per character, 0.8 em above the baseline and 0.2 below.
     struct HalfEm;
@@ -1364,6 +1549,130 @@ mod tests {
         config.left_y.major_spacing = radius.1;
         config.set_polar(Some(polar));
         config
+    }
+
+    /// The spoke test as it was before #589: `value` compared with every
+    /// earlier value.
+    fn angle_drawn_by_scan(map: &AngleMap, value: f64, earlier: &[f64]) -> bool {
+        if !map.contains(value) {
+            return false;
+        }
+        if map.window.is_some() {
+            return true;
+        }
+        let turn = map.values_per_turn();
+        !earlier.iter().any(|other| {
+            let turns = (value - other) / turn;
+            (turns - turns.round()).abs() * turn < 1e-6 * turn.max(1.0)
+        })
+    }
+
+    /// A polar chart whose angle axis has `n` categories named `0..n`.
+    fn rose(n: usize) -> Config {
+        let mut config = polar_chart(
+            crate::defaults::polar_options(),
+            (0.0, 1.0, 1.0),
+            crate::defaults::config().bottom_x.label_style.format,
+            (1.0, 0.25),
+        );
+        config.bottom_x.categories = Some(
+            (0..n)
+                .map(|i| crate::config::Category::new(format!("c{i}"), format!("{i}")))
+                .collect(),
+        );
+        config.grid.show_major_x = true;
+        config.bottom_x.tick = TickVisibility::Outside;
+        config
+    }
+
+    /// #589: which angle ticks draw is found by binary search on ascending
+    /// ticks and is what comparing each tick with every earlier one gives:
+    /// on category ticks, on numeric ticks whose last value is a turn past
+    /// the first, on repeated and descending values, and in a sector.
+    #[test]
+    fn the_drawn_angles_are_the_ones_the_scan_finds() {
+        let categorical = rose(360);
+        let numeric = &example_charts()[0].1;
+        let sector = example_charts()
+            .into_iter()
+            .find(|(name, _)| *name == "sector")
+            .unwrap()
+            .1;
+        let lists: [Vec<f64>; 6] = [
+            (0..360).map(f64::from).collect(),
+            (0..=12).map(|k| f64::from(k) * 30.0).collect(),
+            (-24..=36).map(|k| f64::from(k) * 30.0).collect(),
+            vec![0.0, 0.0, 90.0, 90.0 + 1e-9, 450.0, 449.9999999, 720.0],
+            vec![360.0, 300.0, 0.0, 60.0, -60.0, 420.0, f64::NAN, 60.0],
+            vec![],
+        ];
+        for config in [&categorical, numeric, &sector] {
+            let map = config.polar_angle_map().unwrap();
+            for values in &lists {
+                let expected: Vec<bool> = (0..values.len())
+                    .map(|i| angle_drawn_by_scan(&map, values[i], &values[..i]))
+                    .collect();
+                let drawn: Vec<bool> = drawn_angles(&map, values).collect();
+                assert_eq!(drawn, expected, "{values:?}");
+            }
+        }
+        // The twelfth tick of a full circle is on the first one's spoke.
+        let map = numeric.polar_angle_map().unwrap();
+        let drawn: Vec<bool> = drawn_angles(&map, &lists[1]).collect();
+        assert_eq!(drawn.iter().filter(|d| **d).count(), 12);
+        assert!(!drawn[12]);
+    }
+
+    /// [`HalfEm`], counting the plain texts it measures.
+    struct CountingHalfEm(std::cell::Cell<usize>);
+    impl MeasureText for CountingHalfEm {
+        fn measure_plain(&self, text: &str, family: &str, size: f32) -> TextExtents {
+            self.0.set(self.0.get() + 1);
+            HalfEm.measure_plain(text, family, size)
+        }
+        fn measure_rich(&self, text: &crate::text::RichText) -> TextExtents {
+            HalfEm.measure_rich(text)
+        }
+    }
+
+    /// #589: the chrome of a rose measures each category label a constant
+    /// number of times, at 3 600 and 36 000 categories, and draws the same
+    /// labels. Before, every radius label walked the angle labels again
+    /// for each of its moves, each walk measured every label twice, and
+    /// each tick was compared with every earlier one: 3 600 categories
+    /// took over a hundred times more measures and the square of the
+    /// comparisons.
+    #[test]
+    fn a_rose_measures_each_category_label_a_constant_number_of_times() {
+        for n in [3_600usize, 36_000] {
+            let config = rose(n);
+            let measure = CountingHalfEm(std::cell::Cell::new(0));
+            let mut texts = 0usize;
+            let mut strokes = 0usize;
+            emit_chart_chrome(
+                &config,
+                &[],
+                &measure,
+                &mut crate::sink::Parts(&mut |part| match part {
+                    crate::sink::DrawnPart::Text(_) => texts += 1,
+                    crate::sink::DrawnPart::Segment { .. } => strokes += 1,
+                    _ => {}
+                }),
+                1.0,
+            );
+            let measured = measure.0.get();
+            // Two walks of the angle labels (their own emit and the radius
+            // labels' clearance), each measuring every label once to choose
+            // the stride and the kept ones once more.
+            assert!(
+                measured <= 2 * n + 1_000,
+                "{n} categories: {measured} measures"
+            );
+            // Every spoke and every ring tick is still placed: no cap.
+            assert!(strokes >= 2 * n, "{n} categories: {strokes} strokes");
+            // The stride keeps what fits around the ring.
+            assert!(texts > 8 && texts < 400, "{n} categories: {texts} labels");
+        }
     }
 
     // The radius axis prints its unit (#273) through the one numeric label

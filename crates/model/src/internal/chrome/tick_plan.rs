@@ -40,7 +40,49 @@ pub(crate) fn major_tick_values_of(
     // A broken axis draws no tick inside a cut (#200); each piece keeps the
     // axis' own spacing.
     values.retain(|&v| !crate::layout::value_in_cut(axis, v));
+    // Chosen ticks (#772): each replaces the walked tick at its value and
+    // joins the walk in value order.
+    if !axis.extra_ticks.is_empty() {
+        values.retain(|&v| !axis.extra_ticks.iter().any(|t| same_tick(axis, v, t.value)));
+        values.extend(
+            axis.extra_ticks
+                .iter()
+                .map(|t| t.value)
+                .filter(|&v| extra_tick_drawn(axis, v)),
+        );
+        values.sort_by(f64::total_cmp);
+        values.dedup();
+    }
     values
+}
+
+/// Whether an extra tick at `value` is drawn on `axis` (#772): inside the
+/// axis range, outside its cuts and, on a logarithmic axis, positive.
+fn extra_tick_drawn(axis: &AxisOptions, value: f64) -> bool {
+    let (min, max) = axis.data_range();
+    value.is_finite()
+        && value >= min.min(max)
+        && value <= min.max(max)
+        && !(matches!(axis.scale, crate::config::AxisScale::Logarithmic) && value <= 0.0)
+        && !crate::layout::value_in_cut(axis, value)
+}
+
+/// Whether a walked tick at `walked` and an extra tick at `extra` are the
+/// same tick (#772): equal up to `1e-9` of the major spacing on a linear
+/// axis, of the value on a logarithmic one, so an extra tick typed as
+/// `0.3` replaces the walked `0.30000000000000004`.
+fn same_tick(axis: &AxisOptions, walked: f64, extra: f64) -> bool {
+    let unit = match axis.scale {
+        crate::config::AxisScale::Linear => effective_major_spacing(axis).abs(),
+        _ => walked.abs().max(extra.abs()),
+    };
+    (walked - extra).abs() <= 1e-9 * unit
+}
+
+/// The extra tick of `axis` drawn at `value`, a value
+/// [`major_tick_values_of`] returned (#772): `None` for a walked tick.
+pub(crate) fn extra_tick_at(axis: &AxisOptions, value: f64) -> Option<&crate::config::ExtraTick> {
+    axis.extra_ticks.iter().find(|t| t.value == value)
 }
 
 /// The minor tick values of `axis` on `side`, as
@@ -86,8 +128,8 @@ pub fn timestamp_tick_plan(
     measure: &dyn MeasureText,
 ) -> Option<crate::chrome::time::TimestampTickPlan> {
     // A categorical axis ignores its label format: its ticks are the
-    // category positions.
-    if axis.categories.is_some() {
+    // category positions. A genomic axis' are its segment boundaries.
+    if axis.categories.is_some() || axis.genomic.is_some() {
         return None;
     }
     let axis_len = crate::chrome::axis_len(&side, plot);
@@ -107,9 +149,15 @@ fn plan_timestamp_ticks(
     let ls = &axis.label_style;
     crate::chrome::time::build_timestamp_tick_plan(axis, axis_len, LABEL_COLLISION_GAP, |text| {
         let m = measure.measure_plain(text, &ls.label_font, ls.font_size);
+        // A turned label (#819) takes the room turned neighbours need.
+        let rest = label_rect((0.0, 0.0), m);
+        let span = match turned_angle(ls) {
+            Some(angle) => turned_label_footprint(side, rest, angle),
+            None => rest,
+        };
         match side {
-            Side::Top | Side::Bottom => m.width,
-            Side::Left | Side::Right => m.height(),
+            Side::Top | Side::Bottom => span.width,
+            Side::Left | Side::Right => span.height,
         }
     })
 }
@@ -131,7 +179,7 @@ fn measured_by_height(side: &Side) -> bool {
 ///   the axis' unit);
 /// - the timestamp label format (unit, zone, label mode, fraction digits,
 ///   tick policy, step and period labels);
-/// - the label font and size, and whether a label is measured by its
+/// - the label font, size and turn, and whether a label is measured by its
 ///   width or its height (the side);
 /// - the axis length in px.
 ///
@@ -145,6 +193,7 @@ struct PlanInput {
     format: crate::format::TimestampLabelFormat,
     font: String,
     font_size: u32,
+    angle: Option<u32>,
     by_height: bool,
     axis_len: u32,
 }
@@ -167,6 +216,7 @@ impl PlanInput {
             format: format.clone(),
             font: axis.label_style.label_font.clone(),
             font_size: axis.label_style.font_size.to_bits(),
+            angle: turned_angle(&axis.label_style).map(f32::to_bits),
             by_height: measured_by_height(side),
             axis_len: axis_len.to_bits(),
         }
@@ -187,6 +237,7 @@ impl PlanInput {
             && self.max == axis.max.to_bits()
             && self.by_height == measured_by_height(side)
             && self.font_size == axis.label_style.font_size.to_bits()
+            && self.angle == turned_angle(&axis.label_style).map(f32::to_bits)
             && self.scale == axis.scale
             && self.walkable == walkable_range(axis)
             && self.font == axis.label_style.label_font
@@ -385,6 +436,7 @@ mod tests {
         };
         let planned = crate::chrome::emit_chart_chrome(
             &config,
+            &[],
             &measure,
             &mut crate::sink::Parts(&mut |_| {}),
             1.0,

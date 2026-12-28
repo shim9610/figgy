@@ -51,6 +51,10 @@ pub(in crate::renderer) struct FieldSignature {
     /// one group serves its fill and its contours (#210). Empty for a
     /// heatmap fill, whose group carries the padding entry.
     pub(in crate::renderer) level_colors: Vec<[f32; 4]>,
+    /// A hexagonal grid's coordinate columns' allocation epochs (#692):
+    /// the group is rebuilt, and its lattice checked again, when either
+    /// column is replaced. `None` for every other grid.
+    pub(in crate::renderer) lattice_epochs: Option<[u64; 2]>,
 }
 
 /// One field series' resolved GPU state.
@@ -61,6 +65,9 @@ pub(in crate::renderer) struct FieldScratch {
     pub(in crate::renderer) charge: crate::gpu_memory::SharedCharge,
     pub(in crate::renderer) sources: Arc<GridSources>,
     pub(in crate::renderer) drawable: bool,
+    /// A hexagonal grid's lattice check (#692), submitted when the group
+    /// was built; `None` for every other grid.
+    pub(in crate::renderer) lattice: Option<data_render::hex_lattice::HexLatticeCheck>,
 }
 
 /// The contour levels a render type declares, as the f32s both the fill's band
@@ -128,6 +135,53 @@ pub(in crate::renderer) fn colorbar_stops(
     Ok(ColorbarStops { stops, stop_count })
 }
 
+/// An image's channel table (#139, #662): for each drawn channel (an RGB
+/// image's three, a channel image's visible ones, in order) its window as
+/// the f32 pairs of its two ends, `[lo.hi, lo.lo, hi.hi, hi.lo]`, and its
+/// colour with its gamma in place of alpha; then the drawn channel count.
+/// Sized by the channel count, which nothing caps (rule 10).
+fn image_tables(rt: &DataRenderType) -> Result<(Vec<f32>, Vec<[f32; 4]>, u32)> {
+    let pair = |v: f64| crate::data::split_f64_to_f32_pair(v);
+    let count = rt.image_grid_count();
+    let mut levels = Vec::new();
+    let mut colors = Vec::new();
+    levels
+        .try_reserve_exact(count.max(1) * 4)
+        .and_then(|()| colors.try_reserve_exact(count.max(1)))
+        .map_err(|error| FiggyError::StateAllocationFailed {
+            resource: "image channel table",
+            reason: error.to_string(),
+        })?;
+    let mut push = |window: [f64; 2], color: [f32; 3], gamma: f32| {
+        let (lo_hi, lo_lo) = pair(window[0]);
+        let (hi_hi, hi_lo) = pair(window[1]);
+        levels.extend_from_slice(&[lo_hi, lo_lo, hi_hi, hi_lo]);
+        colors.push([color[0], color[1], color[2], gamma]);
+    };
+    match rt {
+        DataRenderType::RgbImage(RgbImageSeries { range, .. }) => {
+            push(*range, [1.0, 0.0, 0.0], 1.0);
+            push(*range, [0.0, 1.0, 0.0], 1.0);
+            push(*range, [0.0, 0.0, 1.0], 1.0);
+        }
+        DataRenderType::ChannelImage(series) => {
+            for channel in series.channels.iter().filter(|c| c.visible) {
+                let c = channel.color;
+                push(channel.window, [c.r, c.g, c.b], channel.gamma);
+            }
+        }
+        _ => return Err(FiggyError::internal("an image series has channels")),
+    }
+    let drawn = u32::try_from(colors.len()).unwrap_or(u32::MAX);
+    // A storage binding is never empty: an image with no visible channel
+    // binds one padding entry and draws nothing.
+    if colors.is_empty() {
+        levels.extend_from_slice(&[0.0; 4]);
+        colors.push([0.0; 4]);
+    }
+    Ok((levels, colors, drawn))
+}
+
 impl PrepareContext<'_> {
     pub(in crate::renderer) fn ensure_field_scratches(
         &mut self,
@@ -150,7 +204,8 @@ impl PrepareContext<'_> {
                 {
                     continue;
                 }
-                let sources = self.ensure_field_scratch(item.chart_config, cfg)?;
+                let sources =
+                    self.ensure_field_scratch(item.chart_config, cfg, series.style.display_scale)?;
                 receipts
                     .try_reserve(1)
                     .map_err(|error| FiggyError::StateAllocationFailed {
@@ -349,6 +404,10 @@ impl PrepareContext<'_> {
             z_min: colorbar.z_min,
             z_max: colorbar.z_max,
             image: [0; 4],
+            cell: [0; 4],
+            cell_px: [0.0; 4],
+            border_color: [0.0; 4],
+            outline_color: [0.0; 4],
         };
         let nan = bar.nan_color;
         let nan_color = [
@@ -445,6 +504,7 @@ impl PrepareContext<'_> {
             stops,
             nan_color,
             level_colors,
+            lattice_epochs: None,
         };
         let mut ids = Vec::new();
         ids.try_reserve_exact(entries)
@@ -597,17 +657,21 @@ impl PrepareContext<'_> {
     /// of the bind group, so nothing it can still draw with is disturbed. That is
     /// why this needs none of `arc_cache`'s immutable keyed results: the field
     /// buffers themselves are already immutable snapshots.
+    ///
+    /// `scale` is the render scale the cell style's widths (#827) are drawn
+    /// at, as a contour's stroke width.
     pub(in crate::renderer) fn ensure_field_scratch(
         &mut self,
         chart_config: &Config,
         cfg: &SeriesConfig,
+        scale: f32,
     ) -> Result<Arc<GridSources>> {
         let rt = &cfg.render_type;
         let matrix =
             extract_matrix(rt).ok_or(FiggyError::internal("a field series has a matrix"))?;
-        // An image (#139) has no fill config: its shading and opacity are
-        // its own fields, its mode continuous.
-        let image = rt.rgb_image();
+        // An image (#139, #662) has no fill config: its shading and opacity
+        // are its own fields, its mode continuous.
+        let image = rt.image_grid_count() > 0;
         let image_fill;
         let fill = match (extract_field_fill(rt), rt) {
             (Some(fill), _) => fill,
@@ -623,31 +687,50 @@ impl PrepareContext<'_> {
                     .with_opacity(*opacity);
                 &image_fill
             }
+            (None, DataRenderType::ChannelImage(series)) => {
+                image_fill = crate::data_config::FieldFillConfig::new()
+                    .with_mode(crate::data_config::FillMode::Continuous)
+                    .with_shading(series.shading.clone())
+                    .with_opacity(series.opacity);
+                &image_fill
+            }
             (None, _) => return Err(FiggyError::internal("a field series has a fill config")),
         };
         validate_contour_level_count(cfg.series_id.as_str(), rt)?;
         // A field reads its z range and colours from the colourbar; an image
         // reads none (its colours are its data).
         let bar = match image {
-            Some(_) => None,
-            None => Some(chart_config.colorbar.as_ref().ok_or_else(|| {
+            true => None,
+            false => Some(chart_config.colorbar.as_ref().ok_or_else(|| {
                 FiggyError::InvalidSeriesConfig {
                     series_id: cfg.series_id.clone(),
                     kind: crate::RuleKind::FieldColorbarRequired,
                 }
             })?),
         };
-        let mut resolved = self.resolve_grid(cfg, matrix)?;
-        // An image's green and blue tables follow the red one in the same
-        // table, `stride` entries apart; the drawn extent is the smallest
-        // of the three.
+        // An image's drawn channels (#139, #662): an RGB image's three, a
+        // channel image's visible ones. Their tables follow each other in
+        // one table, `stride` entries apart, the first at the start; the
+        // drawn extent is the smallest of them.
+        let drawn = |k: usize| match rt {
+            DataRenderType::ChannelImage(series) => series.channels[k].visible,
+            _ => true,
+        };
+        let mut image_grids = (0..rt.image_grid_count())
+            .filter(|&k| drawn(k))
+            .filter_map(|k| rt.image_grid(k));
+        let first = match image {
+            true => image_grids.next().unwrap_or(matrix),
+            false => matrix,
+        };
+        let mut resolved = self.resolve_grid(cfg, first)?;
         let mut image_stride = 0u32;
-        if let Some([red, green, blue]) = image {
-            if !red.columns.is_empty() {
-                resolved.grid.truncate(red.columns.len());
+        if image {
+            if !first.columns.is_empty() {
+                resolved.grid.truncate(first.columns.len());
             }
-            image_stride = u32::try_from(red.columns.len()).unwrap_or(u32::MAX);
-            for channel in [green, blue] {
+            image_stride = u32::try_from(first.columns.len()).unwrap_or(u32::MAX);
+            for channel in image_grids {
                 let other = self.resolve_grid(cfg, channel)?;
                 resolved.extent.cols = resolved.extent.cols.min(other.extent.cols);
                 resolved.extent.rows = resolved.extent.rows.min(other.extent.rows);
@@ -692,7 +775,14 @@ impl PrepareContext<'_> {
             resolved.epochs.extend_from_slice(&colors.epochs);
         }
 
+        // The cell style's lists follow the grid's columns in the table
+        // (#827): SSOT configuration, copied into the table it is drawn from.
+        let cell_style = cell_style_params(chart_config, cfg, fill, &mut resolved.grid, scale)?;
+
         let mut flags = 0u32;
+        if cell_style.is_some() {
+            flags |= data_render::FIELD_FLAG_CELL_STYLE;
+        }
         if resolved.columns_are_y {
             flags |= data_render::FIELD_FLAG_COLUMNS_ARE_Y;
         }
@@ -701,6 +791,9 @@ impl PrepareContext<'_> {
         }
         if resolved.hexagonal {
             flags |= data_render::FIELD_FLAG_HEXAGONAL;
+        }
+        if crate::data_render::field_is_diagonal(rt) {
+            flags |= data_render::FIELD_FLAG_DIAGONAL;
         }
         let interpolated = matches!(fill.shading, crate::data_config::Shading::Interpolated);
         if interpolated {
@@ -728,7 +821,7 @@ impl PrepareContext<'_> {
                     bar.nan_color,
                 )
             }
-            (None, DataRenderType::RgbImage(RgbImageSeries { range, .. })) => {
+            (None, DataRenderType::RgbImage(_) | DataRenderType::ChannelImage(_)) => {
                 flags |= data_render::FIELD_FLAG_RGB;
                 let pair = |v: f64| {
                     let (hi, lo) = crate::data::split_f64_to_f32_pair(v);
@@ -742,9 +835,11 @@ impl PrepareContext<'_> {
                         reason: error.to_string(),
                     })?;
                 stops.push([0.0; 4]);
+                // The windows are the channel table's (`image_tables`); the
+                // z range is unread.
                 (
-                    pair(range[0]),
-                    pair(range[1]),
+                    pair(0.0),
+                    pair(0.0),
                     stops,
                     0,
                     Color::new(0.0, 0.0, 0.0, 0.0),
@@ -757,8 +852,27 @@ impl PrepareContext<'_> {
             }
         };
 
-        let levels = contour_levels(rt)?;
+        // An image's channel table (#139, #662): each drawn channel's
+        // window as two f32 pairs in `levels` and its colour, with its gamma
+        // in place of alpha, in `level_colors`.
+        let (levels, level_colors, image_channels) = if image {
+            image_tables(rt)?
+        } else {
+            (contour_levels(rt)?, Vec::new(), 0)
+        };
         let level_count = u32::try_from(declared_level_count(rt)).unwrap_or(u32::MAX);
+        // A hexagonal grid's lattice is checked again when a coordinate
+        // column is replaced (#692): the "allocation identity" pattern.
+        let lattice_epochs = if resolved.hexagonal {
+            let epoch = |id: &str| {
+                self.pool
+                    .allocation_epoch(id)
+                    .ok_or_else(|| FiggyError::UnknownColumn { id: id.to_owned() })
+            };
+            Some([epoch(&cfg.x_column)?, epoch(&cfg.y_column)?])
+        } else {
+            None
+        };
 
         let params = data_render::FieldParamsGpu {
             x_base: lane_u32(resolved.x.offset / 4, "field x column lane")?,
@@ -776,8 +890,26 @@ impl PrepareContext<'_> {
             level_color_count: 0,
             z_min,
             z_max,
-            image: [image_stride, 0, 0, 0],
+            // An RGB image paints only where all three channels have a
+            // value; a channel image's missing value adds nothing.
+            image: [
+                image_stride,
+                0,
+                image_channels,
+                u32::from(matches!(rt, DataRenderType::RgbImage(_))),
+            ],
+            cell: [0; 4],
+            cell_px: [0.0; 4],
+            border_color: [0.0; 4],
+            outline_color: [0.0; 4],
         };
+        let mut params = params;
+        if let Some(style) = cell_style {
+            params.cell = style.cell;
+            params.cell_px = style.cell_px;
+            params.border_color = style.border_color;
+            params.outline_color = style.outline_color;
+        }
         let signature = FieldSignature {
             pool_layout_generation: self.pool.layout_generation(),
             params,
@@ -793,7 +925,8 @@ impl PrepareContext<'_> {
                 nan.b.to_bits(),
                 nan.a.to_bits(),
             ],
-            level_colors: Vec::new(),
+            level_colors,
+            lattice_epochs,
         };
 
         if let Some(scratch) = self.field_cache.get(cfg.series_id.as_str())
@@ -802,26 +935,31 @@ impl PrepareContext<'_> {
             return Ok(Arc::clone(&scratch.sources));
         }
 
-        // The receipt names every column the table reads: a surface's
-        // colour grid or an image's two other channels after the matrix.
-        let extra: [Option<&crate::data_config::MatrixRef>; 2] = match (color_matrix, image) {
-            (Some(color), _) => [Some(color), None],
-            (None, Some([_, green, blue])) => [Some(green), Some(blue)],
-            (None, None) => [None, None],
-        };
+        // The receipt names every column the table reads, in its order: a
+        // surface's colour grid after the matrix, or an image's drawn
+        // channels.
+        let extra = color_matrix.into_iter();
+        let image_receipt = (0..rt.image_grid_count())
+            .filter(|&k| drawn(k))
+            .filter_map(|k| rt.image_grid(k))
+            .skip(1);
         let mut all;
-        let receipt_matrix = if extra.iter().all(Option::is_none) {
-            matrix
+        let receipt_matrix = if color_matrix.is_none() && image_receipt.clone().next().is_none() {
+            first
         } else {
-            all = matrix.clone();
-            let added: usize = extra.iter().flatten().map(|m| m.columns.len()).sum();
+            all = first.clone();
+            let added: usize = extra
+                .clone()
+                .chain(image_receipt.clone())
+                .map(|m| m.columns.len())
+                .sum();
             all.columns
                 .try_reserve(added)
                 .map_err(|error| FiggyError::StateAllocationFailed {
                     resource: "field grid receipt",
                     reason: error.to_string(),
                 })?;
-            for m in extra.iter().flatten() {
+            for m in extra.chain(image_receipt) {
                 all.columns.extend(m.columns.iter().cloned());
             }
             &all
@@ -858,7 +996,7 @@ impl PrepareContext<'_> {
     /// read beyond one would be a change the compare cannot see. Keeping the
     /// build to the signature makes the compare complete by construction.
     fn build_field_scratch(
-        &self,
+        &mut self,
         signature: FieldSignature,
         sources: Arc<GridSources>,
     ) -> Result<FieldScratch> {
@@ -891,7 +1029,7 @@ impl PrepareContext<'_> {
             &signature.stops,
             &signature.levels[..params.level_count as usize],
         )?;
-        let (field_bg, charge) = data_render::create_field_data_bind_group(
+        let (field_bg, charge, params_buffer) = data_render::create_field_data_bind_group(
             &self.device,
             &self.gpu_ledger,
             &self.field_bgl,
@@ -911,6 +1049,34 @@ impl PrepareContext<'_> {
                 params,
             },
         )?;
+        // A hexagonal grid's lattice is checked before anything draws it
+        // (#692): the verdict is copied into the params the draw reads.
+        let lattice = if signature.lattice_epochs.is_some() {
+            if self.hex_lattice_pipeline.is_none() {
+                *self.hex_lattice_pipeline =
+                    Some(data_render::hex_lattice::HexLatticePipeline::new(
+                        self.device,
+                        self.pipeline_cache.as_ref(),
+                    )?);
+            }
+            let pipeline = self
+                .hex_lattice_pipeline
+                .as_ref()
+                .ok_or(FiggyError::internal(
+                    "the hex lattice pipeline was just created",
+                ))?;
+            Some(pipeline.check(
+                self.device,
+                self.queue,
+                self.health,
+                self.gpu_ledger,
+                self.pool.buffer(),
+                &params_buffer,
+                (params.x_len, params.y_len),
+            )?)
+        } else {
+            None
+        };
         Ok(FieldScratch {
             signature,
             style_bg,
@@ -918,6 +1084,7 @@ impl PrepareContext<'_> {
             charge,
             sources,
             drawable,
+            lattice,
         })
     }
 }
@@ -968,10 +1135,11 @@ impl Renderer {
         &mut self,
         chart_config: &Config,
         cfg: &SeriesConfig,
+        scale: f32,
     ) -> Result<Arc<GridSources>> {
         self.preparation_parts()
             .1
-            .ensure_field_scratch(chart_config, cfg)
+            .ensure_field_scratch(chart_config, cfg, scale)
     }
 
     /// Build or reuse one triangle mesh series' group 2 at `scale` (#210),
@@ -987,4 +1155,99 @@ impl Renderer {
             .1
             .ensure_mesh_scratch(chart_config, cfg, scale)
     }
+}
+
+/// A heat map's cell style (#827) as `FieldParams` words.
+struct CellStyleParams {
+    cell: [u32; 4],
+    cell_px: [f32; 4],
+    border_color: [f32; 4],
+    outline_color: [f32; 4],
+}
+
+/// The cell style of `fill` at render `scale`, its lists appended to the
+/// grid table `grid` (gap indices along x and along y in `base`, then the
+/// outlined cells as `(x, y)`), or `None` without one. A cell style draws on
+/// a flat-shaded rectangular heat map of a flat, rectangular chart: the
+/// model refuses the rest of the series' shapes, this the chart's (a polar
+/// or 3D chart).
+fn cell_style_params(
+    chart_config: &Config,
+    cfg: &SeriesConfig,
+    fill: &crate::data_config::FieldFillConfig,
+    grid: &mut Vec<data_render::GridColumnGpu>,
+    scale: f32,
+) -> Result<Option<CellStyleParams>> {
+    if !fill.has_cell_style() {
+        return Ok(None);
+    }
+    if chart_config.polar().is_some() || chart_config.view_3d().is_some() {
+        return Err(FiggyError::InvalidSeriesConfig {
+            series_id: cfg.series_id.clone(),
+            kind: crate::RuleKind::HeatmapCellStyleLattice,
+        });
+    }
+    let premul = |c: &Color| {
+        let a = c.a.clamp(0.0, 1.0);
+        [c.r * a, c.g * a, c.b * a, a]
+    };
+    let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+    let gaps = fill.cell_gaps.as_ref();
+    let (gx, gy) = gaps.map_or((&[][..], &[][..]), |g| {
+        (g.after_x.as_slice(), g.after_y.as_slice())
+    });
+    // Each gap entry's `len` word is its width in render pixels, as f32
+    // bits (#922): its own from `widths_x` / `widths_y`, else `width`.
+    let gap_width = |widths: Option<&Vec<f32>>, i: usize| {
+        let all = gaps.map_or(0.0, |g| g.width);
+        widths.and_then(|w| w.get(i).copied()).unwrap_or(all) * scale
+    };
+    let widths_x = gaps.and_then(|g| g.widths_x.as_ref());
+    let widths_y = gaps.and_then(|g| g.widths_y.as_ref());
+    let outlined = fill.outlined_cells.as_ref();
+    let cells = outlined.map_or(&[][..], |o| o.cells.as_slice());
+    let first = count(grid.len());
+    grid.try_reserve(gx.len() + gy.len() + cells.len())
+        .map_err(|error| FiggyError::StateAllocationFailed {
+            resource: "heat map cell style table",
+            reason: error.to_string(),
+        })?;
+    grid.extend(
+        gx.iter()
+            .enumerate()
+            .map(|(i, &base)| data_render::GridColumnGpu {
+                base,
+                len: gap_width(widths_x, i).to_bits(),
+            }),
+    );
+    grid.extend(
+        gy.iter()
+            .enumerate()
+            .map(|(i, &base)| data_render::GridColumnGpu {
+                base,
+                len: gap_width(widths_y, i).to_bits(),
+            }),
+    );
+    // The widest gap gates the shader's search: none is wider.
+    let widest = (0..gx.len())
+        .map(|i| gap_width(widths_x, i))
+        .chain((0..gy.len()).map(|i| gap_width(widths_y, i)))
+        .fold(0.0f32, f32::max);
+    grid.extend(
+        cells
+            .iter()
+            .map(|&[x, y]| data_render::GridColumnGpu { base: x, len: y }),
+    );
+    let border = fill.cell_border.as_ref();
+    Ok(Some(CellStyleParams {
+        cell: [first, count(gx.len()), count(gy.len()), count(cells.len())],
+        cell_px: [
+            border.map_or(0.0, |b| b.width * scale),
+            widest,
+            outlined.map_or(0.0, |o| o.width * scale),
+            0.0,
+        ],
+        border_color: border.map_or([0.0; 4], |b| premul(&b.color)),
+        outline_color: outlined.map_or([0.0; 4], |o| premul(&o.color)),
+    }))
 }

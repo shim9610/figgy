@@ -98,6 +98,17 @@ pub enum GpuPickError {
     /// A blocking or nonblocking resolve of a pick on a streamed series:
     /// streaming keeps its asynchronous `resolve` only.
     Streamed,
+    /// A region selection (#684) in a series it cannot test: one the
+    /// nearest-datum pick does not place flat (3D, genomic, bonds), one
+    /// not drawn on the panel under the region, or two selections of
+    /// series of different lengths combined.
+    RegionNotSupported {
+        series_id: String,
+        reason: &'static str,
+    },
+    /// A region selection (#684) whose region is not usable, such as a
+    /// vertex that is not finite.
+    InvalidRegion(&'static str),
 }
 
 impl GpuPickError {
@@ -199,6 +210,10 @@ impl fmt::Display for GpuPickError {
             Self::Internal(invariant) => {
                 write!(f, "GPU pick internal invariant failed: {invariant}")
             }
+            Self::RegionNotSupported { series_id, reason } => {
+                write!(f, "region selection in series '{series_id}': {reason}")
+            }
+            Self::InvalidRegion(reason) => write!(f, "invalid selection region: {reason}"),
             Self::Gpu(reason) => write!(f, "GPU pick: GPU error: {reason}"),
             Self::DeviceLost { reason } => write!(f, "GPU pick: wgpu device lost: {reason}"),
         }
@@ -238,6 +253,10 @@ pub(crate) struct GpuPickSizeMap {
 pub(crate) struct GpuPickScatter<'a> {
     pub(crate) base_radius_px: f32,
     pub(crate) base_shape_id: u32,
+    /// The marker outline's half-width in logical pixels (#822) and whether
+    /// a filled marker is outlined (#821).
+    pub(crate) outline_half_px: f32,
+    pub(crate) outlined: bool,
     /// `Some` only when current precise-mode style mapping is active.
     pub(crate) style_map: Option<GpuPickScatterStyle<'a>>,
     /// `Some` only in precise mode with a `point_size_map`.
@@ -275,6 +294,10 @@ pub(crate) struct GpuPickSeriesDescriptor<'a> {
     /// from the last point back to the first is a candidate too, naming its
     /// nearer endpoint. Such a series scans every point directly.
     pub(crate) line_closed: bool,
+    /// Where the series is drawn beside its data (#903,
+    /// `SeriesConfig::pixel_offset`), in logical pixels, x right and y down:
+    /// the pick tests the series there and reports its own rows.
+    pub(crate) pixel_offset: [f32; 2],
     /// A streamline series' arrowheads along its line (`line_width_px` must
     /// be set too: they are part of the line primitive), in logical pixels.
     /// The exact pass binds the line's arc prefix for them.
@@ -466,14 +489,18 @@ pub(crate) struct GpuStreamPickColumns {
     pub(crate) vector: [Option<ColumnHandle>; 3],
 }
 
+/// Checks that `handle`'s values lie inside `buffer`, at the width its
+/// column stores them: 8 bytes a value for a pair, 4 for a single lane
+/// (#630).
 pub(crate) fn validate_stream_handle(
     buffer: &wgpu::Buffer,
     handle: ColumnHandle,
 ) -> Result<(), GpuPickError> {
+    let value_bytes = handle.value_bytes();
     let end = (handle.len_values as u64)
-        .checked_mul(8)
+        .checked_mul(value_bytes)
         .and_then(|bytes| handle.offset.checked_add(bytes));
-    if handle.offset % 8 != 0 || end.is_none_or(|end| end > buffer.size()) {
+    if handle.offset % value_bytes != 0 || end.is_none_or(|end| end > buffer.size()) {
         return Err(GpuPickError::DeviceLimit {
             resource: "pick column pair range",
             requested: end.unwrap_or(u64::MAX),
@@ -885,7 +912,7 @@ pub(crate) struct PickCandidateGpu {
     pub(crate) _pad: u32,
 }
 
-const _: () = assert!(std::mem::size_of::<PickQueryParamsGpu>() == 784);
+const _: () = assert!(std::mem::size_of::<PickQueryParamsGpu>() == 800);
 const _: () = assert!(std::mem::size_of::<PickCandidateGpu>() == CANDIDATE_BYTES as usize);
 
 #[derive(Clone)]
@@ -918,7 +945,8 @@ pub(super) struct PickSeriesGpu {
     pub(super) size_base: u32,
     pub(super) size_len: u32,
     pub(super) size_domain: [f32; 4],
-    pub(super) size_px: [f32; 2],
+    /// (min px, max px, outline half-width px, 1 when outlined), logical.
+    pub(super) size_px: [f32; 4],
     pub(super) query_params: wgpu::Buffer,
     pub(super) gate_masks: wgpu::Buffer,
     pub(super) workgroup_candidates: wgpu::Buffer,
@@ -938,6 +966,8 @@ pub(super) struct PickSeriesGpu {
     pub(super) line_step_mode: u32,
     /// [`GpuPickSeriesDescriptor::line_closed`].
     pub(super) line_closed: bool,
+    /// [`GpuPickSeriesDescriptor::pixel_offset`].
+    pub(super) pixel_offset: [f32; 2],
     /// [`GpuPickSeriesDescriptor::path_arrows`].
     pub(super) path_arrows: Option<crate::data_config::StreamlineArrows>,
     /// The dash pattern in logical pixels and how many of its lengths count.
@@ -1098,8 +1128,15 @@ pub(super) fn style_max_extent(
     if let Some(size_map) = scatter.size_map.as_ref() {
         maximum_radius = maximum_radius.max(nonnegative(size_map.max_px));
     }
+    // The outline reaches past the contour by its half-width, and the quad
+    // margin grows with it (`marker_quad_margin`): the reach adds what the
+    // widest half-width needs past the fixed quad margin the query adds
+    // (#821, #822), nothing at the default stroke.
+    let mut maximum_half = nonnegative(scatter.outline_half_px);
+    let past_margin =
+        |half: f32| (half + 1.25 - crate::data_render::MARKER_QUAD_MARGIN_PX).max(0.0);
     let Some(map) = scatter.style_map.as_ref() else {
-        return Ok(maximum_radius * maximum_scale);
+        return Ok(maximum_radius * maximum_scale + past_margin(maximum_half));
     };
 
     if map.style_meta.style_count as usize > map.style_slots.len() {
@@ -1137,6 +1174,9 @@ pub(super) fn style_max_extent(
             })?;
             maximum_scale = maximum_scale.max(shape_scale(shape));
         }
+        if mask & crate::data_render::STYLE_MASK_OUTLINE_WIDTH != 0 {
+            maximum_half = maximum_half.max(nonnegative(meta[3]));
+        }
         Ok(())
     };
     for slot in &map.style_slots[..map.style_meta.style_count as usize] {
@@ -1149,5 +1189,5 @@ pub(super) fn style_max_extent(
     // Radius and shape changes may originate in different table/override
     // rows. Their product is deliberately a cross-product upper bound; the
     // final exact pass still applies rows in production order.
-    Ok(maximum_radius * maximum_scale)
+    Ok(maximum_radius * maximum_scale + past_margin(maximum_half))
 }

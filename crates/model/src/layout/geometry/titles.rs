@@ -346,7 +346,6 @@ pub fn axis_title_placement(
 }
 
 /// Convert an axis-title local offset to its rotated screen-space offset.
-#[cfg(test)]
 pub(crate) fn axis_title_offset_to_screen(side: Side, offset: (f32, f32)) -> (f32, f32) {
     match side {
         Side::Left => (offset.1, -offset.0),

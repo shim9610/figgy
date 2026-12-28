@@ -105,7 +105,20 @@ pub fn screen_rgba(r: &mut Renderer, id: ChartId, request: &GpuPickRequest) -> R
             view: &mut view,
         }])
         .unwrap();
-    let (w, h) = (panel.x + panel.width, panel.y + panel.height);
+    capture_prepared(
+        r,
+        &prepared,
+        (panel.x + panel.width, panel.y + panel.height),
+    )
+}
+
+/// `prepared` painted into a `w × h` target cleared to transparent, read
+/// back as straight RGBA: what the screen shows of an on-screen prepare.
+pub fn capture_prepared(
+    r: &mut Renderer,
+    prepared: &renderer::PreparedFrame,
+    (w, h): (u32, u32),
+) -> RasterImage {
     let (device, queue) = test_gpu::shared_device();
     let format = r.surface_format();
     let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -138,7 +151,7 @@ pub fn screen_rgba(r: &mut Renderer, id: ChartId, request: &GpuPickRequest) -> R
             })],
             ..Default::default()
         });
-        r.paint_prepared(&mut pass, (w, h), &prepared).unwrap();
+        r.paint_prepared(&mut pass, (w, h), prepared).unwrap();
     }
     let bpr = (w * 4).div_ceil(256) * 256;
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -886,4 +899,289 @@ pub fn rule_of(error: &::renderer::FiggyError) -> Option<&::renderer::RuleKind> 
         | ::renderer::FiggyError::InvalidSeriesConfig { kind, .. } => Some(kind),
         _ => None,
     }
+}
+
+// ── Linked selection (#651) ─────────────────────────────────────────────
+
+/// Assert that `series_id` of `series` on `chart` draws the rows `rows`
+/// highlighted (`SeriesConfig::highlight_rows`, through a row set named
+/// `"linked-rows"`) exactly as it draws them picked, at 1x and 2x, and
+/// that the picked rows change the image. `refs` says which refs pick
+/// them. The chart's own selection look is kept.
+/// The refs that pick a series' rows in
+/// [`assert_highlight_draws_as_picked`].
+#[derive(Clone, Copy)]
+pub enum RowRefs {
+    /// `Point`: points, atoms, residues, parallel rows.
+    Points,
+    /// `HistogramBin`: bins, bars, boxes, range bars and links.
+    Bins,
+    /// `MatrixCell`, row `y * x_cells + x`.
+    Cells { x_cells: usize },
+    /// `MeshTriangle`.
+    Triangles,
+}
+
+impl RowRefs {
+    fn pick(self, series_id: &str, row: usize) -> ::renderer::config::PickedDataRef {
+        use ::renderer::config::PickedDataRef;
+        let series_id = series_id.to_string();
+        match self {
+            Self::Points => PickedDataRef::Point {
+                source_id: None,
+                series_id,
+                point_index: row,
+            },
+            Self::Bins => PickedDataRef::HistogramBin {
+                source_id: None,
+                series_id,
+                bin_index: row,
+                half: None,
+            },
+            Self::Cells { x_cells } => PickedDataRef::MatrixCell {
+                source_id: None,
+                series_id,
+                x_index: row % x_cells,
+                y_index: row / x_cells,
+            },
+            Self::Triangles => PickedDataRef::MeshTriangle {
+                source_id: None,
+                series_id,
+                triangle_index: row,
+            },
+        }
+    }
+}
+
+pub fn assert_highlight_draws_as_picked(
+    r: &mut Renderer,
+    chart: &Chart,
+    series: &[SeriesConfig],
+    series_id: &str,
+    rows: &[u32],
+    refs: RowRefs,
+) {
+    use ::renderer::config::DataSelectionsConfig;
+    r.upsert_row_set(
+        "linked-rows",
+        &::renderer::RowSetSource {
+            rows: &rows.to_vec(),
+        },
+    )
+    .expect("row set");
+    let look = chart
+        .config()
+        .picked_data
+        .clone()
+        .unwrap_or_else(DataSelectionsConfig::new)
+        .with_refs(Vec::new());
+    let mut picked = Chart::new(chart.config().clone());
+    picked.config_mut().picked_data = Some(
+        look.clone().with_refs(
+            rows.iter()
+                .map(|&row| refs.pick(series_id, row as usize))
+                .collect(),
+        ),
+    );
+    let mut plain = Chart::new(chart.config().clone());
+    plain.config_mut().picked_data = Some(look);
+    let linked = series
+        .iter()
+        .map(|s| {
+            if s.series_id == series_id {
+                s.clone().with_highlight_rows(Some("linked-rows".into()))
+            } else {
+                s.clone()
+            }
+        })
+        .collect::<Vec<_>>();
+    for scale in [1.0f32, 2.0] {
+        let export = |r: &mut Renderer, chart: &Chart, series: &[SeriesConfig]| {
+            r.export_rgba(
+                ::renderer::ExportSource::chart(chart, series),
+                ::renderer::ExportOptions::panel(scale),
+            )
+            .block_on()
+            .expect("export")
+            .rgba
+        };
+        let want = export(r, &picked, series);
+        assert!(
+            want != export(r, &plain, series),
+            "{series_id} {scale}x: the picked rows draw"
+        );
+        let got = export(r, &plain, &linked);
+        if want != got {
+            let differ = want
+                .chunks(4)
+                .zip(got.chunks(4))
+                .enumerate()
+                .filter(|(_, (a, b))| a != b)
+                .take(8)
+                .map(|(i, (a, b))| format!("#{i}: {a:?} vs {b:?}"))
+                .collect::<Vec<_>>();
+            let count = want
+                .chunks(4)
+                .zip(got.chunks(4))
+                .filter(|(a, b)| a != b)
+                .count();
+            panic!(
+                "{series_id} {scale}x: the highlighted rows draw as picked rows; \
+                 {count} pixels differ, first {differ:?}"
+            );
+        }
+    }
+    r.remove_row_set("linked-rows").expect("remove row set");
+}
+
+/// The ink a highlight adds: `on`'s largest channel difference from `off`
+/// summed over the pixels, in whole pixels (255 per pixel). Coverage, not
+/// a count of touched pixels, so an anti-aliased edge counts by how much it
+/// covers and the sum scales with the area at every size.
+pub fn changed_ink(on: &RasterImage, off: &RasterImage) -> f64 {
+    assert_eq!((on.width, on.height), (off.width, off.height));
+    on.rgba
+        .chunks_exact(4)
+        .zip(off.rgba.chunks_exact(4))
+        .map(|(a, b)| {
+            a.iter()
+                .zip(b.iter())
+                .map(|(x, y)| x.abs_diff(*y))
+                .max()
+                .unwrap_or(0) as f64
+                / 255.0
+        })
+        .sum()
+}
+
+/// A highlight's outline is as wide in logical pixels at every export
+/// scale: at 2x it is twice as long and twice as wide, so it adds about
+/// four times the ink ([`changed_ink`]) it adds at 1x. A width scaled
+/// twice adds about eight times as much, a width not scaled about twice.
+/// The anti-aliased feather is a fixed device pixel on each side, which
+/// brings a thin ring (a marker's, 2 px) down to about three times.
+pub fn assert_highlight_scales(name: &str, one: f64, two: f64) {
+    assert!(one > 0.0, "{name}: no highlight ink at 1x");
+    let ratio = two / one;
+    assert!(
+        (2.8..=5.2).contains(&ratio),
+        "{name}: the highlight adds {one:.0} px of ink at 1x and {two:.0} at 2x ({ratio:.2}x, want about 4x)"
+    );
+}
+
+/// Rule 6 for export scales: a series' picked highlight (`picked`) and its
+/// row set highlight (rows `rows`), with and without a chart look, are as
+/// wide in logical pixels at 2x as at 1x ([`assert_highlight_scales`]);
+/// `rows: None` for a series that highlights no row set.
+/// `picked_data` widths are scaled with the config; the default look is
+/// scaled by the export. `others` are drawn after the series, unchanged
+/// (an edge series' nodes).
+pub fn check_highlight_scales(
+    name: &str,
+    r: &mut Renderer,
+    config: &::renderer::Config,
+    series: &SeriesConfig,
+    others: &[SeriesConfig],
+    picked: ::renderer::config::PickedDataRef,
+    rows: Option<&[u32]>,
+) {
+    use ::renderer::config::DataSelectionsConfig;
+    if let Some(rows) = rows {
+        r.upsert_row_set(
+            "highlight_scale_rows",
+            &::renderer::RowSetSource { rows: &rows },
+        )
+        .expect("row set");
+    }
+    let linked = series
+        .clone()
+        .with_highlight_rows(Some("highlight_scale_rows".into()));
+    let mut picked_cfg = config.clone();
+    // A wide outline: the anti-aliased feather, a fixed device pixel on
+    // each side, then adds little to the ratio.
+    let look = DataSelectionsConfig::new().with_outline_width_px(6.0);
+    picked_cfg.picked_data = Some(look.clone().with_refs(vec![picked]));
+    let mut look_cfg = config.clone();
+    look_cfg.picked_data = Some(look);
+    let mut export = |cfg: &::renderer::Config, s: &SeriesConfig, scale: f32| {
+        let all: Vec<SeriesConfig> = std::iter::once(s.clone())
+            .chain(others.iter().cloned())
+            .collect();
+        r.export_rgba(
+            ::renderer::ExportSource::chart(&::renderer::Chart::new(cfg.clone()), &all),
+            ::renderer::ExportOptions::document(scale),
+        )
+        .block_on()
+        .expect("export")
+    };
+    let cases = [
+        ("picked", &picked_cfg, series),
+        ("row set", config, &linked),
+        ("row set with a look", &look_cfg, &linked),
+    ];
+    let mut wrong = Vec::new();
+    for (case, cfg, s) in cases.into_iter().take(if rows.is_some() { 3 } else { 1 }) {
+        let ink =
+            |export: &mut dyn FnMut(&::renderer::Config, &SeriesConfig, f32) -> RasterImage,
+             scale: f32| {
+                let (on, off) = (export(cfg, s, scale), export(config, series, scale));
+                changed_ink(&on, &off)
+            };
+        let (one, two) = (ink(&mut export, 1.0), ink(&mut export, 2.0));
+        let outcome = std::panic::catch_unwind(|| {
+            assert_highlight_scales(&format!("{name} {case}"), one, two)
+        });
+        if let Err(e) = outcome {
+            wrong.push(
+                e.downcast_ref::<String>()
+                    .cloned()
+                    .unwrap_or_else(|| format!("{name} {case}")),
+            );
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The document `chart` and `series` draw with each `(series, rows)` of
+/// `sets` highlighted through a row set (#651) instead of picked: the
+/// chart keeps its selection's look without refs, and the series named
+/// highlight their rows (row set `linked-<series>`). With `chart`'s refs
+/// the same rows in the same order, both documents draw alike.
+pub fn linked_rows(
+    r: &mut Renderer,
+    chart: &Chart,
+    series: &[SeriesConfig],
+    sets: &[(&str, &[u32])],
+) -> (Chart, Vec<SeriesConfig>) {
+    use ::renderer::config::DataSelectionsConfig;
+    for (id, rows) in sets {
+        r.upsert_row_set(
+            &format!("linked-{id}"),
+            &::renderer::RowSetSource {
+                rows: &rows.to_vec(),
+            },
+        )
+        .expect("row set");
+    }
+    let mut linked = Chart::new(chart.config().clone());
+    linked.config_mut().picked_data = Some(
+        chart
+            .config()
+            .picked_data
+            .clone()
+            .unwrap_or_else(DataSelectionsConfig::new)
+            .with_refs(Vec::new()),
+    );
+    let series = series
+        .iter()
+        .map(|s| {
+            if sets.iter().any(|(id, _)| s.series_id == *id) {
+                s.clone()
+                    .with_highlight_rows(Some(format!("linked-{}", s.series_id).into()))
+            } else {
+                s.clone()
+            }
+        })
+        .collect();
+    (linked, series)
 }

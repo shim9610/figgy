@@ -404,11 +404,11 @@ pub(in crate::renderer) struct PreparedColumnRemoval<'a> {
 impl PreparedColumnRemoval<'_> {
     pub(in crate::renderer) fn commit(self) -> bool {
         self.inner.commit();
-        self.removal.publish(
-            self.chart_states,
-            self.visual_revision,
-            &self.removed_column,
-        );
+        let removed_column = &self.removed_column;
+        self.removal
+            .publish(self.chart_states, self.visual_revision, |series| {
+                series_dropped_with_column(series, removed_column)
+            });
         if let Some(picker) = self.picker {
             picker.commit();
         }

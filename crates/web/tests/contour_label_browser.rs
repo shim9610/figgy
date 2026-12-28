@@ -4,13 +4,13 @@ use std::future::Future;
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
 
-use figgy::FiggyChart;
 use renderer::data_config::{
     ContourConfig, ContourLabelConfig, DataLineStyleConfig, MatrixOrientation, MatrixRef,
 };
 use renderer::layout::{ChartArea, Rect};
 use renderer::line::LineStylePreset;
 use renderer::{Chart, ChartDrawItem, Color, DataRenderType, Renderer, Series, SeriesConfig};
+use support::PageChart;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::*;
@@ -340,9 +340,7 @@ fn facade_series(spacing_px: f32, visible: bool, explicit: bool) -> serde_json::
 
 #[wasm_bindgen_test(async)]
 async fn wasm_facade_preserves_state_and_rebuilds_after_font_registration() {
-    let mut chart = FiggyChart::create(canvas())
-        .await
-        .expect("FiggyChart.create");
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
     for (id, values) in [
         ("gx", [0.0, 1.0, 2.0]),
         ("gy", [0.0, 1.0, 2.0]),

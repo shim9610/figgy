@@ -148,7 +148,8 @@ fn contour_label_capacity_and_kept_labels_match_the_model_contract() {
 fn contour_lookup_metadata_binding_and_layout_match_cpu_and_wgsl() {
     let metadata = read("src/data_render/contour.rs");
     let bindings = read("src/data_render/field.rs");
-    let field = read("src/data_render/field_columnar.wgsl");
+    let field =
+        read("src/data_render/field_columnar.wgsl") + &read("src/data_render/field_entry.wgsl");
     let anchor = read("src/contour_anchor.wgsl");
 
     assert!(metadata.contains("pub struct ContourLookupMetadataGpu"));
@@ -168,7 +169,8 @@ fn contour_lookup_metadata_binding_and_layout_match_cpu_and_wgsl() {
 
 #[test]
 fn field_invalid_values_use_explicit_validity_without_nan_sentinels() {
-    let field = read("src/data_render/field_columnar.wgsl");
+    let field =
+        read("src/data_render/field_columnar.wgsl") + &read("src/data_render/field_entry.wgsl");
     let anchor = read("src/contour_anchor.wgsl");
 
     for (name, shader) in [("field", field.as_str()), ("anchor", anchor.as_str())] {
@@ -189,7 +191,8 @@ fn field_invalid_values_use_explicit_validity_without_nan_sentinels() {
 
 #[test]
 fn field_derived_nonfinite_arithmetic_fails_closed() {
-    let field = read("src/data_render/field_columnar.wgsl");
+    let field =
+        read("src/data_render/field_columnar.wgsl") + &read("src/data_render/field_entry.wgsl");
     let anchor = read("src/contour_anchor.wgsl");
 
     for (name, shader) in [("field", field.as_str()), ("anchor", anchor.as_str())] {
@@ -876,13 +879,47 @@ fn every_wgsl_function_is_defined_once_outside_the_allowlist() {
 const ASSEMBLED_ALTERNATIVES: &[(&[&str], &[&str])] = &[
     // The nearest-datum pick's placement per projection (#381): the flat
     // and the 3D module of `gpu_pick/nearest.rs` each splice one before the
-    // shared kernel (`nearest_entry.wgsl`).
+    // shared kernel (`nearest_entry.wgsl`), as does the molecule bond
+    // module (#560) and the genomic one (#645).
     (
         &[
             "gpu_pick/nearest_project_2d.wgsl",
             "gpu_pick/nearest_project_3d.wgsl",
+            "gpu_pick/nearest_project_bond_3d.wgsl",
+            "gpu_pick/nearest_project_genomic.wgsl",
         ],
         &["pick_nearest_offset"],
+    ),
+    // The range bar value placement (#645): the bar modules splice the
+    // plain one, the genomic range bar module the genomic one, before the
+    // range bar entries.
+    (
+        &[
+            "data_render/common/range_place.wgsl",
+            "data_render/common/range_place_genomic.wgsl",
+        ],
+        &["range_place"],
+    ),
+    // The ribbon end placement (#649): the ribbon module splices the plain
+    // one, the genomic ribbon module the genomic one and the flow ribbon
+    // module the flow one (#678), before the ribbon entries; the plain
+    // and genomic ones answer the flow hooks with constants, so their
+    // modules inline no flow node geometry.
+    (
+        &[
+            "data_render/common/ribbon_place.wgsl",
+            "data_render/common/ribbon_place_genomic.wgsl",
+            "data_render/common/ribbon_place_flow.wgsl",
+        ],
+        &[
+            "ribbon_place",
+            "ribbon_ends_from_flow",
+            "ribbon_flow_color",
+            "ribbon_flow_end_values",
+            "ribbon_flow_nodes",
+            "ribbon_edge_at",
+            "ribbon_flow_node_cross",
+        ],
     ),
     // The shader sets' interfaces (#299): each full fragment and its
     // basic twin, of which `assembled_by_set!` splices one into each
@@ -913,6 +950,13 @@ const ASSEMBLED_ALTERNATIVES: &[(&[&str], &[&str])] = &[
             "prob_inverse",
             "prob_slope",
         ],
+    ),
+    (
+        &[
+            "data_render/common/mercator.wgsl",
+            "data_render/common/mercator_basic.wgsl",
+        ],
+        &["merc_data_t", "merc_inverse"],
     ),
     (
         &[
@@ -961,13 +1005,25 @@ const ASSEMBLED_ALTERNATIVES: &[(&[&str], &[&str])] = &[
         &["vector_sample"],
     ),
     // The vector projection layer's interface (#211): the flat and the box
-    // projection each define the placement and the corner's clip position.
+    // projection each define the placement and the corner's clip position,
+    // and the arrow's depth fade (#564: the depth cue in a box, none flat).
     (
         &[
             "data_render/vector/project_box3d.wgsl",
             "data_render/vector/project_cartesian2d.wgsl",
         ],
-        &["arrow_clip", "project_arrow"],
+        &["arrow_clip", "arrow_fade", "project_arrow"],
+    ),
+    // The lighting pass's depth input (#564): `lighting.rs` assembles the
+    // module once per sample count, splicing one of the two. WGSL types a
+    // single-sample and a multisampled depth texture differently, so each
+    // reads its own `lighting_depth`.
+    (
+        &[
+            "data_render/lighting/lighting_depth_multi.wgsl",
+            "data_render/lighting/lighting_depth_single.wgsl",
+        ],
+        &["lighting_load", "lighting_samples", "lighting_size"],
     ),
     // The surface input layer's interface (#49, #210): the heatmap grid and
     // the triangle mesh each define the vertex, its fill colour and the
@@ -998,15 +1054,19 @@ const ASSEMBLED_ALTERNATIVES: &[(&[&str], &[&str])] = &[
         &["preview_texel"],
     ),
     // Not a paste: each workgroup entry zeroes its own `var<workgroup>` array
-    // before computing, so the seven bodies differ by design (the contract is
+    // before computing, so the bodies differ by design (the contract is
     // in `workgroup_init.rs`, the per-shader zeroing in each module).
     (
         &[
             "data_render/bar_columnar.wgsl",
             "data_render/line_arc.wgsl",
+            "data_render/common/polygon_pick.wgsl",
             "data_render/parallel_columnar.wgsl",
             "data_render/ternary_region.wgsl",
+            "data_render/tree_columnar.wgsl",
+            "data_render/tile_matrix/tile_entry.wgsl",
             "data_render/tri_mesh/mesh_entry.wgsl",
+            "data_render/vector/edge_entry.wgsl",
             "gpu_errorbar.wgsl",
             "gpu_pick/core.wgsl",
         ],
@@ -1627,4 +1687,45 @@ fn every_scale_log_reader_reads_scale_prob() {
     }
     assert!(readers > 10, "found {readers} scale_log readers");
     assert!(offending.is_empty(), "{offending:#?}");
+}
+
+/// The size legend (#798) draws its sample markers on the CPU with the
+/// marker shaders' sizing: each base shape's visual radius factor, the
+/// star's inner ratio and the outline's half width must be the WGSL's, so
+/// a legend marker is the size the series draws the same value.
+#[test]
+fn size_legend_markers_use_the_marker_shader_sizing() {
+    let marker = read("src/data_render/common/marker.wgsl");
+    let body = wgsl_function(&marker, "visual_shape_radius");
+    let mut shader = BTreeMap::new();
+    for line in body.lines() {
+        let Some(case) = line.trim().strip_prefix("case ") else {
+            continue;
+        };
+        let (bases, rest) = case.split_once(':').expect("a case label");
+        let value: f32 = rest
+            .split("scale = ")
+            .nth(1)
+            .and_then(|v| v.split(';').next())
+            .expect("a scale")
+            .trim()
+            .parse()
+            .expect("a number");
+        for base in bases.split(',') {
+            let base: u8 = base.trim().trim_end_matches('u').parse().expect("a base");
+            shader.insert(base, value);
+        }
+    }
+    let mut model: BTreeMap<u8, f32> = renderer::size_legend::MARKER_SHAPE_SCALE
+        .iter()
+        .copied()
+        .collect();
+    model.insert(12, renderer::size_legend::MARKER_STAR_SCALE);
+    assert_eq!(model, shader, "visual_shape_radius factors");
+    assert!(marker.contains("const STAR_INNER_RATIO: f32 = 0.5;"));
+    assert!(marker.contains("const STROKE_HALF_PX: f32 = 0.75;"));
+    // The legend's side of the inner ratio and the half width is pinned to
+    // the same numbers by `the_legend_markers_keep_the_marker_shader_sizing`
+    // in figgy-model, which reads its own source: this test also runs from
+    // the packaged crate, where the model's sources are not beside it.
 }

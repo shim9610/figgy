@@ -1127,6 +1127,7 @@ fn radial_ssot_fields_are_explicit() {
         // Moves inner-ring labels too small to read outside (#357); part of
         // the frame key, so an edit redraws the frame.
         inner_label_fallback: _,
+        legend: _,
     } = model::internal::fields::radial_chart(&RadialChart::default());
     // Independent title fields are covered by the three CPU layout/pixel tests.
     // `ChartTitleOptions` is sealed (#551): a new field fails to compile in
@@ -1151,6 +1152,7 @@ fn radial_ssot_fields_are_explicit() {
         font_size: _,
         font: _,
         align: _,
+        line_height_em: _,
     } = model::internal::fields::rich_text(text);
     let model::internal::fields::RadialStyleFields {
         material: _,
@@ -1170,6 +1172,9 @@ fn radial_ssot_fields_are_explicit() {
         hover_brightness: _,
         gloss: _,
         texture_angle_degrees: _,
+        // GPU appearance (#790): the sector record, rebuilt on every
+        // prepare; not on the label raster (`label_raster_key`).
+        pattern: _,
     } = model::internal::fields::radial_style(&RadialStyle::default());
     let model::internal::fields::RadialSliceFields {
         label: _,
@@ -1183,6 +1188,7 @@ fn radial_ssot_fields_are_explicit() {
         text: _,
         text_generated: _,
         children: _,
+        visible: _,
     } = model::internal::fields::radial_slice(&RadialSlice::new("A", 1.0, Color::WHITE));
     let model::internal::fields::RadialOutlineFields {
         rim: _,
@@ -2213,4 +2219,222 @@ fn a_radial_chart_on_an_unsupported_target_format_is_refused() {
         )))
     ));
     assert_eq!(r.radial_chart_ids().count(), 0);
+}
+
+/// A radial chart's fill pattern (#790): a coloured pattern draws its
+/// colour over the slices at 1x and 2x, covering about four times the
+/// pixels at 2x (spacing and size are in logical pixels), and a chart
+/// without one draws none.
+#[test]
+fn radial_fill_patterns_draw_in_logical_pixels() {
+    use renderer::{FillPattern, FillPatternKind};
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut r = harness::RadialHost::with_format(gpu(), wgpu::TextureFormat::Rgba8Unorm).unwrap();
+    // The dots' coverage: the slices have no green, so a pixel's green over
+    // the pattern's (204) is how much of it a dot covers.
+    let green = |img: &renderer::RasterImage| {
+        img.rgba
+            .chunks_exact(4)
+            // Inside a slice: one channel is (nearly) zero, unlike the
+            // white ground and its antialiased edge.
+            .filter(|p| p[..3].iter().min().is_some_and(|&c| c < 30))
+            .map(|p| f64::from(p[1]) / 204.0)
+            .sum::<f64>()
+            .round() as usize
+    };
+    let plain = chart();
+    let img = r
+        .radial_with(&plain)
+        .export_rgba((320, 320), renderer::ExportOptions::document(1.0))
+        .block_on()
+        .unwrap();
+    assert!(green(&img) < 20, "no pattern, no green: {}", green(&img));
+    let pattern = FillPattern::new(FillPatternKind::Dots)
+        .with_spacing(8.0)
+        .with_line_width(3.0)
+        .with_color(Some(Color::new(0.0, 0.8, 0.0, 1.0)));
+    let style = plain.style.clone().with_pattern(Some(pattern));
+    let patterned = chart().with_style(style);
+    let mut counts = Vec::new();
+    for scale in [1.0f32, 2.0] {
+        let img = r
+            .radial_with(&patterned)
+            .export_rgba((320, 320), renderer::ExportOptions::document(scale))
+            .block_on()
+            .unwrap();
+        harness::save_png(&format!("radial_fill_pattern_{scale}x"), &img);
+        counts.push(green(&img));
+    }
+    assert!(counts[0] > 200, "dots at 1x: {counts:?}");
+    let ratio = counts[1] as f32 / counts[0] as f32;
+    assert!((3.0..5.0).contains(&ratio), "dots at 1x and 2x: {counts:?}");
+    // The pattern changes no coverage: every pick over a grid names what
+    // it names without the pattern.
+    let plain_frame = r.radial_with(&plain).prepare((320, 320), 1.0).unwrap();
+    let frame = r.radial_with(&patterned).prepare((320, 320), 1.0).unwrap();
+    let mut hits = 0;
+    for y in (8..312).step_by(5) {
+        for x in (8..312).step_by(5) {
+            let p = [x as f32 + 0.5, y as f32 + 0.5];
+            let want = pick(&plain_frame, p);
+            hits += usize::from(want.is_some());
+            assert_eq!(pick(&frame, p), want, "pick at {x},{y}");
+        }
+    }
+    assert!(hits > 100, "the grid crosses the slices: {hits}");
+}
+
+/// #904: a pie smaller than 160 x 160 is laid out with the layout's fixed
+/// reserves in proportion to its size: it draws its slices in proportion,
+/// picks them, exports PNG, SVG and PDF at 1x and 2x, and round-trips.
+/// Labels that have no room fail with `RadialLabelsNoRoom` instead of
+/// being cut; the same document at 320 x 320 draws its labels. A canvas
+/// of zero is refused.
+#[test]
+fn a_pie_below_160_draws_picks_and_exports() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut r = renderer();
+    let c = chart();
+    for size in [(96, 96), (40, 64), (159, 220)] {
+        r.radial_with(&c);
+        let layout = r.radial_chart_ref(r.id).unwrap().layout(size).unwrap();
+        let share = (size.0.min(size.1) as f32 / 160.0).min(1.0);
+        let [x, y] = layout.center;
+        let radius = layout.outer_radius;
+        assert!(radius >= 32.0 * share - 1e-3, "{size:?}: radius {radius}");
+        assert!(
+            x - radius >= 0.0
+                && y - radius >= 0.0
+                && x + radius <= size.0 as f32
+                && y + radius <= size.1 as f32,
+            "{size:?}: the circle at {x}, {y} r {radius} leaves the canvas"
+        );
+        for scale in [1.0, 2.0] {
+            let context = format!("{size:?} at {scale}x");
+            let physical = (
+                (size.0 as f32 * scale).round() as u32,
+                (size.1 as f32 * scale).round() as u32,
+            );
+            let options = renderer::ExportOptions::document(scale);
+            let image = r
+                .radial_with(&c)
+                .export_rgba(size, options)
+                .block_on()
+                .unwrap();
+            assert_eq!((image.width, image.height), physical, "{context}");
+            let count = |want: [u8; 3]| {
+                image
+                    .rgba
+                    .chunks_exact(4)
+                    .filter(|p| {
+                        p[3] > 250
+                            && (0..3).all(|i| (i32::from(p[i]) - i32::from(want[i])).abs() < 6)
+                    })
+                    .count() as f32
+            };
+            let (red, blue) = (count([255, 0, 0]), count([0, 0, 255]));
+            assert!(red > 0.0 && blue > 0.0, "{context}: both slices drawn");
+            let share_b = blue / (red + blue);
+            assert!(
+                (share_b - 0.75).abs() < 0.05,
+                "{context}: B covers {share_b} of the pie"
+            );
+            let png = r
+                .radial_with(&c)
+                .export_png(size, options)
+                .block_on()
+                .unwrap();
+            assert!(png.starts_with(b"\x89PNG"), "{context}");
+            let svg = r
+                .radial_with(&c)
+                .export_svg(size, options)
+                .block_on()
+                .unwrap();
+            assert!(
+                svg.contains(&format!("viewBox=\"0 0 {} {}\"", physical.0, physical.1)),
+                "{context}: viewBox"
+            );
+            let pdf = r
+                .radial_with(&c)
+                .export_pdf(size, options)
+                .block_on()
+                .unwrap();
+            assert!(pdf.ends_with(b"%%EOF\n"), "{context}");
+            // Each slice picks somewhere on a ring at half the radius.
+            let frame = r.radial_with(&c).prepare(size, scale).unwrap();
+            let mut picked = Vec::new();
+            for k in 0..16 {
+                let a = k as f32 * std::f32::consts::TAU / 16.0;
+                let p = [x + 0.5 * radius * a.cos(), y + 0.5 * radius * a.sin()];
+                if let Some(target) = pick(&frame, p) {
+                    picked.push(target);
+                }
+            }
+            for index in 0..2 {
+                assert!(
+                    picked.contains(&RadialTarget::main(index)),
+                    "{context}: slice {index} picks ({picked:?})"
+                );
+            }
+            drop(frame);
+            drain(&mut r);
+        }
+    }
+    #[cfg(feature = "serde")]
+    {
+        let json = serde_json::to_string(&c).unwrap();
+        let restored: RadialChart = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored, c);
+    }
+
+    // Outside labels with no room: refused, never cut.
+    let mut labelled = chart();
+    labelled.labels = RadialLabels::Outside;
+    labelled.format_labels();
+    let refused = r
+        .radial_with(&labelled)
+        .export_rgba((96, 96), renderer::ExportOptions::document(1.0))
+        .block_on();
+    assert!(
+        matches!(
+            refused,
+            Err(FiggyError::Radial(RadialError::Invalid(
+                renderer::RuleKind::RadialLabelsNoRoom
+            )))
+        ),
+        "{:?}",
+        refused.err()
+    );
+    r.radial_with(&labelled);
+    let labels = r
+        .radial_chart_ref(r.id)
+        .unwrap()
+        .layout((320, 320))
+        .unwrap()
+        .labels;
+    assert_eq!(labels.len(), 2, "the labels draw at 320 x 320");
+    // Inside labels stay inside on a small pie, as on every canvas.
+    let mut inside = chart();
+    inside.labels = RadialLabels::Inside;
+    inside.format_labels();
+    let drawn = r
+        .radial_with(&inside)
+        .export_rgba((96, 96), renderer::ExportOptions::document(2.0))
+        .block_on();
+    assert!(drawn.is_ok(), "{:?}", drawn.err());
+    let zero = r
+        .radial_with(&c)
+        .export_rgba((0, 96), renderer::ExportOptions::document(1.0))
+        .block_on();
+    assert!(
+        matches!(
+            zero,
+            Err(FiggyError::Radial(RadialError::Invalid(
+                renderer::RuleKind::RadialCanvasSize
+            )))
+        ),
+        "{:?}",
+        zero.err()
+    );
+    drain(&mut r);
 }

@@ -8,6 +8,10 @@ use super::*;
 /// placement the raster draws with. The
 /// geometry is placed in logical pixels, as the raster is, and the distance
 /// reported in display pixels. `document` resolves a view's source.
+#[cfg_attr(
+    not(all(feature = "feynman", feature = "energy_levels")),
+    allow(unused_variables, unused_assignments)
+)]
 pub(in crate::renderer) fn pick_energy_levels(
     display: &Config,
     series: &[SeriesConfig],
@@ -15,7 +19,9 @@ pub(in crate::renderer) fn pick_energy_levels(
     request: &GpuPickRequest,
 ) -> Result<Option<crate::gpu_data_pick::RankedPickedData>> {
     use crate::pick::PickedData;
+    #[cfg(feature = "energy_levels")]
     use crate::{energy_levels::LevelHit, energy_levels::drawn_records};
+    #[cfg(feature = "energy_levels")]
     use model::internal::energy_levels::LevelPlacement;
     let scale = if request.display_scale.is_finite() && request.display_scale > 0.0 {
         request.display_scale
@@ -44,9 +50,12 @@ pub(in crate::renderer) fn pick_energy_levels(
             use crate::FeynmanHit;
             // A layout that fails or memory that cannot be allocated is the
             // pick's error, as it is the raster's.
-            let Some((hit, distance)) = diagram
-                .pick(&space, &measure, cursor, request.max_distance_px / scale)
-                .map_err(|error| super::feynman_error(&cfg.series_id, error))?
+            let Some((hit, distance)) = crate::kind_call!(
+                "feynman",
+                Option<(FeynmanHit, f32)>,
+                diagram.pick(&space, &measure, cursor, request.max_distance_px / scale)
+            )
+            .map_err(|error| super::feynman_error(&cfg.series_id, error))?
             else {
                 continue;
             };
@@ -86,63 +95,68 @@ pub(in crate::renderer) fn pick_energy_levels(
             }
             continue;
         }
-        let Some(levels) = cfg.render_type.energy_levels() else {
-            continue;
-        };
-        let Some(records) = drawn_records(levels, document) else {
-            continue;
-        };
-        let placement = LevelPlacement {
-            space: &space,
-            categories: display.bottom_x.categories.as_deref().unwrap_or(&[]),
-            view: levels.show,
-            colorbar: display.colorbar.as_ref(),
-            picked: None,
-        };
-        let Some((hit, distance)) = placement.pick(
-            records,
-            &levels.style,
-            &measure,
-            cursor,
-            request.max_distance_px / scale,
-        ) else {
-            continue;
-        };
-        let source_id = cfg.source_id.clone();
-        let series_id = cfg.series_id.clone();
-        let distance_px = distance * scale;
-        let picked = match hit {
-            LevelHit::Level(bin_index) => PickedData::HistogramBin {
-                source_id,
-                series_id,
-                bin_index,
-                half: None,
-                extent_px: None,
-                distance_px,
-            },
-            LevelHit::Transition(point_index) => PickedData::Point {
-                source_id,
-                series_id,
-                point_index,
-                distance_px,
-            },
-            LevelHit::Label(part, category_index) => PickedData::ValueLabel {
-                source_id,
-                series_id,
-                category_index,
-                part: Some(part),
-                distance_px,
-            },
-            // #551: a variant this renderer does not know; covered by
-            // `LevelHit::ALL`. Nothing is picked.
-            _ => continue,
-        };
-        let candidate = crate::gpu_data_pick::RankedPickedData { picked };
-        if best
-            .as_ref()
-            .is_none_or(|b| candidate.picked.distance_px() <= b.picked.distance_px())
+        // A build without the `energy_levels` feature refuses the series
+        // at validation, so there is nothing to place (#620).
+        #[cfg(feature = "energy_levels")]
         {
-            best = Some(candidate);
+            let Some(levels) = cfg.render_type.energy_levels() else {
+                continue;
+            };
+            let Some(records) = drawn_records(levels, document) else {
+                continue;
+            };
+            let placement = LevelPlacement {
+                space: &space,
+                categories: display.bottom_x.categories.as_deref().unwrap_or(&[]),
+                view: levels.show,
+                colorbar: display.colorbar.as_ref(),
+                picked: None,
+            };
+            let Some((hit, distance)) = placement.pick(
+                records,
+                &levels.style,
+                &measure,
+                cursor,
+                request.max_distance_px / scale,
+            ) else {
+                continue;
+            };
+            let source_id = cfg.source_id.clone();
+            let series_id = cfg.series_id.clone();
+            let distance_px = distance * scale;
+            let picked = match hit {
+                LevelHit::Level(bin_index) => PickedData::HistogramBin {
+                    source_id,
+                    series_id,
+                    bin_index,
+                    half: None,
+                    extent_px: None,
+                    distance_px,
+                },
+                LevelHit::Transition(point_index) => PickedData::Point {
+                    source_id,
+                    series_id,
+                    point_index,
+                    distance_px,
+                },
+                LevelHit::Label(part, category_index) => PickedData::ValueLabel {
+                    source_id,
+                    series_id,
+                    category_index,
+                    part: Some(part),
+                    distance_px,
+                },
+                // #551: a variant this renderer does not know; covered by
+                // `LevelHit::ALL`. Nothing is picked.
+                _ => continue,
+            };
+            let candidate = crate::gpu_data_pick::RankedPickedData { picked };
+            if best
+                .as_ref()
+                .is_none_or(|b| candidate.picked.distance_px() <= b.picked.distance_px())
+            {
+                best = Some(candidate);
+            }
         }
     }
     Ok(best)

@@ -52,7 +52,7 @@ impl RadialPipelines {
             crate::browser_compile::render(
                 device,
                 &[(
-                    RADIAL_SHADER.source,
+                    RADIAL_SHADER.source().into(),
                     &[("radial surfaces", "radial surfaces")],
                 )],
                 format,
@@ -66,7 +66,7 @@ impl RadialPipelines {
         crate::browser_compile::compute(
             device,
             "renderer.radial_pick",
-            RADIAL_PICK_SHADER.source,
+            &RADIAL_PICK_SHADER.source(),
             &[("radial pick", "pick")],
             &mut |_| {},
         )
@@ -138,7 +138,7 @@ impl RadialPipelines {
             device,
             wgpu::ShaderModuleDescriptor {
                 label: Some("radial surfaces"),
-                source: wgpu::ShaderSource::Wgsl(RADIAL_SHADER.source.into()),
+                source: wgpu::ShaderSource::Wgsl(RADIAL_SHADER.source().into()),
             },
         );
         let surfaces = |count: u32| {
@@ -234,7 +234,7 @@ impl RadialPipelines {
             device,
             wgpu::ShaderModuleDescriptor {
                 label: Some("radial pick"),
-                source: wgpu::ShaderSource::Wgsl(RADIAL_PICK_SHADER.source.into()),
+                source: wgpu::ShaderSource::Wgsl(RADIAL_PICK_SHADER.source().into()),
             },
         );
         let pick_pipeline = crate::gpu_compile::compute_pipeline(

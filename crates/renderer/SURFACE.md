@@ -196,6 +196,15 @@ each with an explicit error. There is no limit on the grid's size, a mesh's
 triangles or a series' rows: every quad, triangle, marker, segment and
 arrow is drawn.
 
+## Lighting
+
+`View3d::depth_cue`, `outline` and `ambient_occlusion` (#564) light every
+3D series of the panel, surfaces, lines, markers and arrows included: far
+parts fade towards the background, silhouettes and depth discontinuities
+are outlined, and creases darken. They change colour only, never a value,
+position, coverage edge or pick. See
+[MOLECULE.md](MOLECULE.md#lighting).
+
 ## Interaction
 
 - **Hover and click.** Picking answers what the cursor's pixel shows, so

@@ -69,6 +69,10 @@ pub(in crate::renderer) struct RendererPicker {
     /// The nearest-datum pipelines (#381), created on the first nearest
     /// pick for the bundle's shader set.
     pub(in crate::renderer) nearest: Option<crate::gpu_pick::NearestPickPipelines>,
+    /// The region selection pipeline (#684), created on the first region
+    /// selection for the bundle's shader set.
+    #[cfg(feature = "region_select")]
+    pub(in crate::renderer) region: Option<crate::gpu_pick::RegionSelectPipeline>,
     /// The typed picks prepared for the chart picked last, one per layer
     /// (#445): kept while the key's generations hold, so a pick at another
     /// cursor reuses the series' bind groups, style maps and scratch.
@@ -87,6 +91,8 @@ impl RendererPicker {
             exact: crate::gpu_pick::PickExactPipelines::default(),
             data_kernels: crate::gpu_data_pick::DataPickKernels::default(),
             nearest: None,
+            #[cfg(feature = "region_select")]
+            region: None,
             typed_prepared: Vec::new(),
             data_readbacks: crate::gpu_data_pick::DataPickReadbacks::default(),
             #[cfg(test)]
@@ -156,7 +162,7 @@ pub(in crate::renderer) struct TypedPickKey {
     pub(in crate::renderer) pool_layout: u64,
     /// The text renderer's font generation: the value label atlases.
     pub(in crate::renderer) font: u64,
-    pub(in crate::renderer) set: ShaderSet,
+    pub(in crate::renderer) set: AssemblySet,
     /// The display the pick places the document in.
     pub(in crate::renderer) display_scale: f32,
     pub(in crate::renderer) display_panel_px: Rect,
@@ -184,6 +190,7 @@ impl RendererPicker {
         vector_bgl: &wgpu::BindGroupLayout,
         category_bgl: &wgpu::BindGroupLayout,
         parallel_bgl: &wgpu::BindGroupLayout,
+        polygon_bgl: &wgpu::BindGroupLayout,
         observer: &mut dyn FnMut(InitEvent),
     ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
         match &self.pipeline_state {
@@ -220,6 +227,7 @@ impl RendererPicker {
                 vector_bgl,
                 category_bgl,
                 parallel_bgl,
+                polygon_bgl,
                 observer,
             ) {
                 Ok(data) => {
@@ -253,6 +261,7 @@ impl RendererPicker {
         vector_bgl: &wgpu::BindGroupLayout,
         category_bgl: &wgpu::BindGroupLayout,
         parallel_bgl: &wgpu::BindGroupLayout,
+        polygon_bgl: &wgpu::BindGroupLayout,
         observer: &mut dyn FnMut(InitEvent),
     ) -> std::result::Result<(), crate::gpu_pick::GpuPickError> {
         match &self.pipeline_state {
@@ -293,6 +302,7 @@ impl RendererPicker {
                     vector_bgl,
                     category_bgl,
                     parallel_bgl,
+                    polygon_bgl,
                     observer,
                 ) {
                     Ok(data) => {

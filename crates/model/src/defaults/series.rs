@@ -15,6 +15,10 @@ pub(crate) fn bar_groups() -> BarGroups {
         direction: CategoryBarDirection::Vertical,
         group_width: 0.7,
         bar_gap: 3.0,
+        across_layers: false,
+        stack_order: crate::data_config::StackOrder::Series,
+        baseline: None,
+        bar_gap_fraction: None,
     }
 }
 
@@ -54,6 +58,7 @@ pub(crate) fn box_plot_style() -> BoxPlotStyle {
         outline_color: ink,
         median_width: 1.2,
         median_color: ink,
+        median_line_style: LineStylePreset::Solid,
         whisker_width: 1.2,
         whisker_color: ink,
         caps: true,
@@ -72,6 +77,7 @@ pub(crate) fn box_plot_style() -> BoxPlotStyle {
         texture_scale: 1.0,
         gloss: 0.45,
         emphasis_brightness: 0.08,
+        pattern: None,
     }
 }
 
@@ -125,6 +131,15 @@ pub(crate) fn category_bar_series_labels() -> CategoryBarSeriesLabels {
     }
 }
 
+/// The documented default of a flow node series' labels (#678): no names,
+/// drawn beside their node once there are.
+pub(crate) fn flow_node_labels() -> CategoryBarSeriesLabels {
+    CategoryBarSeriesLabels {
+        placement: CategoryBarLabels::Outside,
+        ..category_bar_series_labels()
+    }
+}
+
 /// The documented default of [`CategoryBarStyle`]: the value a document that
 /// omits it takes.
 pub(crate) fn category_bar_style() -> CategoryBarStyle {
@@ -138,6 +153,7 @@ pub(crate) fn category_bar_style() -> CategoryBarStyle {
         texture_scale: 1.0,
         gloss: 0.45,
         emphasis_brightness: 0.08,
+        pattern: None,
     }
 }
 
@@ -173,6 +189,7 @@ pub(crate) fn data_line_style_config() -> DataLineStyleConfig {
         line_width: 1.0,
         fill: None,
         fill_color: None,
+        fill_pattern: None,
         interpolation: crate::data_config::LineInterpolation::Linear,
     }
 }
@@ -184,6 +201,9 @@ pub(crate) fn data_scatter_point_style_config() -> DataScatterPointStyleConfig {
         point_color: None,
         point_shape: None,
         point_size: None,
+        outline_color: None,
+        outline_width: None,
+        ground: None,
     }
 }
 
@@ -287,6 +307,7 @@ pub(crate) fn violin_style() -> ViolinStyle {
         outline: true,
         outline_width: 1.2,
         outline_color: Color::from_rgb8(32, 46, 60),
+        pattern: None,
     }
 }
 
@@ -326,6 +347,11 @@ pub(crate) fn image_shading() -> Shading {
     Shading::Flat
 }
 
+/// A channel image's channel gamma where a document omits it (#662).
+pub(crate) fn channel_gamma() -> f32 {
+    1.0
+}
+
 /// An image series' opacity where a document omits it.
 pub(crate) fn image_opacity() -> f32 {
     1.0
@@ -351,6 +377,9 @@ pub(crate) fn data_scatter_style_config() -> DataScatterStyleConfig {
         point_style_overrides: None,
         point_color_map: None,
         point_size_map: None,
+        outline_color: None,
+        outline_width: None,
+        ground: None,
     }
 }
 
@@ -421,6 +450,9 @@ pub(crate) fn field_fill_config() -> FieldFillConfig {
         mode: FillMode::Continuous,
         shading: Shading::Flat,
         opacity: 1.0,
+        cell_border: None,
+        cell_gaps: None,
+        outlined_cells: None,
     }
 }
 

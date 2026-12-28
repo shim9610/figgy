@@ -1,7 +1,7 @@
 """When a finished run is run again."""
 import unittest
 
-from retry_unacquired import MAX_ATTEMPTS, decide
+from retry_unacquired import MAX_ATTEMPTS, decide, superseded
 
 NOT_ACQUIRED = [{"message": "The job was not acquired by Runner of type hosted even after "
                             "multiple attempts"}]
@@ -44,6 +44,24 @@ class RetryTests(unittest.TestCase):
     def test_green_run_is_left(self):
         self.assertFalse(decide(1, [job("ubuntu", "success")], annotations({}))[0])
 
+    def test_a_replaced_run_is_left(self):
+        # A newer push started another run of the same pull request; re-running
+        # this one would cancel it (ci.yml's concurrency group).
+        def pr(i, number, branch="main", head="o/figgy"):
+            return {"id": i, "event": "pull_request", "head_branch": branch,
+                    "head_repository": {"full_name": head},
+                    "pull_requests": [{"number": number}] if number else []}
+        self.assertTrue(superseded(pr(10, 7), [pr(12, 7)]))
+        self.assertFalse(superseded(pr(12, 7), [pr(10, 7), pr(12, 7)]))
+        # The pull_requests list may name other open pull requests on the
+        # same commit; the head repository and branch decide.
+        self.assertTrue(superseded(pr(10, 7), [pr(12, None)]))
+        # A fork's branch of the same name does not replace it.
+        self.assertFalse(superseded(pr(10, None, head="a/figgy"), [pr(12, None, head="b/figgy")]))
+        self.assertFalse(superseded(pr(10, 7, branch="x"), [pr(12, 7, branch="y")]))
+        # Every dispatched run shares one group.
+        d = lambda i, b: {"id": i, "event": "workflow_dispatch", "head_branch": b}
+        self.assertTrue(superseded(d(10, "x"), [d(12, "y")]))
 
 if __name__ == "__main__":
     unittest.main()

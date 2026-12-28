@@ -115,7 +115,7 @@ impl Renderer {
         {
             let (_, mut ctx) = self.preparation_parts();
             for cfg in surfaces() {
-                ctx.ensure_field_scratch(config, cfg)?;
+                ctx.ensure_field_scratch(config, cfg, request.display_scale)?;
             }
             for cfg in floors() {
                 ctx.ensure_contour_scratch(cfg, config, request.display_scale)?;
@@ -124,7 +124,7 @@ impl Renderer {
                 ctx.ensure_mesh_scratch(config, cfg, request.display_scale)?;
             }
             for cfg in vectors() {
-                ctx.ensure_vector_scratch(config, cfg, request.display_scale)?;
+                ctx.ensure_vector_scratch(config, cfg, None, request.display_scale)?;
             }
         }
         let (px, py) = (
@@ -845,6 +845,7 @@ impl Renderer {
                     value_map: None,
                     third: Some(pick.z),
                     view3d: Some(line),
+                    genomic: false,
                 },
             );
         }
@@ -865,6 +866,7 @@ impl Renderer {
                     style_bg: &style.scatter_bg,
                     style_map_bg: style.scatter_map.as_ref().map(|(bg, _)| bg),
                     value_map_bg: None,
+                    value_map: None,
                     quad_vb: &self.quad_vb,
                     pool_buffer,
                     x: pick.x,
@@ -875,6 +877,7 @@ impl Renderer {
                     texture_bg: None,
                     third: Some(pick.z),
                     view3d: Some(scatter),
+                    segments: None,
                 },
             );
         }

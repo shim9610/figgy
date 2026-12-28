@@ -103,6 +103,39 @@ pub enum PickedDataRef {
         series_id: String,
         triangle_index: usize,
     },
+    /// One polygon of a polygon series (#650): its group in the series'
+    /// ragged vertex column, in polygon order.
+    Polygon {
+        #[cfg_attr(
+            feature = "serde",
+            serde(default, skip_serializing_if = "Option::is_none")
+        )]
+        source_id: Option<String>,
+        series_id: String,
+        polygon_index: usize,
+    },
+    /// One edge of an edge series (#669): its row in the source and target
+    /// columns.
+    Edge {
+        #[cfg_attr(
+            feature = "serde",
+            serde(default, skip_serializing_if = "Option::is_none")
+        )]
+        source_id: Option<String>,
+        series_id: String,
+        edge_index: usize,
+    },
+    /// One bond of a molecule series (#560): its row in the bond columns.
+    /// An atom is a [`Self::Point`] whose `point_index` is its atom row.
+    MoleculeBond {
+        #[cfg_attr(
+            feature = "serde",
+            serde(default, skip_serializing_if = "Option::is_none")
+        )]
+        source_id: Option<String>,
+        series_id: String,
+        bond_index: usize,
+    },
     /// A vertex of a Feynman series (#234): its row in `vertices`. A drag
     /// moves it (`FeynmanSeries::drag_vertex`).
     FeynmanVertex {
@@ -149,6 +182,9 @@ impl PickedDataRef {
             | Self::ContourLevel { source_id, .. }
             | Self::ValueLabel { source_id, .. }
             | Self::MeshTriangle { source_id, .. }
+            | Self::Polygon { source_id, .. }
+            | Self::Edge { source_id, .. }
+            | Self::MoleculeBond { source_id, .. }
             | Self::FeynmanVertex { source_id, .. }
             | Self::FeynmanPropagator { source_id, .. }
             | Self::FeynmanLabel { source_id, .. } => source_id.as_deref(),
@@ -163,6 +199,9 @@ impl PickedDataRef {
             | Self::ContourLevel { series_id, .. }
             | Self::ValueLabel { series_id, .. }
             | Self::MeshTriangle { series_id, .. }
+            | Self::Polygon { series_id, .. }
+            | Self::Edge { series_id, .. }
+            | Self::MoleculeBond { series_id, .. }
             | Self::FeynmanVertex { series_id, .. }
             | Self::FeynmanPropagator { series_id, .. }
             | Self::FeynmanLabel { series_id, .. } => series_id,

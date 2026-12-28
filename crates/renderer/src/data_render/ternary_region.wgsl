@@ -40,8 +40,9 @@ struct TernaryRegionParams {
 @group(1) @binding(2) var<storage, read> region_start: array<u32>;
 
 fn region_pair(base: u32, i: u32) -> vec2<f32> {
-    let j = base + i * 2u;
-    return vec2<f32>(region_pool[j], region_pool[j + 1u]);
+    let lanes = bitcast<u32>(region_pool[column_header_word(base)]);
+    let j = column_value_word(base, lanes, i);
+    return column_value(lanes, region_pool[j], region_pool[j + 1u]);
 }
 
 /// Whether vertex `i` can be placed: inside the column and a valid sample.
@@ -179,8 +180,9 @@ fn ring_block(wid: vec3<u32>, groups: vec3<u32>) -> u32 {
 }
 
 fn ring_pair(base: u32, i: u32) -> vec2<f32> {
-    let j = base + i * 2u;
-    return vec2<f32>(ring_pool[j], ring_pool[j + 1u]);
+    let lanes = bitcast<u32>(ring_pool[column_header_word(base)]);
+    let j = column_value_word(base, lanes, i);
+    return column_value(lanes, ring_pool[j], ring_pool[j + 1u]);
 }
 
 /// Level 0: row `i`'s candidate, `i + 1` on an invalid row, else 0.

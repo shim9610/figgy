@@ -36,6 +36,10 @@ exceptions = [
     { crate = "figgy-renderer", allow = ["OFL-1.1", "LPPL-1.3c"] },
     # egui's bundled default fonts (egui_figure, through epaint).
     { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
+    # Build-time only: a proc macro under parquet's hashing (ahash ->
+    # const-random) for figgy-geo's GeoParquet reader (#699); nothing of it
+    # is linked into a binary. Approved by the maintainer for this crate.
+    { crate = "tiny-keccak", allow = ["CC0-1.0"] },
 ]
 
 [bans]

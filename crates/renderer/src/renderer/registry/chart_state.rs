@@ -15,7 +15,8 @@ impl Renderer {
         series: Vec<SeriesConfig>,
     ) -> Result<()> {
         let result = refuse_monotonic_series(&series)
-            .and_then(|()| self.set_chart_state_unreported(id, config, series));
+            .and_then(|()| self.set_chart_state_unreported(id, config, series))
+            .and_then(|()| self.sync_chart_map_links(id));
         self.reported(result)
     }
 
@@ -57,7 +58,7 @@ impl Renderer {
         series: Vec<SeriesConfig>,
     ) -> Result<()> {
         // As `commit_chart_config` does (#299).
-        self.admit_full_shaders(config_needs_full_shaders(&config));
+        self.admit_shaders(config_shader_set(&config));
         let state = self
             .chart_states
             .get(&id)
@@ -562,13 +563,34 @@ impl Renderer {
         selected: Option<HitId>,
     ) -> Result<()> {
         self.edit_selection_chrome(id, |state| {
-            if state.selected != selected {
+            if state.selected != selected || state.size_legend_selected.is_some() {
                 // Guides belong to the drag of the element they were shown
                 // for (#440).
                 state.snap_guides = crate::layout::SnapGuides::NONE;
             }
             state.selected = selected;
+            state.size_legend_selected = None;
         })
+    }
+
+    /// Select `part` of chart `id`'s size legend (#798), or nothing for
+    /// `None`. Selecting a part clears the element selection, as selecting
+    /// an element ([`Self::set_chart_selection`]) clears this one.
+    pub(crate) fn set_chart_size_legend_selection(
+        &mut self,
+        id: ChartId,
+        part: Option<crate::size_legend::SizeLegendRef>,
+    ) -> Result<()> {
+        let result = self.edit_selection_chrome(id, |state| {
+            if state.size_legend_selected != part || (part.is_some() && state.selected.is_some()) {
+                state.snap_guides = crate::layout::SnapGuides::NONE;
+            }
+            state.size_legend_selected = part;
+            if part.is_some() {
+                state.selected = None;
+            }
+        });
+        self.reported(result)
     }
 
     /// Show `guides`, the snap guides of the decoration drag in progress,

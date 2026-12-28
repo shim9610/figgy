@@ -69,6 +69,8 @@ struct SurfaceVertex {
     t: vec3<f32>,
     normal: vec3<f32>,
     valid: bool,
+    /// The picked patch's sample, which `vs_selected` passes on.
+    picked: vec2<u32>,
 };
 
 fn surface_vertex(tri: u32, vertex: u32) -> SurfaceVertex {
@@ -82,9 +84,10 @@ fn surface_vertex(tri: u32, vertex: u32) -> SurfaceVertex {
         return out;
     }
     let vertices = mesh_surface_vertex_count();
-    let i0 = mesh_index(tri, 0u);
-    let i1 = mesh_index(tri, 1u);
-    let i2 = mesh_index(tri, 2u);
+    let corners = mesh_corners(tri);
+    let i0 = corners.x;
+    let i1 = corners.y;
+    let i2 = corners.z;
     if (i0 >= vertices || i1 >= vertices || i2 >= vertices) {
         return out;
     }
@@ -141,10 +144,19 @@ fn surface_pick_ids(in: SurfaceOut) -> vec4<u32> {
 fn surface_selected_vertex(k: u32, vertex: u32) -> SurfaceVertex {
     var none: SurfaceVertex;
     none.valid = false;
-    if (k != 0u || surface.picked_c == SURFACE_NO_PICK) {
+    var tri = surface.picked_c;
+    var drawn = k == 0u && tri != SURFACE_NO_PICK;
+    // A highlight (#651, the style marked `SELECTION_ROWS_SHAPE`): instance
+    // `k` is triangle `rows[k]` of its row set. One call of the vertex for
+    // both, so the compiler inlines it once.
+    if (style.shape_id == SELECTION_ROWS_SHAPE) {
+        tri = bitcast<u32>(field_pool[bitcast<u32>(style.cap_half_px) + k]);
+        drawn = tri < mesh_triangle_count();
+    }
+    if (!drawn) {
         return none;
     }
-    return surface_vertex(surface.picked_c, vertex);
+    return surface_vertex(tri, vertex);
 }
 
 /// Every fragment of the picked triangle is in its patch; the outline's

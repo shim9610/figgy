@@ -14,11 +14,11 @@ pub struct ChartView {
     pub(in crate::renderer) decoration_texture: TrackedTexture,
     pub(in crate::renderer) decoration_bind_group: wgpu::BindGroup,
     /// The annotation layer: spans below the data, everything else above
-    /// every panel of the document (#414). `None` where the layer drew nothing on that side.
+    /// every panel of the document (#414), as GPU marks (#603). A slot that
+    /// draws nothing holds no layer.
     /// Refreshed by `refresh_axis*` (the anchor space may have moved) and by
     /// `refresh_annotations` (the items changed); never by anything else.
-    pub(in crate::renderer) annotation_underlay: Option<crate::annotation::LayerTexture>,
-    pub(in crate::renderer) annotation_overlay: Option<crate::annotation::LayerTexture>,
+    pub(in crate::renderer) annotation_marks: crate::annotation_marks::LayerMarks,
     pub(in crate::renderer) annotation_map: crate::annotation::AnnotationMap,
     /// The annotation whose selection box the overlay carries.
     pub(in crate::renderer) annotation_selected: Option<usize>,
@@ -31,6 +31,11 @@ pub struct ChartView {
     pub(in crate::renderer) layer_stamps: ChartViewLayerStamps,
     pub(in crate::renderer) transform_buffer: TrackedBuffer,
     pub(in crate::renderer) transform_bg: wgpu::BindGroup,
+    /// The panel's genomic start table and the group 0 of its genomic
+    /// entries (#645), present only while the panel has a genomic axis.
+    /// Kept to the configuration by every raster refresh.
+    #[cfg(feature = "genomic")]
+    pub(in crate::renderer) genomic: Option<data_render::GenomicStarts>,
     /// Moves on every content change, so a prepared token can tell it is
     /// stale. The cell's allocation is also the panel's identity (the
     /// resident display cache keys on it), so it is created once and never
@@ -61,8 +66,11 @@ pub struct ChartView {
     /// chart's view, when it is redrawn from the chart. Always empty on a
     /// view of a held `Chart`.
     pub(in crate::renderer) legend_warnings: Vec<crate::RenderWarning>,
+    /// Hexagonal grids whose coordinates the GPU check found not uniform
+    /// (#692), refreshed by every prepare once the check has been read back.
+    pub(in crate::renderer) lattice_warnings: Vec<crate::RenderWarning>,
     /// `tick_warnings`, then the annotation layer's skipped items, then
-    /// `legend_warnings`.
+    /// `legend_warnings`, then `lattice_warnings`.
     pub(in crate::renderer) render_warnings: Vec<crate::RenderWarning>,
     /// One nested single-panel view per overlay layer, in `Config::overlays`
     /// order. Each holds its own grid and decoration textures and transform
@@ -137,6 +145,26 @@ pub(in crate::renderer) struct PanelRasterKey {
     /// The display or export scale the raster snapped its piece frames on
     /// (#205).
     pub(in crate::renderer) scale: f32,
+    /// What the size legend (#798) drew from its series: the size map,
+    /// marker shape and colour, configuration only. A series edit moves it
+    /// without a config edit.
+    pub(in crate::renderer) size_legend: SizeLegendKey,
+}
+
+/// The series settings a drawn size legend read ([`PanelRasterKey`]).
+pub(in crate::renderer) type SizeLegendKey = Option<(
+    crate::data_config::PointSizeMap,
+    crate::data_config::ScatterShape,
+    crate::Color,
+)>;
+
+/// The size legend key of `config` drawn with `series`.
+pub(in crate::renderer) fn size_legend_key(
+    config: &Config,
+    series: &[crate::data_config::SeriesConfig],
+) -> SizeLegendKey {
+    crate::chrome::size_legend_markers(config, series)
+        .map(|(map, shape, color)| (map.clone(), shape.clone(), color))
 }
 
 impl PanelRasterKey {
@@ -144,6 +172,7 @@ impl PanelRasterKey {
     /// part of the axis key: an annotation edit keeps every panel's cache.
     pub(in crate::renderer) fn new(
         config: &Config,
+        series: &[crate::data_config::SeriesConfig],
         selection: &[crate::select::SelectionBox],
         font_generation: u64,
         panel_rect: Rect,
@@ -151,19 +180,23 @@ impl PanelRasterKey {
     ) -> Self {
         let mut config = config.clone();
         config.annotations = crate::AnnotationLayer::empty();
+        let size_legend = size_legend_key(&config, series);
         Self {
             config,
             selection: selection.to_vec(),
             font_generation,
             panel_rect,
             scale,
+            size_legend,
         }
     }
 }
 
 /// How many times each raster layer of a [`ChartView`] has been written,
 /// starting at 1 for the view's creation. Lets a host or a test prove that a
-/// refresh touched only the layer it was asked for.
+/// refresh touched only the layer it was asked for. A refresh that writes
+/// no texture leaves its layer's count alone: an annotation layer that
+/// draws nothing before and after a refresh keeps `annotations` (#569).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ChartViewLayerStamps {
     pub grid: u64,
@@ -208,21 +241,41 @@ impl ChartView {
     /// config the view was last refreshed with (the display config of a
     /// scaled view) and `hit_map` its [`crate::HitMap::for_active_layer`] map, so
     /// both maps measure in the same pixels.
+    ///
+    /// The size legends (#798) lie above the chart's own elements: the
+    /// chart's and the subplots' on the base layer, a subplot's on its own
+    /// layer ([`crate::chrome::size_legend_hit`]). `series` are the chart's
+    /// series, borrowed for them, and they are measured at the view's
+    /// display scale, as they were drawn.
     pub fn hit_test_active_layer(
         &self,
         config: &Config,
+        series: &[crate::data_config::SeriesConfig],
         hit_map: &crate::HitMap,
         position: [f32; 2],
     ) -> Option<crate::annotation::LayerHit> {
-        self.annotation_map
-            .route(config.active_layer(), &config.annotations, position, || {
-                hit_map.hit_test(
-                    config,
-                    &crate::CpuTextMeasure::for_style(&config.draw_style),
-                    position[0],
-                    position[1],
-                )
-            })
+        let measure = crate::CpuTextMeasure::for_style(&config.draw_style);
+        if let Some(hit) =
+            self.annotation_map
+                .route(config.active_layer(), &config.annotations, position, || {
+                    None
+                })
+        {
+            return Some(hit);
+        }
+        if let Some(part) = crate::chrome::size_legend_hit(
+            config,
+            series,
+            &measure,
+            self.display_scale,
+            position[0],
+            position[1],
+        ) {
+            return Some(crate::annotation::LayerHit::SizeLegend(part));
+        }
+        hit_map
+            .hit_test(config, &measure, position[0], position[1])
+            .map(crate::annotation::LayerHit::Element)
     }
 
     /// The annotation whose selection box the overlay currently carries, as
@@ -248,23 +301,24 @@ impl ChartView {
             .iter()
             .chain(self.annotation_map.warnings())
             .chain(&self.legend_warnings)
+            .chain(&self.lattice_warnings)
             .cloned()
             .collect();
     }
 
-    /// Bind groups of the annotation textures for the stream display
-    /// composition, which draws underlay and overlay itself.
-    pub(crate) fn annotation_bind_groups(
+    /// The annotation marks' draws for the stream display composition,
+    /// which draws underlay and overlay itself.
+    pub(crate) fn annotation_draws(
         &self,
         visible: bool,
-    ) -> (Option<&wgpu::BindGroup>, Option<&wgpu::BindGroup>) {
+    ) -> (
+        Option<crate::annotation_marks::MarkDraw>,
+        Option<crate::annotation_marks::MarkDraw>,
+    ) {
         if !visible {
             return (None, None);
         }
-        (
-            self.annotation_underlay.as_ref().map(|l| &l.bind_group),
-            self.annotation_overlay.as_ref().map(|l| &l.bind_group),
-        )
+        self.annotation_marks.draws()
     }
 
     /// The tick settings this view's current axis raster drew differently

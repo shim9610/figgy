@@ -11,6 +11,7 @@ pub(crate) const FIELD_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = c
     "data_render/common/projection.wgsl",
     "data_render/common/contour_label_box.wgsl",
     "data_render/common/grid_pair.wgsl",
+    "data_render/common/column_lanes.wgsl",
     "data_render/common/field_grid.wgsl",
     field_polar,
     "data_render/common/ramp.wgsl",
@@ -21,11 +22,36 @@ pub(crate) const FIELD_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = c
     "data_render/common/material.wgsl",
     "data_render/common/radial_sector.wgsl",
     "data_render/field_columnar.wgsl",
+    "data_render/field_entry.wgsl",
+);
+/// The field module with the vector export's cell emit (#792,
+/// `field_emit.wgsl`): heat map cells placed and coloured by the field's
+/// own functions.
+pub(crate) const FIELD_EMIT_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
+    "data_render/common/transform.wgsl",
+    "data_render/common/style.wgsl",
+    set,
+    "data_render/common/projection.wgsl",
+    "data_render/common/contour_label_box.wgsl",
+    "data_render/common/grid_pair.wgsl",
+    "data_render/common/column_lanes.wgsl",
+    "data_render/common/field_grid.wgsl",
+    field_polar,
+    "data_render/common/ramp.wgsl",
+    "data_render/common/field_paint.wgsl",
+    "data_render/common/data_pick.wgsl",
+    "data_render/common/sample_validity.wgsl",
+    "data_render/common/project_3d.wgsl",
+    "data_render/common/material.wgsl",
+    "data_render/common/radial_sector.wgsl",
+    "data_render/field_columnar.wgsl",
+    "data_render/common/vector_emit.wgsl",
+    "data_render/field_emit.wgsl",
 );
 /// The full assembly of [`FIELD_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
-pub(crate) const FIELD_SHADER: crate::shader_assembly::Assembled = FIELD_SHADER_BY_SET.full;
+pub(crate) const FIELD_SHADER: crate::shader_assembly::Assembled = FIELD_SHADER_BY_SET.mercator;
 
 /// Vertices per field draw. The field is **one** quad for the whole grid, not
 /// one per cell — `field_columnar.wgsl`'s header has the two reasons (25M
@@ -63,10 +89,11 @@ pub const FIELD_FLAG_LOG_Z: u32 = 16;
 /// instead of the per-axis binary search.
 pub const FIELD_FLAG_HEXAGONAL: u32 = 32;
 
-/// The grid is a colour image (`DataRenderType::RgbImage`, #139): the red,
-/// green and blue tables follow each other `image[0]` entries apart in the
-/// grid table, each channel mapped linearly from `z_min..z_max` to 0..1; no
-/// colourbar is read.
+/// The grid is a colour image (`DataRenderType::RgbImage`, #139, or
+/// `DataRenderType::ChannelImage`, #662): the channels' tables follow each
+/// other `image[0]` entries apart in the grid table, `image[2]` of them,
+/// each mapped linearly from its window (`levels`) to 0..1 and adding its
+/// colour (`level_colors`); no colourbar is read.
 pub const FIELD_FLAG_RGB: u32 = 64;
 
 /// The group is a triangle mesh (`DataRenderType::TriMesh`, #210):
@@ -79,9 +106,27 @@ pub const FIELD_FLAG_MESH: u32 = 128;
 /// With [`FIELD_FLAG_MESH`]: one value per triangle, painted flat.
 pub const FIELD_FLAG_FACE_VALUES: u32 = 256;
 
+/// The cells are turned 45° (`FieldProjection::Diagonal`, #663): the lookup
+/// maps a chart point `(x, d)` to the cell coordinates `(x − d/2, x + d/2)`,
+/// both read on the x axis (`field_diagonal_lookup`).
+pub const FIELD_FLAG_DIAGONAL: u32 = 512;
+
+/// Whether `render_type` is a field drawn turned 45° ([`FIELD_FLAG_DIAGONAL`]).
+pub(crate) fn field_is_diagonal(render_type: &crate::data_config::DataRenderType) -> bool {
+    matches!(
+        render_type,
+        crate::data_config::DataRenderType::Field(field)
+            if field.projection == crate::data_config::FieldProjection::Diagonal
+    )
+}
+
+/// The heat map draws cell borders, gaps or outlined cells (#827):
+/// [`FieldParamsGpu::cell`] and its neighbours describe them.
+pub const FIELD_FLAG_CELL_STYLE: u32 = 1024;
+
 /// Everything the field shader needs beyond `Transform` and `Style`.
 ///
-/// GPU twin: `common/field_grid.wgsl::FieldParams`, 80 B. `z_min` / `z_max` are the
+/// GPU twin: `common/field_grid.wgsl::FieldParams`, 144 B. `z_min` / `z_max` are the
 /// colourbar's bounds as the pool's `(hi, lo)` f32 pair, **already
 /// log-transformed** when [`FIELD_FLAG_LOG_Z`] is set: the bounds are f64 on the
 /// host, so taking the logarithm here keeps precision the shader would lose.
@@ -109,10 +154,23 @@ pub struct FieldParamsGpu {
     pub level_color_count: u32,
     pub z_min: [f32; 2],
     pub z_max: [f32; 2],
-    /// `[channel stride, 0, 0, 0]`: for an image (`FIELD_FLAG_RGB`) the
-    /// green table starts `image[0]` entries after the red one and the blue
-    /// table `2 · image[0]`; zero otherwise.
+    /// `[channel stride, lattice verdict, 0, 0]`: for an image
+    /// (`FIELD_FLAG_RGB`) the green table starts `image[0]` entries after
+    /// the red one and the blue table `2 · image[0]`; zero otherwise. For a
+    /// hexagonal grid `image[1]` is written on the GPU by the lattice check
+    /// before the grid draws (#692): 0 for uniform coordinate columns.
     pub image: [u32; 4],
+    /// With [`FIELD_FLAG_CELL_STYLE`] (#827): `[first, gaps along x, gaps
+    /// along y, outlined cells]`, the cell style's lists in the grid table
+    /// from entry `first`; a gap entry's `len` is its width in render
+    /// pixels as f32 bits (#922).
+    pub cell: [u32; 4],
+    /// `[border width, widest gap, outline width, 0]` in render pixels.
+    pub cell_px: [f32; 4],
+    /// The border's colour, premultiplied.
+    pub border_color: [f32; 4],
+    /// The outline's colour, premultiplied.
+    pub outline_color: [f32; 4],
 }
 
 impl FieldParamsGpu {
@@ -145,11 +203,15 @@ impl FieldParamsGpu {
             z_min: [0.0, 0.0],
             z_max: [1.0, 0.0],
             image: [0; 4],
+            cell: [0; 4],
+            cell_px: [0.0; 4],
+            border_color: [0.0; 4],
+            outline_color: [0.0; 4],
         }
     }
 }
 
-const _: () = assert!(std::mem::size_of::<FieldParamsGpu>() == 80);
+const _: () = assert!(std::mem::size_of::<FieldParamsGpu>() == 144);
 
 /// Bind group layout for the field's own data (group 2).
 ///
@@ -470,7 +532,11 @@ pub fn create_field_data_bind_group(
     layout: &wgpu::BindGroupLayout,
     pool_buffer: &wgpu::Buffer,
     tables: FieldTables<'_>,
-) -> crate::Result<(wgpu::BindGroup, crate::gpu_memory::SharedCharge)> {
+) -> crate::Result<(
+    wgpu::BindGroup,
+    crate::gpu_memory::SharedCharge,
+    wgpu::Buffer,
+)> {
     use crate::gpu_memory::{ChargeTally, charged_buffer_init};
     let FieldTables {
         grid,
@@ -532,7 +598,8 @@ pub fn create_field_data_bind_group(
         &wgpu::util::BufferInitDescriptor {
             label: Some("figgy field params"),
             contents: bytemuck::bytes_of(params),
-            usage: wgpu::BufferUsages::UNIFORM,
+            // A hexagonal grid's lattice check copies its verdict in (#692).
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         },
     )?;
     let charge = crate::gpu_memory::shared_charge(
@@ -574,7 +641,7 @@ pub fn create_field_data_bind_group(
             },
         ],
     });
-    Ok((bind_group, charge))
+    Ok((bind_group, charge, param_buf))
 }
 
 /// A render pipeline over the field's groups (transform, style, the field's
@@ -655,6 +722,12 @@ pub struct ColumnFieldLayer<'a> {
     /// False when the declaration resolved to no cells; the draw is skipped
     /// rather than issued for an empty grid.
     pub drawable: bool,
+    /// The grid's cells, `cols * rows` of its parameters: the instances a
+    /// vector export's cell emit writes (#792).
+    pub cells: u64,
+    /// The column pool the grid reads (in `field_bg`), which the cell emit
+    /// binds as its pool (#792).
+    pub pool_buffer: &'a wgpu::Buffer,
 }
 
 /// One selected matrix cell or contour level. `field_bg` is the exact group-2
@@ -673,4 +746,8 @@ pub struct ColumnFieldSelectionLayer<'a> {
     /// every triangle of a mesh (#210).
     pub vertices: u32,
     pub instances: std::ops::Range<u32>,
+    /// A heat map cell's outline: the selection the draw binds, which the
+    /// vector export's cell emit places the outline from (#792). `None` for
+    /// every other highlight.
+    pub(crate) emit_cell: Option<super::DataSelectionGpu>,
 }

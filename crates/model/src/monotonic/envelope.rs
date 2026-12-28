@@ -90,6 +90,29 @@ struct Built {
     truncated: bool,
     /// Samples slid since the full call.
     slid: usize,
+    /// The x distance slid since the full call by
+    /// [`MonotonicEnvelope::append_monotonic_by`], on top of `slid` samples:
+    /// a slide shared by groups of other intervals (#618). 0 for a group
+    /// slid only by its own samples.
+    slid_x: f64,
+}
+
+impl Built {
+    /// The x distance the range moved since the full call.
+    fn moved(&self, slid: usize, slid_x: f64) -> f64 {
+        slid as f64 * self.grid.interval() + slid_x
+    }
+}
+
+/// How an append moves the window.
+#[derive(Clone, Copy, Debug)]
+enum Slide {
+    /// It keeps its place (a growing append).
+    No,
+    /// By the new samples' span.
+    Samples,
+    /// By this x distance, whatever the new samples' span.
+    By(f64),
 }
 
 /// The CPU cache of one monotonic group: the M4 accumulator of every column
@@ -165,6 +188,7 @@ impl MonotonicEnvelope {
             len,
             truncated,
             slid: 0,
+            slid_x: 0.0,
         });
         self.update(0)
     }
@@ -191,6 +215,62 @@ impl MonotonicEnvelope {
         new: &S,
         options: MonotonicAppend,
     ) -> Result<MonotonicUpdate, MonotonicError> {
+        let slide = if options.sliding {
+            Slide::Samples
+        } else {
+            Slide::No
+        };
+        self.append_with(new, slide)
+    }
+
+    /// The append call whose slide moves the x range by `by`, whatever the
+    /// span of `new`: the slide of a group that shares its x axis with
+    /// groups of other intervals, which all move by the same distance
+    /// (#618). The new samples are merged as [`Self::append_monotonic`]
+    /// merges them; the columns that fully leave the window on the left are
+    /// dropped. A `by` that is not finite and 0 or more is refused as the
+    /// x range it would leave, [`MonotonicError::InvalidMapping`].
+    pub fn append_monotonic_by<S: MonotonicSource + ?Sized>(
+        &mut self,
+        new: &S,
+        by: f64,
+    ) -> Result<MonotonicUpdate, MonotonicError> {
+        let Some(built) = self.built.as_ref() else {
+            return Err(MonotonicError::NotBuilt);
+        };
+        if !(by.is_finite() && by >= 0.0) {
+            return Err(MonotonicError::InvalidMapping {
+                x_min: built.mapping.x_min + by,
+                x_max: built.mapping.x_max + by,
+                plot_width_px: built.mapping.plot_width_px,
+            });
+        }
+        self.append_with(new, Slide::By(by))
+    }
+
+    /// [`Self::append_monotonic`] for a source of any element type.
+    pub fn append_monotonic_ref(
+        &mut self,
+        new: MonotonicSourceRef<'_>,
+        options: MonotonicAppend,
+    ) -> Result<MonotonicUpdate, MonotonicError> {
+        with_monotonic_source!(new, s => self.append_monotonic(s, options))
+    }
+
+    /// [`Self::append_monotonic_by`] for a source of any element type.
+    pub fn append_monotonic_by_ref(
+        &mut self,
+        new: MonotonicSourceRef<'_>,
+        by: f64,
+    ) -> Result<MonotonicUpdate, MonotonicError> {
+        with_monotonic_source!(new, s => self.append_monotonic_by(s, by))
+    }
+
+    fn append_with<S: MonotonicSource + ?Sized>(
+        &mut self,
+        new: &S,
+        slide: Slide,
+    ) -> Result<MonotonicUpdate, MonotonicError> {
         let Some(built) = self.built.as_ref() else {
             return Err(MonotonicError::NotBuilt);
         };
@@ -208,12 +288,19 @@ impl MonotonicEnvelope {
         let mut dropped = 0;
         let mut grid = built.grid;
         let mut next = built.clone();
-        if options.sliding {
-            let slid = built
-                .slid
-                .checked_add(m)
-                .ok_or(MonotonicError::CountOverflow)?;
-            let target = window_start(&grid, slid);
+        if !matches!(slide, Slide::No) {
+            let (slid, slid_x) = match slide {
+                Slide::By(by) => (built.slid, built.slid_x + by),
+                _ => (
+                    built
+                        .slid
+                        .checked_add(m)
+                        .ok_or(MonotonicError::CountOverflow)?,
+                    built.slid_x,
+                ),
+            };
+            let moved = built.moved(slid, slid_x);
+            let target = window_start(&grid, moved);
             dropped = target.saturating_sub(grid.shift());
             if dropped > 0 {
                 // The old samples past the trail edge were counted, not kept:
@@ -223,10 +310,10 @@ impl MonotonicEnvelope {
                     return Err(MonotonicError::SlidePastKept);
                 }
             }
-            let moved = slid as f64 * grid.interval();
             next.mapping.x_min = built.anchor.x_min + moved;
             next.mapping.x_max = built.anchor.x_max + moved;
             next.slid = slid;
+            next.slid_x = slid_x;
             if dropped > 0 {
                 drop_front(&mut self.states, &grid, built.channels, dropped);
                 grid = grid.shifted(dropped);
@@ -282,7 +369,7 @@ impl MonotonicEnvelope {
     /// `0 <= offset < 1`. Zero after a full call.
     pub fn pixel_offset(&self) -> f64 {
         self.built.as_ref().map_or(0.0, |b| {
-            let s = b.slid as f64 * b.grid.interval() / b.grid.x_per_pixel();
+            let s = b.moved(b.slid, b.slid_x) / b.grid.x_per_pixel();
             s - b.grid.shift() as f64
         })
     }
@@ -400,9 +487,10 @@ impl MonotonicEnvelope {
     }
 }
 
-/// The whole columns the window start has moved past after `slid` samples.
-fn window_start(grid: &MonotonicGrid, slid: usize) -> usize {
-    let s = (slid as f64 * grid.interval() / grid.x_per_pixel()).floor();
+/// The whole columns the window start has moved past after moving `moved`
+/// in x since the full call.
+fn window_start(grid: &MonotonicGrid, moved: f64) -> usize {
+    let s = (moved / grid.x_per_pixel()).floor();
     if s > 0.0 { s as usize } else { 0 }
 }
 

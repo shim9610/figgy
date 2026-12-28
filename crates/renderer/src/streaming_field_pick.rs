@@ -36,11 +36,17 @@ impl Renderer {
             .ok_or(StreamError::WrongState)?;
         if draw.field.is_none() {
             let mut state = self.new_stream_field(job, true)?;
-            let budget = self.stream_field_budget(80 + u64::from(state.max_pairs) * 16)?;
+            let budget = self.stream_field_budget(
+                80 + super::field_runtime::field_upload_bytes(state.max_pairs),
+            )?;
             if self
                 .gpu_memory_usage()
                 .total_bytes()
-                .checked_add(80 + field::PIXEL_BYTES + 64 + u64::from(state.max_pairs) * 16)
+                .checked_add(
+                    80 + field::PIXEL_BYTES
+                        + 64
+                        + super::field_runtime::field_upload_bytes(state.max_pairs),
+                )
                 .ok_or(StreamError::Overflow)?
                 > budget.max_renderer_bytes
             {
@@ -55,7 +61,9 @@ impl Renderer {
             let mut tile = field::PickTile::new(
                 &self.device,
                 Arc::clone(&state.resources),
-                self.stream_field_budget(u64::from(state.max_pairs) * 16)?,
+                self.stream_field_budget(super::field_runtime::field_upload_bytes(
+                    state.max_pairs,
+                ))?,
                 state.max_pairs,
                 query,
             )?;

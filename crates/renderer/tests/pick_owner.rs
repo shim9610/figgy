@@ -343,8 +343,10 @@ fn the_topmost_of_a_line_and_a_scatter_owns_the_ink() {
 /// A panel with more series than an 8 bit slot could name: every series
 /// draws a marker at the same place, and the last one drawn owns the ink
 /// there. Every series is drawn once without a mask first (an export), then
-/// by the first on-screen prepare, which records the mask in batches of
-/// command buffers. Both times and the mask's memory are printed; none is
+/// by the first on-screen prepare, which draws no mask (#569), then by the
+/// first pick, which records the mask in batches of command buffers and
+/// waits for its answer. The three times and the mask's memory are printed;
+/// none is
 /// capped (rule 10). Slots past the
 /// 16 bit range are written by the resolve pass in the crate's
 /// `the_resolve_pass_writes_any_slot_where_the_series_inked`: registering
@@ -386,25 +388,30 @@ fn the_last_of_many_series_owns_the_ink() {
             .expect("the plain draw of every series");
         assert!(!image.is_empty());
         let plain = start.elapsed();
-        let before = r.gpu_memory_usage().live_bytes();
         let start = std::time::Instant::now();
         draw(&mut r, id);
         r.wait_submitted_work_blocking().unwrap();
-        let recorded = start.elapsed();
-        let after = r.gpu_memory_usage().live_bytes();
+        let prepared = start.elapsed();
+        assert_eq!(r.ink_mask_draw_count(), 0, "the prepare draws no mask");
+        let before = r.gpu_memory_usage().live_bytes();
         let last = format!("s{}", count - 1);
+        let start = std::time::Instant::now();
         let result = pick(&mut r, id, (5.0, 50.0), 0.0);
+        let picked = start.elapsed();
+        let after = r.gpu_memory_usage().live_bytes();
         assert_eq!(owner(&result), Some(last.as_str()), "{count} series");
         assert_eq!(point(&result), Some((last.as_str(), 0)), "{count} series");
+        assert_eq!(r.ink_mask_draw_count(), 1, "the first pick draws it");
         let (_, panel, _) = r.chart(id).unwrap().display_config();
         let mask = 4 * u64::from(panel.width) * u64::from(panel.height);
         assert!(after >= before + mask, "the mask is charged");
         eprintln!(
-            "INK_MASK_COST series={count} panel={}x{} mask_bytes={mask} plain_export_ms={} first_prepare_ms={}",
+            "INK_MASK_COST series={count} panel={}x{} mask_bytes={mask} plain_export_ms={} first_prepare_ms={} first_pick_ms={}",
             panel.width,
             panel.height,
             plain.as_millis(),
-            recorded.as_millis()
+            prepared.as_millis(),
+            picked.as_millis()
         );
     }
 }

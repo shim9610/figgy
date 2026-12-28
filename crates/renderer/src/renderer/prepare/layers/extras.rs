@@ -1,4 +1,5 @@
-//! Per-series extras: selection highlights, value labels and parallel rows.
+//! Per-series extras: selection highlights, value labels, parallel rows
+//! and trees.
 
 use super::*;
 
@@ -52,6 +53,7 @@ impl PrepareContext<'_> {
                     box_points: box_points.map(|layer| layer.data.clone()),
                     rows: selection_prepare::SelectionRows::RESIDENT,
                     mapped_point_bg: None,
+                    shift: s.shift,
                     view3d: z_3d
                         .filter(|_| primitives.scatter || primitives.vector)
                         .map(|z| {
@@ -165,6 +167,161 @@ impl PrepareContext<'_> {
         Ok(value_labels)
     }
 
+    /// A tree series' wedges, edges and markers, and its picked subtree
+    /// (#646). `None` while one of its pipelines is not created yet.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn tree_layer<'a>(
+        &'a self,
+        view: &'a ChartView,
+        chart_config: &'a Config,
+        pipelines: &'a TargetPipelines,
+        column_buffer: &'a wgpu::Buffer,
+        series: Series<'a>,
+        tree: &model::hierarchy::TreeSeries,
+        mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+    ) -> Result<Option<data_render::ColumnTreeLayer<'a>>> {
+        // Edges coloured by node draw from their own entry (#664).
+        let edge_kind = if tree.node_colors.is_some() {
+            PrecisePipeline::TreeColored
+        } else {
+            PrecisePipeline::Tree
+        };
+        let (Some(edges), Some(dots), Some(wedges)) = (
+            pipelines.precise(edge_kind),
+            pipelines.precise(PrecisePipeline::TreeDot),
+            pipelines.precise(PrecisePipeline::TreeWedge),
+        ) else {
+            return Ok(None);
+        };
+        let cfg = series.config;
+        let scale = series.style.display_scale;
+        // The picked node: a point selection of this series. Its subtree is
+        // redrawn in the selection's style.
+        let visual = selection_prepare::point_selection_visuals(
+            chart_config,
+            cfg,
+            selection_prepare::SelectionRows::RESIDENT.refs,
+        )
+        .into_iter()
+        .next();
+        let selected_row = visual
+            .as_ref()
+            .and_then(|visual| u32::try_from(visual.point_index).ok());
+        let tree_bgl = data_render::create_tree_data_bind_group_layout(&self.device);
+        let data = build_tree_data(
+            &self.device,
+            self.gpu_ledger,
+            &tree_bgl,
+            column_buffer,
+            self.pool,
+            cfg,
+            tree,
+            scale,
+            selected_row,
+            &mut lookup,
+        )?;
+        let selected = visual
+            .zip(pipelines.precise(PrecisePipeline::TreeSelection))
+            .map(|(visual, pipeline)| {
+                let style = PrimitiveStyle::from_color_with_width(visual.color, visual.width_px);
+                let buffer = data_render::create_style_uniform_buffer(&self.device, &style);
+                data_render::TreeSelection {
+                    pipeline,
+                    style_bg: data_render::create_style_bind_group(
+                        &self.device,
+                        self.style_bgl,
+                        &buffer,
+                    ),
+                }
+            });
+        // The nodes a row set highlights (#651): each node's own pieces in
+        // one draw through the picked subtree's entry, its style marked.
+        let highlighted = match cfg.highlight_rows.as_deref() {
+            Some(id)
+                if chart_config
+                    .picked_data
+                    .as_ref()
+                    .is_none_or(|look| look.visible) =>
+            {
+                match self.row_set_lanes(cfg, id, &mut lookup)? {
+                    Some((base, count)) => {
+                        if count.checked_mul(3).is_none() {
+                            return Err(FiggyError::GpuResourceLimit {
+                                resource: "figgy highlighted tree pieces",
+                                requested: u64::from(count) * 3,
+                                limit: u64::from(u32::MAX),
+                            });
+                        }
+                        let look =
+                            crate::renderer::selection_prepare::selection_look(chart_config, scale);
+                        let mut style = PrimitiveStyle::from_color_with_width(
+                            look.highlight_color,
+                            look.outline_width_px,
+                        );
+                        style.shape_id = data_render::SELECTION_ROWS_SHAPE;
+                        style.cap_half_px = f32::from_bits(base);
+                        let buffer = data_render::create_style_uniform_buffer(&self.device, &style);
+                        let pipeline = pipelines.precise(PrecisePipeline::TreeSelection).ok_or(
+                            FiggyError::internal("prepare ensured the tree selection pipeline"),
+                        )?;
+                        Some((
+                            data_render::TreeSelection {
+                                pipeline,
+                                style_bg: data_render::create_style_bind_group(
+                                    &self.device,
+                                    self.style_bgl,
+                                    &buffer,
+                                ),
+                            },
+                            count,
+                        ))
+                    }
+                    None => None,
+                }
+            }
+            _ => None,
+        };
+        // The tip leaders (#664): their own entry in the leader's colour,
+        // width and dash.
+        let leaders = match &tree.tip_leaders {
+            Some(line) => {
+                let Some(pipeline) = pipelines.precise(PrecisePipeline::TreeLeader) else {
+                    return Ok(None);
+                };
+                let mut style =
+                    PrimitiveStyle::from_color_with_width(line.line_color, line.line_width * scale);
+                style.pack_dash_pattern(line.line_style.pattern(), scale);
+                let buffer = data_render::create_style_uniform_buffer(&self.device, &style);
+                Some(data_render::TreeLeaders {
+                    pipeline,
+                    style_bg: data_render::create_style_bind_group(
+                        &self.device,
+                        self.style_bgl,
+                        &buffer,
+                    ),
+                })
+            }
+            None => None,
+        };
+        let arcs = crate::line_step::arc_pieces(chart_config.polar());
+        let mode = crate::line_step::mode_word(model::LineInterpolation::Linear, arcs);
+        Ok(Some(data_render::ColumnTreeLayer {
+            pipelines: data_render::TreePipelines {
+                edges,
+                dots,
+                wedges,
+            },
+            transform_bg: &view.transform_bg,
+            style_bg: &series.style.line_bg,
+            data,
+            vertices: crate::line_step::strip_vertex_count(4, mode),
+            wedge_vertices: 3 * arcs.max(1),
+            selected,
+            highlighted,
+            leaders,
+        }))
+    }
+
     /// A parallel coordinates series' rows and its picked row.
     pub(super) fn parallel_layer<'a>(
         &'a self,
@@ -223,10 +380,7 @@ impl PrepareContext<'_> {
             .zip(pipelines.precise(PrecisePipeline::LineParallelSelection))
             .and_then(|(visual, pipeline)| {
                 let row = u32::try_from(visual.point_index).ok()?;
-                let style = PrimitiveStyle::from_color_with_width(
-                    visual.color,
-                    visual.width_px * series.style.display_scale,
-                );
+                let style = PrimitiveStyle::from_color_with_width(visual.color, visual.width_px);
                 let buffer = data_render::create_style_uniform_buffer(&self.device, &style);
                 Some(data_render::ParallelSelection {
                     pipeline,
@@ -238,6 +392,57 @@ impl PrepareContext<'_> {
                     row,
                 })
             });
+            // The rows a row set highlights (#651): every row's segments in
+            // one draw through the picked row's entry, its style marked.
+            let highlighted = match cfg.highlight_rows.as_deref() {
+                Some(id)
+                    if chart_config
+                        .picked_data
+                        .as_ref()
+                        .is_none_or(|look| look.visible) =>
+                {
+                    match self.row_set_lanes(cfg, id, &mut lookup)? {
+                        Some((base, count)) => {
+                            let segments = data.segments();
+                            if u64::from(count) * u64::from(segments) > u64::from(u32::MAX) {
+                                return Err(FiggyError::GpuResourceLimit {
+                                    resource: "figgy highlighted parallel segments",
+                                    requested: u64::from(count) * u64::from(segments),
+                                    limit: u64::from(u32::MAX),
+                                });
+                            }
+                            let look = crate::renderer::selection_prepare::selection_look(
+                                chart_config,
+                                series.style.display_scale,
+                            );
+                            let mut style = PrimitiveStyle::from_color_with_width(
+                                look.highlight_color,
+                                look.outline_width_px,
+                            );
+                            style.shape_id = data_render::SELECTION_ROWS_SHAPE;
+                            style.cap_half_px = f32::from_bits(base);
+                            let buffer =
+                                data_render::create_style_uniform_buffer(&self.device, &style);
+                            let pipeline = pipelines
+                                .precise(PrecisePipeline::LineParallelSelection)
+                                .ok_or(FiggyError::internal(
+                                    "prepare ensured the parallel selection pipeline",
+                                ))?;
+                            Some(data_render::ParallelSelection {
+                                pipeline,
+                                style_bg: data_render::create_style_bind_group(
+                                    &self.device,
+                                    self.style_bgl,
+                                    &buffer,
+                                ),
+                                row: count,
+                            })
+                        }
+                        None => None,
+                    }
+                }
+                _ => None,
+            };
             Some(data_render::ColumnParallelLayer {
                 pipeline: pipelines.precise(PrecisePipeline::LineParallel).ok_or(
                     FiggyError::internal("prepare ensured the parallel pipeline"),
@@ -246,6 +451,7 @@ impl PrepareContext<'_> {
                 style_bg: &series.style.line_bg,
                 data,
                 selected,
+                highlighted,
             })
         } else {
             None

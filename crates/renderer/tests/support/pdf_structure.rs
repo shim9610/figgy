@@ -35,10 +35,23 @@ pub struct PdfFile {
     pub content: Vec<u8>,
     /// The page's images by resource name.
     pub images: BTreeMap<String, PdfImage>,
+    /// The page's forms (#752: an emphasis pass's transparency group) by
+    /// resource name: their inflated content streams.
+    pub forms: BTreeMap<String, Vec<u8>>,
     /// The alpha bytes of the page's ExtGStates.
     pub alphas: Vec<u8>,
+    /// The page's fill patterns (#790) by resource name.
+    pub patterns: BTreeMap<String, PdfPattern>,
     /// Bytes of the file outside the image streams.
     pub other_bytes: usize,
+}
+
+/// A coloured tiling pattern (#790): its square cell's size (its BBox, X
+/// and Y step), its matrix and its inflated cell content.
+pub struct PdfPattern {
+    pub size: f32,
+    pub matrix: [f32; 6],
+    pub content: Vec<u8>,
 }
 
 fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
@@ -67,7 +80,7 @@ fn reference(v: &str) -> u32 {
     n
 }
 
-fn inflate(data: &[u8]) -> Vec<u8> {
+pub fn inflate(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     flate2::read::ZlibDecoder::new(data)
         .read_to_end(&mut out)
@@ -264,11 +277,18 @@ pub fn read(pdf: &[u8]) -> PdfFile {
     let xobjects = &page[page.find("/XObject <<").unwrap() + 11..];
     let xobjects = &xobjects[..xobjects.find(">>").unwrap()];
     let mut images = BTreeMap::new();
+    let mut forms = BTreeMap::new();
     let mut image_bytes = 0;
     let mut names = xobjects.split('/').filter(|s| !s.trim().is_empty());
     for entry in names.by_ref() {
         let (name, target) = entry.trim().split_once(' ').unwrap();
         let image = &objects[&reference(target)];
+        if image.dict.contains("/Subtype /Form") {
+            assert!(image.dict.contains("/Group << /S /Transparency /I true >>"));
+            assert!(image.dict.contains("/Filter /FlateDecode"));
+            forms.insert(name.to_owned(), inflate(image.stream.as_ref().unwrap()));
+            continue;
+        }
         let mask_number = reference(value(&image.dict, "/SMask").expect("a soft mask"));
         let mask = &objects[&mask_number];
         let int = |dict: &str, key: &str| value(dict, key).unwrap().parse::<u32>().unwrap();
@@ -325,11 +345,55 @@ pub fn read(pdf: &[u8]) -> PdfFile {
             rest = &rest[dict_end + 2..];
         }
     }
+    // The fill patterns (#790): coloured tiling patterns, a square cell
+    // stepped by its size.
+    let mut patterns = BTreeMap::new();
+    if let Some(at) = page.find("/Pattern <<") {
+        let list = &page[at + 11..];
+        let list = &list[..list.find(">>").unwrap()];
+        for entry in list.split('/').filter(|s| !s.trim().is_empty()) {
+            let (name, target) = entry.trim().split_once(' ').unwrap();
+            let object = &objects[&reference(target)];
+            let dict = &object.dict;
+            assert!(
+                dict.contains(
+                    "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 "
+                )
+            );
+            let numbers = |key: &str| -> Vec<f32> {
+                let at = dict.find(key).unwrap() + key.len();
+                let rest = &dict[at..];
+                rest[..rest.find(']').unwrap()]
+                    .split(' ')
+                    .filter(|v| !v.is_empty())
+                    .map(|v| v.parse().unwrap())
+                    .collect()
+            };
+            let bbox = numbers("/BBox [0 0 ");
+            let size = bbox[0];
+            assert_eq!(bbox[1], size, "a square cell");
+            for key in ["/XStep", "/YStep"] {
+                let step: f32 = value(dict, key).unwrap().parse().unwrap();
+                assert_eq!(step, size, "{key}");
+            }
+            let m = numbers("/Matrix [");
+            patterns.insert(
+                name.to_owned(),
+                PdfPattern {
+                    size,
+                    matrix: [m[0], m[1], m[2], m[3], m[4], m[5]],
+                    content: inflate(object.stream.as_ref().unwrap()),
+                },
+            );
+        }
+    }
     PdfFile {
         page: [media[0], media[1]],
         objects,
+        patterns,
         content,
         images,
+        forms,
         alphas,
         other_bytes: pdf.len() - image_bytes,
     }
@@ -351,6 +415,13 @@ enum State {
 /// balanced saves, every `gs` naming one of the page's ExtGStates and every
 /// `Do` one of its images, drawn at its pixel size.
 pub fn content_parts(file: &PdfFile, size: (u32, u32)) -> Vec<ReadPart> {
+    content_parts_on(file, size, [0.0, 0.0, file.page[0], file.page[1]])
+}
+
+/// [`content_parts`] of a page whose pixels fill `content`, `[x, y, width,
+/// height]` in points with `y` from the top (#904: a size on paper of
+/// another aspect centres the drawing).
+pub fn content_parts_on(file: &PdfFile, size: (u32, u32), content: [f32; 4]) -> Vec<ReadPart> {
     let text = std::str::from_utf8(&file.content).expect("an ASCII content stream");
     let tokens: Vec<&str> = text.split_whitespace().collect();
     let mut operands: Vec<f32> = Vec::new();
@@ -381,12 +452,12 @@ pub fn content_parts(file: &PdfFile, size: (u32, u32)) -> Vec<ReadPart> {
                     // Pixels, y down, onto the page.
                     first_cm = false;
                     let want = [
-                        file.page[0] / size.0 as f32,
+                        content[2] / size.0 as f32,
                         0.0,
                         0.0,
-                        -file.page[1] / size.1 as f32,
-                        0.0,
-                        file.page[1],
+                        -content[3] / size.1 as f32,
+                        content[0],
+                        file.page[1] - content[1],
                     ];
                     for (a, b) in m.iter().zip(want) {
                         assert!((a - b).abs() < 1e-3, "page transform {m:?}");

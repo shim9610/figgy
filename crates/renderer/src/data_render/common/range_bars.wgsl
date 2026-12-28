@@ -14,6 +14,17 @@
 // (`category_lanes`, §5.18). The renderer compares the two given ends to
 // choose a direction colour, maps a state index to a style and a row index
 // to a row colour; it computes no value the user reads as data. Nothing per bar is stored anywhere else.
+//
+// On a polar chart (#666) a bar is an annular sector, built by
+// `range_bars_polar.wgsl` and drawn, ringed and picked by the entries of
+// `range_bars_polar_entry.wgsl` in modules of their own, so the bar module
+// compiles and runs as it did.
+//
+// The entry points are in `range_bars_entry.wgsl` (#752), so the vector export's bar emit
+// (`bar_emit.wgsl`) assembles these functions without them. A value is
+// placed on the value axis by `range_place`, which the module splices
+// after this fragment: `range_place.wgsl` passes it through,
+// `range_place_genomic.wgsl` adds its row's segment start (#645).
 
 // Lane table entries: the f32 lane bases of the end, start, low, high,
 // colour (the total flag or the state index) and progress columns
@@ -105,8 +116,11 @@ fn range_bar(row: u32, resolved: ResolvedBarStyle) -> RangeBar {
     if (end.pair.x == start.pair.x && end.pair.y == start.pair.y) {
         return out;
     }
-    out.start = start.pair;
-    out.end = end.pair;
+    // Both ends on the drawn value axis: unchanged on a plain axis, at
+    // the row's segment's start plus the value on a genomic one
+    // (`range_place`).
+    out.start = range_place(start.pair, row);
+    out.end = range_place(end.pair, row);
     let place = box_slot(out.position, out.end, resolved);
     if (!place.valid) {
         return out;
@@ -142,7 +156,7 @@ fn range_slot(k: u32) -> BarStyleSlot {
     if (k < bar_style_meta.style_count) {
         return bar_style_slots[k];
     }
-    return BarStyleSlot(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+    return BarStyleSlot(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
 }
 
 /// The fill of slot `k`, or `fallback` when the slot sets none.
@@ -224,8 +238,8 @@ fn range_whisker(row: u32, bar: RangeBar) -> RangeRect {
     if (!bar.valid || !low.ok || !high.ok || !(half > 0.0)) {
         return RangeRect(false, vec4<f32>(0.0));
     }
-    let a = box_along(bar.position, low.pair);
-    let b = box_along(bar.position, high.pair);
+    let a = box_along(bar.position, range_place(low.pair, row));
+    let b = box_along(bar.position, range_place(high.pair, row));
     if (!bar_finite(a) || !bar_finite(b)) {
         return RangeRect(false, vec4<f32>(0.0));
     }
@@ -272,6 +286,9 @@ struct RangeVsOut {
     @location(7) @interpolate(flat) progress: vec4<f32>,
     /// `RANGE_DRAW_*`.
     @location(8) @interpolate(flat) draws: u32,
+    /// The body's fill pattern and its colour (#790, §5.37).
+    @location(9) @interpolate(flat) pattern: vec4<f32>,
+    @location(10) @interpolate(flat) pattern_color: vec4<f32>,
 };
 
 fn range_vs_empty() -> RangeVsOut {
@@ -286,20 +303,43 @@ fn range_vs_empty() -> RangeVsOut {
     out.metrics = vec4<f32>(0.0);
     out.progress = vec4<f32>(0.0);
     out.draws = RANGE_DRAW_FLAT;
+    out.pattern = vec4<f32>(0.0);
+    out.pattern_color = vec4<f32>(0.0);
     return out;
 }
 
 /// A flat stroke quad over `rect` in `color`, as a box plot's whisker is.
-fn range_flat_vertex(vi: u32, rect: RangeRect, color: vec4<f32>) -> RangeVsOut {
+fn range_flat_vertex(vi: u32, rect: RangeRect, color: vec4<f32>, across_value: bool) -> RangeVsOut {
     var out = range_vs_empty();
     out.fill = color;
     if (!rect.ok) {
         return out;
     }
-    let p = box_quad_corner(vi, rect.rect, 0.0);
+    // A stroke under a pixel wide is drawn one pixel wide, the colour
+    // weighed by its width (#765): across the position axis for a whisker,
+    // across the value axis (`across_value`) for a connector. Its length is
+    // drawn as given.
+    let value_x = category_params.horizontal != 0u;
+    let across = select(!value_x, value_x, across_value);
+    let fl = rect_floor(rect.rect, vec2<f32>(1.0), vec2<bool>(across, !across));
+    out.fill = color * fl.weight;
+    let p = box_quad_corner(vi, fl.rect, 0.0);
     out.local = p;
     out.pos = box_px_to_clip(p);
     return out;
+}
+
+/// The body's progress fade (`RangeVsOut.progress`): the split along the
+/// value axis, the side past it (1 towards larger render pixels, -1
+/// towards smaller ones, 0 for no progress) and the remaining opacity.
+fn range_body_progress(row: u32, bar: RangeBar) -> vec4<f32> {
+    let split = range_progress(row, bar);
+    let remaining = range_slot(RANGE_SLOT_PROGRESS);
+    let has_opacity = (u32(remaining.params.w) & BAR_STYLE_MASK_WIDTH_RATIO) != 0u;
+    if (split.ok && has_opacity) {
+        return vec4<f32>(split.along, select(-1.0, 1.0, bar.end_px > bar.start_px), clamp(remaining.params.z, 0.0, 1.0), 0.0);
+    }
+    return vec4<f32>(0.0);
 }
 
 /// A body vertex: the bar's quad, one pixel past its rect, with `fill`
@@ -313,14 +353,11 @@ fn range_body_vertex(vi: u32, row: u32, bar: RangeBar, resolved: ResolvedBarStyl
     out.fill = fill;
     out.outline_color = resolved.border_color_premul;
     out.material = resolved.material;
+    out.pattern = resolved.pattern;
+    out.pattern_color = resolved.pattern_color;
     let seed = (category_params.seed ^ (row * 2654435761u)) % 4096u;
     out.metrics = vec4<f32>(resolved.border_width_px, resolved.finish.y, f32(seed), 0.0);
-    let split = range_progress(row, bar);
-    let remaining = range_slot(RANGE_SLOT_PROGRESS);
-    let has_opacity = (u32(remaining.params.w) & BAR_STYLE_MASK_WIDTH_RATIO) != 0u;
-    if (split.ok && has_opacity) {
-        out.progress = vec4<f32>(split.along, select(-1.0, 1.0, bar.end_px > bar.start_px), clamp(remaining.params.z, 0.0, 1.0), 0.0);
-    }
+    out.progress = range_body_progress(row, bar);
     if (!bar.valid) {
         return out;
     }
@@ -330,42 +367,30 @@ fn range_body_vertex(vi: u32, row: u32, bar: RangeBar, resolved: ResolvedBarStyl
     return out;
 }
 
-@vertex
-fn vs_range_bars(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> RangeVsOut {
-    let quad = vi / BOX_PLOT_QUAD_VERTICES;
-    let resolved = resolve_bar_style(category_base_style(), row);
-    let bar = range_bar(row, resolved);
-    if (!bar.valid) {
-        return range_vs_empty();
-    }
-    // The bar's fill, read once: the body's, and a whisker's without a
-    // colour of its own (a candle's wick takes its direction's, #688).
-    let fill = range_fill(row, bar, resolved.fill_color_premul);
-    if (quad == RANGE_QUAD_BODY) {
-        return range_body_vertex(vi, row, bar, resolved, fill);
-    }
-    if (quad == RANGE_QUAD_WHISKER) {
-        return range_flat_vertex(vi, range_whisker(row, bar), range_slot_fill(RANGE_SLOT_WHISKER, fill));
-    }
-    return range_flat_vertex(vi, range_connector(row, bar, resolved), range_slot_fill(RANGE_SLOT_CONNECTOR, resolved.fill_color_premul));
-}
-
 /// The body's colour at `p`: the flat-body shading of a category bar, the
 /// outline over it, and the part past the progress split at the remaining
 /// opacity.
 fn range_body_color(in: RangeVsOut) -> vec4<f32> {
     let bar = CategoryBar(true, in.rect, in.radii, 0u, 0.0, true, vec4<f32>(0.0), vec4<f32>(0.0));
-    let p = in.local;
-    let cover = category_coverage(p, bar, in.metrics.x);
+    let cover = category_coverage(in.local, bar, in.metrics.x);
     if (cover.x <= 0.0) {
         return vec4<f32>(0.0);
     }
+    return range_surface(in, in.radii, in.progress, cover);
+}
+
+/// The shaded body at the fragment with coverage `cover` (`(body,
+/// outline)`): the flat-body shading of a category bar over `rect` with
+/// corner `radii`, the outline over it, and the part past the `progress`
+/// split (`RangeVsOut.progress`; zero for none) at the remaining opacity.
+fn range_surface(in: RangeVsOut, radii: vec4<f32>, progress: vec4<f32>, cover: vec2<f32>) -> vec4<f32> {
+    let p = in.local;
     let fill_alpha = max(in.fill.a, 1e-6);
     // The main draw never brightens: the picked bar's emphasis is the
     // selection pass's.
     let shaded = Bar(
         in.rect,
-        in.radii,
+        radii,
         vec4<f32>(in.fill.rgb / fill_alpha, in.fill.a),
         Material(
             vec4<f32>(in.material.x, CATEGORY_BAR_ROUGHNESS, in.material.y, in.material.z),
@@ -375,31 +400,16 @@ fn range_body_color(in: RangeVsOut) -> vec4<f32> {
         in.outline_color,
         vec4<f32>(0.0, category_params.scale, 0.0, 0.0),
     );
-    let outline_alpha = in.outline_color.a;
-    let outline_rgb = in.outline_color.rgb / max(outline_alpha, 1e-6);
-    let c = mix(bar_surface(p, shaded), outline_rgb, outline_alpha * cover.y / max(cover.x, 0.001));
-    var color = vec4<f32>(c * cover.x, cover.x);
-    if (in.progress.y != 0.0) {
+    let surface = fill_pattern_apply(bar_surface(p, shaded), in.fill.a, p, category_params.scale, in.pattern, in.pattern_color);
+    var color = category_body_color(surface.rgb, surface.a, in.outline_color, cover);
+    if (progress.y != 0.0) {
         // Past the split, over one pixel, the bar fades to the remaining
         // opacity.
         let along = select(p.y, p.x, category_params.horizontal != 0u);
-        let past = clamp((along - in.progress.x) * in.progress.y + 0.5, 0.0, 1.0);
-        color = color * mix(1.0, in.progress.z, past);
+        let past = clamp((along - progress.x) * progress.y + 0.5, 0.0, 1.0);
+        color = color * mix(1.0, progress.z, past);
     }
     return color;
-}
-
-@fragment
-fn fs_range_bars(in: RangeVsOut) -> @location(0) vec4<f32> {
-    if (in.draws == RANGE_DRAW_BODY) {
-        let c = range_body_color(in);
-        if (c.a <= 0.0) {
-            discard;
-        }
-        return c;
-    }
-    // A whisker or a connector is a flat quad, as an error bar is.
-    return in.fill;
 }
 
 // ───── Selection ─────
@@ -409,29 +419,8 @@ fn fs_range_bars(in: RangeVsOut) -> @location(0) vec4<f32> {
 // (`style.line_width_px`), over the bar's emphasis brightness, as a picked
 // category bar's. The whisker and the connector add nothing: the pass
 // draws one quad (`CATEGORY_BAR_VERTICES`), the body's.
-
-@vertex
-fn vs_range_bar_selection(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> RangeVsOut {
-    let resolved = resolve_bar_style(category_base_style(), row);
-    let bar = range_bar(row, resolved);
-    if (!bar.valid) {
-        return range_vs_empty();
-    }
-    var out = range_body_vertex(vi, row, bar, resolved, style.color_premul);
-    out.metrics.x = max(style.line_width_px, 0.0);
-    return out;
-}
-
-@fragment
-fn fs_range_bar_selection(in: RangeVsOut) -> @location(0) vec4<f32> {
-    let cover = category_coverage(in.local, CategoryBar(true, in.rect, in.radii, 0u, 0.0, true, vec4<f32>(0.0), vec4<f32>(0.0)), in.metrics.x);
-    if (cover.x <= 0.0) {
-        discard;
-    }
-    let ring = in.fill * cover.y;
-    let brighten = vec3<f32>(max(in.metrics.y, 0.0) * max(cover.x - cover.y, 0.0));
-    return vec4<f32>(ring.rgb + brighten, ring.a);
-}
+//
+// The entries are in `range_bars_entry.wgsl` (#752).
 
 // ───── Exact data pick (compute entry) ─────
 //
@@ -476,21 +465,9 @@ fn range_pick_row(row: u32) -> DataPickCandidate {
     );
 }
 
-@compute @workgroup_size(DATA_PICK_WORKGROUP_SIZE)
-fn pick_range_bar(
-    @builtin(local_invocation_index) local_index: u32,
-    @builtin(workgroup_id) workgroup_id: vec3<u32>,
-    @builtin(num_workgroups) groups: vec3<u32>,
-) {
-    figgy_zero_workgroup(local_index);
-    let group = data_pick_group(workgroup_id, groups);
-    let row = data_pick_row(group, local_index);
-    var best = data_pick_invalid();
-    if (row < category_params.count) {
-        let candidate = range_pick_row(row);
-        if (data_pick_better(candidate, best)) {
-            best = candidate;
-        }
-    }
-    data_pick_store(local_index, group, best);
+/// The picked bar's ring and emphasis at a fragment of coverage `cover`.
+fn range_selection_ring(in: RangeVsOut, cover: vec2<f32>) -> vec4<f32> {
+    let ring = in.fill * cover.y;
+    let brighten = vec3<f32>(max(in.metrics.y, 0.0) * max(cover.x - cover.y, 0.0));
+    return vec4<f32>(ring.rgb + brighten, ring.a);
 }

@@ -1,15 +1,15 @@
 #![cfg(target_arch = "wasm32")]
 
 //! A legacy radar document opens in the Cartesian wrapper
-//! (`FiggyChart::set_radar_document`): its polygons are `Radar` series on a
+//! (`PageChart::set_radar_document`): its polygons are `Radar` series on a
 //! polar chart whose angle axis holds the categories; a selected vertex
 //! reports its category and value read back from the GPU columns,
 //! `step_selection` walks the vertices along the categories and across the
 //! series, and the chart exports.
 
-use figgy::FiggyChart;
 use renderer::config::{DataSelectionsConfig, PickedDataRef};
 use renderer::{Config, DataRenderType, GridShape, SeriesConfig};
+use support::PageChart;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::*;
 use web_sys::HtmlCanvasElement;
@@ -49,7 +49,7 @@ fn canvas() -> HtmlCanvasElement {
     canvas
 }
 
-fn select(chart: &mut FiggyChart, series_id: &str, point_index: usize) {
+fn select(chart: &mut PageChart, series_id: &str, point_index: usize) {
     let mut config: Config = serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
     config.picked_data = Some(
         DataSelectionsConfig::new().with_refs(vec![PickedDataRef::Point {
@@ -65,7 +65,7 @@ fn select(chart: &mut FiggyChart, series_id: &str, point_index: usize) {
 
 #[wasm_bindgen_test(async)]
 async fn a_radar_document_opens_as_radar_series_on_a_polar_chart() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     chart
         .set_radar_document(support::js_text(DOCUMENT), None)
         .unwrap();
@@ -87,18 +87,18 @@ async fn a_radar_document_opens_as_radar_series_on_a_polar_chart() {
     chart.frame().unwrap();
 
     // The document's selected vertex is the typed selection.
-    let selected = details(&chart).await;
+    let selected = details(&mut chart).await;
     assert_eq!(selected["category_id"], "range");
     assert_eq!(selected["y"], 3.5);
     select(&mut chart, "a", 0);
-    let selected = details(&chart).await;
+    let selected = details(&mut chart).await;
     assert_eq!(selected["category_label"], "Speed");
     assert_eq!(selected["y"], 4.0);
     // Along the vertices, then across the series.
     assert!(chart.step_selection(1, 0).unwrap());
-    assert_eq!(details(&chart).await["category_id"], "range");
+    assert_eq!(details(&mut chart).await["category_id"], "range");
     assert!(chart.step_selection(0, 1).unwrap());
-    let selected = details(&chart).await;
+    let selected = details(&mut chart).await;
     assert_eq!(selected["series_id"], "b");
     assert_eq!(selected["y"], 5.0);
 
@@ -118,7 +118,7 @@ async fn a_radar_document_opens_as_radar_series_on_a_polar_chart() {
 // chart changes: the previous document stays committed (#152).
 #[wasm_bindgen_test(async)]
 async fn a_rejected_radar_document_keeps_the_previous_one() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     chart
         .set_radar_document(support::js_text(DOCUMENT), None)
         .unwrap();
@@ -139,7 +139,7 @@ async fn a_rejected_radar_document_keeps_the_previous_one() {
 }
 
 /// The centre of a decoration's measured box, from `decoration_bounds`.
-fn bounds(chart: &FiggyChart, id: &str) -> serde_json::Value {
+fn bounds(chart: &mut PageChart, id: &str) -> serde_json::Value {
     serde_json::from_str(&support::text_of(&chart.decoration_bounds(id).unwrap())).unwrap()
 }
 
@@ -155,7 +155,7 @@ fn centre(b: &serde_json::Value) -> (f32, f32) {
 // label is selected drags every label along its spoke.
 #[wasm_bindgen_test(async)]
 async fn radar_category_labels_move_alone_and_together_through_the_ring() {
-    let mut chart = FiggyChart::create(canvas()).await.unwrap();
+    let mut chart = PageChart::create(canvas()).await.unwrap();
     let mut document: serde_json::Value = serde_json::from_str(DOCUMENT).unwrap();
     document["decorations"] = serde_json::json!({
         "offsets": [{"element": {"SpokeLabel": {"category_id": "cost"}}, "offset": [6.0, 0.0]}]
@@ -170,7 +170,7 @@ async fn radar_category_labels_move_alone_and_together_through_the_ring() {
     assert_eq!(categories[0].label_offset, [0.0, 0.0]);
 
     // A press on a label selects that label, which a drag moves alone.
-    let label = bounds(&chart, "category_label_0");
+    let label = bounds(&mut chart, "category_label_0");
     let (x, y) = centre(&label);
     assert_eq!(
         chart.hit_test(x, y).unwrap().as_deref(),
@@ -187,7 +187,7 @@ async fn radar_category_labels_move_alone_and_together_through_the_ring() {
 
     // The selected label's bounds carry the ring; a press on it grabs it and
     // the drag moves every label outward through the shared offset.
-    let label = bounds(&chart, "category_label_0");
+    let label = bounds(&mut chart, "category_label_0");
     let ring = &label["ring"];
     let center = [
         ring["center"][0].as_f64().unwrap() as f32,

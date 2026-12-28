@@ -1901,6 +1901,7 @@ mod tests {
             self.0.push(glyph);
         }
         fn rect(&mut self, _: RectF, _: &Color) {}
+        fn polygon(&mut self, _: &[(f32, f32)], _: &Color) {}
         fn no_font(&mut self, _: crate::FontRole) {}
     }
 

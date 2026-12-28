@@ -83,6 +83,16 @@ pub struct BoxPlotStyle {
     pub outline_color: Color,
     pub median_width: f32,
     pub median_color: Color,
+    /// The median line's dash pattern (#901): `Solid` by default and left
+    /// out of JSON at that default.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default = "crate::defaults::line_style_preset",
+            skip_serializing_if = "crate::line::LineStylePreset::is_solid"
+        )
+    )]
+    pub median_line_style: crate::line::LineStylePreset,
     pub whisker_width: f32,
     pub whisker_color: Color,
     pub caps: bool,
@@ -106,6 +116,12 @@ pub struct BoxPlotStyle {
     pub gloss: f32,
     /// The brightness a picked box gains.
     pub emphasis_brightness: f32,
+    /// A line or dot pattern over the fill and material (#790).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub pattern: Option<crate::FillPattern>,
 }
 
 impl BoxPlotStyle {
@@ -155,6 +171,15 @@ impl BoxPlotStyle {
     /// Sets [`Self::median_color`], for chained construction.
     pub fn with_median_color(mut self, median_color: Color) -> Self {
         self.median_color = median_color;
+        self
+    }
+
+    /// Sets [`Self::median_line_style`], for chained construction (#901).
+    pub fn with_median_line_style(
+        mut self,
+        median_line_style: crate::line::LineStylePreset,
+    ) -> Self {
+        self.median_line_style = median_line_style;
         self
     }
 
@@ -265,6 +290,12 @@ impl BoxPlotStyle {
         self.emphasis_brightness = emphasis_brightness;
         self
     }
+
+    /// Sets [`Self::pattern`], for chained construction.
+    pub fn with_pattern(mut self, pattern: Option<crate::FillPattern>) -> Self {
+        self.pattern = pattern;
+        self
+    }
 }
 
 impl BoxPlotStyle {
@@ -290,6 +321,8 @@ impl BoxPlotStyle {
             outline_color,
             median_width,
             median_color,
+            // Every preset is drawable.
+            median_line_style: _,
             whisker_width,
             whisker_color,
             caps: _,
@@ -308,6 +341,7 @@ impl BoxPlotStyle {
             texture_scale,
             gloss,
             emphasis_brightness,
+            pattern,
         } = self;
         if !material.supported_on_flat_body() {
             return Err(crate::RuleKind::BoxMaterial);
@@ -333,6 +367,7 @@ impl BoxPlotStyle {
             ]
             .into_iter()
             .all(|c| valid_bar_color(c, false))
+            && pattern.as_ref().is_none_or(crate::FillPattern::is_valid)
         {
             Ok(())
         } else {
@@ -351,6 +386,26 @@ pub struct BoxPlotOverride {
     pub color: Option<Color>,
     pub style: Option<BoxPlotStyle>,
     pub labels: Option<BoxPlotLabels>,
+    /// The violin of this box's category, both halves (#796): its outline
+    /// and, when set, its fill (`None` keeps [`Self::color`], then the
+    /// half's own fill). `None` (omitted from JSON) keeps the halves'
+    /// styles, with [`Self::color`] as the fill and [`Self::style`]'s
+    /// outline as the outline when they are set. A series without a violin
+    /// ignores it.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub violin: Option<ViolinStyle>,
+    /// On a numeric position axis (#900), the box's row in the series'
+    /// positions column; [`Self::target`]'s `category_id` is then empty.
+    /// `None` (omitted from JSON) on a categorical axis, where the target
+    /// names the box's category.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub row: Option<u64>,
 }
 
 impl BoxPlotOverride {
@@ -377,6 +432,18 @@ impl BoxPlotOverride {
         self.labels = labels;
         self
     }
+
+    /// Sets [`Self::violin`], for chained construction.
+    pub fn with_violin(mut self, violin: Option<ViolinStyle>) -> Self {
+        self.violin = violin;
+        self
+    }
+
+    /// Sets [`Self::row`], for chained construction.
+    pub fn with_row(mut self, row: Option<u64>) -> Self {
+        self.row = row;
+        self
+    }
 }
 
 impl BoxPlotOverride {
@@ -386,6 +453,8 @@ impl BoxPlotOverride {
             color: None,
             style: None,
             labels: None,
+            violin: None,
+            row: None,
         }
     }
 }
@@ -577,16 +646,42 @@ impl ViolinHalf {
 )]
 #[non_exhaustive]
 pub struct ViolinStyle {
-    /// The fill, opaque; `None` takes the series' colour (or a box
+    /// The fill, alpha allowed (#823); `None` takes the series' colour (or a box
     /// override's, for its category).
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub fill: Option<Color>,
     pub outline: bool,
     pub outline_width: f32,
     pub outline_color: Color,
+    /// A line or dot pattern over the fill (#901), as a box's
+    /// [`BoxPlotStyle::pattern`].
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub pattern: Option<crate::FillPattern>,
 }
 
 impl ViolinStyle {
+    /// The outline is 0 to 8 logical pixels wide in an opaque colour, and
+    /// the fill any alpha (#823).
+    pub(crate) fn validate_rule(&self) -> Result<(), crate::RuleKind> {
+        if !finite_in(self.outline_width, 0.0, 8.0)
+            || !valid_bar_color(self.outline_color, false)
+            || self.fill.is_some_and(|c| !valid_bar_color(c, false))
+        {
+            return Err(crate::RuleKind::ViolinOutline);
+        }
+        if !self
+            .pattern
+            .as_ref()
+            .is_none_or(crate::FillPattern::is_valid)
+        {
+            return Err(crate::RuleKind::ViolinPattern);
+        }
+        Ok(())
+    }
+
     /// The documented default, built without the `helpers` feature: the
     /// value `ViolinStyle::default()` gives where that feature is on.
     #[allow(clippy::new_without_default)]
@@ -615,6 +710,12 @@ impl ViolinStyle {
     /// Sets [`Self::outline_color`], for chained construction.
     pub fn with_outline_color(mut self, outline_color: Color) -> Self {
         self.outline_color = outline_color;
+        self
+    }
+
+    /// Sets [`Self::pattern`], for chained construction (#901).
+    pub fn with_pattern(mut self, pattern: Option<crate::FillPattern>) -> Self {
+        self.pattern = pattern;
         self
     }
 }
@@ -819,7 +920,7 @@ impl BoxPlotSeriesLabels {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct BoxSeries {
-    /// The fill colour of the series' boxes, opaque.
+    /// The fill colour of the series' boxes, alpha allowed (#823).
     pub color: Color,
     /// The look of the boxes and their parts.
     #[cfg_attr(feature = "serde", serde(default = "crate::defaults::box_plot_style"))]
@@ -860,6 +961,26 @@ pub struct BoxSeries {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub points: Option<BoxPoints>,
+    /// The slot of one box along a linear numeric position axis, in data
+    /// units (#900), as [`crate::data_config::RangeBarSeries::slot_width`]:
+    /// the box stands at its row of the positions column, and its violin
+    /// and raw points share the slot. `None` on a categorical axis, where
+    /// the slot is one category, and on a logarithmic one, which takes
+    /// [`Self::slot_decades`].
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub slot_width: Option<f64>,
+    /// The slot of one box along a logarithmic position axis, in decades
+    /// (#900): a box at `x` spans `x·10^(−d/2)..x·10^(d/2)`, so every slot
+    /// is equally wide on screen. A slot given as a ratio `r` of its edges
+    /// is `log10(r)` decades. `None` on any other axis.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub slot_decades: Option<f64>,
 }
 
 impl BoxSeries {
@@ -874,6 +995,8 @@ impl BoxSeries {
             overrides: None,
             violin: None,
             points: None,
+            slot_width: None,
+            slot_decades: None,
         }
     }
 
@@ -916,6 +1039,18 @@ impl BoxSeries {
     /// Sets [`Self::points`], for chained construction.
     pub fn with_points(mut self, points: Option<BoxPoints>) -> Self {
         self.points = points;
+        self
+    }
+
+    /// Sets [`Self::slot_width`], for chained construction.
+    pub fn with_slot_width(mut self, slot_width: Option<f64>) -> Self {
+        self.slot_width = slot_width;
+        self
+    }
+
+    /// Sets [`Self::slot_decades`], for chained construction.
+    pub fn with_slot_decades(mut self, slot_decades: Option<f64>) -> Self {
+        self.slot_decades = slot_decades;
         self
     }
 }
@@ -970,7 +1105,13 @@ impl DataRenderType {
         }
     }
 
+    /// A ternary series' third component column, or `None` for every other
+    /// kind. Without the `ternary` feature (#620) this is `None`: such a
+    /// series is refused (`Config::validate_series`).
     pub fn ternary_c_column(&self) -> Option<&str> {
+        if !cfg!(feature = "ternary") {
+            return None;
+        }
         match self {
             DataRenderType::Ternary(TernarySeries { c_column, .. }) => Some(c_column),
             _ => None,
@@ -978,10 +1119,27 @@ impl DataRenderType {
     }
 
     /// A parallel series' columns, line and colour column (#141), or
-    /// `None` for every other kind.
+    /// `None` for every other kind. Without the `parallel` feature (#620)
+    /// this is `None`: such a series is refused (`Config::validate_series`).
     pub fn parallel(&self) -> Option<&ParallelSeries> {
+        if !cfg!(feature = "parallel") {
+            return None;
+        }
         match self {
             DataRenderType::Parallel(parallel) => Some(parallel),
+            _ => None,
+        }
+    }
+
+    /// The tree series' fields (#646), `None` for every other kind. Without
+    /// the `hierarchy` feature (#620) this is `None`: such a series is
+    /// refused (`Config::validate_series`).
+    pub fn tree(&self) -> Option<&crate::hierarchy::TreeSeries> {
+        if !cfg!(feature = "hierarchy") {
+            return None;
+        }
+        match self {
+            DataRenderType::Tree(tree) => Some(tree),
             _ => None,
         }
     }
@@ -993,6 +1151,28 @@ impl DataRenderType {
             DataRenderType::RgbImage(RgbImageSeries {
                 red, green, blue, ..
             }) => Some([red, green, blue]),
+            _ => None,
+        }
+    }
+
+    /// How many grids an image series draws from: three for an
+    /// [`RgbImage`](DataRenderType::RgbImage), one per channel for a
+    /// [`ChannelImage`](DataRenderType::ChannelImage) (#662), zero for every
+    /// other kind.
+    pub fn image_grid_count(&self) -> usize {
+        match self {
+            DataRenderType::RgbImage(_) => 3,
+            DataRenderType::ChannelImage(image) => image.channels.len(),
+            _ => 0,
+        }
+    }
+
+    /// Grid `k` of an image series (red, green, blue, or the `k`-th
+    /// channel), or `None` past [`Self::image_grid_count`].
+    pub fn image_grid(&self, k: usize) -> Option<&MatrixRef> {
+        match self {
+            DataRenderType::RgbImage(_) => self.rgb_image().and_then(|grids| grids.get(k).copied()),
+            DataRenderType::ChannelImage(image) => image.channels.get(k).map(|c| &c.matrix),
             _ => None,
         }
     }
@@ -1023,31 +1203,49 @@ impl SeriesConfig {
     }
 }
 
-/// The rules one box plot series is held to against the `categories` of its
-/// axis: an opaque colour, a valid style, label decimals `0..=6`, a one-line
-/// value suffix of at most 24 characters, `labels.text` empty or one
-/// one-line string of at most [`MAX_BOX_PLOT_LABEL_CHARS`] characters per
-/// category, a record id, an outlier column id that is not empty when set,
-/// and overrides that name one of the categories and this series, at most
-/// one per box, with an opaque colour and a valid style.
-pub(crate) fn validate_box_plot_series(
+/// The rules one box plot series is held to against the `categories` of a
+/// categorical position axis, or, with `None`, on a numeric one (#900): a
+/// colour (alpha allowed, #823), a valid style, a `slot_width` or
+/// `slot_decades` that is finite and positive when set, label decimals
+/// `0..=6`, a one-line value suffix of at most 24 characters, `labels.text`
+/// one-line strings of at most [`MAX_BOX_PLOT_LABEL_CHARS`] characters
+/// (empty or one per category on a categorical axis; one per row of the
+/// positions column on a numeric one, whose rows are data), a record id,
+/// an outlier column id that is not empty when set, and overrides of this
+/// series, at most one per box, each naming one of the categories or, on a
+/// numeric axis, a `row` with an empty category id, with a colour and a
+/// valid style.
+pub(crate) fn validate_box_series(
     series: &SeriesConfig,
-    categories: &[Category],
+    categories: Option<&[Category]>,
 ) -> Result<(), crate::RuleKind> {
     let Some(boxes) = series.render_type.box_plot() else {
         return Ok(());
     };
-    if !valid_bar_color(boxes.color, true) {
+    if [boxes.slot_width, boxes.slot_decades]
+        .into_iter()
+        .flatten()
+        .any(|w| !(w.is_finite() && w > 0.0))
+    {
+        return Err(crate::RuleKind::BoxPlotSlotWidth);
+    }
+    if !valid_bar_color(boxes.color, false) {
         return Err(crate::RuleKind::BoxColor);
     }
     boxes.style.validate_rule()?;
     if boxes.labels.decimals > 6 || !single_line_within(&boxes.labels.value_suffix, 24) {
         return Err(crate::RuleKind::BoxLabelFormat);
     }
-    if !boxes.labels.text.is_empty() && boxes.labels.text.len() != categories.len() {
-        return Err(crate::RuleKind::BoxLabelTextCount);
-    }
-    validate_value_label_offsets(&boxes.labels.offsets, categories.len())?;
+    let labelled = match categories {
+        Some(categories) => {
+            if !boxes.labels.text.is_empty() && boxes.labels.text.len() != categories.len() {
+                return Err(crate::RuleKind::BoxLabelTextCount);
+            }
+            categories.len()
+        }
+        None => boxes.labels.text.len(),
+    };
+    validate_value_label_offsets(&boxes.labels.offsets, labelled)?;
     if boxes
         .labels
         .text
@@ -1077,13 +1275,7 @@ pub(crate) fn validate_box_plot_series(
             if !half.density_scale.is_finite() || half.density_scale <= 0.0 {
                 return Err(crate::RuleKind::ViolinDensityScale);
             }
-            let style = &half.style;
-            if !finite_in(style.outline_width, 0.0, 8.0)
-                || !valid_bar_color(style.outline_color, false)
-                || style.fill.is_some_and(|c| !valid_bar_color(c, true))
-            {
-                return Err(crate::RuleKind::ViolinOutline);
-            }
+            half.style.validate_rule()?;
         }
     }
     if let Some(points) = &boxes.points {
@@ -1104,17 +1296,28 @@ pub(crate) fn validate_box_plot_series(
     }
     let overrides = boxes.overrides.as_deref().unwrap_or_default();
     for (index, o) in overrides.iter().enumerate() {
+        let names_its_box = match categories {
+            Some(categories) => {
+                o.row.is_none() && categories.iter().any(|c| c.id == o.target.category_id)
+            }
+            None => o.row.is_some() && o.target.category_id.is_empty(),
+        };
         if o.target.series_id != series.series_id
-            || !categories.iter().any(|c| c.id == o.target.category_id)
-            || overrides[..index].iter().any(|e| e.target == o.target)
+            || !names_its_box
+            || overrides[..index]
+                .iter()
+                .any(|e| e.target == o.target && e.row == o.row)
         {
             return Err(crate::RuleKind::BoxOverride);
         }
-        if o.color.is_some_and(|c| !valid_bar_color(c, true)) {
+        if o.color.is_some_and(|c| !valid_bar_color(c, false)) {
             return Err(crate::RuleKind::BoxColor);
         }
         if let Some(style) = &o.style {
             style.validate_rule()?;
+        }
+        if let Some(violin) = &o.violin {
+            violin.validate_rule()?;
         }
     }
     Ok(())
@@ -1128,11 +1331,14 @@ impl crate::config::Config {
     /// group: they stand side by side in series order, laid out by the
     /// layer's `bar_groups` ([`crate::config::Config::bar_groups_of`]), whose mode must be
     /// [`CategoryBarMode::Grouped`] (boxes do not stack). Any number of
-    /// them, drawn against a categorical axis (`bottom_x` for vertical boxes, `left_y`
-    /// for horizontal ones) and a linear numeric value axis, with any
-    /// number of boxes; a layer draws either
+    /// them, drawn against a position axis (`bottom_x` for vertical boxes,
+    /// `left_y` for horizontal ones) and a linear numeric value axis, with
+    /// any number of boxes. The position axis is categorical, with no slot,
+    /// linear numeric, with each series' `slot_width`, or logarithmic, with
+    /// each series' `slot_decades` (#900); on a numeric one the boxes are
+    /// the rows of the positions column. A layer draws either
     /// category bars or box plots. Each series passes
-    /// [`validate_box_plot_series`] against the axis' categories.
+    /// [`validate_box_series`] against the axis' categories, or as rows.
     /// Horizontal boxes cannot sit on an overlay layer, and a polar chart
     /// draws no box plots. Whether the record holds one row per category is
     /// data: the renderer checks it against the pool when it prepares.
@@ -1142,7 +1348,9 @@ impl crate::config::Config {
     ) -> Result<(), crate::RuleKind> {
         use crate::layer::LayerRef;
         let boxes = || series.iter().filter(|s| s.render_type.box_plot().is_some());
-        if boxes().next().is_none() {
+        // Without the `bar` feature `validate_series` has refused every
+        // box plot already (#620).
+        if !cfg!(feature = "bar") || boxes().next().is_none() {
             return Ok(());
         }
         if self.polar().is_some() {
@@ -1186,14 +1394,20 @@ impl crate::config::Config {
             } else {
                 (x_axis, y_axis)
             };
-            let Some(categories) = category_axis.categories.as_deref() else {
-                return Err(crate::RuleKind::BoxPlotsAxis);
-            };
+            let slot = super::range_bars::PositionSlot::of(category_axis)
+                .ok_or(crate::RuleKind::BoxPlotsAxis)?;
             if value_axis.categories.is_some() || value_axis.scale != AxisScale::Linear {
                 return Err(crate::RuleKind::BoxPlotsValueAxis);
             }
             for item in members() {
-                validate_box_plot_series(item, categories)?;
+                validate_box_series(item, category_axis.categories.as_deref())?;
+                let boxes = item.render_type.box_plot();
+                if !slot.fits(
+                    boxes.and_then(|b| b.slot_width),
+                    boxes.and_then(|b| b.slot_decades),
+                ) {
+                    return Err(crate::RuleKind::BoxPlotSlotAxis);
+                }
             }
         }
         Ok(())

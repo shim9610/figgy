@@ -26,6 +26,13 @@ const FIELD_RGB: u32 = 64u;
 const FIELD_MESH: u32 = 128u;
 /// With `FIELD_MESH`: the values are one per triangle, painted flat.
 const FIELD_FACE_VALUES: u32 = 256u;
+/// The cells are turned 45° (#663): `field_lookup` maps a chart point
+/// `(x, d)` to `(x − d/2, x + d/2)` and both lookup coordinates are read on
+/// the x axis (`field_y_axis`).
+const FIELD_DIAGONAL: u32 = 512u;
+/// The heat map draws cell borders, gaps or outlined cells (#827):
+/// `FieldParams.cell` and `cell_px` describe them (`field_cell_style`).
+const FIELD_CELL_STYLE: u32 = 1024u;
 
 /// Everything the field needs that is not already in `Transform` / `Style`.
 ///
@@ -53,9 +60,29 @@ struct FieldParams {
     level_color_count: u32,
     z_min: vec2<f32>,
     z_max: vec2<f32>,
-    /// `(channel stride, 0, 0, 0)`: an image's (`FIELD_RGB`) green and blue
-    /// tables follow the red one `image.x` and `2 · image.x` entries later.
+    /// An image's (`FIELD_RGB`, #139, #662) channel layout: channel `k`'s
+    /// table is `k · image.x` entries into `grid`, `image.z` channels are
+    /// drawn, and `image.w` is 1 where every channel must have a value (an
+    /// RGB image) and 0 where a missing value adds nothing (a channel
+    /// image). Their windows are in `levels`, their colours and gammas in
+    /// `level_colors` (`field_image_color`).
+    /// `image.y` of a hexagonal grid (#692): the lattice check's verdict,
+    /// written on the GPU before the grid is drawn (`hex_lattice_check.wgsl`):
+    /// 0 for uniform coordinate columns, non-zero for a lattice that draws
+    /// and picks nothing.
     image: vec4<u32>,
+    /// With `FIELD_CELL_STYLE` (#827): `(first, gaps along x, gaps along y,
+    /// outlined cells)`. The grid table holds, from entry `first`, the gap
+    /// indices along x, then along y (each in `base`, its own width in
+    /// render pixels as f32 bits in `len`, #922), then the outlined cells
+    /// (`base` = x index, `len` = y index); each list strictly increasing,
+    /// so a fragment binary-searches it.
+    cell: vec4<u32>,
+    /// `(border width, widest gap, outline width, 0)` in render pixels.
+    cell_px: vec4<f32>,
+    /// The border's and the outline's colours, premultiplied.
+    border_color: vec4<f32>,
+    outline_color: vec4<f32>,
 };
 
 @group(2) @binding(0) var<storage, read> field_pool: array<f32>;
@@ -77,9 +104,28 @@ fn field_flag(bit: u32) -> bool {
     return (field.flags & bit) != 0u;
 }
 
+/// The axis the y coordinate column is read on: y (1), or x (0) for a
+/// diagonal field, whose two coordinate columns are positions on x (#663).
+fn field_y_axis() -> u32 {
+    return select(1u, 0u, field_flag(FIELD_DIAGONAL));
+}
+
+/// Value `i` of the column at lane base `base`, in the layout its header
+/// names (`column_lanes.wgsl`, #630).
 fn pool_pair(base: u32, i: u32) -> vec2<f32> {
-    let j = base + i * 2u;
-    return vec2<f32>(field_pool[j], field_pool[j + 1u]);
+    return pool_pair_in(base, field_pool_lanes(base), i);
+}
+
+/// `pool_pair` with the column's lane words already read, so a caller that
+/// reads many values of one column reads its header once.
+fn pool_pair_in(base: u32, lanes: u32, i: u32) -> vec2<f32> {
+    let j = column_value_word(base, lanes, i);
+    return column_value(lanes, field_pool[j], field_pool[j + 1u]);
+}
+
+/// The lane words of the column at lane base `base`, from its header.
+fn field_pool_lanes(base: u32) -> u32 {
+    return bitcast<u32>(field_pool[column_header_word(base)]);
 }
 
 /// `axis_pair_to_t` for whichever axis: 0 = x, 1 = y.
@@ -115,31 +161,31 @@ fn axis_t(pair: vec2<f32>, axis: u32) -> f32 {
 /// `Edges`: boundary k *is* coordinate k. `Centers`: boundary k is the midpoint
 /// of coordinates k-1 and k, with the two outer boundaries mirrored out by the
 /// adjacent half-cell. With one coordinate every boundary collapses onto it.
-fn cell_edge_pair(base: u32, n: u32, k: u32) -> vec2<f32> {
+fn cell_edge_pair(base: u32, lanes: u32, n: u32, k: u32) -> vec2<f32> {
     if (!field_flag(FIELD_CENTERS)) {
-        return pool_pair(base, k);
+        return pool_pair_in(base, lanes, k);
     }
     if (k == 0u) {
-        let c0 = pool_pair(base, 0u);
-        let c1 = pool_pair(base, min(1u, n - 1u));
+        let c0 = pool_pair_in(base, lanes, 0u);
+        let c1 = pool_pair_in(base, lanes, min(1u, n - 1u));
         return add_grid_pairs(c0, scale_grid_pair(subtract_grid_pairs(c0, c1), 0.5));
     }
     if (k >= n) {
-        let last = pool_pair(base, n - 1u);
-        let prev = pool_pair(base, max(n, 2u) - 2u);
+        let last = pool_pair_in(base, lanes, n - 1u);
+        let prev = pool_pair_in(base, lanes, max(n, 2u) - 2u);
         return add_grid_pairs(last, scale_grid_pair(subtract_grid_pairs(last, prev), 0.5));
     }
-    return midpoint_grid_pair(pool_pair(base, k - 1u), pool_pair(base, k));
+    return midpoint_grid_pair(pool_pair_in(base, lanes, k - 1u), pool_pair_in(base, lanes, k));
 }
 
 /// Sample point `i` along one axis — where a z value sits, as opposed to where
 /// its cell ends. `Centers` samples are the coordinates themselves; `Edges`
 /// samples sit at the middle of each cell.
-fn sample_point_pair(base: u32, n: u32, i: u32) -> vec2<f32> {
+fn sample_point_pair(base: u32, lanes: u32, n: u32, i: u32) -> vec2<f32> {
     if (field_flag(FIELD_CENTERS)) {
-        return pool_pair(base, i);
+        return pool_pair_in(base, lanes, i);
     }
-    return midpoint_grid_pair(pool_pair(base, i), pool_pair(base, min(i + 1u, n - 1u)));
+    return midpoint_grid_pair(pool_pair_in(base, lanes, i), pool_pair_in(base, lanes, min(i + 1u, n - 1u)));
 }
 
 /// Which lattice a lookup walks.
@@ -158,12 +204,12 @@ fn lattice_is_samples(lattice: u32) -> bool {
 
 /// Boundary `k` of one lattice along one axis. The lattice picks the pair
 /// and one `axis_t` places it, for the reason `axis_t` gives (#465).
-fn boundary_t(base: u32, n: u32, k: u32, axis: u32, lattice: u32) -> f32 {
+fn boundary_t(base: u32, lanes: u32, n: u32, k: u32, axis: u32, lattice: u32) -> f32 {
     var pair: vec2<f32>;
     if (lattice_is_samples(lattice)) {
-        pair = sample_point_pair(base, n, k);
+        pair = sample_point_pair(base, lanes, n, k);
     } else {
-        pair = cell_edge_pair(base, n, k);
+        pair = cell_edge_pair(base, lanes, n, k);
     }
     return axis_t(pair, axis);
 }
@@ -225,6 +271,9 @@ struct CellSearch {
     a: f32,
     b: f32,
     t: f32,
+    /// The searched column's lane words, read from its header once in
+    /// `locate_begin` (#630).
+    lanes: u32,
     ascending: bool,
     /// False once the search has missed: `t` outside the axis, or a
     /// boundary that is not finite. `locate_end` then reports no hit.
@@ -239,13 +288,16 @@ fn locate_begin(base: u32, n: u32, count: u32, axis: u32, t: f32, lattice: u32) 
     out.a = 0.0;
     out.b = 0.0;
     out.t = t;
+    out.lanes = 0u;
     out.ascending = true;
     out.valid = false;
     if (count == 0u || n == 0u || !f32_is_finite(t)) {
         return out;
     }
-    let first = boundary_t(base, n, 0u, axis, lattice);
-    let last = boundary_t(base, n, count, axis, lattice);
+    let lanes = field_pool_lanes(base);
+    out.lanes = lanes;
+    let first = boundary_t(base, lanes, n, 0u, axis, lattice);
+    let last = boundary_t(base, lanes, n, count, axis, lattice);
     if (!f32_is_finite(first) || !f32_is_finite(last)) {
         return out;
     }
@@ -269,7 +321,7 @@ fn locate_searching(search: CellSearch) -> bool {
 fn locate_step(base: u32, n: u32, axis: u32, lattice: u32, search: CellSearch) -> CellSearch {
     var out = search;
     let mid = search.lo + (search.hi - search.lo) / 2u;
-    let tm = boundary_t(base, n, mid, axis, lattice);
+    let tm = boundary_t(base, search.lanes, n, mid, axis, lattice);
     if (!f32_is_finite(tm)) {
         out.valid = false;
         return out;
@@ -323,9 +375,10 @@ fn locate_end(search: CellSearch) -> CellHit {
 //
 // `GridLayout::Hexagonal`: `n` columns by `m` rows of flat-topped hexagons,
 // the cell of column `c`, row `r` centred at `(x[c], y[r] + (c & 1) · py / 2)`
-// with the uniform pitches `px = x[1] − x[0]`, `py = y[1] − y[0]` (registration
-// checked them). A hexagon is the Voronoi cell of its centre in the
-// lattice's own metric: the regular hexagon scaled to the two pitches, the
+// with the uniform pitches `px = x[1] − x[0]`, `py = y[1] − y[0]` (checked
+// on the GPU when the grid is prepared, `field.image.y` holding the verdict:
+// a non-uniform lattice paints and picks nothing). A hexagon is the Voronoi
+// cell of its centre in the lattice's own metric: the regular hexagon scaled to the two pitches, the
 // metric hexbin binning uses (#259). On a lattice regular in data units
 // (`px = √3 / 2 · py`) it is the data metric up to a uniform scale, so the
 // cell is the host's bin whatever the axes' pixel scales; on any other
@@ -348,10 +401,12 @@ struct HexHit {
 
 /// The lattice's origin and pitches in axis fractions: `(x[0], y[0], px, py)`.
 fn hex_lattice() -> vec4<f32> {
-    let x0 = axis_t(pool_pair(field.x_base, 0u), 0u);
-    let x1 = axis_t(pool_pair(field.x_base, min(1u, max(field.x_len, 1u) - 1u)), 0u);
-    let y0 = axis_t(pool_pair(field.y_base, 0u), 1u);
-    let y1 = axis_t(pool_pair(field.y_base, min(1u, max(field.y_len, 1u) - 1u)), 1u);
+    let x_lanes = field_pool_lanes(field.x_base);
+    let y_lanes = field_pool_lanes(field.y_base);
+    let x0 = axis_t(pool_pair_in(field.x_base, x_lanes, 0u), 0u);
+    let x1 = axis_t(pool_pair_in(field.x_base, x_lanes, min(1u, max(field.x_len, 1u) - 1u)), 0u);
+    let y0 = axis_t(pool_pair_in(field.y_base, y_lanes, 0u), 1u);
+    let y1 = axis_t(pool_pair_in(field.y_base, y_lanes, min(1u, max(field.y_len, 1u) - 1u)), 1u);
     return vec4<f32>(x0, y0, x1 - x0, y1 - y0);
 }
 
@@ -396,8 +451,8 @@ fn hex_cell(t: vec2<f32>) -> HexHit {
     out.row = 0;
     out.hit = false;
     let l = hex_lattice();
-    if (!vec2_f32_is_finite(l.xy) || !vec2_f32_is_finite(l.zw) || l.z == 0.0 || l.w == 0.0
-        || !vec2_f32_is_finite(t)) {
+    if (field.image.y != 0u || !vec2_f32_is_finite(l.xy) || !vec2_f32_is_finite(l.zw)
+        || l.z == 0.0 || l.w == 0.0 || !vec2_f32_is_finite(t)) {
         return out;
     }
     let c0 = i32(round((t.x - l.x) / l.z));
@@ -463,6 +518,12 @@ fn grid_value(c: u32, r: u32) -> GridValue {
 /// `grid_value` read from the table `offset` entries on: an image's green
 /// or blue channel (#139). The cell bounds are the lattice's, the table
 /// entry the channel's.
+///
+/// Read directly, each value with its column's header, rather than through
+/// `grid_column_in` and `grid_column_value`: the contour pick inlines its
+/// cell sample in every step of its walks, and Chromium's SwiftShader took
+/// about ten times as long (86 s against 9 s) to compile the full set's
+/// contour pick when that sample built the two `GridColumnRef` structs.
 fn grid_value_in(c: u32, r: u32, offset: u32) -> GridValue {
     var out: GridValue;
     out.pair = vec2<f32>(0.0, 0.0);
@@ -474,8 +535,49 @@ fn grid_value_in(c: u32, r: u32, offset: u32) -> GridValue {
     if (r >= column.len) {
         return out;
     }
-    let j = column.base + r * 2u;
-    out.pair = vec2<f32>(field_pool[j], field_pool[j + 1u]);
+    out.pair = pool_pair(column.base, r);
+    out.valid = true;
+    return out;
+}
+
+/// One constituent column of the grid, its header read once (#630): a
+/// caller reading several values of the column, such as the two corners of
+/// a bilinear cell, reads them through `grid_column_value`.
+struct GridColumnRef {
+    base: u32,
+    len: u32,
+    lanes: u32,
+    valid: bool,
+};
+
+/// Constituent column `c` of the table `offset` entries on, as
+/// `grid_value_in` addresses it.
+fn grid_column_in(c: u32, offset: u32) -> GridColumnRef {
+    var out: GridColumnRef;
+    out.base = 0u;
+    out.len = 0u;
+    out.lanes = 0u;
+    out.valid = false;
+    if (c >= field.cols) {
+        return out;
+    }
+    let column = grid[c + offset];
+    out.base = column.base;
+    out.len = column.len;
+    out.lanes = field_pool_lanes(column.base);
+    out.valid = true;
+    return out;
+}
+
+/// Value `r` of `column`, as `grid_value_in` reads it.
+fn grid_column_value(column: GridColumnRef, r: u32) -> GridValue {
+    var out: GridValue;
+    out.pair = vec2<f32>(0.0, 0.0);
+    out.valid = false;
+    if (!column.valid || r >= column.len) {
+        return out;
+    }
+    out.pair = pool_pair_in(column.base, column.lanes, r);
     out.valid = true;
     return out;
 }
@@ -593,6 +695,7 @@ fn contour_sample_cells(x: CellHit, y: CellHit) -> ContourSample {
     }
     let c = select(x.index, y.index, columns_are_y);
     let r = select(y.index, x.index, columns_are_y);
+    // Four direct reads, not two `GridColumnRef`s (see `grid_value_in`).
     let p00 = grid_value(c, r);
     let p10 = grid_value(c + 1u, r);
     let p01 = grid_value(c, r + 1u);
@@ -729,8 +832,39 @@ fn field_lookup(t: vec2<f32>, lattice: u32) -> FieldLookup {
     out.t = t;
     out.jac_x = vec2<f32>(transform.pixel_to_ndc.x * 0.5, 0.0);
     out.jac_y = vec2<f32>(0.0, transform.pixel_to_ndc.y * 0.5);
+    if (field_flag(FIELD_DIAGONAL)) {
+        return field_diagonal_lookup(t, out);
+    }
     if (transform.polar_angle.x < 0.5) {
         return out;
     }
     return field_polar_lookup(t, lattice, out);
+}
+
+/// The diagonal lookup (#663). The chart point's x is a position `p` and
+/// its y a distance `d`, both linear (`Config::validate_diagonal_series`);
+/// the cell under it is the one at x `p − d/2` and y `p + d/2`, each as x
+/// axis `t`. On a linear axis that is the point's own x `t` moved by
+/// `d/2` of the x range in panel units, so only `d` is unprojected. A
+/// negative distance (the mirror half) is a miss. Inverted axes need no
+/// case: their swapped bounds make the ranges negative.
+fn field_diagonal_lookup(t: vec2<f32>, base: FieldLookup) -> FieldLookup {
+    var out = base;
+    let range_x = (transform.data_max.x - transform.data_min.x)
+        + (transform.data_max_lo.x - transform.data_min_lo.x);
+    let range_y = (transform.data_max.y - transform.data_min.y)
+        + (transform.data_max_lo.y - transform.data_min_lo.y);
+    let data_t = (t.y - transform.data_to_panel_offset.y) / transform.data_to_panel_scale.y;
+    let d = (transform.data_min.y + transform.data_min_lo.y) + data_t * range_y;
+    // `t` per unit of distance, half on each side.
+    let k = 0.5 * transform.data_to_panel_scale.x / range_x;
+    let half = d * k;
+    out.t = vec2<f32>(t.x - half, t.x + half);
+    out.hit = d >= 0.0 && f32_is_finite(out.t.x) && f32_is_finite(out.t.y);
+    // One pixel along x moves both coordinates alike; along y it moves them
+    // apart by the distance it adds.
+    let dy = base.jac_y.y / transform.data_to_panel_scale.y * range_y * k;
+    out.jac_x = vec2<f32>(base.jac_x.x, base.jac_x.x);
+    out.jac_y = vec2<f32>(-dy, dy);
+    return out;
 }
