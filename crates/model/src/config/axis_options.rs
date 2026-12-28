@@ -383,7 +383,9 @@ pub struct AxisBreak {
     /// lowest piece, which has no cut below, draws the axis' `minor_count`,
     /// and so does a piece whose cut leaves this `None` (the default,
     /// omitted from JSON). Clamped as `minor_count` is; the grid lines
-    /// follow the ticks.
+    /// follow the ticks. On a logarithmic axis, whose minors come from the
+    /// decade, the count only turns the piece's minors on (above 0) or off,
+    /// as `minor_count` does for the lowest piece.
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
