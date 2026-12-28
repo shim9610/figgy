@@ -214,6 +214,10 @@ mod tests {
             crate::data_config::MAX_CONTOUR_LEVELS
         );
 
+        // The field module's WGSL is left out without the field feature (#620).
+        if cfg!(not(feature = "field")) {
+            return;
+        }
         let shader = FIELD_SHADER.source();
         assert!(shader.contains("const CONTOUR_LEVEL_BLOCK_SIZE: u32 = 32u;"));
         assert!(shader.contains("let original = firstTrailingBit(candidates);"));
@@ -640,23 +644,27 @@ mod tests {
             1,
             SlotLanes::PAIRS,
         );
-        let bar_mapped = create_bar_pipeline(
-            &device,
-            None,
-            shaders.bar(),
-            &transform_bgl,
-            &style_bgl,
-            Some(&style_map_bgl),
-            wgpu::TextureFormat::Bgra8Unorm,
-            1,
-            (
-                "vs_envelope_mapped_bars",
-                "figgy mapped bar columnar pipeline",
-            ),
-            SlotLanes::PAIRS,
-        );
+        // The bar module's WGSL is left out without bar and radial (#620).
+        if cfg!(any(feature = "bar", feature = "radial")) {
+            let bar_mapped = create_bar_pipeline(
+                &device,
+                None,
+                shaders.bar(),
+                &transform_bgl,
+                &style_bgl,
+                Some(&style_map_bgl),
+                wgpu::TextureFormat::Bgra8Unorm,
+                1,
+                (
+                    "vs_envelope_mapped_bars",
+                    "figgy mapped bar columnar pipeline",
+                ),
+                SlotLanes::PAIRS,
+            );
+            let _ = bar_mapped;
+        }
 
-        let _ = (mapped, picked, picked_mapped, errorbar_mapped, bar_mapped);
+        let _ = (mapped, picked, picked_mapped, errorbar_mapped);
         let _ = device.poll(wgpu::PollType::Wait {
             submission_index: None,
             timeout: Some(std::time::Duration::from_secs(30)),

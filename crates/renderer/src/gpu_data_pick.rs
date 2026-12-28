@@ -4350,6 +4350,13 @@ mod stream_tests {
 
     #[test]
     fn stream_typed_reducer_keeps_point_and_paint_order_ties_on_gpu() {
+        // The bar and field modules' WGSL is left out without their features (#620).
+        if cfg!(not(all(
+            feature = "field",
+            any(feature = "bar", feature = "radial")
+        ))) {
+            return;
+        }
         let Some((device, queue)) = data_render::shared_device() else {
             return;
         };

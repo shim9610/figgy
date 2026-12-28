@@ -388,7 +388,8 @@ impl PipelinePreparation {
             )
             .await
             .map_err(failure)?;
-            if self.feature == PreparationFeature::Fields {
+            // Without `field` no contour is labelled (#620).
+            if cfg!(feature = "field") && self.feature == PreparationFeature::Fields {
                 #[cfg(target_arch = "wasm32")]
                 crate::init::prewarm_compute_entries_js(
                     &self.device,
@@ -492,7 +493,9 @@ impl PipelinePreparation {
                 )
                 .map_err(failure)?;
         } else {
-            if self.feature == PreparationFeature::Fields {
+            // Only a field's contours are labelled: without the `field`
+            // feature the contour label modules are left out (#620).
+            if cfg!(feature = "field") && self.feature == PreparationFeature::Fields {
                 parts.contour = Some(self.contour_pipelines());
             }
             let layouts = preparation_layouts!(self, parts.contour.as_ref());
@@ -679,7 +682,10 @@ impl Renderer {
                 precise
                     && match feature {
                         PreparationFeature::Basic => {
-                            p.ternary.iter().all(Option::is_some)
+                            // Without `ternary` its entries are never
+                            // created (#620, #644).
+                            (p.ternary.iter().all(Option::is_some)
+                                || cfg!(not(feature = "ternary")))
                                 && self.arc_pipelines.is_some()
                                 && self.errorbar_extent_engine.is_some()
                                 && !self.category_stack_fit_missing()
@@ -687,7 +693,8 @@ impl Renderer {
                         PreparationFeature::Bars => {
                             p.bar_envelope.is_some() || cfg!(not(feature = "bar"))
                         }
-                        _ => self.contour_label_pipelines.is_some(),
+                        // Without `field` no contour is labelled (#620).
+                        _ => self.contour_label_pipelines.is_some() || cfg!(not(feature = "field")),
                     }
             }
             PreparationFeature::Picking => matches!(
@@ -701,7 +708,11 @@ impl Renderer {
             PreparationFeature::Radial => p.radial.is_some(),
             PreparationFeature::Meshes => {
                 self.ink_mask_pipeline.is_some()
-                    && p.surface.iter().all(Option::is_some)
+                    // The grid floor contours are a field's (#620).
+                    && data_render::surface_mesh::SurfacePass::ALL.into_iter().all(|pass| {
+                        p.surface[pass as usize].is_some()
+                            || (pass.on_floor() && cfg!(not(feature = "field")))
+                    })
                     && p.tri_surface.iter().all(Option::is_some)
                     && p.view3d.iter().all(Option::is_some)
                     && p.ternary_region.iter().all(Option::is_some)
