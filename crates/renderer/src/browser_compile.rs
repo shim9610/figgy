@@ -462,6 +462,9 @@ struct QueueState {
     /// compiles once the page has been idle long enough
     /// ([`crate::compile_schedule::BACKGROUND_IDLE_MS`]).
     idle_timer: bool,
+    /// Screen and export frames begun so far: the idle timer releases the
+    /// held compiles only if none began while it waited for the GPU.
+    frames: u64,
 }
 
 /// A promise and the function that resolves it.
@@ -554,6 +557,7 @@ impl CompileQueue {
             descriptors: Vec::new(),
             changed: ChangeSignal::new(),
             idle_timer: false,
+            frames: 0,
         })));
         // The listener holds the queue weakly: a renderer dropped before
         // its device is lost is not kept alive by it.
@@ -901,7 +905,11 @@ impl CompileQueue {
                                 .map_err(error)
                         })
                     };
-                    state.borrow_mut().idle_timer = true;
+                    let frames = {
+                        let mut state = state.borrow_mut();
+                        state.idle_timer = true;
+                        state.frames
+                    };
                     let queue = std::rc::Rc::downgrade(&state);
                     wasm_bindgen_futures::spawn_local(async move {
                         if let Ok(done) = done {
@@ -914,14 +922,16 @@ impl CompileQueue {
                         let Some(state) = queue.upgrade() else {
                             return;
                         };
-                        state.borrow_mut().idle_timer = false;
-                        let left = state
-                            .borrow()
-                            .schedule
-                            .background_held_for(js_sys::Date::now());
+                        let (drawn, left) = {
+                            let mut state = state.borrow_mut();
+                            state.idle_timer = false;
+                            let left = state.schedule.background_held_for(js_sys::Date::now());
+                            (state.frames != frames, left)
+                        };
                         match left {
-                            // A frame was drawn while the GPU finished.
-                            Some(left) if left > 0.0 => {
+                            // A frame began while the GPU finished: wait for
+                            // its hold, then for its GPU work in turn.
+                            Some(left) if drawn => {
                                 CompileQueue(state).arm_idle_timer(left);
                             }
                             _ => {
@@ -1026,6 +1036,7 @@ impl CompileQueue {
         let mut state = self.0.borrow_mut();
         state.schedule.begin_frame();
         state.schedule.hold_background(js_sys::Date::now());
+        state.frames = state.frames.wrapping_add(1);
     }
 
     /// The current frame needs the pipelines of `set` labelled `label`.
