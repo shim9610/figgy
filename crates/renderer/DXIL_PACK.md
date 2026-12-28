@@ -5,7 +5,7 @@ On DX12, wgpu turns every figgy shader from WGSL into HLSL and then into DXIL ea
 ## Workflow
 
 1. **Record.** Build with figgy-renderer's `dxil-pack` feature and call `figgy_renderer::dxil_sources(|| { ... })` around code that creates a renderer, prepares the groups the app uses (`begin_preparation(..)` and `compile_blocking`) and draws or exports the charts it ships. Write the returned bytes to a file. Only modules and pipelines created on the calling thread inside the closure are recorded. The HLSL comes from figgy's own descriptors, so any backend can record, but record on DX12 (WARP will do) for a complete pack: there figgy zeroes the workgroup memory of some pick shaders itself (`FIGGY_EXPLICIT_WORKGROUP_ZERO`), so those stages differ from the ones another backend creates and would miss.
-2. **Compile.** `figgy-dxil build app.dxilsrc -o app.dxilpack [--dxc <path>]` (crate `figgy-dxil`) runs DXC as an external program, Windows or Linux build, and writes the pack.
+2. **Compile.** `figgy-dxil build app.dxilsrc -o app.dxilpack [--dxc <path>]` (crate `figgy-dxil`) runs DXC as an external program, Windows or Linux build, and writes the pack. A machine with the Windows SDK already has DXC (`dxc.exe` beside `dxil.dll` in the SDK's `bin\<version>\x64`); otherwise take a release from github.com/microsoft/DirectXShaderCompiler.
 3. **Ship.** The app embeds the pack (`include_bytes!`) or reads it once and leaks it, and builds its renderers from `RendererDevice::...with_dxil_pack(pack)`. figgy reads it in place and never copies it.
 
 ```rust,ignore
@@ -87,6 +87,15 @@ A first start with and without a pack, measured by `tests/dxil_pack.rs`'s `first
 | first start, round 1 | 18.8 s | 1.07 s |
 | first start, round 2 | 19.0 s | 1.08 s |
 
-The pack held the 236 stages that run recorded (1.9 MB); all 288 lookups were found, none refused. `figgy-dxil build` with one DXC job took 18.6 s for the same stages, so DXC's step is nearly all of a first start there, and the pack removes it. What is left is wgpu's own work and D3D12's pipeline creation; WARP turns DXIL into machine code when a pipeline first draws, so that step is not in these numbers. On a hardware GPU the driver's step runs at pipeline creation on the first start and comes from the driver's own disk cache after that, while wgpu's DXC step runs on every start: that step is what a pack saves on each start.
+The pack held the 236 stages that run recorded (1.9 MB); all 288 lookups were found, none refused. `figgy-dxil build` with one DXC job took 18.6 s for the same stages, so DXC's step is nearly all of a first start there, and the pack removes it. What is left is wgpu's own work and D3D12's pipeline creation; WARP turns DXIL into machine code when a pipeline first draws, so that step is not in these numbers.
+
+The same test on an NVIDIA RTX 4070 Ti (native DX12, driver 32.0.16.1714, DXC 1.8 from the Windows SDK 26100), each run a new process:
+
+| | without a pack | with the pack |
+| --- | ---: | ---: |
+| first run on the machine | 14.3 s | 6.08 s |
+| later runs | 14.2 to 14.4 s | 0.38 to 0.40 s |
+
+Again 288 lookups found, none missing or refused; building that pack (236 stages, 1.88 MB) took about 17 s. Without a pack every start pays wgpu's DXC step, and the driver's cache does not shorten it. With a pack the first run on a machine still pays the driver's step from DXIL to machine code (2.3 times faster than without), and later runs take it from the driver's disk cache (about 37 times faster).
 
 The FXC column was measured before and after #974's shader fixes; its totals barely moved. The driver's own step from DXIL to machine code is not saved; desktop drivers cache it themselves.
