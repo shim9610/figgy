@@ -326,17 +326,18 @@ def web(args, kinds, report):
                 result["process_memory"] = memory
                 runs.append(result)
                 if result.get("error"):
-                    print(f"  the page failed: {result['error']}", flush=True)
-                    break
+                    report["web"][kind] = runs
+                    raise RuntimeError(f"the {kind} page failed: {result['error']}")
             report["web"][kind] = runs
     finally:
         server.shutdown()
 
 
 def web_table(kind, runs):
-    good = [r for r in runs if r.get("views")]
+    good = [r for r in runs if r.get("views") and not r.get("error")]
+    failed = [r["error"] for r in runs if r.get("error")]
     if not good:
-        return f"### Browser, {kind}\n\nFailed: {runs[0].get('error')}\n"
+        return f"### Browser, {kind}\n\nFailed: {'; '.join(failed)}\n"
     adapter = good[0].get("adapter") or {}
 
     def med(view, key):
@@ -366,6 +367,7 @@ def web_table(kind, runs):
             f"{mem['wasm_memory_bytes'] / 2**20:.1f} MiB, figgy GPU {gpu.get('total_bytes', 0) / 2**20:.1f} MiB "
             f"(pool {pool / 2**20:.1f} MiB); "
             f"browser processes peak {pm / 2**30:.2f} GiB in all, largest one {one / 2**30:.2f} GiB.", ""]
+    out += [f"A run failed and is left out: {e}" for e in failed]
     return "\n".join(out)
 
 
