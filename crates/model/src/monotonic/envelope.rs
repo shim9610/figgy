@@ -818,12 +818,20 @@ fn halve<'s, T: MonotonicElement>(
         return Ok(((left, frames.clone()), (right, frames)));
     }
     // One channel: split its frames at the start of the column holding the
-    // left share's end.
+    // left share's end, or of the next column when that one began before
+    // the share (a run that starts mid-column).
     let target = frames.start + frames.len() / threads * left_threads;
+    let total = run_base + run.frames();
+    let start_of = |c: usize| {
+        grid.column_start(c, total)
+            .checked_sub(run_base)
+            .filter(|&mid| mid > frames.start)
+            .map(|mid| (c, mid))
+    };
     let mid = grid
         .column(run_base + target)
-        .map(|c| (c, grid.column_start(c, run_base + run.frames()) - run_base));
-    let Some((c, mid)) = mid.filter(|&(_, mid)| mid > frames.start && mid < frames.end) else {
+        .and_then(|c| start_of(c).or_else(|| start_of(c + 1)));
+    let Some((c, mid)) = mid.filter(|&(_, mid)| mid < frames.end) else {
         return Err((part, frames));
     };
     let Some(at) = (c + 1)
