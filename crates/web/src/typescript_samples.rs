@@ -677,6 +677,305 @@ fn samples() -> Vec<(String, &'static str, Value)> {
                     .with_max_bits(Some(2.0)),
             ),
         );
+        bio_sample(
+            "oncoprint",
+            "FiggyBioOncoprint",
+            to_value(
+                &bio::Oncoprint::new(
+                    "sample",
+                    "gene",
+                    "alteration",
+                    vec!["S1".into(), "S2".into()],
+                    vec!["TP53".into()],
+                )
+                .with_orders(Some(vec![1, 0]), None)
+                .with_bars(
+                    Some(bio::MarginBars::new("sample.index", "sample.count")),
+                    Some(bio::MarginBars::new("gene.index", "gene.percent").with_title("%")),
+                ),
+            ),
+        );
+        bio_sample(
+            "upset",
+            "FiggyBioUpSet",
+            to_value(
+                &bio::UpSet::new(
+                    "position",
+                    "size",
+                    "column",
+                    "set",
+                    "member",
+                    vec!["A".into(), "B".into()],
+                )
+                .with_connectors("link.x", "link.y")
+                .with_set_sizes(Some(bio::MarginBars::new("set.row", "set.size"))),
+            ),
+        );
+        bio_sample(
+            "dotplot",
+            "FiggyBioDotPlot",
+            to_value(
+                &bio::DotPlot::new(
+                    "gene",
+                    "group",
+                    "fraction",
+                    "mean",
+                    vec!["CD3E".into()],
+                    vec!["T".into()],
+                )
+                .with_key(Some(bio::SizeKey {
+                    column: "key.column".into(),
+                    row: "key.row".into(),
+                    fraction: "key.fraction".into(),
+                    labels: vec!["50%".into()],
+                })),
+            ),
+        );
+        bio_sample(
+            "heatmap",
+            "FiggyBioClusteredHeatmap",
+            to_value(
+                &bio::ClusteredHeatmap::new("z", vec!["G1".into()], vec!["S1".into()])
+                    .with_trees(
+                        Some(bio::Clustering {
+                            tree: "gene.tree".into(),
+                            height: "gene.height".into(),
+                            leaves: vec![0],
+                        }),
+                        None,
+                    )
+                    .with_strips(vec![bio::SampleStrip {
+                        sample: "strip.sample".into(),
+                        row: "strip.row".into(),
+                        class: "strip.class".into(),
+                        classes: classes(),
+                    }]),
+            ),
+        );
+        bio_sample(
+            "msa",
+            "FiggyBioMsa",
+            to_value(
+                &bio::Msa::new("residues", vec!["seq1".into()])
+                    .with_conservation("position", "score"),
+            ),
+        );
+        let genome = || {
+            renderer::genomic::GenomicAxis::new(vec![
+                renderer::genomic::GenomicSegment::new("chr1", 2.0e6),
+                renderer::genomic::GenomicSegment::new("chr2", 1.0e6),
+            ])
+        };
+        bio_sample(
+            "genome_tracks",
+            "FiggyBioGenomeTracks",
+            to_value(
+                &bio::GenomeTracks::new(genome(), 0, 1.0e5, 3.0e5)
+                    .with_genes(Some(
+                        bio::GeneModels::new("lane", "start", "end", "seg").with_introns(Some(
+                            bio::GenomicXy::new("intron.x", "intron.y", "intron.seg"),
+                        )),
+                    ))
+                    .with_coverage(vec![
+                        bio::CoverageTrack::new(
+                            "Control",
+                            renderer::Color::BLACK,
+                            "cov.x",
+                            "cov.depth",
+                            "cov.seg",
+                        )
+                        .with_junctions(Some(bio::Junctions {
+                            donor: "jx.donor".into(),
+                            acceptor: "jx.acceptor".into(),
+                            count: "jx.count".into(),
+                            base: "jx.base".into(),
+                            segment: "jx.seg".into(),
+                        })),
+                    ])
+                    .with_genes_below(true),
+            ),
+        );
+        bio_sample(
+            "karyotype",
+            "FiggyBioKaryotype",
+            to_value(
+                &bio::Karyotype::new(
+                    vec!["1".into()],
+                    bio::ClassPolygons::new(
+                        "band.x",
+                        "band.y",
+                        "band.stain",
+                        bio::cytoband_stains(),
+                    ),
+                )
+                .with_outlines(Some(("chrom.x".into(), "chrom.y".into()))),
+            ),
+        );
+        let links = || {
+            bio::Links::new(
+                bio::LinkEnd::new("a0", "a1", "aseg").with_lane(Some("alane".into())),
+                bio::LinkEnd::new("b0", "b1", "bseg"),
+            )
+            .with_classes(Some("class".into()), classes())
+        };
+        let intervals = || {
+            bio::Intervals::new("chr.start", "chr.end", "chr.seg", "chr.lane")
+                .with_classes(Some("chr.class".into()), classes())
+        };
+        bio_sample(
+            "linear_synteny",
+            "FiggyBioLinearSynteny",
+            to_value(&bio::LinearSynteny::new(genome(), intervals(), links())),
+        );
+        bio_sample(
+            "genome_dot_plot",
+            "FiggyBioGenomeDotPlot",
+            to_value(&bio::GenomeDotPlot::new(
+                genome(),
+                genome(),
+                "x",
+                "y",
+                "xs",
+                "ys",
+            )),
+        );
+        bio_sample(
+            "circos",
+            "FiggyBioCircos",
+            to_value(
+                &bio::Circos::new(genome(), intervals())
+                    .with_rings(vec![
+                        bio::CircosRing::new(bio::RingKind::Points {
+                            position: "bin.x".into(),
+                            value: "bin.v".into(),
+                            segment: "bin.seg".into(),
+                            color: renderer::Color::BLACK,
+                            stops: None,
+                        })
+                        .with_range(Some((-1.0, 1.0))),
+                        bio::CircosRing::new(bio::RingKind::Intervals(intervals())),
+                    ])
+                    .with_links(Some(links())),
+            ),
+        );
+        bio_sample(
+            "hic_map",
+            "FiggyBioHicMap",
+            to_value(
+                &bio::HicMap::new(
+                    "position",
+                    renderer::data_config::MatrixRef::columns_are_x(vec!["c0".to_string()]),
+                )
+                .with_distance(Some(1.0)),
+            ),
+        );
+        let channel = |column: &str, color| {
+            renderer::data_config::ImageChannel::new(
+                renderer::data_config::MatrixRef::columns_are_x(vec![column.to_string()]),
+                color,
+                [0.0, 4000.0],
+            )
+        };
+        bio_sample(
+            "fluorescence_image",
+            "FiggyBioFluorescenceImage",
+            to_value(
+                &bio::FluorescenceImage::new(
+                    "px",
+                    "py",
+                    vec![
+                        channel("dapi", c(40, 90, 255)),
+                        channel("gfp", c(40, 220, 60)),
+                    ],
+                )
+                .with_title("Cells"),
+            ),
+        );
+        bio_sample(
+            "spatial_omics",
+            "FiggyBioSpatialOmics",
+            to_value(
+                &bio::SpatialOmics::new()
+                    .with_cells(
+                        Some(bio::ClassPolygons::new(
+                            "cell.x",
+                            "cell.y",
+                            "cell.class",
+                            classes(),
+                        )),
+                        Some(0.4),
+                    )
+                    .with_transcripts(Some(bio::ClassPoints {
+                        x: "tx.x".into(),
+                        y: "tx.y".into(),
+                        class: "tx.gene".into(),
+                        classes: classes(),
+                    }))
+                    .with_window(Some(((0.0, 100.0), (0.0, 80.0)))),
+            ),
+        );
+        bio_sample(
+            "trajectory",
+            "FiggyBioTrajectory",
+            to_value(
+                &bio::Trajectory::new("ux", "uy", "time")
+                    .with_curves(
+                        Some(("path.x".into(), "path.y".into())),
+                        vec![bio::Arrowhead {
+                            from: (0.0, 0.0),
+                            to: (1.0, 1.0),
+                        }],
+                    )
+                    .with_nodes(name()),
+            ),
+        );
+        bio_sample(
+            "pseudotime_trends",
+            "FiggyBioPseudotimeTrends",
+            to_value(
+                &bio::PseudotimeTrends::new(vec![
+                    bio::GeneTrend::new("SOX2", c(200, 60, 45), "grid", "sox2.fit")
+                        .with_cells("time", "sox2"),
+                ])
+                .with_branches(name()),
+            ),
+        );
+        bio_sample(
+            "phylogeny",
+            "FiggyBioPhylogeny",
+            to_value(
+                &bio::Phylogeny::new("tree", "depth", vec!["a".into(), "b".into()])
+                    .with_classes(
+                        Some("node.class".into()),
+                        Some("tip.class".into()),
+                        classes(),
+                    )
+                    .with_bars(Some(bio::TipBars {
+                        slot: "tip.slot".into(),
+                        value: "tip.count".into(),
+                        title: "Mutations".into(),
+                    }))
+                    .with_circular(true),
+            ),
+        );
+        bio_sample(
+            "pathway_network",
+            "FiggyBioPathwayNetwork",
+            to_value(
+                &bio::PathwayNetwork::new(
+                    "node.x",
+                    "node.y",
+                    vec![bio::EdgeGroup::new(
+                        "activates",
+                        "edge.from",
+                        "edge.to",
+                        renderer::EdgeHead::Arrow,
+                    )],
+                )
+                .with_color(Some("node.lfc".into()), "log2 fold change")
+                .with_names(name()),
+            ),
+        );
     }
     out
 }
