@@ -1,0 +1,59 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Plotly.js web bench</title>
+<div id="chart" style="width:1200px;height:700px"></div>
+<script src="../lib/plotly/plotly.min.js"></script>
+<script type="module">
+// Plotly.js as its docs recommend for large data: a WebGL trace
+// (`scattergl`, lines) fed typed arrays. Each frame is timed until the
+// promise resolves and the WebGL canvas has finished drawing (a one-pixel
+// readPixels waits for the GPU).
+import { params, makeData, viewAt, stats, jsHeapMiB, run } from "./common.js";
+
+const { n, dtype, frames, draw } = params();
+run(async () => {
+  const data = makeData(n, dtype);
+  const el = document.getElementById("chart");
+  const layout = {
+    width: 1200, height: 700, showlegend: false,
+    xaxis: { range: [data.xMin, data.xMax] },
+    yaxis: { range: [data.yMin, data.yMax] },
+  };
+  const config = { staticPlot: false, responsive: false };
+  const fence = () => {
+    for (const canvas of el.querySelectorAll("canvas")) {
+      const gl = canvas.getContext("webgl2") || canvas.getContext("webgl");
+      if (gl) gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    }
+  };
+  const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
+  const heapBefore = jsHeapMiB();
+
+  const t0 = performance.now();
+  await Plotly.newPlot(el, [{
+    type: "scattergl", mode: "lines", x: data.x, y: data.y, line: { width: 1 },
+  }], layout, config);
+  const t2 = performance.now();
+  await nextFrame();
+  fence();
+  const t5 = performance.now();
+  const upload = {
+    library: "plotly", n, dtype,
+    upload_cpu_ms: t2 - t0,
+    handoff_to_frame_ms: t5 - t0,
+    js_heap_mib_before: heapBefore,
+  };
+  if (!draw) return { ...upload, js_heap_mib_end: jsHeapMiB() };
+
+  const frameMs = [];
+  for (let k = 0; k < frames; k++) {
+    const [lo, hi] = viewAt(k, frames, data.xMin, data.xMax);
+    const a = performance.now();
+    await Plotly.relayout(el, { "xaxis.range": [lo, hi] });
+    await nextFrame();
+    fence();
+    frameMs.push(performance.now() - a);
+  }
+  return { ...upload, frame_ms: stats(frameMs), js_heap_mib_end: jsHeapMiB() };
+});
+</script>

@@ -22,6 +22,15 @@ and `--draw 0` (upload only, for a software adapter). Environment:
 without a GPU: `--enable-unsafe-swiftshader --ignore-gpu-blocklist` under
 `xvfb-run -a` with `BENCH_HEADLESS=0`), `BENCH_VERBOSE=1` (page console).
 
+Comparison pages: `node ci/web_bench/fetch_libs.cjs` fetches the latest
+Plotly.js (`plotly.js-dist-min`) and ChartGPU (`chartgpu`) from npm into
+`target/web-bench/lib` (or pass `name@version`), then
+`run.cjs --pages figgy,chartgpu,plotly`. Plotly draws a `scattergl` line
+trace and ChartGPU a line series from column typed arrays with its default
+sampling and LOD, each as its own docs recommend for large data; compare
+the "upload to first frame" column, which counts what a library defers
+from the handoff to its first drawn frame.
+
 A case is `pages/<page>.html?n=&dtype=&variant=&frames=&draw=`. The data
 (`makeData`), the pan/zoom path (`viewAt`) and the result keys come from
 `pages/common.js`, so a page for another library (Plotly.js, ChartGPU)

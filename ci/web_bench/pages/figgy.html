@@ -72,6 +72,9 @@ run(async () => {
   return {
     ...upload,
     first_frame_ms: t5 - t4,
+    // The upload and the first frame together: the figure every page
+    // reports, whatever a library does at handoff and what it defers.
+    handoff_to_frame_ms: (t3 - t0) + (t5 - t4),
     frame_ms: stats(frameMs),
     wasm_mib_end: wasmMiB(),
     js_heap_mib_end: jsHeapMiB(),

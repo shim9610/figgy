@@ -2,7 +2,8 @@
 //
 //   node ci/web_bench/run.cjs [--variants before,after] [--pages figgy]
 //        [--sizes 1e6,1e7,5e7] [--dtypes f32,f64] [--reps 3]
-//        [--frames 40] [--draw 1] [--out target/web-bench/results.json]
+//        [--frames 40] [--draw 1] [--timeout <s per case>]
+//        [--out target/web-bench/results.json]
 //
 // Variants are the builds under target/web-bench/v (build.cjs). Every case
 // runs in a fresh browser, so wasm memory is per case and a lost GPU
@@ -27,6 +28,9 @@ const opt = { variants: null, pages: "figgy", sizes: "1e6,1e7,5e7", dtypes: "f32
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i += 2) opt[argv[i].replace(/^--/, "")] = argv[i + 1];
 const variants = opt.variants ? opt.variants.split(",") : fs.readdirSync(path.join(benchDir, "v")).sort().reverse();
+// figgy pages run every build; another library's page runs once, its
+// version from fetch_libs.cjs.
+const pageVariants = (name) => (name === "figgy" ? variants : ["npm"]);
 const pages = opt.pages.split(",");
 const sizes = opt.sizes.split(",").map(Number);
 const dtypes = opt.dtypes.split(",");
@@ -35,7 +39,7 @@ const reps = Number(opt.reps);
 const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".json": "application/json" };
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(new URL(req.url, "http://x").pathname);
-  const file = url.startsWith("/v/") ? path.join(benchDir, url) : path.join(here, "pages", url);
+  const file = url.startsWith("/v/") || url.startsWith("/lib/") ? path.join(benchDir, url) : path.join(here, "pages", url);
   fs.readFile(file, (err, body) => {
     if (err) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { "content-type": types[path.extname(file)] || "application/octet-stream", "cache-control": "no-store" });
@@ -57,6 +61,7 @@ const server = http.createServer((req, res) => {
   for (const v of variants) {
     try { meta.builds[v] = JSON.parse(fs.readFileSync(path.join(benchDir, "v", v, "build.json"), "utf8")); } catch {}
   }
+  try { meta.libs = JSON.parse(fs.readFileSync(path.join(benchDir, "lib", "versions.json"), "utf8")); } catch {}
   {
     const page = await browser.newPage();
     await page.goto(`${base}/common.js`);
@@ -71,13 +76,13 @@ const server = http.createServer((req, res) => {
   }
   console.error(JSON.stringify(meta));
   for (const name of pages) for (const dtype of dtypes) for (const n of sizes) for (let rep = 0; rep < reps; rep++) {
-    for (const variant of (rep % 2 ? [...variants].reverse() : variants)) {
+    for (const variant of (rep % 2 ? [...pageVariants(name)].reverse() : pageVariants(name))) {
       const caseBrowser = await launch();
       const page = await caseBrowser.newPage();
       const logs = [];
       page.on("console", (m) => { if (m.type() === "error" || process.env.BENCH_VERBOSE) logs.push(m.text()); });
       page.on("pageerror", (e) => logs.push(String(e)));
-      const timeout = 120000 + n / 1e3 * 40;
+      const timeout = opt.timeout ? Number(opt.timeout) * 1000 : 120000 + n / 1e3 * 40;
       let result;
       try {
         await page.goto(`${base}/${name}.html?n=${n}&dtype=${dtype}&variant=${variant}&frames=${opt.frames}&draw=${opt.draw === "0" ? 0 : 1}`);
@@ -98,15 +103,15 @@ const server = http.createServer((req, res) => {
 
   const med = (xs) => { const s = xs.filter((x) => typeof x === "number").sort((a, b) => a - b); return s.length ? s[(s.length - 1) >> 1] : NaN; };
   const f = (x, d = 0) => Number.isFinite(x) ? x.toFixed(d) : "-";
-  console.log(`browser ${meta.browser}, adapter ${JSON.stringify(meta.adapter)}`);
-  console.log("| page | variant | dtype | n | upload CPU ms | upload+GPU ms | ns/value | first frame ms | pan/zoom median ms | p90 ms | wasm MiB before→after | errors |");
-  console.log("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|");
-  for (const name of pages) for (const dtype of dtypes) for (const n of sizes) for (const variant of variants) {
+  console.log(`browser ${meta.browser}, adapter ${JSON.stringify(meta.adapter)}, libs ${JSON.stringify(meta.libs ?? {})}`);
+  console.log("| page | variant | dtype | n | upload CPU ms | upload+GPU ms | ns/value | first frame ms | upload to first frame ms | pan/zoom median ms | p90 ms | wasm MiB before→after | JS heap MiB end | errors |");
+  console.log("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---|");
+  for (const name of pages) for (const dtype of dtypes) for (const n of sizes) for (const variant of pageVariants(name)) {
     const rs = results.filter((r) => r.page === name && r.dtype === dtype && r.n === n && r.variant === variant);
     const ok = rs.filter((r) => !r.error);
     const errs = rs.filter((r) => r.error).map((r) => r.error.slice(0, 80));
     const cpu = med(ok.map((r) => r.upload_cpu_ms));
-    console.log(`| ${name} | ${variant} | ${dtype} | ${n.toExponential(0)} | ${f(cpu)} | ${f(med(ok.map((r) => r.upload_total_ms)))} | ${f(cpu * 1e6 / (2 * n), 1)} | ${f(med(ok.map((r) => r.first_frame_ms)))} | ${f(med(ok.map((r) => r.frame_ms?.median)), 1)} | ${f(med(ok.map((r) => r.frame_ms?.p90)), 1)} | ${f(med(ok.map((r) => r.wasm_mib_before)), 1)}→${f(med(ok.map((r) => r.wasm_mib_end)), 1)} | ${[...new Set(errs)].join("; ")} |`);
+    console.log(`| ${name} | ${variant} | ${dtype} | ${n.toExponential(0)} | ${f(cpu)} | ${f(med(ok.map((r) => r.upload_total_ms)))} | ${f(cpu * 1e6 / (2 * n), 1)} | ${f(med(ok.map((r) => r.first_frame_ms)))} | ${f(med(ok.map((r) => r.handoff_to_frame_ms)))} | ${f(med(ok.map((r) => r.frame_ms?.median)), 1)} | ${f(med(ok.map((r) => r.frame_ms?.p90)), 1)} | ${f(med(ok.map((r) => r.wasm_mib_before)), 1)}→${f(med(ok.map((r) => r.wasm_mib_end)), 1)} | ${f(med(ok.map((r) => r.js_heap_mib_end)))} | ${[...new Set(errs)].join("; ")} |`);
   }
   console.log(`results: ${opt.out}`);
 })().catch((e) => { console.error(e); process.exit(1); });
