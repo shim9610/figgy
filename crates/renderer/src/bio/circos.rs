@@ -200,10 +200,12 @@ fn ring_series(
     ring: &CircosRing,
     id: &str,
 ) -> Result<((f64, f64), SeriesConfig, Option<ColorMap>)> {
+    // The value column is checked whether or not the host gave a range.
     let own = |value: &ColumnId| -> Result<(f64, f64)> {
+        let found = facts(r, value)?.range;
         Ok(match ring.range {
             Some(range) => range,
-            None => super::padded(facts(r, value)?.range, 0.05, (0.0, 1.0)),
+            None => super::padded(found, 0.05, (0.0, 1.0)),
         })
     };
     Ok(match &ring.kind {

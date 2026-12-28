@@ -563,6 +563,20 @@ fn phylogeny_lines_tracks_up_with_tips() {
     round_trips("phylogeny_circular", &built);
     let tiny = circular.build(&r, 320, 240).unwrap();
     small(&mut r, "phylogeny_circular", tiny);
+    // Circular, with tip classes only: no strip, so no legend.
+    let circular = bio::Phylogeny::new(
+        "tree",
+        "tree.depth",
+        (0..32).map(|t| format!("tip {t}")).collect(),
+    )
+    .with_classes(None, Some("tip.class".into()), clusters())
+    .with_circular(true)
+    .build(&r, 600, 600)
+    .unwrap();
+    assert!(
+        !circular.0.config().legend.visible,
+        "no swatches for a strip it does not draw"
+    );
 }
 
 /// A ring of 24 nodes with three kinds of edges; a pick answers a node.

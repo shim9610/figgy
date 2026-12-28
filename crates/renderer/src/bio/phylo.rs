@@ -297,7 +297,9 @@ impl Phylogeny {
                 ));
             }
         }
-        let legend = self.node_class.is_some() || self.tip_class.is_some();
+        // The circular layout draws no tip strip, so tip classes alone
+        // give it no legend.
+        let legend = self.node_class.is_some() || (self.tip_class.is_some() && !self.circular);
         if legend {
             for class in &self.classes {
                 chart = chart.with_legend_swatch(&class.label, class.color);

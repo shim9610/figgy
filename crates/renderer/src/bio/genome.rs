@@ -240,7 +240,14 @@ impl GenomeTracks {
         let mut panels: Vec<Panel> = Vec::with_capacity(self.coverage.len() + 1);
         let genes = match &self.genes {
             Some(genes) => {
-                check(r, [genes.start.as_str(), genes.segment.as_str()])?;
+                check(
+                    r,
+                    [
+                        genes.start.as_str(),
+                        genes.end.as_str(),
+                        genes.segment.as_str(),
+                    ],
+                )?;
                 let lanes = facts(r, &genes.lane)?
                     .range
                     .map_or(0.0, |(_, hi)| hi.max(0.0));
@@ -301,6 +308,16 @@ impl GenomeTracks {
         } else {
             0.0
         };
+        // Too many panels for the height leave a plot with no room: refuse
+        // it rather than draw empty panels. The host gives a taller chart
+        // or fewer tracks.
+        let short = |plot: f64| plot < 8.0;
+        if (coverage_count > 0.0 && short(coverage_plot)) || (lanes.is_some() && short(gene_plot)) {
+            return Err(crate::FiggyError::InvalidConfig {
+                field: "bio.genome_tracks",
+                kind: crate::RuleKind::BioChartWindow,
+            });
+        }
         let last = panels.len() - 1;
         let mut top = 0.0f64;
         let mut main: Option<Chart> = None;

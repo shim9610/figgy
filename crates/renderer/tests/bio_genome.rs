@@ -290,6 +290,45 @@ fn genome_tracks_stack_genes_over_coverage() {
         missing.build(&r, 400, 300),
         Err(FiggyError::UnknownColumn { .. })
     ));
+    // Every gene column is checked, the exon ends too.
+    let no_end = bio::GenomeTracks::new(genome(), 1, 400e3, 700e3).with_genes(Some(
+        GeneModels::new("exon.lane", "exon.start", "nope", "exon.seg"),
+    ));
+    assert!(matches!(
+        no_end.build(&r, 400, 300),
+        Err(FiggyError::UnknownColumn { .. })
+    ));
+    // Six coverage tracks under a title: refused where the panels would
+    // have no plot, drawn with every plot where the chart is tall enough.
+    let track = |k: u8| {
+        CoverageTrack::new(
+            format!("Sample {k}"),
+            Color::from_rgb8(40 * k, 60, 40),
+            "cov.pos",
+            "cov.depth",
+            "cov.seg",
+        )
+    };
+    let crowded = bio::GenomeTracks::new(genome(), 1, 400e3, 700e3)
+        .with_genes(Some(genes()))
+        .with_coverage((0..6).map(track).collect())
+        .with_title("Six samples");
+    assert!(matches!(
+        crowded.build(&r, 320, 240),
+        Err(FiggyError::InvalidConfig {
+            kind: renderer::RuleKind::BioChartWindow,
+            ..
+        })
+    ));
+    let tall = crowded.build(&r, 320, 560).unwrap();
+    let config = tall.0.config();
+    let plots = std::iter::once(config)
+        .chain(config.subplots.iter().map(|s| &s.config))
+        .map(|c| c.data_area().unwrap().0.height);
+    for (k, height) in plots.enumerate() {
+        assert!(height >= 8, "panel {k} keeps a plot: {height} px");
+    }
+    small(&mut r, "genome_tracks_crowded", tall);
 }
 
 /// A sashimi plot: two coverage tracks with junction arcs over the gene,
@@ -728,6 +767,20 @@ fn circos_draws_rings_and_links() {
     round_trips("circos", &built);
     let tiny = builder.build(&r, 320, 240).unwrap();
     small(&mut r, "circos", tiny);
+    // A ring's value column is checked even with the host's range.
+    let unknown = bio::Circos::new(axis.clone(), ideogram.clone()).with_rings(vec![
+        bio::CircosRing::new(bio::RingKind::Line {
+            position: "bin.pos".into(),
+            value: "nope".into(),
+            segment: "bin.seg".into(),
+            color: Color::BLACK,
+        })
+        .with_range(Some((-1.0, 1.0))),
+    ]);
+    assert!(matches!(
+        unknown.build(&r, 400, 400),
+        Err(FiggyError::UnknownColumn { .. })
+    ));
     let synteny = bio::Circos::new(axis, ideogram)
         .with_links(Some(blocks(false)))
         .with_title("Synteny between genome A and genome B");
