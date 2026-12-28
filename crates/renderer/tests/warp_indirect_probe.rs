@@ -442,3 +442,175 @@ fn indirect_probe() {
         );
     }
 }
+
+const MULTI_SHADER: &str = r#"
+struct Out { @builtin(position) pos: vec4<f32> };
+@group(0) @binding(0) var<uniform> base: vec4<u32>;
+@vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Out {
+    var c = array<vec2<f32>, 6>(vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0),
+                                vec2(0.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0));
+    let k = (base.x + i) % 16u;
+    let g = vec2<f32>(f32(k % 4u), f32(k / 4u));
+    let p = (g + 0.25 + c[v % 6u] * 0.5) / 4.0 * 2.0 - 1.0;
+    return Out(vec4<f32>(p, 0.0, 1.0));
+}
+@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(1.0, 1.0, 1.0, 1.0); }
+@group(0) @binding(0) var<storage, read_write> out_args: array<u32>;
+@group(0) @binding(1) var<uniform> want: vec4<u32>;
+@compute @workgroup_size(1) fn write_args() {
+    out_args[want.z] = 6u; out_args[want.z + 1u] = want.y; out_args[want.z + 2u] = 0u; out_args[want.z + 3u] = 0u;
+}
+"#;
+
+/// `draws` indirect draws of 4 instances each (cells 4k..4k+3), args written
+/// by compute: in one pass or one pass each, args in one buffer at offsets or
+/// in a buffer each.
+fn run_multi(device: &wgpu::Device, queue: &wgpu::Queue, draws: u32, passes_each: bool, shared_args: bool, compute_writes: bool, split: bool) -> usize {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: None,
+        source: wgpu::ShaderSource::Wgsl(MULTI_SHADER.into()),
+    });
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d { width: SIZE, height: SIZE, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&Default::default());
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: None,
+        layout: None,
+        vertex: wgpu::VertexState { module: &module, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::TextureFormat::Rgba8Unorm.into())],
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+    let cp = compute_pipeline(device, &module, "write_args");
+    let usage = wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
+    let shared = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 16 * draws as u64, usage, mapped_at_creation: false });
+    let own: Vec<wgpu::Buffer> = (0..draws)
+        .map(|_| device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 16, usage, mapped_at_creation: false }))
+        .collect();
+    let mut ec = device.create_command_encoder(&Default::default());
+    let mut e = device.create_command_encoder(&Default::default());
+    let mut keep = Vec::new();
+    for k in 0..draws {
+        let (buf, word) = if shared_args { (&shared, 4 * k) } else { (&own[k as usize], 0) };
+        let words = [6u32, 4, 0, 0];
+        if compute_writes {
+            let want = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            queue.write_buffer(&want, 0, &bytemuck_words(&[0, 4, word, 0]));
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &cp.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: want.as_entire_binding() },
+                ],
+            });
+            let enc = if split { &mut ec } else { &mut e };
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&cp);
+            pass.set_bind_group(0, &bg, &[]);
+            pass.dispatch_workgroups(1, 1, 1);
+            drop(pass);
+            keep.push(want);
+        } else {
+            queue.write_buffer(buf, 4 * word as u64, &bytemuck_words(&words));
+        }
+    }
+    let bases: Vec<wgpu::BindGroup> = (0..draws)
+        .map(|k| {
+            let b = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            queue.write_buffer(&b, 0, &bytemuck_words(&[4 * k, 0, 0, 0]));
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: b.as_entire_binding() }],
+            });
+            keep.push(b);
+            bg
+        })
+        .collect();
+    let begin = |e: &mut wgpu::CommandEncoder, clear: bool| -> wgpu::RenderPass<'static> {
+        e.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: None,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: if clear { wgpu::LoadOp::Clear(wgpu::Color::BLACK) } else { wgpu::LoadOp::Load },
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        })
+        .forget_lifetime()
+    };
+    if passes_each {
+        for k in 0..draws {
+            let mut pass = begin(&mut e, k == 0);
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &bases[k as usize], &[]);
+            let (buf, off) = if shared_args { (&shared, 16 * k as u64) } else { (&own[k as usize], 0) };
+            pass.draw_indirect(buf, off);
+        }
+    } else {
+        let mut pass = begin(&mut e, true);
+        pass.set_pipeline(&pipeline);
+        for k in 0..draws {
+            pass.set_bind_group(0, &bases[k as usize], &[]);
+            let (buf, off) = if shared_args { (&shared, 16 * k as u64) } else { (&own[k as usize], 0) };
+            pass.draw_indirect(buf, off);
+        }
+    }
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: (SIZE * SIZE * 4) as u64,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    e.copy_texture_to_buffer(
+        target.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(SIZE * 4), rows_per_image: None },
+        },
+        wgpu::Extent3d { width: SIZE, height: SIZE, depth_or_array_layers: 1 },
+    );
+    queue.submit([ec.finish(), e.finish()]);
+    readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let data = readback.slice(..).get_mapped_range().unwrap();
+    data.chunks_exact(4).filter(|p| p[0] > 128).count()
+}
+
+#[test]
+fn multi_indirect_probe() {
+    let (device, queue) = test_gpu::device();
+    for (compute_writes, split) in [(false, false), (true, false), (true, true)] {
+        for passes_each in [false, true] {
+            for shared_args in [false, true] {
+                // Twice: the second frame reuses nothing but the device.
+                for frame in 0..2 {
+                    let lit = run_multi(&device, &queue, 4, passes_each, shared_args, compute_writes, split);
+                    let mark = if lit == 1024 { "ok" } else { "WRONG" };
+                    eprintln!("PROBE {mark} multi frame={frame} compute_writes={compute_writes} split_encoder={split} passes_each={passes_each} shared_args={shared_args}: {lit} lit (expect 1024)");
+                }
+            }
+        }
+    }
+}
