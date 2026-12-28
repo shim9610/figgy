@@ -66,7 +66,17 @@ pub struct RendererDevice {
     /// [`Self::without_pipeline_cache`]. A cloneable handle, shared, not a
     /// copy.
     pub(super) pipeline_cache: Option<wgpu::PipelineCache>,
+    /// The DX12 shader pack loaded on the device ([`Self::with_dxil_pack`],
+    /// #975), held while the bundle or a renderer built from it lives.
+    pub(super) dxil_pack: DxilPackHold,
 }
+
+/// A hold on a loaded DX12 shader pack (#975); nothing without the
+/// `dxil-pack` feature.
+#[cfg(all(feature = "dxil-pack", not(target_arch = "wasm32")))]
+pub(crate) type DxilPackHold = Option<Arc<crate::dxil_pack::runtime::PackHold>>;
+#[cfg(not(all(feature = "dxil-pack", not(target_arch = "wasm32"))))]
+pub(crate) type DxilPackHold = ();
 
 impl RendererDevice {
     /// Bundle a wgpu device and queue that came from the same `request_device`
@@ -183,6 +193,31 @@ impl RendererDevice {
         self
     }
 
+    /// Create the shader stages that `pack` holds from its DXIL instead of
+    /// compiling them, on DX12 (#975, `crates/renderer/DXIL_PACK.md`).
+    ///
+    /// `pack` is what `figgy-dxil build` wrote from a
+    /// [`dxil_sources`](crate::dxil_sources) recording made with this figgy
+    /// release; it is read in place, never copied (embed it with
+    /// `include_bytes!`, or read the file once and leak it). Every stage the
+    /// pack does not hold, and any it holds that D3D12 refuses, compiles from
+    /// WGSL as without a pack, so the pictures and picks are the same either
+    /// way; only pipeline creation is faster.
+    ///
+    /// The call changes nothing, apart from one `log::warn!` that says why,
+    /// on a backend other than DX12, on a device without
+    /// `Features::PASSTHROUGH_SHADERS` (experimental in wgpu: figgy's own
+    /// device requests ask for it on a DX12 adapter with this feature; a host
+    /// device needs it and `ExperimentalFeatures::enabled()` in its own
+    /// descriptor), and for a pack made for another figgy or wgpu-hal
+    /// release. Call it before building a renderer from the bundle: objects
+    /// created before the call compile from WGSL.
+    #[cfg(all(feature = "dxil-pack", not(target_arch = "wasm32")))]
+    pub fn with_dxil_pack(mut self, pack: &'static [u8]) -> Self {
+        self.dxil_pack = crate::dxil_pack::runtime::load(&self.device, pack);
+        self
+    }
+
     /// The pipeline cache's contents, for a host to save and hand back to
     /// [`Self::with_pipeline_cache`] in a later run, under
     /// [`Self::pipeline_cache_key`]. `None` without a cache or when the
@@ -224,6 +259,7 @@ impl RendererDevice {
             ledger: Arc::new(GpuLedger::new()),
             shader_set: crate::shader_assembly::AssemblySet::Basic,
             pipeline_cache,
+            dxil_pack: Default::default(),
         }
     }
 

@@ -1058,6 +1058,29 @@ if let (Some(k), Some(bytes)) = (key, gpu.pipeline_cache_data()) {
   (`GpuAllocCtx` carries no cache), and the standalone public constructor that
   takes a bare `wgpu::Device` (`GpuErrorbarExtentEngine::new_observed_async`).
 
+## DX12 shader packs (native, `dxil-pack`)
+
+On DX12 every run compiles every pipeline it creates (see above). An app
+developer can compile the shaders their app uses once and ship them (#975,
+[DXIL_PACK.md](DXIL_PACK.md)). Off by default; figgy ships no compiled
+shaders.
+
+| Call | Effect |
+| --- | --- |
+| `dxil_sources(\|\| { ... })` | Record the stages figgy creates on the calling thread inside the closure, as HLSL written exactly as wgpu-hal writes it. Returns the source file's bytes. Run it in a development program or test, on DX12 for a complete pack. |
+| `figgy-dxil build app.dxilsrc -o app.dxilpack [--dxc <path>]` | The `figgy-dxil` command: DXC compiles every recorded stage; the pack holds the signed DXIL. |
+| `RendererDevice::with_dxil_pack(pack)` | Create every stage the pack holds from its DXIL. `pack: &'static [u8]` is read in place. No effect (one `log::warn!`) off DX12, without `Features::PASSTHROUGH_SHADERS` or for a pack of another release. |
+
+- **Effect on pictures and picks:** none. A stage the pack does not hold, a
+  damaged entry and a stage D3D12 refuses compile from WGSL.
+  `tests/dxil_pack.rs` compares exports at 1x and 2x and picks byte for byte.
+- **Host devices:** `Features::PASSTHROUGH_SHADERS` is experimental in wgpu
+  30. figgy's own device requests ask for it on DX12 with the feature on; a
+  host device adds it and `ExperimentalFeatures::enabled()` to its own
+  descriptor.
+- **Releases:** a pack is used only by the figgy and wgpu-hal releases it
+  was recorded with; record and build again after an upgrade.
+
 ## Ownership and frame validity
 
 `RendererDevice` holds `Arc` handles to a device and queue created together.

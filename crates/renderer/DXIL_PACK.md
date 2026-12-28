@@ -6,7 +6,25 @@ On DX12, wgpu turns every figgy shader from WGSL into HLSL and then into DXIL ea
 
 1. **Record.** Build with figgy-renderer's `dxil-pack` feature and call `figgy_renderer::dxil_sources(|| { ... })` around code that creates a renderer, prepares the groups the app uses (`begin_preparation(..)` and `compile_blocking`) and draws or exports the charts it ships. Write the returned bytes to a file. Only modules and pipelines created on the calling thread inside the closure are recorded. The HLSL comes from figgy's own descriptors, so any backend can record, but record on DX12 (WARP will do) for a complete pack: there figgy zeroes the workgroup memory of some pick shaders itself (`FIGGY_EXPLICIT_WORKGROUP_ZERO`), so those stages differ from the ones another backend creates and would miss.
 2. **Compile.** `figgy-dxil build app.dxilsrc -o app.dxilpack [--dxc <path>]` (crate `figgy-dxil`) runs DXC as an external program, Windows or Linux build, and writes the pack.
-3. **Ship.** The app ships the pack and hands it to the renderer. (Loading packs is the next step of #975 and is not part of this release yet.)
+3. **Ship.** The app embeds the pack (`include_bytes!`) or reads it once and leaks it, and builds its renderers from `RendererDevice::...with_dxil_pack(pack)`. figgy reads it in place and never copies it.
+
+```rust,ignore
+static PACK: &[u8] = include_bytes!("../shaders/app.dxilpack");
+let gpu = RendererDevice::request(&adapter).await?.with_dxil_pack(PACK);
+let mut renderer = Renderer::try_new(gpu, format, pool_bytes)?;
+```
+
+`figgy-dxil build` refuses DXIL that DXC did not sign: keep `dxil.dll` (`libdxil.so`) beside DXC.
+
+## Loading
+
+`with_dxil_pack` does nothing (one `log::warn!` says why) off DX12, on a device without `Features::PASSTHROUGH_SHADERS`, and for a pack made for another figgy, wgpu-hal or mapping revision, or damaged in its header. The feature is experimental in wgpu 30: figgy's own device requests (`gpu::request_device`, `RendererDevice::request`, the window constructors) ask for it, with `ExperimentalFeatures::enabled()`, on a DX12 adapter that has it when `dxil-pack` is on; a host device needs both in its own descriptor.
+
+While a pack is loaded on a device, figgy keeps three tables for it at the creation boundary (`gpu_compile.rs`): shader module to the hash of its WGSL (only modules the pack has stages of), bind group layout to the hash of its entries, pipeline layout to the hash of its groups. They hold hashes and handle clones only, sized by the objects figgy creates, never by data, and go when the last `RendererDevice` or `Renderer` holding the pack is dropped. At pipeline creation the stage's key is computed from them and looked up in the pack's index (binary search, in place); a stage found is created from its DXIL (`create_shader_module_passthrough`; wgpu-hal copies the blob into the module, as it keeps the DXIL it compiles itself). A vertex stage is looked up with its fragment partner.
+
+A pack holds DXIL for shader model 6.0, compiled with DXC's default optimization. wgpu-hal writes and compiles its HLSL for the highest shader model the device has, and compiles it unoptimized (`-Zi -Od`) on an instance with `InstanceFlags::DEBUG` (wgpu sets it in debug builds), so its code can round differently in the last bits. Against wgpu-hal at shader model 6.0 without the debug flag the pictures and picks are byte for byte the same; at the device's highest model the picks are the same and a few antialiased edge bytes can differ by one (on WARP: the vector field scene, 10 of 3.2 million bytes at 1x and 33 at 2x, by 1; the other scenes the same). `tests/dxil_pack.rs` requires both.
+
+Everything the pack cannot answer for compiles from WGSL as without a pack: a module, group or layout created before the call, a stage the pack does not hold, an entry whose checksum or stage kind does not match, and a pipeline D3D12 refuses (the compile thread's error scopes catch the refusal and the pipeline is created again from WGSL). `tests/dxil_pack.rs` exports the catalogue scenes at 1x and 2x and picks a grid on each, with no pack, a pack from a recording of the same scenes, a pack for another release, a pack with every blob damaged and one whose DXIL D3D12 refuses, and compares them byte for byte.
 
 ## Why the HLSL matches wgpu's
 
@@ -21,13 +39,13 @@ All integers are little-endian. A string is a `u32` byte length followed by UTF-
 | Field | Type |
 | --- | --- |
 | magic | `FGDXSRC\0` |
-| format | `u32`, 1 |
+| format | `u32`, 2 |
 | figgy version | string |
 | wgpu-hal version | string (`30.0.1`) |
 | mapping revision | `u32` |
 | shader model | string (`6_0`) |
 | record count | `u32` |
-| records | key `[u8; 16]`, stage `u8` (0 vertex, 1 fragment, 2 compute), entry point string (the name naga gave it), HLSL string |
+| records | key `[u8; 16]`, WGSL hash `[u8; 16]`, stage `u8` (0 vertex, 1 fragment, 2 compute), entry point string (the name naga gave it), HLSL string |
 
 Records are unique by key. Stages that write the same HLSL under different keys are kept apart, so the lookup never needs the HLSL.
 
@@ -36,18 +54,18 @@ Records are unique by key. Stages that write the same HLSL under different keys 
 | Field | Type |
 | --- | --- |
 | magic | `FGDXPAK\0` |
-| format | `u32`, 1 |
+| format | `u32`, 2 |
 | figgy version, wgpu-hal version | strings, copied from the source file |
 | mapping revision | `u32` |
 | shader model | string |
 | DXC version | string |
 | entry count | `u32` |
-| index | per entry, sorted by key: key `[u8; 16]`, stage `u8`, 3 bytes of padding, offset `u32`, length `u32`, checksum `u64` (FNV-1a 64 of the blob) |
+| index | per entry, sorted by key: key `[u8; 16]`, WGSL hash `[u8; 16]`, stage `u8`, 3 bytes of padding, offset `u32`, length `u32`, checksum `u64` (FNV-1a 64 of the blob) |
 | blobs | DXIL, each starting at a multiple of four bytes |
 
 ### Key
 
-Two FNV-1a 64 hashes, from two offset bases, over length-prefixed fields: the mapping revision, the WGSL, the entry point, the stage kind and workgroup zeroing, the pipeline constants sorted by name, the fragment stage paired with a vertex stage (wgpu-hal drops vertex outputs it does not read), the immediates size and every bind group layout entry. The register assignment depends on nothing else, because wgpu-core always sets `FIRST_VERTEX_INSTANCE | NUM_WORK_GROUPS` on a DX12 pipeline layout. It is a content key, not a security digest; the checksum and D3D12's own DXIL hash check the bytes.
+Two FNV-1a 64 hashes, from two offset bases, over length-prefixed fields: the mapping revision, the hash of the WGSL, the entry point, the stage kind and workgroup zeroing, the pipeline constants sorted by name, the fragment stage paired with a vertex stage (its WGSL hash and entry point: wgpu-hal drops vertex outputs it does not read) and the hash of the pipeline layout (the immediates size and, per group, the hash of every bind group layout entry). The renderer computes the same key at pipeline creation from its tables. The register assignment depends on nothing else, because wgpu-core always sets `FIRST_VERTEX_INSTANCE | NUM_WORK_GROUPS` on a DX12 pipeline layout. It is a content key, not a security digest; the checksum and D3D12's own DXIL hash check the bytes.
 
 ## Sizes and times
 
@@ -61,5 +79,14 @@ What a pack saves on the user's machine, per run, measured on a GitHub `windows-
 | median stage | 0.2 to 0.3 s | 0.09 to 0.12 s |
 | stages over 1 s | about 200 | 25 to 27 |
 | slowest stage | up to 270 s (`pick_exact_candidates`) | 3.4 s |
+
+A first start with and without a pack, measured by `tests/dxil_pack.rs`'s `first_start_time_with_and_without_a_pack` (run with `--ignored`) on a GitHub `windows-2025` runner, DX12 on WARP, DXC 1.9: a new device each time (wgpu-hal keeps the DXIL it compiles per device, in memory), and a renderer that prepares all its pipelines (`prewarm_all_blocking`).
+
+| | without a pack | with the pack |
+| --- | ---: | ---: |
+| first start, round 1 | 18.8 s | 1.07 s |
+| first start, round 2 | 19.0 s | 1.08 s |
+
+The pack held the 236 stages that run recorded (1.9 MB); all 288 lookups were found, none refused. `figgy-dxil build` with one DXC job took 18.6 s for the same stages, so DXC's step is nearly all of a first start there, and the pack removes it. What is left is wgpu's own work and D3D12's pipeline creation; WARP turns DXIL into machine code when a pipeline first draws, so that step is not in these numbers. On a hardware GPU the driver's step runs at pipeline creation on the first start and comes from the driver's own disk cache after that, while wgpu's DXC step runs on every start: that step is what a pack saves on each start.
 
 The FXC column was measured before and after #974's shader fixes; its totals barely moved. The driver's own step from DXIL to machine code is not saved; desktop drivers cache it themselves.

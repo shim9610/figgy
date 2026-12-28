@@ -53,7 +53,23 @@ pub(crate) const COMPILE_THREAD_NAME: &str = "figgy shader compile";
 /// the same one.
 #[cfg(not(target_arch = "wasm32"))]
 fn on_compile_stack<T: Send>(device: &wgpu::Device, create: impl Fn() -> T + Sync) -> T {
-    let compiled = std::thread::scope(|scope| {
+    match try_on_compile_stack(device, &create) {
+        Some(value) => value,
+        None => create(),
+    }
+}
+
+/// `create` on the compile thread with the three error scopes around it:
+/// the object when they stayed clear, `None` when one captured an error,
+/// the thread did not start or it panicked. [`on_compile_stack`] then runs
+/// `create` again on the calling thread; a DX12 shader pack's stage falls
+/// back to its WGSL instead (#975).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn try_on_compile_stack<T: Send>(
+    device: &wgpu::Device,
+    create: impl Fn() -> T + Sync,
+) -> Option<T> {
+    std::thread::scope(|scope| {
         std::thread::Builder::new()
             .name(COMPILE_THREAD_NAME.to_owned())
             .stack_size(COMPILE_STACK_BYTES)
@@ -73,11 +89,7 @@ fn on_compile_stack<T: Send>(device: &wgpu::Device, create: impl Fn() -> T + Syn
             .ok()
             .and_then(|thread| thread.join().ok())
             .flatten()
-    });
-    match compiled {
-        Some(value) => value,
-        None => create(),
-    }
+    })
 }
 
 /// Whether a popped native scope resolved clear at once. `wgpu_core` hands
@@ -125,7 +137,7 @@ pub(crate) fn shader_module(
     #[cfg(all(test, not(target_arch = "wasm32")))]
     capture::shader(&result, &recorded_desc, started.elapsed());
     #[cfg(all(feature = "dxil-pack", not(target_arch = "wasm32")))]
-    crate::dxil_pack::shader(&result, &desc);
+    crate::dxil_pack::shader(device, &result, &desc);
     result
 }
 
@@ -138,7 +150,7 @@ pub(crate) fn bind_group_layout(
     #[cfg(all(test, not(target_arch = "wasm32")))]
     capture::bindings(&result, desc);
     #[cfg(all(feature = "dxil-pack", not(target_arch = "wasm32")))]
-    crate::dxil_pack::bindings(&result, desc);
+    crate::dxil_pack::bindings(device, &result, desc);
     result
 }
 
@@ -181,7 +193,7 @@ pub(crate) fn pipeline_layout(
     #[cfg(all(test, not(target_arch = "wasm32")))]
     capture::layout(&result, desc);
     #[cfg(all(feature = "dxil-pack", not(target_arch = "wasm32")))]
-    crate::dxil_pack::layout(&result, desc);
+    crate::dxil_pack::layout(device, &result, desc);
     result
 }
 
@@ -200,8 +212,15 @@ pub(crate) fn compute_pipeline(
     };
     #[cfg(all(test, not(target_arch = "wasm32")))]
     let started = std::time::Instant::now();
+    // A stage a loaded DX12 shader pack holds is created from its DXIL
+    // (#975); anything else, or a refusal, compiles from WGSL.
+    #[cfg(all(feature = "dxil-pack", not(target_arch = "wasm32")))]
+    let packed = crate::dxil_pack::runtime::compute(device, desc);
+    #[cfg(all(not(feature = "dxil-pack"), not(target_arch = "wasm32")))]
+    let packed = None;
     #[cfg(not(target_arch = "wasm32"))]
-    let result = on_compile_stack(device, || device.create_compute_pipeline(desc));
+    let result =
+        packed.unwrap_or_else(|| on_compile_stack(device, || device.create_compute_pipeline(desc)));
     #[cfg(target_arch = "wasm32")]
     let result = device.create_compute_pipeline(desc);
     #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -226,8 +245,13 @@ pub(crate) fn render_pipeline(
     };
     #[cfg(all(test, not(target_arch = "wasm32")))]
     let started = std::time::Instant::now();
+    #[cfg(all(feature = "dxil-pack", not(target_arch = "wasm32")))]
+    let packed = crate::dxil_pack::runtime::render(device, desc);
+    #[cfg(all(not(feature = "dxil-pack"), not(target_arch = "wasm32")))]
+    let packed = None;
     #[cfg(not(target_arch = "wasm32"))]
-    let result = on_compile_stack(device, || device.create_render_pipeline(desc));
+    let result =
+        packed.unwrap_or_else(|| on_compile_stack(device, || device.create_render_pipeline(desc)));
     #[cfg(target_arch = "wasm32")]
     let result = device.create_render_pipeline(desc);
     #[cfg(all(test, not(target_arch = "wasm32")))]

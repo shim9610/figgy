@@ -781,6 +781,15 @@ def packages(allow_dirty, shard="all", layout=None):
             runs.append(["cargo", "test", "--offline", "--locked", "-p", "figgy-renderer",
                          "--no-fail-fast", "--features", "serde,test-internals,map,dxil-pack",
                          "--lib", "--", "--test-threads=1", "--nocapture", "dxil_pack"])
+            # A pack built by figgy-dxil (not packaged: built from the
+            # checkout) draws and picks the same as no pack.
+            run(["cargo", "build", "--locked", "-p", "figgy-dxil"], cwd=ROOT)
+            tool = Path(os.environ["CARGO_TARGET_DIR"]) / "debug" / (
+                "figgy-dxil.exe" if os.name == "nt" else "figgy-dxil")
+            os.environ["FIGGY_DXIL_TOOL"] = str(tool)
+            runs.append(["cargo", "test", "--offline", "--locked", "-p", "figgy-renderer",
+                         "--no-fail-fast", "--features", "serde,test-internals,map,dxil-pack",
+                         "--test", "dxil_pack", "--", "--test-threads=1", "--nocapture"])
         for args in runs:
             try:
                 run(args, cwd=extracted)
