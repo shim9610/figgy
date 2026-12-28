@@ -26,22 +26,28 @@
 //! holds the one-entry index no walk reads.
 
 /// The assembled polygon module.
-pub(crate) const POLYGON_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
-    "data_render/common/transform.wgsl",
-    set,
-    "data_render/common/projection.wgsl",
-    "data_render/common/sample_validity.wgsl",
-    "data_render/common/column_lanes.wgsl",
-    "data_render/common/ramp.wgsl",
-    "data_render/common/data_pick.wgsl",
-    "data_render/common/area_coverage.wgsl",
-    "data_render/common/polygon_params.wgsl",
-    "data_render/common/polygon_pick.wgsl",
-    "data_render/polygon.wgsl",
-);
+pub(crate) const POLYGON_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
+    // Left out without `polygon` (#620).
+    if cfg!(feature = "polygon") {
+            crate::shader_assembly::assembled_by_set!(
+                "data_render/common/transform.wgsl",
+                set,
+                "data_render/common/projection.wgsl",
+                "data_render/common/sample_validity.wgsl",
+                "data_render/common/column_lanes.wgsl",
+                "data_render/common/ramp.wgsl",
+                "data_render/common/data_pick.wgsl",
+                "data_render/common/area_coverage.wgsl",
+                "data_render/common/polygon_params.wgsl",
+                "data_render/common/polygon_pick.wgsl",
+                "data_render/polygon.wgsl",
+            )
+        } else {
+            crate::shader_assembly::AssembledBySet::COMPILED_OUT
+        };
 /// The full assembly of [`POLYGON_SHADER_BY_SET`]: the module a chart with
 /// an axis break, a probability axis or polar coordinates compiles.
-#[cfg(any(test, feature = "test-internals"))]
+#[cfg(any(test, all(feature = "test-internals", feature = "polygon")))]
 pub(crate) const POLYGON_SHADER: crate::shader_assembly::Assembled = POLYGON_SHADER_BY_SET.mercator;
 
 /// The assembled fish module (#674, SHADER_COMMON.md §5.36): a fish

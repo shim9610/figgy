@@ -25,18 +25,30 @@ use crate::config::Config;
 use model::view3d::Projection3d;
 
 /// The module for a single-sample target.
-pub(crate) const LIGHTING_SHADER_SINGLE: crate::shader_assembly::Assembled = crate::shader_assembly::assembled!(
-    "data_render/common/view_depth.wgsl",
-    "data_render/lighting/lighting_depth_single.wgsl",
-    "data_render/lighting/lighting_post.wgsl",
-);
+pub(crate) const LIGHTING_SHADER_SINGLE: crate::shader_assembly::Assembled =
+    // Left out without `three_d` (#620).
+    if cfg!(feature = "three_d") {
+            crate::shader_assembly::assembled!(
+                "data_render/common/view_depth.wgsl",
+                "data_render/lighting/lighting_depth_single.wgsl",
+                "data_render/lighting/lighting_post.wgsl",
+            )
+        } else {
+            crate::shader_assembly::Assembled::COMPILED_OUT
+        };
 
 /// The module for a multisampled target.
-pub(crate) const LIGHTING_SHADER_MULTI: crate::shader_assembly::Assembled = crate::shader_assembly::assembled!(
-    "data_render/common/view_depth.wgsl",
-    "data_render/lighting/lighting_depth_multi.wgsl",
-    "data_render/lighting/lighting_post.wgsl",
-);
+pub(crate) const LIGHTING_SHADER_MULTI: crate::shader_assembly::Assembled =
+    // Left out without `three_d` (#620).
+    if cfg!(feature = "three_d") {
+            crate::shader_assembly::assembled!(
+                "data_render/common/view_depth.wgsl",
+                "data_render/lighting/lighting_depth_multi.wgsl",
+                "data_render/lighting/lighting_post.wgsl",
+            )
+        } else {
+            crate::shader_assembly::Assembled::COMPILED_OUT
+        };
 
 /// The pipeline's label on a single-sample target, as the browser's
 /// compile queue names it.

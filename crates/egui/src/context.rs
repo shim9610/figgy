@@ -16,12 +16,30 @@ pub struct FiggyOptions {
     /// past it as columns are registered; this is a starting size, not a
     /// limit.
     pub column_pool_bytes: u64,
+    /// The most threads a [`MonotonicPlot`](crate::MonotonicPlot)'s full
+    /// reduction runs on (`Renderer::set_monotonic_threads`, #962): `1`
+    /// keeps it on the thread that shows the plot. `None` keeps the
+    /// renderer's default (the machine's threads, at most 4). A view of
+    /// fewer samples than a share runs on one thread whatever this says.
+    pub monotonic_threads: Option<usize>,
 }
 
 impl FiggyOptions {
     /// The options with another initial column pool size.
     pub fn with_column_pool_bytes(self, column_pool_bytes: u64) -> Self {
-        Self { column_pool_bytes }
+        Self {
+            column_pool_bytes,
+            ..self
+        }
+    }
+
+    /// The options with at most `threads` threads for a live plot's full
+    /// reduction ([`Self::monotonic_threads`]).
+    pub fn with_monotonic_threads(self, threads: usize) -> Self {
+        Self {
+            monotonic_threads: Some(threads),
+            ..self
+        }
     }
 }
 
@@ -29,6 +47,7 @@ impl Default for FiggyOptions {
     fn default() -> Self {
         Self {
             column_pool_bytes: 16 * 1024 * 1024,
+            monotonic_threads: None,
         }
     }
 }
@@ -409,8 +428,11 @@ impl FiggyContext {
             .is_none()
         {
             let gpu = gpu()?;
-            let renderer =
+            let mut renderer =
                 Renderer::try_new(gpu, render_state.target_format, options.column_pool_bytes)?;
+            if let Some(threads) = options.monotonic_threads {
+                renderer.set_monotonic_threads(threads);
+            }
             egui_renderer.callback_resources.insert(FiggyState {
                 renderer,
                 widgets: HashMap::new(),
@@ -494,6 +516,14 @@ impl FiggyContext {
     #[doc(hidden)]
     pub fn evictions(&self) -> Result<u64, Error> {
         self.with_state(|state| state.evictions)
+    }
+
+    /// The most threads a live plot's full reduction runs on, as
+    /// [`FiggyOptions::monotonic_threads`] set it. For the crate's tests.
+    #[cfg(feature = "test-internals")]
+    #[doc(hidden)]
+    pub fn monotonic_threads(&self) -> Result<usize, Error> {
+        self.with_state(|state| state.renderer.monotonic_threads())
     }
 
     /// The bytes of GPU memory the plots' charts, views and columns hold.

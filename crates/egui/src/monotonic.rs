@@ -374,12 +374,16 @@ impl MonotonicPlot {
         ui: &mut egui::Ui,
         build: impl FnOnce(&mut MonotonicPlotUi<'a>) -> R,
     ) -> PlotResponse<R> {
-        let mut plot_ui = MonotonicPlotUi { groups: Vec::new() };
+        let mut plot_ui = MonotonicPlotUi {
+            groups: Vec::new(),
+            edit: None,
+        };
         let inner = build(&mut plot_ui);
         let groups = plot_ui.groups;
         let identities = line_identities(&groups);
         let mut kind = Live {
             groups,
+            edit: plot_ui.edit,
             identities,
             hidden: Vec::new(),
         };
@@ -397,6 +401,70 @@ impl MonotonicPlot {
         scale: ExportScale,
         groups: &[MonotonicGroup<'_>],
     ) -> Result<Vec<u8>, Error> {
+        Self::export(
+            ctx,
+            plot,
+            scale,
+            groups,
+            |_| {},
+            |renderer, source, options| renderer.export_png_blocking(source, options),
+        )
+    }
+
+    /// The plot `plot` as an SVG document at `scale`, drawn from the
+    /// sources `groups` lends as [`Self::export_png`] is, with the export
+    /// options `options` edits ([`export_svg`](crate::export_svg) says
+    /// which).
+    pub fn export_svg(
+        ctx: &egui::Context,
+        plot: egui::Id,
+        scale: ExportScale,
+        groups: &[MonotonicGroup<'_>],
+        options: impl FnOnce(&mut renderer::ExportOptions),
+    ) -> Result<String, Error> {
+        Self::export(
+            ctx,
+            plot,
+            scale,
+            groups,
+            options,
+            |renderer, source, options| renderer.export_svg_blocking(source, options),
+        )
+    }
+
+    /// The plot `plot` as a one-page PDF at `scale`, as
+    /// [`Self::export_svg`] lays it out.
+    pub fn export_pdf(
+        ctx: &egui::Context,
+        plot: egui::Id,
+        scale: ExportScale,
+        groups: &[MonotonicGroup<'_>],
+        options: impl FnOnce(&mut renderer::ExportOptions),
+    ) -> Result<Vec<u8>, Error> {
+        Self::export(
+            ctx,
+            plot,
+            scale,
+            groups,
+            options,
+            |renderer, source, options| renderer.export_pdf_blocking(source, options),
+        )
+    }
+
+    /// The plot `plot` through `write`, with its sources and the export
+    /// options `edit` set.
+    fn export<T>(
+        ctx: &egui::Context,
+        plot: egui::Id,
+        scale: ExportScale,
+        groups: &[MonotonicGroup<'_>],
+        edit: impl FnOnce(&mut renderer::ExportOptions),
+        write: impl FnOnce(
+            &mut Renderer,
+            ExportSource<'_>,
+            renderer::ExportOptions,
+        ) -> renderer::Result<T>,
+    ) -> Result<T, Error> {
         let figgy = FiggyContext::get(ctx).ok_or(Error::NotInstalled)?;
         let refs: Vec<MonotonicGroupRef<'_>> =
             groups.iter().map(MonotonicGroup::group_ref).collect();
@@ -405,9 +473,11 @@ impl MonotonicPlot {
             let Target::Monotonic(chart) = slot.target else {
                 return Err(Error::UnknownWidget);
             };
-            let options =
+            let mut options =
                 shell::export_options(scale.renderer_scale(slot.pixels_per_point), slot.backdrop);
-            Ok(state.renderer.export_png_blocking(
+            edit(&mut options);
+            Ok(write(
+                &mut state.renderer,
                 ExportSource::Monotonic {
                     chart,
                     monotonic: &refs,
@@ -421,7 +491,11 @@ impl MonotonicPlot {
 /// The groups of one frame of a [`MonotonicPlot`].
 pub struct MonotonicPlotUi<'a> {
     groups: Vec<MonotonicGroup<'a>>,
+    /// The host's edit of the document (`configure`).
+    edit: Option<crate::options::Edit<'a, renderer::Config>>,
 }
+
+crate::options::ui_configure!(MonotonicPlotUi, renderer::Config, "document");
 
 impl<'a> MonotonicPlotUi<'a> {
     /// Adds a group of channels.
@@ -433,6 +507,9 @@ impl<'a> MonotonicPlotUi<'a> {
 /// A live plot's frame.
 struct Live<'a> {
     groups: Vec<MonotonicGroup<'a>>,
+    /// The host's edit of the document (`configure`).
+    edit: Option<crate::options::Edit<'a, renderer::Config>>,
+
     /// Each line's identity, in legend order: its series id
     /// (`line_ids`), so the legend hides a line, not a name.
     identities: Vec<u64>,
@@ -631,6 +708,8 @@ impl PlotKind for Live<'_> {
             slot.applied_ink = None;
             renderer.monotonic_chart(old)?.remove()?;
         }
+        // The host's edit, run below once this frame's writes are done.
+        let edit = self.edit.take();
         let refs = self.refs();
         // The document: series and chrome, written when they changed. The
         // editor keeps the mapping; the layout fit below takes the sources.
@@ -646,6 +725,7 @@ impl PlotKind for Live<'_> {
                     line.fill.map(f32::to_bits).hash(hasher);
                 }
             }
+            edit.as_ref().map(|edit| edit.revision).hash(hasher);
         });
         slot.shape = Some(shell::fingerprint(|hasher| {
             frame.hidden.hash(hasher);
@@ -658,6 +738,9 @@ impl PlotKind for Live<'_> {
             }
         }));
         let respec = slot.spec != Some(spec);
+        // Whether this frame wrote the document: the host's edit runs after
+        // the last write.
+        let mut wrote = respec;
         if respec {
             let current = renderer.monotonic_chart_ref(id)?.config().clone();
             let (mut config, series) = self.document(current.clone(), frame);
@@ -678,6 +761,7 @@ impl PlotKind for Live<'_> {
         if frame.options.style.is_none() && slot.applied_ink.as_ref() != Some(frame.ink) {
             shell::write_ink(renderer, Target::Monotonic(id), frame.ink)?;
             slot.applied_ink = Some(frame.ink.clone());
+            wrote = true;
         }
         let restyle = frame.options.style.as_ref().filter(|style| {
             slot.applied_style
@@ -704,6 +788,28 @@ impl PlotKind for Live<'_> {
                 &explicit,
             )?;
             slot.applied_style = Some((style.clone(), frame.pixels_per_point));
+            wrote = true;
+        }
+        // The host's edit, through the editor that keeps the mapping (M4):
+        // an edit that would move it is refused, and the plot keeps the
+        // document it wrote; the next frame writes it again and retries.
+        if wrote && let Some(edit) = edit {
+            let mut config = renderer.monotonic_chart_ref(id)?.config().clone();
+            edit.apply(&mut config);
+            config.chart_area = renderer::layout::ChartArea(
+                renderer.monotonic_chart_ref(id)?.config().chart_area.0,
+            );
+            let assigned = renderer
+                .monotonic_chart(id)?
+                .edit_config(|editor| editor.assign(config))?
+                .map_err(|kind| renderer::FiggyError::InvalidConfig {
+                    field: "config",
+                    kind,
+                });
+            if let Err(error) = assigned {
+                slot.spec = None;
+                return Err(error.into());
+            }
         }
         // The data: a group never reduced, or whose revision moved, is
         // reduced again; one revision on with the new samples given merges
@@ -1076,6 +1182,7 @@ mod tests {
         let identities = line_identities(&groups);
         let live = Live {
             groups,
+            edit: None,
             identities: identities.clone(),
             hidden: Vec::new(),
         };

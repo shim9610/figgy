@@ -17,14 +17,20 @@
 //! only storage the fill adds.
 
 /// The assembled region module.
-pub const TERNARY_REGION_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
-    "data_render/common/transform.wgsl",
-    set,
-    "data_render/common/projection.wgsl",
-    "data_render/common/sample_validity.wgsl",
-    "data_render/common/column_lanes.wgsl",
-    "data_render/ternary_region.wgsl",
-);
+pub const TERNARY_REGION_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
+    // Left out without `ternary` (#620).
+    if cfg!(feature = "ternary") {
+            crate::shader_assembly::assembled_by_set!(
+                "data_render/common/transform.wgsl",
+                set,
+                "data_render/common/projection.wgsl",
+                "data_render/common/sample_validity.wgsl",
+                "data_render/common/column_lanes.wgsl",
+                "data_render/ternary_region.wgsl",
+            )
+        } else {
+            crate::shader_assembly::AssembledBySet::COMPILED_OUT
+        };
 /// The full assembly of [`TERNARY_REGION_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]

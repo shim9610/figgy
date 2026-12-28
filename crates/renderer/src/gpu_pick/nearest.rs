@@ -49,16 +49,21 @@ pub(crate) const NEAREST_PICK_MODULE: (&str, AssembledBySet) = (
 /// The same kernel on a 3D chart: the column kind's second projection.
 pub(crate) const NEAREST_PICK_3D_MODULE: (&str, AssembledBySet) = (
     "figgy GPU pick nearest-datum 3D shader",
-    assembled_by_set!(
-        "gpu_pick/core.wgsl",
-        "data_render/common/column_lanes.wgsl",
-        set,
-        "data_render/common/projection.wgsl",
-        "data_render/common/sample_validity.wgsl",
-        "data_render/common/project_3d.wgsl",
-        "gpu_pick/nearest_project_3d.wgsl",
-        "gpu_pick/nearest_entry.wgsl",
-    ),
+    // Left out without `three_d` (#620).
+    if cfg!(feature = "three_d") {
+        assembled_by_set!(
+            "gpu_pick/core.wgsl",
+            "data_render/common/column_lanes.wgsl",
+            set,
+            "data_render/common/projection.wgsl",
+            "data_render/common/sample_validity.wgsl",
+            "data_render/common/project_3d.wgsl",
+            "gpu_pick/nearest_project_3d.wgsl",
+            "gpu_pick/nearest_entry.wgsl",
+        )
+    } else {
+        AssembledBySet::COMPILED_OUT
+    },
 );
 
 /// A molecule's bonds on a 3D chart (#560): the same kernel with the bond
@@ -66,17 +71,22 @@ pub(crate) const NEAREST_PICK_3D_MODULE: (&str, AssembledBySet) = (
 /// on the first pick of a molecule series only.
 pub(crate) const NEAREST_PICK_BOND_3D_MODULE: (&str, AssembledBySet) = (
     "figgy GPU pick nearest-datum bond 3D shader",
-    assembled_by_set!(
-        "gpu_pick/core.wgsl",
-        "data_render/common/column_lanes.wgsl",
-        set,
-        "data_render/common/projection.wgsl",
-        "data_render/common/sample_validity.wgsl",
-        "data_render/common/project_3d.wgsl",
-        "data_render/molecule/molecule_element.wgsl",
-        "gpu_pick/nearest_project_bond_3d.wgsl",
-        "gpu_pick/nearest_entry.wgsl",
-    ),
+    // Left out without `molecule` (#620).
+    if cfg!(feature = "molecule") {
+        assembled_by_set!(
+            "gpu_pick/core.wgsl",
+            "data_render/common/column_lanes.wgsl",
+            set,
+            "data_render/common/projection.wgsl",
+            "data_render/common/sample_validity.wgsl",
+            "data_render/common/project_3d.wgsl",
+            "data_render/molecule/molecule_element.wgsl",
+            "gpu_pick/nearest_project_bond_3d.wgsl",
+            "gpu_pick/nearest_entry.wgsl",
+        )
+    } else {
+        AssembledBySet::COMPILED_OUT
+    },
 );
 
 /// A series on a genomic axis (#645): the flat kernel with the genomic
