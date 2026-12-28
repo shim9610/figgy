@@ -940,6 +940,7 @@ fn caps_with_limits(storage_binding: u64, buffer_size: u64) -> RendererDeviceCap
         max_storage_buffer_binding_size: storage_binding,
         max_compute_workgroups_per_dimension: 65_535,
         max_compute_invocations_per_workgroup: 256,
+        stroke_split: None,
     }
 }
 

@@ -538,6 +538,7 @@ impl PrepareContext<'_> {
                         &pieces,
                         super::composite::PieceSeries::of(&series_list, &own),
                         CompositeSteps::All,
+                        StrokeSplit::of(self.caps, self.device, self.queue, msaa.is_some()),
                     );
                     if let Some(((params, pipeline), depth)) = lighting {
                         pipeline.record(
@@ -784,6 +785,12 @@ impl PrepareContext<'_> {
                             &pieces,
                             all.series(index),
                             steps,
+                            StrokeSplit::of(
+                                self.caps,
+                                self.device,
+                                self.queue,
+                                msaa_view.is_some(),
+                            ),
                         );
                         pipeline.record(encoder, &source, &mask_view, slot, first, clip);
                         first = false;
@@ -1435,6 +1442,54 @@ pub(super) struct PanelCompositeTargets<'t> {
     pub(super) clip: Option<Rect>,
 }
 
+/// How a panel composite splits its bodies pass on an Apple GPU (#978):
+/// past `budget` line stroke segments the pass becomes several passes over
+/// the same draw order, each but the last stored and submitted in its own
+/// command buffer, so no single command buffer holds the GPU for long. See
+/// [`super::device::RendererDeviceCaps::stroke_split`].
+#[derive(Clone, Copy)]
+pub(super) struct StrokeSplit<'a> {
+    pub(super) device: &'a wgpu::Device,
+    pub(super) queue: &'a wgpu::Queue,
+    pub(super) budget: u64,
+}
+
+impl<'a> StrokeSplit<'a> {
+    /// The split for a target, `None` where the device does not split.
+    pub(super) fn of(
+        caps: &RendererDeviceCaps,
+        device: &'a wgpu::Device,
+        queue: &'a wgpu::Queue,
+        multisampled: bool,
+    ) -> Option<Self> {
+        caps.stroke_split_budget(multisampled).map(|budget| Self {
+            device,
+            queue,
+            budget: budget.max(1),
+        })
+    }
+}
+
+/// The renderer's own measurements only (`test-internals`, #978): with
+/// `FIGGY_TEST_STROKE_SPLIT_TRACE=1`, print when each split submit but the
+/// last finishes on the GPU, in ms since the process first split. The
+/// last pass goes out with the caller's own submit.
+#[cfg(all(feature = "test-internals", not(target_arch = "wasm32")))]
+fn trace_split_submit(queue: &wgpu::Queue, pass: u64, passes: u64) {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    if std::env::var_os("FIGGY_TEST_STROKE_SPLIT_TRACE").is_none() {
+        return;
+    }
+    let start = *START.get_or_init(std::time::Instant::now);
+    let submitted = start.elapsed().as_secs_f64() * 1e3;
+    queue.on_submitted_work_done(move || {
+        let done = start.elapsed().as_secs_f64() * 1e3;
+        eprintln!(
+            "stroke split: pass {pass}/{passes} submitted {submitted:.1} ms, done {done:.1} ms"
+        );
+    });
+}
+
 /// The lighting pass's scissor (#564): the panel's data area, relative to
 /// the panel and clamped to its `(w, h)` composite, as `[x, y, w, h]`.
 pub(super) fn lighting_scissor(area: Rect, (w, h): (u32, u32)) -> [u32; 4] {
@@ -1454,19 +1509,20 @@ pub(super) fn draw_panel_composite(
     data: &super::composite::DataPieces,
     series: super::composite::PieceSeries<'_, '_>,
     steps: CompositeSteps,
+    split: Option<StrokeSplit<'_>>,
 ) {
     let fills = steps != CompositeSteps::Bodies;
     let bodies = steps != CompositeSteps::Fills;
-    let issue_bodies =
-        |pass: &mut wgpu::RenderPass<'_>,
-         list: &[data_render::SeriesLayers<'_>],
-         markers: Option<data_render::MarkerScissor>| match steps {
-            CompositeSteps::All => data_render::issue_series_bodies(pass, list, markers),
-            CompositeSteps::Fills => data_render::issue_series_fills(pass, list),
-            CompositeSteps::Bodies => {
-                data_render::issue_series_bodies_without_fills(pass, list, markers)
-            }
-        };
+    let issue_bodies = |pass: &mut wgpu::RenderPass<'_>,
+                        list: &[data_render::SeriesLayers<'_>],
+                        markers: Option<data_render::MarkerScissor>,
+                        cursor: &mut data_render::DrawCursor| match steps {
+        CompositeSteps::All => data_render::issue_series_bodies_in(pass, list, markers, cursor),
+        CompositeSteps::Fills => data_render::issue_series_fills_in(pass, list, cursor),
+        CompositeSteps::Bodies => {
+            data_render::issue_series_bodies_without_fills_in(pass, list, markers, cursor)
+        }
+    };
     let three_d = series
         .piece(0)
         .iter()
@@ -1541,7 +1597,16 @@ pub(super) fn draw_panel_composite(
     } else {
         wgpu::StoreOp::Store
     };
-    {
+    // An Apple GPU splits a flat panel's bodies pass when its line strokes
+    // hold more segments than the budget (#978); a 3D panel, and every
+    // panel on any other GPU, draws in one pass as before.
+    let split = split.filter(|_| !three_d && bodies).and_then(|split| {
+        let total: u64 = pieces()
+            .map(|(_, list)| data_render::series_line_segments(list))
+            .sum();
+        (total > split.budget).then_some((split, total))
+    });
+    if split.is_none() || two_passes {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("panel composite"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1596,9 +1661,75 @@ pub(super) fn draw_panel_composite(
                     data_render::issue_series_surfaces(&mut pass, series_list);
                 }
             } else if !two_passes {
-                issue_bodies(&mut pass, series_list, markers(&piece));
+                issue_bodies(
+                    &mut pass,
+                    series_list,
+                    markers(&piece),
+                    &mut data_render::DrawCursor::all(),
+                );
             }
         }
+    }
+    if let Some((split, total)) = split {
+        // The same draw order as one pass, cut into windows of `budget`
+        // stroke segments: the multisampled target is stored between the
+        // passes and resolved only by the last, so the image is the one an
+        // unsplit pass draws.
+        let passes = total.div_ceil(split.budget);
+        for k in 0..passes {
+            let last = k + 1 == passes;
+            let mut cursor = data_render::DrawCursor::window(
+                k * split.budget,
+                if last {
+                    u64::MAX
+                } else {
+                    (k + 1) * split.budget
+                },
+            );
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("panel composite split"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: targets.color,
+                        depth_slice: None,
+                        resolve_target: if last { resolve } else { None },
+                        ops: wgpu::Operations {
+                            // After the stencil pass the target holds the
+                            // region fills.
+                            load: if k == 0 && !two_passes {
+                                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+                            } else {
+                                wgpu::LoadOp::Load
+                            },
+                            store: if last {
+                                final_store
+                            } else {
+                                wgpu::StoreOp::Store
+                            },
+                        },
+                    })],
+                    ..Default::default()
+                });
+                for (piece, series_list) in pieces() {
+                    scissor(&mut pass, &piece);
+                    issue_bodies(&mut pass, series_list, markers(&piece), &mut cursor);
+                }
+            }
+            if !last {
+                let full = std::mem::replace(
+                    encoder,
+                    split
+                        .device
+                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("panel composite split"),
+                        }),
+                );
+                split.queue.submit([full.finish()]);
+                #[cfg(all(feature = "test-internals", not(target_arch = "wasm32")))]
+                trace_split_submit(split.queue, k + 1, passes);
+            }
+        }
+        return;
     }
     if two_passes {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1616,7 +1747,12 @@ pub(super) fn draw_panel_composite(
         });
         for (piece, series_list) in pieces() {
             scissor(&mut pass, &piece);
-            issue_bodies(&mut pass, series_list, markers(&piece));
+            issue_bodies(
+                &mut pass,
+                series_list,
+                markers(&piece),
+                &mut data_render::DrawCursor::all(),
+            );
         }
     }
 }

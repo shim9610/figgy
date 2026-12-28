@@ -2263,6 +2263,12 @@ impl Renderer {
                     }),
                 super::composite::PieceSeries::of(&series_list, &own),
                 super::prepare::CompositeSteps::All,
+                super::prepare::StrokeSplit::of(
+                    &self.caps,
+                    &self.device,
+                    &self.queue,
+                    msaa_view.is_some(),
+                ),
             );
             if let Some((pipeline, params)) = &lighting {
                 pipeline.record(

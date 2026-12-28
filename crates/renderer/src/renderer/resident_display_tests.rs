@@ -1693,3 +1693,186 @@ fn paint_target_place_keeps_the_size_and_the_corner() {
         None
     );
 }
+
+/// The split scene (#978): an area under a line with markers, a dashed line
+/// with markers and a plain wide line, so a split pass cuts strokes inside
+/// a series, between series, and around a fill and markers.
+fn split_scene(r: &mut Renderer) -> ChartId {
+    let mut filled = series("filled", "a");
+    let mut dashed = series("dashed", "c");
+    let mut plain = declaration("plain", "x", "b");
+    fn line(s: &mut SeriesConfig) -> &mut crate::data_config::DataLineStyleConfig {
+        match &mut s.render_type {
+            DataRenderType::Xy(xy) => xy.line.as_mut().unwrap(),
+            _ => unreachable!("the scene is all lines"),
+        }
+    }
+    let area = line(&mut filled);
+    area.fill = Some(crate::data_config::LineFill::ToBaseline(0.0));
+    area.fill_color = Some(Color::new(0.2, 0.8, 0.4, 0.5));
+    line(&mut dashed).line_style = LineStylePreset::Dash;
+    line(&mut plain).line_width = 5.0;
+    let mut config = base_config();
+    config.left_y.max = 60.0;
+    let config_series = vec![filled, dashed, plain];
+    r.register_chart(config, config_series).unwrap()
+}
+
+/// What one renderer draws of the split scene: the resident display painted
+/// into the target, the exports at 1x and 2x, and the owner a pick finds on
+/// a grid over the plot (the ink mask).
+fn split_outputs(samples: u32, budget: Option<u64>) -> (Vec<u8>, Vec<Vec<u8>>, Vec<String>) {
+    let mut r = renderer(wgpu::TextureFormat::Rgba8Unorm, samples);
+    r.caps.stroke_split = budget.map(|budget| (budget, budget));
+    let id = split_scene(&mut r);
+    let mut view = r
+        .create_chart_view(
+            &Chart::new(r.chart_config(id).unwrap().clone()),
+            PANEL,
+            crate::ViewOptions::new(),
+        )
+        .unwrap();
+    let frame = prepare(&mut r, id, &mut view);
+    let painted = try_paint(&r, &frame, samples, (PANEL.width, PANEL.height)).unwrap();
+    drop(frame);
+    let exports = [1.0, 2.0]
+        .map(|scale| {
+            r.export_rgba_blocking(
+                crate::ExportSource::Registered(id),
+                crate::ExportOptions::document(scale),
+            )
+            .unwrap()
+            .rgba
+        })
+        .to_vec();
+    let mut picks = Vec::new();
+    for py in (40..PANEL.height - 30).step_by(12) {
+        for px in (30..PANEL.width - 30).step_by(12) {
+            let picked = r
+                .pick_chart(
+                    id,
+                    GpuPickRequest::new([px as f32 + 0.5, py as f32 + 0.5], PANEL, 1.0, 2.0),
+                )
+                .unwrap()
+                .resolve_full_blocking()
+                .unwrap();
+            picks.push(format!("{:?}", picked.owner));
+        }
+    }
+    (painted, exports, picks)
+}
+
+// #978: an Apple GPU splits a panel's bodies pass past a budget of line
+// stroke segments. Forced here on any GPU, every budget draws the image of
+// one pass bit for bit, at 1x and 4x: the resident display and the ink mask
+// a pick reads. A flat panel's export draws directly into the export pass
+// and is not split; its 1x and 2x images are checked to stay the same. The
+// scene's strokes hold 597 segments, so 596 splits off the last one and 597
+// does not split.
+#[test]
+fn a_split_stroke_pass_draws_the_unsplit_image_bit_for_bit() {
+    let _fonts = font_lock();
+    for samples in [1, 4] {
+        let (painted, exports, picks) = split_outputs(samples, None);
+        assert!(
+            picks.iter().filter(|owner| owner.contains("Some")).count() >= 3,
+            "{samples}x: the picks hit the data"
+        );
+        for budget in [1, 7, 250, 596, 597, 100_000] {
+            let split = split_outputs(samples, Some(budget));
+            assert!(
+                split.0 == painted,
+                "{samples}x budget {budget}: the resident display differs"
+            );
+            for (scale, (a, b)) in [1, 2].iter().zip(split.1.iter().zip(&exports)) {
+                assert!(
+                    a == b,
+                    "{samples}x budget {budget}: the {scale}x export differs"
+                );
+            }
+            assert_eq!(
+                split.2, picks,
+                "{samples}x budget {budget}: the picks differ"
+            );
+        }
+    }
+}
+
+/// The noisy whole-view line of [`stroke_split_timing`]: `points` values
+/// that zigzag over most of the plot height, as a dense recording does.
+fn noisy_line(points: usize) -> (Vec<f32>, Vec<f32>) {
+    let x = (0..points).map(|i| i as f32 / points as f32).collect();
+    let mut state = 0x2545_f491_u32;
+    let y = (0..points)
+        .map(|i| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            let noise = (state >> 8) as f32 / (1u32 << 24) as f32 - 0.5;
+            0.5 + (i as f32 * 1e-4).sin() * 0.25 + noise * 0.4
+        })
+        .collect();
+    (x, y)
+}
+
+// A measurement, not a check (#978): the resident display of one noisy
+// whole-view line, 1200x700 at 4x MSAA, drawn afresh for a few frames at
+// each segment count, with each frame's time printed. Counts come from
+// FIGGY_TEST_STROKE_SPLIT_COUNTS (comma separated, default 300000,1000000,
+// 2000000). FIGGY_TEST_STROKE_SPLIT=off or =<segments> overrides the
+// device's split, FIGGY_TEST_STROKE_SPLIT_TRACE=1 prints each split submit.
+// Run with --release --ignored --nocapture.
+#[test]
+#[ignore = "a timing measurement, run by hand"]
+fn stroke_split_timing() {
+    const SIZE: (u32, u32) = (1200, 700);
+    const SAMPLES: u32 = 4;
+    let counts: Vec<usize> = std::env::var("FIGGY_TEST_STROKE_SPLIT_COUNTS")
+        .unwrap_or_else(|_| "300000,1000000,2000000".into())
+        .split(',')
+        .map(|n| n.trim().parse().expect("a segment count"))
+        .collect();
+    let _fonts = font_lock();
+    for segments in counts {
+        let (device, queue) = data_render::shared_device().unwrap();
+        let mut r = Renderer::try_new_with_sample_count(
+            RendererDevice::new(device, queue).expect("figgy poll thread"),
+            wgpu::TextureFormat::Rgba8Unorm,
+            ((segments as u64 + 1) * 8).max(1 << 20) + (16 << 20),
+            SAMPLES,
+        )
+        .unwrap();
+        let (x, y) = noisy_line(segments + 1);
+        r.add_column("x", &x).unwrap();
+        r.add_column("y", &y).unwrap();
+        drop((x, y));
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: SIZE.0,
+            height: SIZE.1,
+        };
+        let mut config = base_config();
+        config.chart_area = ChartArea(area);
+        config.legend.visible = false;
+        let id = r
+            .register_chart(config.clone(), vec![declaration("l", "x", "y")])
+            .unwrap();
+        let mut frames = Vec::new();
+        for _ in 0..4 {
+            let started = std::time::Instant::now();
+            // A fresh view draws its bodies again.
+            let mut view = r
+                .create_chart_view(&Chart::new(config.clone()), area, crate::ViewOptions::new())
+                .unwrap();
+            let frame = prepare(&mut r, id, &mut view);
+            try_paint(&r, &frame, SAMPLES, SIZE).unwrap();
+            frames.push(format!("{:.1}", started.elapsed().as_secs_f64() * 1e3));
+        }
+        println!(
+            "{segments:>10} segments, split {:?} | frames ms: {}",
+            r.caps.stroke_split,
+            frames.join(", ")
+        );
+    }
+}
