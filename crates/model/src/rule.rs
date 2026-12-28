@@ -416,6 +416,7 @@ rule_kinds! {
         BreakSizing => "only a Continuous broken axis sizes its pieces other than by value",
         BreakWeightCount => "piece weights need one weight per piece: one more than cut ranges",
         BreakWeights => "piece weights must be finite and positive",
+        BreakIntervalScale => "a cut sets interval_after only on a linear axis",
         BreakMark => "a break mark needs a size in 0..=64, a width in 0..=16 and a colour in range",
         CategoriesEmpty => "a categorical axis needs at least one category",
         CategoryIds => "category ids must be unique, non-empty, single-line and at most 80 characters",
@@ -2547,6 +2548,10 @@ mod tests {
             (
                 RuleKind::BreakWeights,
                 "piece weights must be finite and positive",
+            ),
+            (
+                RuleKind::BreakIntervalScale,
+                "a cut sets interval_after only on a linear axis",
             ),
             (
                 RuleKind::BreakMark,

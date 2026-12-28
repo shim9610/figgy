@@ -372,7 +372,9 @@ pub struct AxisBreak {
     /// nice step for its own span. An interval the piece cannot walk
     /// (non-finite, not positive, or too many ticks) falls back the same
     /// way. `None` (the default, omitted from JSON) leaves the axis'
-    /// tick plan as it was.
+    /// tick plan as it was. Linear axes only: on any other scale, whose
+    /// majors follow a ladder of their own, an interval is refused
+    /// ([`crate::RuleKind::BreakIntervalScale`]).
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
@@ -1791,6 +1793,12 @@ impl AxisOptions {
                     && cut.to <= AxisScale::MERCATOR_MAX_LATITUDE)
             {
                 return Err(crate::RuleKind::WebMercatorAxisBounds);
+            }
+            // A piece's major interval (#831) is a step of a linear grid;
+            // logarithmic, probability and Web Mercator majors follow their
+            // own ladders and would ignore it (#938).
+            if cut.interval_after.is_some() && self.scale != AxisScale::Linear {
+                return Err(crate::RuleKind::BreakIntervalScale);
             }
             if cut.from <= last {
                 return Err(crate::RuleKind::BreakOrder);
