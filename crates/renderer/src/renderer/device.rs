@@ -299,6 +299,13 @@ pub(super) struct RendererDeviceCaps {
     /// GPU, which draws exactly as before. The budget is not a cap: every
     /// segment is drawn.
     pub(super) stroke_split: Option<(u64, u64)>,
+    /// Apple GPUs only (#978): a flat panel's resident composite is drawn
+    /// as four 1-sample passes at the 4x sample offsets and averaged, in
+    /// place of one 4x MSAA pass, whose blending in tile memory costs an
+    /// M4 about four times as much. Each pass holds what one sample of the
+    /// 4x target holds (`data_render::centre`). False on every other GPU,
+    /// which draws exactly as before.
+    pub(super) four_pass: bool,
 }
 
 /// The Apple split budgets (#978), in line stroke segments per pass: at
@@ -311,7 +318,7 @@ const APPLE_STROKE_SPLIT: (u64, u64) = (100_000, 500_000);
 /// Intel or AMD Mac reports none). In a browser: the WebGPU adapter's
 /// vendor is `apple`, or, where the browser leaves the vendor empty or the
 /// backend is WebGL, the user agent names a Mac, iPhone or iPad.
-fn is_apple_gpu(device: &wgpu::Device) -> bool {
+pub(crate) fn is_apple_gpu(device: &wgpu::Device) -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let info = device.adapter_info();
@@ -343,8 +350,92 @@ fn stroke_split_override() -> Option<Option<(u64, u64)>> {
     None
 }
 
+/// Whether `device` draws its flat panels in four 1-sample passes (#978):
+/// an Apple GPU, unless the renderer's own measurements say otherwise
+/// (`test-internals`: `FIGGY_TEST_FOUR_PASS=on` on any GPU, `off` never).
+/// The shader modules of such a device are compiled with the pixel-centre
+/// wrapper (`data_render::centre`), every other device's exactly as
+/// before.
+pub(crate) fn draws_four_passes(device: &wgpu::Device) -> bool {
+    #[cfg(test)]
+    if is_four_pass_test_device(device) {
+        return true;
+    }
+    four_pass_override().unwrap_or_else(|| is_apple_gpu(device))
+}
+
+/// The WGSL `device` compiles in place of `wgsl` (#978): the pixel-centre
+/// wrapped module on a device that draws four 1-sample passes, `None`
+/// (the source as it is) on every other device.
+pub(crate) fn four_pass_wgsl(device: &wgpu::Device, wgsl: &str) -> Option<String> {
+    draws_four_passes(device).then(|| crate::data_render::centre::centred(wgsl))
+}
+
+/// The one device the library's own tests draw four passes on (#978), on
+/// any GPU, beside the shared device that draws as the GPU does; set once.
+#[cfg(test)]
+pub(crate) static FOUR_PASS_TEST_DEVICE: std::sync::OnceLock<(wgpu::Device, wgpu::Queue)> =
+    std::sync::OnceLock::new();
+
+/// The vertex buffer stride limit the four-pass test device is opened with,
+/// one below the default, so it is told from the tests' other devices: wgpu
+/// compares devices by id, and devices of different instances share ids.
+#[cfg(test)]
+const FOUR_PASS_TEST_STRIDE: u32 = 2047;
+
+/// The four-pass test device, opened on first use.
+#[cfg(test)]
+pub(crate) fn four_pass_test_device() -> (wgpu::Device, wgpu::Queue) {
+    FOUR_PASS_TEST_DEVICE
+        .get_or_init(|| {
+            let instance = crate::test_gpu::instance();
+            let adapter = crate::test_gpu::adapter(&instance);
+            crate::test_gpu::request_device(
+                &adapter,
+                &wgpu::DeviceDescriptor {
+                    label: Some("figgy four pass test device"),
+                    required_limits: wgpu::Limits {
+                        max_vertex_buffer_array_stride: FOUR_PASS_TEST_STRIDE,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            )
+        })
+        .clone()
+}
+
+#[cfg(test)]
+fn is_four_pass_test_device(device: &wgpu::Device) -> bool {
+    device.limits().max_vertex_buffer_array_stride == FOUR_PASS_TEST_STRIDE
+        && FOUR_PASS_TEST_DEVICE.get().map(|(four, _)| four) == Some(device)
+}
+
+#[cfg(all(feature = "test-internals", not(target_arch = "wasm32")))]
+fn four_pass_override() -> Option<bool> {
+    match std::env::var("FIGGY_TEST_FOUR_PASS").ok()?.as_str() {
+        "on" => Some(true),
+        "off" => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg(not(all(feature = "test-internals", not(target_arch = "wasm32"))))]
+fn four_pass_override() -> Option<bool> {
+    None
+}
+
 #[cfg(target_arch = "wasm32")]
 fn browser_is_apple(device: &wgpu::Device) -> bool {
+    browser_device_is_apple(device.as_webgpu().map(|gpu| {
+        let gpu: &wasm_bindgen::JsValue = gpu.as_ref();
+        gpu
+    }))
+}
+
+/// [`is_apple_gpu`] for a browser's `GPUDevice` (`None` on WebGL).
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn browser_device_is_apple(device: Option<&wasm_bindgen::JsValue>) -> bool {
     use js_sys::Reflect;
     use wasm_bindgen::JsValue;
     let text = |object: &JsValue, key: &str| {
@@ -354,11 +445,7 @@ fn browser_is_apple(device: &wgpu::Device) -> bool {
             .unwrap_or_default()
     };
     let vendor = device
-        .as_webgpu()
-        .and_then(|gpu| {
-            let gpu: &JsValue = gpu.as_ref();
-            Reflect::get(gpu, &JsValue::from_str("adapterInfo")).ok()
-        })
+        .and_then(|gpu| Reflect::get(gpu, &JsValue::from_str("adapterInfo")).ok())
         .filter(|info| info.is_object())
         .map(|info| text(&info, "vendor"))
         .unwrap_or_default();
@@ -395,6 +482,7 @@ impl RendererDeviceCaps {
             max_compute_invocations_per_workgroup: limits.max_compute_invocations_per_workgroup,
             stroke_split: stroke_split_override()
                 .unwrap_or_else(|| is_apple_gpu(device).then_some(APPLE_STROKE_SPLIT)),
+            four_pass: draws_four_passes(device),
         }
     }
 }

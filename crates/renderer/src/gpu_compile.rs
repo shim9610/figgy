@@ -113,6 +113,21 @@ pub(crate) fn shader_module(
     device: &wgpu::Device,
     desc: wgpu::ShaderModuleDescriptor<'_>,
 ) -> wgpu::ShaderModule {
+    // A device that draws flat panels in four 1-sample passes (#978)
+    // compiles every WGSL module with the pixel-centre wrapper; every other
+    // device compiles the source as it is.
+    let desc = match desc.source {
+        wgpu::ShaderSource::Wgsl(wgsl) => wgpu::ShaderModuleDescriptor {
+            label: desc.label,
+            source: wgpu::ShaderSource::Wgsl(
+                crate::renderer::four_pass_wgsl(device, &wgsl).map_or(wgsl, Into::into),
+            ),
+        },
+        source => wgpu::ShaderModuleDescriptor {
+            label: desc.label,
+            source,
+        },
+    };
     #[cfg(all(test, not(target_arch = "wasm32")))]
     let started = std::time::Instant::now();
     #[cfg(all(test, not(target_arch = "wasm32")))]

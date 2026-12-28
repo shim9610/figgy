@@ -23,6 +23,9 @@ pub(crate) use export::{EXPORT_FORMAT, EXPORT_TEXEL_BYTES, straight_rgba8};
 mod picking;
 pub use picking::*;
 mod device;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use device::browser_device_is_apple;
+pub(crate) use device::four_pass_wgsl;
 pub use device::*;
 mod streaming;
 use streaming::*;
@@ -527,6 +530,10 @@ pub struct Renderer {
     /// The pass that writes an [`InkMask`]: compiled by the prewarm, or by
     /// the first pick that draws one.
     ink_mask_pipeline: Option<InkMaskPipeline>,
+    /// The four 1-sample passes of a flat panel on an Apple GPU (#978):
+    /// their one-sample pipelines and the average, created by the first
+    /// panel drawn that way. Every other device never creates it.
+    four_pass: Option<FourPass>,
     /// The hexagonal lattice check's pipeline (#692).
     hex_lattice_pipeline: Option<data_render::hex_lattice::HexLatticePipeline>,
     /// How many panels' ink masks have been drawn. Test support.

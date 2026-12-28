@@ -2248,6 +2248,7 @@ impl Renderer {
                     depth_carried: None,
                     post: lighting.is_some(),
                     clip: None,
+                    pass: None,
                 },
                 (w, h),
                 &item

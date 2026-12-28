@@ -5,6 +5,7 @@
 use super::*;
 
 mod chart_view;
+mod four_pass;
 mod ink_mask;
 mod paint;
 mod panels;
@@ -16,6 +17,7 @@ mod views;
 pub use views::{AnnotationRefresh, AxisRefresh, ViewOptions};
 
 pub use chart_view::*;
+pub(super) use four_pass::*;
 pub(super) use ink_mask::*;
 pub use panels::*;
 pub use prepared::*;
@@ -81,7 +83,9 @@ pub struct ChartDrawItem<'a> {
 
 /// One resolved panel to draw: its view, the panel's internal config and
 /// its series. What [`ChartDrawItem`] resolves to once the view is fresh,
-/// and what exports and streaming build directly.
+/// and what exports and streaming build directly. Borrows only, so a copy
+/// is a few references.
+#[derive(Clone, Copy)]
 pub(crate) struct PanelDraw<'a> {
     pub(crate) view: &'a ChartView,
     pub(crate) chart_config: &'a crate::config::Config,

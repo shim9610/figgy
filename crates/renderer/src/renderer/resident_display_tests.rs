@@ -1894,3 +1894,610 @@ fn stroke_split_timing() {
         );
     }
 }
+
+// ── Four 1-sample passes (#978) ─────────────────────────────────────────
+
+/// A renderer on the one device the library's tests draw four passes on
+/// (`device::FOUR_PASS_TEST_DEVICE`), at `samples`; the shared device's
+/// renderers draw as the GPU does.
+fn four_pass_renderer(samples: u32) -> Renderer {
+    let (device, queue) = super::device::four_pass_test_device();
+    Renderer::try_new_with_sample_count(
+        RendererDevice::new(device, queue).expect("figgy poll thread"),
+        wgpu::TextureFormat::Rgba8Unorm,
+        64 << 20,
+        samples,
+    )
+    .unwrap()
+}
+
+/// A renderer on the shared device, as [`four_pass_renderer`] is otherwise.
+fn plain_renderer(samples: u32) -> Renderer {
+    let (device, queue) = data_render::shared_device().unwrap();
+    Renderer::try_new_with_sample_count(
+        RendererDevice::new(device, queue).expect("figgy poll thread"),
+        wgpu::TextureFormat::Rgba8Unorm,
+        64 << 20,
+        samples,
+    )
+    .unwrap()
+}
+
+/// One scene of the four-pass comparison: its chart and series, over the
+/// columns [`four_pass_columns`] adds.
+struct FourPassScene {
+    name: &'static str,
+    chart: Chart,
+    series: Vec<SeriesConfig>,
+}
+
+const FOUR_PASS_SIZE: (u32, u32) = (360, 260);
+const FOUR_PASS_POINTS: usize = 240;
+
+fn four_pass_columns(r: &mut Renderer) {
+    let n = FOUR_PASS_POINTS;
+    let x: Vec<f64> = (0..n).map(|i| i as f64 / (n - 1) as f64 * 10.0).collect();
+    r.add_column("x", &x).unwrap();
+    // The same samples as angles, for the polar scene.
+    let degrees: Vec<f64> = x.iter().map(|t| t * 36.0).collect();
+    r.add_column("deg", &degrees).unwrap();
+    for k in 0..12 {
+        let y: Vec<f64> = x
+            .iter()
+            .map(|t| k as f64 * 0.8 + 0.35 * (t * 0.9 + k as f64).sin())
+            .collect();
+        r.add_column(format!("y{k}"), &y).unwrap();
+    }
+    // Every other sample up: a zigzag, the profile's worst case.
+    let zig: Vec<f64> = (0..n).map(|i| if i % 2 == 0 { 2.0 } else { 6.0 }).collect();
+    r.add_column("zig", &zig).unwrap();
+    let err: Vec<f64> = (0..n).map(|i| 0.2 + 0.1 * (i as f64 * 0.3).sin()).collect();
+    r.add_column("err", &err).unwrap();
+    // Twenty bins.
+    let edges: Vec<f64> = (0..=20).map(|i| i as f64 * 0.5).collect();
+    let counts: Vec<f64> = (0..20)
+        .map(|i| 1.0 + 4.0 * (i as f64 * 0.4).sin().abs())
+        .collect();
+    r.add_column("edges", &edges).unwrap();
+    r.add_column("counts", &counts).unwrap();
+    // A 24 x 18 grid of cell centres.
+    let gx: Vec<f64> = (0..24).map(|i| f64::from(i) * 10.0 / 23.0).collect();
+    let gy: Vec<f64> = (0..18).map(|j| f64::from(j) * 10.0 / 17.0).collect();
+    r.add_column("gx", &gx).unwrap();
+    r.add_column("gy", &gy).unwrap();
+    for i in 0..24 {
+        let column: Vec<f64> = (0..18)
+            .map(|j| (f64::from(i) * 0.3).sin() * (f64::from(j) * 0.4).cos())
+            .collect();
+        r.add_column(format!("g{i}"), &column).unwrap();
+    }
+}
+
+fn four_pass_chart(name: &str, y: (f64, f64)) -> Chart {
+    let mut chart = Chart::sized(FOUR_PASS_SIZE.0, FOUR_PASS_SIZE.1);
+    chart.config_mut().chart_title.visible = true;
+    chart.config_mut().chart_title.text = text(name);
+    chart.set_x_range(0.0, 10.0);
+    chart.set_y_range(y.0, y.1);
+    chart.fit_layout();
+    chart
+}
+
+/// The scenes the four passes are held to the 4x resolve on: every dash
+/// preset, thin and dense strokes, markers, fills, error bars, stems,
+/// histogram outlines, a heat map under a line, and a polar
+/// chart.
+fn four_pass_scenes() -> Vec<FourPassScene> {
+    use crate::line::LineStylePreset as Dash;
+    let presets = [
+        Dash::Solid,
+        Dash::Dash,
+        Dash::Dot,
+        Dash::DashDot,
+        Dash::DashDotDot,
+        Dash::ShortDash,
+        Dash::ShortDot,
+        Dash::ShortDashDot,
+        Dash::LongDash,
+        Dash::LongDashDot,
+        Dash::LongDashDotDot,
+    ];
+    let dashes = presets
+        .iter()
+        .enumerate()
+        .map(|(k, preset)| {
+            SeriesConfig::line(format!("d{k}"), "x", format!("y{k}"))
+                .width(1.5)
+                .dash(*preset)
+                .color(Color::from_rgb8(30, 60 + 15 * k as u8, 160))
+        })
+        .collect();
+    let thin = [0.5f32, 1.0, 2.0, 3.0]
+        .iter()
+        .enumerate()
+        .map(|(k, width)| {
+            SeriesConfig::line(format!("t{k}"), "x", format!("y{}", 2 * k))
+                .width(*width)
+                .color(Color::from_rgb8(200, 40, 40))
+        })
+        .chain(std::iter::once(
+            SeriesConfig::line("zig", "x", "zig")
+                .width(1.0)
+                .color(Color::new(0.1, 0.4, 0.9, 0.35)),
+        ))
+        .collect();
+    let markers = [
+        crate::ScatterShape::Circle,
+        crate::ScatterShape::SquareFilled,
+        crate::ScatterShape::Triangle,
+        crate::ScatterShape::Star,
+    ]
+    .iter()
+    .enumerate()
+    .map(|(k, shape)| {
+        SeriesConfig::scatter(format!("m{k}"), "x", format!("y{}", 3 * k))
+            .marker(shape.clone(), 5.0 + 2.0 * k as f32)
+            .color(Color::new(0.1, 0.3 + 0.1 * k as f32, 0.8, 0.6))
+    })
+    .collect();
+    let fills = vec![
+        SeriesConfig::line("area", "x", "y4")
+            .fill_to(0.0)
+            .color(Color::new(0.2, 0.6, 0.3, 0.8)),
+        SeriesConfig::line("step", "x", "y9")
+            .fill_to(3.0)
+            .width(2.0)
+            .color(Color::from_rgb8(120, 40, 160)),
+    ];
+    let errors = vec![
+        SeriesConfig::scatter("e", "x", "y2")
+            .marker(crate::ScatterShape::CircleFilled, 3.0)
+            .y_errors("err")
+            .error_bars(1.0, 4.0),
+        SeriesConfig::stem("stem", "x", "y7").color(Color::from_rgb8(40, 40, 40)),
+    ];
+    let bars = vec![
+        SeriesConfig::histogram("h", "edges", "counts").bar_border(Color::BLACK, 1.0),
+        SeriesConfig::line("on bars", "x", "y3")
+            .width(1.0)
+            .color(Color::new(0.9, 0.5, 0.1, 0.7)),
+    ];
+    let heat = vec![
+        SeriesConfig::heatmap(
+            "heat",
+            "gx",
+            "gy",
+            crate::data_config::MatrixRef::new(
+                (0..24).map(|i| format!("g{i}").into()).collect(),
+                crate::data_config::MatrixOrientation::ColumnsAreX,
+            ),
+        ),
+        SeriesConfig::line("over", "x", "y6")
+            .width(1.5)
+            .color(Color::WHITE),
+    ];
+    let polar_series = (0..3)
+        .map(|k| {
+            SeriesConfig::line(format!("p{k}"), "deg", format!("y{}", 4 * k))
+                .width(1.5)
+                .dash(presets[k])
+                .color(Color::from_rgb8(40 + 60 * k as u8, 80, 160))
+        })
+        .collect();
+    let mut polar =
+        Chart::sized(FOUR_PASS_SIZE.0, FOUR_PASS_SIZE.1).with_polar(crate::PolarOptions::new());
+    polar.set_x_range(0.0, 360.0);
+    polar.set_y_range(-1.0, 10.0);
+    polar.fit_layout();
+    vec![
+        FourPassScene {
+            name: "dashes",
+            chart: four_pass_chart("dashes", (-1.0, 10.0)),
+            series: dashes,
+        },
+        FourPassScene {
+            name: "thin",
+            chart: four_pass_chart("thin", (-1.0, 10.0)),
+            series: thin,
+        },
+        FourPassScene {
+            name: "markers",
+            chart: four_pass_chart("markers", (-1.0, 10.0)),
+            series: markers,
+        },
+        FourPassScene {
+            name: "fills",
+            chart: four_pass_chart("fills", (-1.0, 10.0)),
+            series: fills,
+        },
+        FourPassScene {
+            name: "errors",
+            chart: four_pass_chart("errors", (-1.0, 10.0)),
+            series: errors,
+        },
+        FourPassScene {
+            name: "bars",
+            chart: four_pass_chart("bars", (0.0, 6.0)),
+            series: bars,
+        },
+        FourPassScene {
+            name: "heat",
+            chart: {
+                let mut chart = four_pass_chart("heat", (0.0, 10.0));
+                chart.config_mut().colorbar = Some(crate::default::default_colorbar_options());
+                chart.fit_layout();
+                chart
+            },
+            series: heat,
+        },
+        FourPassScene {
+            name: "polar",
+            chart: polar,
+            series: polar_series,
+        },
+    ]
+}
+
+/// `scene` registered on `r` and prepared at `scale`, with the view.
+fn four_pass_frame(
+    r: &mut Renderer,
+    scene: &FourPassScene,
+    scale: u32,
+) -> (PreparedFrame, ChartView, (u32, u32)) {
+    let (frame, view, size, _) = four_pass_chart_frame(r, scene, scale);
+    (frame, view, size)
+}
+
+/// [`four_pass_frame`] with the chart's id.
+fn four_pass_chart_frame(
+    r: &mut Renderer,
+    scene: &FourPassScene,
+    scale: u32,
+) -> (PreparedFrame, ChartView, (u32, u32), ChartId) {
+    let id = r
+        .register_chart(scene.chart.config().clone(), scene.series.clone())
+        .unwrap();
+    let size = (FOUR_PASS_SIZE.0 * scale, FOUR_PASS_SIZE.1 * scale);
+    r.chart_mut(id).unwrap().set_display(Some(size)).unwrap();
+    let (config, rect, display_scale) = r.chart(id).unwrap().display_config();
+    let chart = Chart::new(config.into_owned());
+    let mut view = r
+        .create_chart_view(
+            &chart,
+            rect,
+            crate::ViewOptions::new().with_display_scale(display_scale),
+        )
+        .unwrap();
+    let frame = prepare(r, id, &mut view);
+    (frame, view, size, id)
+}
+
+/// The per-pixel largest channel difference of two RGBA images: the mean,
+/// the 99.9th percentile, the largest, and the pixels above one level.
+fn pixel_differences(a: &[u8], b: &[u8]) -> (f64, u8, u8, usize) {
+    let mut diffs: Vec<u8> = a
+        .chunks_exact(4)
+        .zip(b.chunks_exact(4))
+        .map(|(a, b)| {
+            a.iter()
+                .zip(b)
+                .map(|(a, b)| a.abs_diff(*b))
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let mean = diffs.iter().map(|&d| f64::from(d)).sum::<f64>() / diffs.len().max(1) as f64;
+    let above = diffs.iter().filter(|&&d| d > 1).count();
+    diffs.sort_unstable();
+    let p999 = diffs[(diffs.len() * 999 / 1000).min(diffs.len() - 1)];
+    (mean, p999, *diffs.last().unwrap_or(&0), above)
+}
+
+/// The cached display of each scene against the direct draw of the same
+/// frame, which draws the bodies in the host's 4x pass and resolves: the
+/// real 4x resolve. On the four-pass device the display is the four passes'
+/// average; on the shared device it is a 4x composite, which measures the
+/// rounding every cached display already has. `(name, scale, stats)`.
+fn four_pass_comparison(r: &mut Renderer) -> Vec<(&'static str, u32, (f64, u8, u8, usize))> {
+    four_pass_columns(r);
+    let mut out = Vec::new();
+    for scene in four_pass_scenes() {
+        for scale in [1, 2] {
+            let (mut frame, _view, size) = four_pass_frame(r, &scene, scale);
+            assert!(
+                frame
+                    .items
+                    .iter()
+                    .all(|item| item.resident_display.is_some()),
+                "{}: every panel has a display",
+                scene.name
+            );
+            let cached = try_paint(r, &frame, 4, size).unwrap();
+            if let Some(dir) = std::env::var_os("FIGGY_FOUR_PASS_IMAGES") {
+                let dir = std::path::PathBuf::from(dir);
+                std::fs::create_dir_all(&dir).unwrap();
+                let tag = if r.caps.four_pass { "four" } else { "msaa" };
+                let image = crate::RasterImage {
+                    width: size.0,
+                    height: size.1,
+                    rgba: cached.clone(),
+                };
+                std::fs::write(
+                    dir.join(format!("{}-{scale}x-{tag}.png", scene.name)),
+                    crate::encode_png(&image).unwrap(),
+                )
+                .unwrap();
+            }
+            for item in &mut frame.items {
+                item.resident_display = None;
+            }
+            let direct = try_paint(r, &frame, 4, size).unwrap();
+            out.push((scene.name, scale, pixel_differences(&cached, &direct)));
+        }
+    }
+    out
+}
+
+// On a device that draws four 1-sample passes (any GPU here, an Apple GPU
+// in a host), every flat panel's display is their average, and it stands
+// in for the 4x resolve: against the direct 4x draw of the same frame it
+// differs by no more than the 4x display itself does (premultiplied UNORM
+// rounding, measured on the shared device) plus one level, at the 99.9th
+// percentile and in the mean, at 1x and 2x. A pass drawn without the pixel
+// centre correction, or not moved, differs by tens of levels along every
+// edge.
+#[test]
+fn four_passes_stand_in_for_the_4x_resolve() {
+    let _fonts = font_lock();
+    let mut four = four_pass_renderer(4);
+    assert!(four.caps.four_pass, "the test device draws four passes");
+    let mut plain = plain_renderer(4);
+    let measured = four_pass_comparison(&mut four);
+    assert!(
+        !four.resident_displays.is_empty()
+            && four
+                .resident_displays
+                .iter()
+                .all(|display| display.four_pass),
+        "every display was drawn in four passes ({} displays)",
+        four.resident_displays.len()
+    );
+    let baseline = four_pass_comparison(&mut plain);
+    for ((name, scale, four), (_, _, plain)) in measured.iter().zip(&baseline) {
+        eprintln!(
+            "{name} {scale}x: four passes mean {:.4} p99.9 {} max {} >1: {}; 4x display mean {:.4} p99.9 {} max {} >1: {}",
+            four.0, four.1, four.2, four.3, plain.0, plain.1, plain.2, plain.3
+        );
+        assert!(
+            four.1 <= plain.1 + 1,
+            "{name} {scale}x: 99.9th percentile {} against {}",
+            four.1,
+            plain.1
+        );
+        assert!(
+            four.0 <= plain.0 + 0.05,
+            "{name} {scale}x: mean {:.4} against {:.4}",
+            four.0,
+            plain.0
+        );
+    }
+}
+
+/// The texels of a one-sample texture of 4-byte texels with `COPY_SRC`.
+fn read_texels(r: &Renderer, texture: &wgpu::Texture) -> Vec<u8> {
+    let (w, h) = (texture.width(), texture.height());
+    let pitch = (w * 4).div_ceil(256) * 256;
+    let buffer = r.device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: u64::from(pitch) * u64::from(h),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = r.device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(pitch),
+                rows_per_image: Some(h),
+            },
+        },
+        texture.size(),
+    );
+    r.queue.submit([encoder.finish()]);
+    buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    r.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let mapped = buffer.slice(..).get_mapped_range().unwrap();
+    (0..h)
+        .flat_map(|y| mapped[(y * pitch) as usize..][..(w * 4) as usize].to_vec())
+        .collect()
+}
+
+/// Each scene's ink masks on `r`, at 1x and 2x: one slot per texel.
+fn four_pass_masks(r: &mut Renderer) -> Vec<Vec<u32>> {
+    four_pass_columns(r);
+    let mut out = Vec::new();
+    for scene in four_pass_scenes() {
+        for scale in [1, 2] {
+            let (_frame, _view, _, id) = four_pass_chart_frame(r, &scene, scale);
+            r.refresh_ink_masks(id, None).unwrap();
+            let mask = r
+                .ink_masks
+                .iter()
+                .find(|mask| mask.chart == id && mask.panel == 0)
+                .expect("the chart's panel has a mask");
+            let texels = read_texels(r, &mask.texture);
+            out.push(
+                texels
+                    .chunks_exact(4)
+                    .map(|texel| u32::from_le_bytes([texel[0], texel[1], texel[2], texel[3]]))
+                    .collect(),
+            );
+        }
+    }
+    out
+}
+
+// A pick reads the ink mask, which a four-pass device draws as its display
+// is drawn: each series' four passes, averaged, then the owner test. Its
+// owners agree with the 4x masks every other GPU draws, texel for texel,
+// except where a series' average lies at the ink threshold (1/255) on one
+// side and the 4x resolve on the other: a fringe texel at most, never a
+// series' body.
+#[test]
+fn four_pass_ink_masks_agree_with_the_4x_masks() {
+    let _fonts = font_lock();
+    let mut four = four_pass_renderer(4);
+    let mut plain = plain_renderer(4);
+    let four_masks = four_pass_masks(&mut four);
+    let plain_masks = four_pass_masks(&mut plain);
+    let scenes = four_pass_scenes();
+    for (k, (a, b)) in four_masks.iter().zip(&plain_masks).enumerate() {
+        let name = scenes[k / 2].name;
+        let inked = b.iter().filter(|&&slot| slot != 0).count();
+        let differing = a.iter().zip(b).filter(|(a, b)| a != b).count();
+        eprintln!(
+            "{name} {}x: {differing} of {inked} inked texels differ",
+            1 + k % 2
+        );
+        assert!(inked > 0, "{name}: the scene inks its mask");
+        assert!(
+            differing * 100 <= inked,
+            "{name} {}x: {differing} of {inked} inked texels differ",
+            1 + k % 2
+        );
+    }
+}
+
+// The four-pass display keeps the resident display's invalidation (#978):
+// an unchanged repaint draws nothing again, and a data edit (the SSOT)
+// draws the passes again, matching the direct 4x draw of the edited state.
+#[test]
+fn a_four_pass_display_is_drawn_again_exactly_when_its_data_changes() {
+    let _fonts = font_lock();
+    let mut r = four_pass_renderer(4);
+    four_pass_columns(&mut r);
+    let scene = four_pass_scenes().into_iter().next().unwrap();
+    let (_frame, mut view, size, id) = four_pass_chart_frame(&mut r, &scene, 1);
+    let drawn = r.resident_display_serial(&view);
+    assert!(drawn.is_some());
+    for _ in 0..2 {
+        let _ = prepare(&mut r, id, &mut view);
+        assert_eq!(
+            r.resident_display_serial(&view),
+            drawn,
+            "a repaint drew again"
+        );
+    }
+    let mut series = r.chart(id).unwrap().series().to_vec();
+    series[0] = series[0]
+        .clone()
+        .color(Color::from_rgb8(200, 30, 30))
+        .width(3.0);
+    r.chart_mut(id).unwrap().set_series(series).unwrap();
+    let mut frame = prepare(&mut r, id, &mut view);
+    assert_ne!(
+        r.resident_display_serial(&view),
+        drawn,
+        "an edit drew again"
+    );
+    assert!(r.resident_displays.iter().all(|display| display.four_pass));
+    let cached = try_paint(&r, &frame, 4, size).unwrap();
+    for item in &mut frame.items {
+        item.resident_display = None;
+    }
+    let direct = try_paint(&r, &frame, 4, size).unwrap();
+    let (mean, p999, max, _) = pixel_differences(&cached, &direct);
+    assert!(p999 <= 2 && max <= 4 && mean < 0.1, "{mean} {p999} {max}");
+}
+
+// A measurement, not a check (#978): what the four passes cost to compile
+// and draw. `FIGGY_FOUR_PASS_MEASURE=four` draws every scene above at 1x
+// on the four-pass device, `plain` on the shared one (the 4x path every
+// other GPU keeps), from a fresh renderer, and prints one line: shader
+// modules and render pipelines created with their compile time, the first
+// frame of each scene summed (prepare to the GPU's completion), a later
+// frame after a data edit, the first pick's ink draw, and the process's
+// peak resident memory. Run each path in its own process, three times,
+// with --ignored --nocapture.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn four_pass_compile_cost() {
+    let four = match std::env::var("FIGGY_FOUR_PASS_MEASURE").as_deref() {
+        Ok("four") => true,
+        Ok("plain") => false,
+        _ => return,
+    };
+    let _fonts = font_lock();
+    let session = crate::gpu_compile::capture::Session::begin();
+    let started = std::time::Instant::now();
+    let mut r = if four {
+        four_pass_renderer(4)
+    } else {
+        plain_renderer(4)
+    };
+    four_pass_columns(&mut r);
+    let created = started.elapsed();
+    let wait = |r: &Renderer| {
+        r.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    };
+    let mut first = std::time::Duration::ZERO;
+    let mut last = None;
+    for scene in four_pass_scenes() {
+        let started = std::time::Instant::now();
+        let (frame, view, size, id) = four_pass_chart_frame(&mut r, &scene, 1);
+        let _ = try_paint(&r, &frame, 4, size).unwrap();
+        wait(&r);
+        first += started.elapsed();
+        last = Some((view, size, id));
+    }
+    let (mut view, size, id) = last.unwrap();
+    let mut series = r.chart(id).unwrap().series().to_vec();
+    series[0] = series[0].clone().width(2.5);
+    r.chart_mut(id).unwrap().set_series(series).unwrap();
+    let started = std::time::Instant::now();
+    let frame = prepare(&mut r, id, &mut view);
+    let _ = try_paint(&r, &frame, 4, size).unwrap();
+    wait(&r);
+    let later = started.elapsed();
+    // The first pick's own draw: the ink mask of the edited chart.
+    let started = std::time::Instant::now();
+    r.refresh_ink_masks(id, None).unwrap();
+    wait(&r);
+    let pick = started.elapsed();
+    let capture = session.finish();
+    let sum = |kind: &str| {
+        capture
+            .timings
+            .iter()
+            .filter(|t| t["kind"] == kind)
+            .map(|t| t["ms"].as_f64().unwrap_or(0.0))
+            .fold((0usize, 0.0f64), |(n, ms), t| (n + 1, ms + t))
+    };
+    let (modules, module_ms) = sum("module");
+    let (pipelines, pipeline_ms) = sum("render");
+    let peak = std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+            status
+                .lines()
+                .find(|line| line.starts_with("VmHWM:"))
+                .map(|line| line.split_whitespace().nth(1).unwrap_or("0").to_owned())
+        })
+        .unwrap_or_default();
+    let source_bytes: usize = capture
+        .sources
+        .iter()
+        .map(|s| s["code"].as_str().map_or(0, str::len))
+        .sum();
+    println!(
+        "FOUR_PASS_MEASURE {} renderer {:.1} ms; modules {modules} ({source_bytes} B WGSL) {module_ms:.1} ms; render pipelines {pipelines} {pipeline_ms:.1} ms; first frames {:.1} ms; later frame {:.1} ms; first pick draw {:.1} ms; peak RSS {peak} kB",
+        if four { "four" } else { "plain" },
+        created.as_secs_f64() * 1e3,
+        first.as_secs_f64() * 1e3,
+        later.as_secs_f64() * 1e3,
+        pick.as_secs_f64() * 1e3,
+    );
+}

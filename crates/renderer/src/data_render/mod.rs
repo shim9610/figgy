@@ -14,6 +14,7 @@ use wgpu::util::DeviceExt;
 
 mod surface;
 pub use surface::*;
+pub(crate) mod centre;
 mod textured;
 pub use textured::*;
 mod transform;

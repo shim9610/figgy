@@ -94,7 +94,18 @@ fn descriptors(source: &str, kind: &str) -> Result<Vec<JsValue>, String> {
 fn shader(device: &JsValue, source: &str, label: &str) -> Result<JsValue, String> {
     let desc = Object::new();
     set(&desc, "label", &label.into())?;
-    set(&desc, "code", &source.into())?;
+    // An Apple GPU compiles the pixel-centre wrapped module (#978), as
+    // `gpu_compile::shader_module` does, so the prewarm warms the module
+    // the renderer creates.
+    if crate::renderer::browser_device_is_apple(Some(device)) {
+        set(
+            &desc,
+            "code",
+            &crate::data_render::centre::centred(source).into(),
+        )?;
+    } else {
+        set(&desc, "code", &source.into())?;
+    }
     call(device, "createShaderModule", &desc)
 }
 

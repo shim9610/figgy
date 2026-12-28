@@ -5825,6 +5825,19 @@
         {
           "binding": 0,
           "texture": {
+            "multisampled": false,
+            "sampleType": "unfilterable-float",
+            "viewDimension": "2d-array"
+          },
+          "visibility": 2
+        }
+      ]
+    ],
+    [
+      [
+        {
+          "binding": 0,
+          "texture": {
             "multisampled": true,
             "sampleType": "depth",
             "viewDimension": "2d"
@@ -6430,7 +6443,7 @@
           "entryPoint": "mask"
         },
         "label": "stream replay mask",
-        "layout": 79
+        "layout": 80
       },
       "kind": "compute",
       "source": "71ff5525f44eb84d"
@@ -6730,7 +6743,7 @@
           "entryPoint": "pick_reduce_candidates"
         },
         "label": "figgy GPU pick candidate reduction pipeline",
-        "layout": 82
+        "layout": 83
       },
       "kind": "compute",
       "source": "f0bd729b1dc7c414"
@@ -7078,7 +7091,7 @@
           "entryPoint": "reduce_category_stacks"
         },
         "label": "category stack extent",
-        "layout": 84
+        "layout": 85
       },
       "kind": "compute",
       "source": "511f50a8687b6fde"
@@ -7114,7 +7127,7 @@
           "entryPoint": "ring_apply"
         },
         "label": "figgy ternary ring scan pipeline",
-        "layout": 83
+        "layout": 84
       },
       "kind": "compute",
       "source": "3c721cb18de7e2da"
@@ -7126,7 +7139,7 @@
           "entryPoint": "ring_init"
         },
         "label": "figgy ternary ring scan pipeline",
-        "layout": 83
+        "layout": 84
       },
       "kind": "compute",
       "source": "3c721cb18de7e2da"
@@ -7138,7 +7151,7 @@
           "entryPoint": "ring_scan_block"
         },
         "label": "figgy ternary ring scan pipeline",
-        "layout": 83
+        "layout": 84
       },
       "kind": "compute",
       "source": "3c721cb18de7e2da"
@@ -12367,6 +12380,40 @@
       "descriptor": {
         "fragment": {
           "constants": {},
+          "entryPoint": "four_pass_fs",
+          "targets": [
+            {
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy four pass average pipeline",
+        "layout": 76,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "four_pass_vs"
+        }
+      },
+      "kind": "render",
+      "source": "e2a9b6117a3e5596"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
           "entryPoint": "fs",
           "targets": [
             {
@@ -17394,7 +17441,7 @@
           ]
         },
         "label": "figgy lighting post msaa pipeline",
-        "layout": 76,
+        "layout": 77,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -32606,7 +32653,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 77,
+        "layout": 78,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -32640,7 +32687,7 @@
           ]
         },
         "label": "stream replay restore",
-        "layout": 80,
+        "layout": 81,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -32674,7 +32721,7 @@
           ]
         },
         "label": "stream replay restore",
-        "layout": 81,
+        "layout": 82,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -32766,7 +32813,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 78,
+        "layout": 79,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -32834,7 +32881,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 78,
+        "layout": 79,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,

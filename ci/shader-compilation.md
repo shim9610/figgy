@@ -5965,3 +5965,74 @@ about 2 s; the field modules are large on DXC too (3 to 5.6 s). Shrinking
 them means restructuring those shaders, which would also move the other
 backends' compile times, so hosts on Windows are told to use DXC instead
 (`USAGE.md`, "Windows (DX12) shader compiler").
+
+## Four 1-sample passes on Apple GPUs (#978)
+
+On an Apple GPU a flat 2D panel (no camera, stencil or lighting pass) of a
+multisampled target is drawn as four 1-sample passes, one per sample
+position of the 4x pattern, and averaged into the target, instead of one 4x
+pass. Blending at 4x is what made huge line series slow on tile-based Apple
+GPUs (M4, 1,000,000 zigzag segments, warm: 4x 401 ms, four passes 92 ms).
+Every other GPU draws exactly as before: its WGSL, pipelines and contract
+entries are unchanged.
+
+- On Apple GPUs only, each fragment entry point that reads an interpolated
+  `f32`/`vecN<f32>` varying is wrapped (`data_render/centre.rs`) so that the
+  varying is moved from the shifted pass's pixel centre back to the sample
+  position (`v - dpdxFine(v)·o.x - dpdyFine(v)·o.y`); the pass index rides in
+  the viewport's depth range. The wrapper is a text transform applied to the
+  assembled module when it is compiled (`gpu_compile::shader_module`, and
+  `browser_compile::shader` on an Apple browser device); no fragment file
+  changes.
+- The passes' pipelines are a second `TargetPipelines` at sample count 1,
+  created by the first frame that draws a four-pass panel and sharing the
+  renderer's shader modules both ways (`ShaderModules::adopt`), so no module is
+  compiled twice. The average is one small module and pipeline
+  (`renderer/frame/four_pass.wgsl`, in the prewarm contract; created only on
+  Apple GPUs).
+
+Module sizes, unwrapped → wrapped (Apple only; others compile the left
+column), largest first among the changed modules:
+
+| Module | Before | Apple | Change |
+|---|---:|---:|---:|
+| bar | 359,678 B | 364,894 B | +1.5 % |
+| field | 182,126 B | 185,889 B | +2.1 % |
+| line | 140,305 B | 146,182 B | +4.2 % |
+| scatter | 108,473 B | 113,582 B | +4.7 % |
+| errorbar | 76,730 B | 78,778 B | +2.7 % |
+| polygon | 77,730 B | 80,091 B | +3.0 % |
+| map | 22,307 B | 26,549 B | +19.0 % |
+
+Compute, pick and vector-emit modules have no fragment entry and are
+unchanged.
+
+The cost on lavapipe (`resident_display_tests::four_pass_compile_cost`, a
+fresh renderer drawing the 8 scenes of the tolerance test at 1x: dashed,
+thin and translucent lines, markers, fills, error bars and stems, histogram
+bars, a heat map with a colorbar and a polar panel; median of 3 processes).
+"4x" is the path every other GPU keeps; "four passes" is the forced Apple
+path (`FIGGY_TEST_FOUR_PASS` device):
+
+| | 4x | four passes |
+|---|---:|---:|
+| Shader modules created | 11 | 13 (+ the average, once per shader set) |
+| WGSL compiled | 1,037,024 B | 1,067,223 B (+2.9 %) |
+| Module compile time | 78.4 ms | 76.0 ms |
+| Render pipelines created | 12 | 25 |
+| Render pipeline compile time | 286.5 ms | 648.3 ms |
+| First frames (8 scenes, summed) | 628 ms | 1,121 ms |
+| Later frame after a data edit | 3.9 ms | 8.5 ms |
+| First pick's ink draw | 9.2 ms | 15.7 ms |
+| Peak process memory | 247.4 MB | 282.2 MB |
+
+- The first-frame cost is the 1-sample pipelines (+13 pipelines,
+  +362 ms on lavapipe). The 4x pipelines of the same families are still
+  created on an Apple GPU, because the frame's prepare builds them before it
+  decides which panels take four passes; leaving them out is a later step.
+- Later frames and picks on lavapipe draw each series four times on a CPU
+  rasterizer; on an Apple GPU the four passes are the fast path (M4 numbers
+  above, from the #978 trial with the same correction).
+- Chromium/SwiftShader was not measured: SwiftShader is not an Apple
+  device, so a browser on it compiles exactly the WGSL and pipelines it
+  compiled before. An Apple browser has not been measured yet.
