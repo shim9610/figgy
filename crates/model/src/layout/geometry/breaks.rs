@@ -735,6 +735,19 @@ mod break_map_tests {
             PieceSizing::Weights(vec![1.0, 2.0]),
         );
         assert!(ok.validate_breaks_rule().is_ok());
+        // #938: a piece's interval is a linear step; any other scale
+        // refuses it rather than ignore it.
+        let mut interval = axis(0.05, 1000.0, &[(0.2, 0.9)], 0.1);
+        interval.breaks.as_mut().unwrap().ranges[0].interval_after = Some(10.0);
+        assert!(interval.validate_breaks_rule().is_ok());
+        interval.scale = AxisScale::Logarithmic;
+        assert_eq!(
+            interval.validate_breaks_rule(),
+            Err(crate::RuleKind::BreakIntervalScale)
+        );
+        interval.breaks.as_mut().unwrap().ranges[0].interval_after = None;
+        interval.breaks.as_mut().unwrap().ranges[0].minor_count_after = Some(0);
+        assert!(interval.validate_breaks_rule().is_ok());
         for bad in [vec![1.0], vec![1.0, 0.0], vec![1.0, f32::NAN]] {
             let a = sized(
                 axis(0.0, 100.0, &[(10.0, 80.0)], 0.1),
