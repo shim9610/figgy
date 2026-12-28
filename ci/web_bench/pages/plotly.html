@@ -54,6 +54,6 @@ run(async () => {
     fence();
     frameMs.push(performance.now() - a);
   }
-  return { ...upload, frame_ms: stats(frameMs), js_heap_mib_end: jsHeapMiB() };
+  return { ...upload, frame_ms: stats(frameMs), frames: frameMs.map((t) => [+t.toFixed(2)]), js_heap_mib_end: jsHeapMiB() };
 });
 </script>

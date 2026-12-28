@@ -50,6 +50,8 @@ compiles of the rest of the renderer's shader set (#299) before the pans;
 without it those compiles run during the first pans.
 `--canvas WxH` sizes every page's chart (default 1200x700 CSS px at device
 pixel ratio 1): a frame whose GPU time follows the area is fragment-bound.
+Every page reports `frames`, each pan frame in order (the figgy page adds
+its split), so libraries compare at the same zoom step.
 
 A case is `pages/<page>.html?n=&dtype=&variant=&frames=&draw=`. The data
 (`makeData`), the pan/zoom path (`viewAt`) and the result keys come from
