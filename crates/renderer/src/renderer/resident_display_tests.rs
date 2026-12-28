@@ -1819,9 +1819,12 @@ fn noisy_line(points: usize) -> (Vec<f32>, Vec<f32>) {
 // whole-view line, 1200x700 at 4x MSAA, drawn afresh for a few frames at
 // each segment count, with each frame's time printed. Counts come from
 // FIGGY_TEST_STROKE_SPLIT_COUNTS (comma separated, default 300000,1000000,
-// 2000000). FIGGY_TEST_STROKE_SPLIT=off or =<segments> overrides the
+// 2000000) and the frame count from FIGGY_TEST_STROKE_SPLIT_FRAMES
+// (default 4). FIGGY_TEST_STROKE_SPLIT=off or =<segments> overrides the
 // device's split, FIGGY_TEST_STROKE_SPLIT_TRACE=1 prints each split submit.
-// Run with --release --ignored --nocapture.
+// The device is opened with the adapter's limits, as a host opens it with
+// `request_device_blocking`, so the column pool can hold tens of millions
+// of points. Run with --release --ignored --nocapture.
 #[test]
 #[ignore = "a timing measurement, run by hand"]
 fn stroke_split_timing() {
@@ -1832,9 +1835,24 @@ fn stroke_split_timing() {
         .split(',')
         .map(|n| n.trim().parse().expect("a segment count"))
         .collect();
+    let frames_per_count: usize = std::env::var("FIGGY_TEST_STROKE_SPLIT_FRAMES")
+        .map(|n| n.trim().parse().expect("a frame count"))
+        .unwrap_or(4);
     let _fonts = font_lock();
     for segments in counts {
-        let (device, queue) = data_render::shared_device().unwrap();
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let adapter = crate::gpu_readback::ready_now(instance.request_adapter(
+            &wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                force_fallback_adapter: false,
+                compatible_surface: None,
+                apply_limit_buckets: false,
+            },
+        ))
+        .expect("a native adapter request completes at once")
+        .expect("a GPU adapter");
+        let (device, queue) = data_render::request_device_blocking(&adapter).unwrap();
         let mut r = Renderer::try_new_with_sample_count(
             RendererDevice::new(device, queue).expect("figgy poll thread"),
             wgpu::TextureFormat::Rgba8Unorm,
@@ -1859,7 +1877,7 @@ fn stroke_split_timing() {
             .register_chart(config.clone(), vec![declaration("l", "x", "y")])
             .unwrap();
         let mut frames = Vec::new();
-        for _ in 0..4 {
+        for _ in 0..frames_per_count {
             let started = std::time::Instant::now();
             // A fresh view draws its bodies again.
             let mut view = r
