@@ -24,7 +24,10 @@ const versions = {};
 for (const [key, spec] of Object.entries(wanted)) {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "web-bench-"));
   const out = execFileSync(npm, ["pack", spec, "--json"], { cwd: scratch, shell: process.platform === "win32" }).toString();
-  const [{ filename, version, name }] = JSON.parse(out);
+  // npm 10 and 11 print an array of packed packages, npm 12 an object
+  // keyed by package name.
+  const packed = JSON.parse(out);
+  const [{ filename, version, name }] = Array.isArray(packed) ? packed : Object.values(packed);
   const dest = path.join(lib, key);
   fs.rmSync(dest, { recursive: true, force: true });
   fs.mkdirSync(dest, { recursive: true });

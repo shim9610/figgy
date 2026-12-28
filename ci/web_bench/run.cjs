@@ -27,11 +27,14 @@ const benchDir = path.join(root, "target", "web-bench");
 const opt = { variants: null, pages: "figgy", sizes: "1e6,1e7,5e7", dtypes: "f32,f64", reps: "3", frames: "40", draw: "1", out: path.join(benchDir, "results.json") };
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i += 2) opt[argv[i].replace(/^--/, "")] = argv[i + 1];
-const variants = opt.variants ? opt.variants.split(",") : fs.readdirSync(path.join(benchDir, "v")).sort().reverse();
+const pages = opt.pages.split(",");
+// Only the figgy page needs builds: a comparison-only run needs none.
+const variants = opt.variants
+  ? opt.variants.split(",")
+  : pages.includes("figgy") ? fs.readdirSync(path.join(benchDir, "v")).sort().reverse() : [];
 // figgy pages run every build; another library's page runs once, its
 // version from fetch_libs.cjs.
 const pageVariants = (name) => (name === "figgy" ? variants : ["npm"]);
-const pages = opt.pages.split(",");
 const sizes = opt.sizes.split(",").map(Number);
 const dtypes = opt.dtypes.split(",");
 const reps = Number(opt.reps);
@@ -39,7 +42,10 @@ const reps = Number(opt.reps);
 const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".json": "application/json" };
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(new URL(req.url, "http://x").pathname);
-  const file = url.startsWith("/v/") || url.startsWith("/lib/") ? path.join(benchDir, url) : path.join(here, "pages", url);
+  const base = url.startsWith("/v/") || url.startsWith("/lib/") ? benchDir : path.join(here, "pages");
+  const file = path.resolve(base, "." + url);
+  // Serve only files under the bench roots: an encoded `..` is refused.
+  if (!file.startsWith(base + path.sep)) { res.writeHead(403); res.end(); return; }
   fs.readFile(file, (err, body) => {
     if (err) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { "content-type": types[path.extname(file)] || "application/octet-stream", "cache-control": "no-store" });
