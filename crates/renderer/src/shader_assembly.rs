@@ -1665,7 +1665,7 @@ pub(crate) mod tests {
     /// elsewhere with X3500 (not an l-value). DXC, naga's other backends
     /// and every browser accept it, so no GPU test sees it; this scan of
     /// naga's IR does. Write the whole vector instead (`select` on the
-    /// index), as SHADER_COMMON.md describes.
+    /// index), as the checklist of SHADER_COMMON.md describes.
     pub(crate) fn fxc_unaddressable_stores(name: &str, source: &str) -> Vec<String> {
         use wgpu::naga::{Expression, Statement, TypeInner};
         let module = parse(name, source);
