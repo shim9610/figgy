@@ -59,15 +59,35 @@ run(async () => {
   await page.firstFrameReady("c");
   const t5 = performance.now();
 
-  // Pan/zoom: each frame sets the x range, draws and waits for the GPU.
-  const frameMs = [];
+  // Pan/zoom: each frame sets the x range, draws and waits for the GPU,
+  // the steps of `firstFrameReady` taken one by one so each frame splits
+  // into the config edit, the draw calls (CPU: prepare, encode, submit),
+  // waits for pipeline compiles, and the wait for the GPU.
+  const raw = page.raw;
+  const frameMs = [], configMs = [], drawMs = [], compileMs = [], gpuMs = [], steps = [];
   for (let k = 0; k < frames; k++) {
     const [lo, hi] = viewAt(k, frames, data.xMin, data.xMax);
     config.bottom_x.min = lo; config.bottom_x.max = hi;
     const a = performance.now();
-    page.setConfig("c", config);
-    await page.firstFrameReady("c");
-    frameMs.push(performance.now() - a);
+    raw.setConfig("c", config);
+    const b = performance.now();
+    let draw = 0, compile = 0, n = 0, again = false;
+    for (;;) {
+      const d0 = performance.now();
+      const done = raw._drawStep("c", again);
+      draw += performance.now() - d0;
+      n++;
+      if (done) break;
+      const c0 = performance.now();
+      await raw.readiness().seriesReady().catch(() => {});
+      compile += performance.now() - c0;
+      again = true;
+    }
+    const g0 = performance.now();
+    await raw._submittedWork();
+    const end = performance.now();
+    frameMs.push(end - a); configMs.push(b - a); drawMs.push(draw);
+    compileMs.push(compile); gpuMs.push(end - g0); steps.push(n);
   }
   return {
     ...upload,
@@ -76,6 +96,12 @@ run(async () => {
     // reports, whatever a library does at handoff and what it defers.
     handoff_to_frame_ms: (t3 - t0) + (t5 - t4),
     frame_ms: stats(frameMs),
+    frame_split_ms: {
+      config: stats(configMs), draw: stats(drawMs), compile_wait: stats(compileMs), gpu_wait: stats(gpuMs),
+    },
+    // Per frame, in order, for finding the slow ones: [total, config, draw,
+    // compile wait, GPU wait, draw steps].
+    frames: frameMs.map((t, i) => [t, configMs[i], drawMs[i], compileMs[i], gpuMs[i], steps[i]].map((v) => +v.toFixed(2))),
     wasm_mib_end: wasmMiB(),
     js_heap_mib_end: jsHeapMiB(),
   };

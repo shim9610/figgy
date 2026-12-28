@@ -10,7 +10,10 @@
 // (`renderFrame(); await Promise.resolve(); await onSubmittedWorkDone()`).
 import { params, makeData, viewAt, stats, jsHeapMiB, run } from "./common.js";
 
-const { n, dtype, frames, draw } = params();
+const { n, dtype, frames, draw, variant } = params();
+// "full": every point drawn at the configured width, as figgy and Plotly
+// draw them; "default": the library's own sampling and LOD.
+const full = variant === "full";
 run(async () => {
   const { ChartGPU, createPipelineCache } = await import("../lib/chartgpu/dist/index.js");
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
@@ -26,6 +29,7 @@ run(async () => {
     xAxis: { min: data.xMin, max: data.xMax },
     yAxis: { min: data.yMin, max: data.yMax },
     dataZoom: [{ type: "inside" }],
+    ...(full ? { performance: { lod: "strict" } } : {}),
   };
   const empty = { type: "line", data: { x: new Float64Array([0]), y: new Float64Array([0]) } };
   const chart = await ChartGPU.create(el, { ...base, series: [empty] }, ctx);
@@ -40,12 +44,15 @@ run(async () => {
 
   // Upload: the data handoff, then the first frame that draws it.
   const t0 = performance.now();
-  chart.setOption({ ...base, series: [{ type: "line", lineStyle: { width: 1 }, data: { x: data.x, y: data.y } }] });
+  chart.setOption({ ...base, series: [{
+    type: "line", lineStyle: { width: 1 }, data: { x: data.x, y: data.y },
+    ...(full ? { sampling: "none" } : {}),
+  }] });
   const t2 = performance.now();
   await finish();
   const t5 = performance.now();
   const upload = {
-    library: "chartgpu", n, dtype,
+    library: "chartgpu", variant, n, dtype,
     upload_cpu_ms: t2 - t0,
     handoff_to_frame_ms: t5 - t0,
     js_heap_mib_before: heapBefore,
