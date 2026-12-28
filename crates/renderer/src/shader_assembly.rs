@@ -649,7 +649,9 @@ pub const MODULES: &[(&str, Assembled)] = &[
     ),
     #[cfg(feature = "sequence")]
     ("bar_letter", crate::data_render::BAR_LETTER_SHADER),
+    #[cfg(feature = "field")]
     ("field", crate::data_render::FIELD_SHADER),
+    #[cfg(feature = "field")]
     (
         "field_emit",
         crate::data_render::FIELD_EMIT_SHADER_BY_SET.mercator,
@@ -682,7 +684,9 @@ pub const MODULES: &[(&str, Assembled)] = &[
         crate::data_render::lighting::LIGHTING_SHADER_MULTI,
     ),
     ("line_arc", crate::data_render::line_arc::LINE_ARC_SHADER),
+    #[cfg(feature = "field")]
     ("contour_anchor", crate::gpu_contour::CONTOUR_ANCHOR_SHADER),
+    #[cfg(feature = "field")]
     ("contour_label", crate::gpu_contour::CONTOUR_LABEL_SHADER),
     ("errorbar_fit", crate::gpu_extent::ERRORBAR_FIT_SHADER),
     (
@@ -834,7 +838,9 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     ("bar_emit", crate::data_render::BAR_EMIT_SHADER_BY_SET),
     #[cfg(feature = "sequence")]
     ("bar_letter", crate::data_render::BAR_LETTER_SHADER_BY_SET),
+    #[cfg(feature = "field")]
     ("field", crate::data_render::FIELD_SHADER_BY_SET),
+    #[cfg(feature = "field")]
     ("field_emit", crate::data_render::FIELD_EMIT_SHADER_BY_SET),
     (
         "tri_mesh",
@@ -875,10 +881,12 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         "line_arc",
         crate::data_render::line_arc::LINE_ARC_SHADER_BY_SET,
     ),
+    #[cfg(feature = "field")]
     (
         "contour_anchor",
         crate::gpu_contour::CONTOUR_ANCHOR_SHADER_BY_SET,
     ),
+    #[cfg(feature = "field")]
     (
         "contour_label",
         crate::gpu_contour::CONTOUR_LABEL_SHADER_BY_SET,
