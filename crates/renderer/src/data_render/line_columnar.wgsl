@@ -330,7 +330,8 @@ fn line_stroke_vertex(t: Transform, in: VsIn, arc: VsArc, mode: u32, slot: Strip
     // flips the direction at every point; butt-ended quads degenerate into
     // disconnected slivers there — the "stippled line" artifact). Step
     // pieces get the same treatment at their corners.
-    let cap = select(-geom_half_w, geom_half_w, at_b);
+    // SCRATCH: butt ends (only the AA fringe past each end).
+    let cap = select(-aa_extent, aa_extent, at_b);
     let corner_px = center_px + dir * cap + normal_px * geom_half_w * side;
     let corner_ndc = corner_px * transform.pixel_to_ndc;
 
@@ -348,7 +349,7 @@ fn line_stroke_vertex(t: Transform, in: VsIn, arc: VsArc, mode: u32, slot: Strip
     out.polar_limits = polar_clip_limits(t);
     out.polar_sector = polar_clip_sector(t);
     out.dist_px = select(arc_start - half_w, arc_end + half_w, at_b);
-    out.along_px = select(-geom_half_w, len + geom_half_w, at_b);
+    out.along_px = select(-aa_extent, len + aa_extent, at_b);
     out.side_px = geom_half_w * side;
     out.segment_len_px = len;
     return out;

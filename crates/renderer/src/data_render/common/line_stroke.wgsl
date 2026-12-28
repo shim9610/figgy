@@ -13,7 +13,8 @@ const SKETCH_SUBDIV: u32 = 8u;
 /// where this is below its anti-aliasing width.
 fn line_stroke_distance(along: f32, side: f32, len: f32, half_w: f32) -> f32 {
     let p = vec2<f32>(along - len * 0.5, side);
-    let half_rect = vec2<f32>(len * 0.5 + half_w, half_w);
+    // SCRATCH: butt ends.
+    let half_rect = vec2<f32>(len * 0.5, half_w);
     let q = abs(p) - half_rect;
     let outside = max(q, vec2<f32>(0.0, 0.0));
     return length(outside) + min(max(q.x, q.y), 0.0);
