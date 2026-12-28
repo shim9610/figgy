@@ -427,6 +427,11 @@ mod tests {
 
     #[test]
     fn the_passes_name_their_entries_and_labels() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         let source = CARTOON_SHADER.source();
         for pass in CartoonPass::ALL {
             let (vs, fs) = pass.entries();
@@ -466,6 +471,11 @@ mod tests {
     /// The Rust twins of the shader's layout constants agree with it.
     #[test]
     fn the_layout_constants_match_the_shader() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         let source = CARTOON_SHADER.source();
         for (name, value) in [
             ("CARTOON_RING", CARTOON_RING),

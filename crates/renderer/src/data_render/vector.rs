@@ -744,6 +744,11 @@ mod tests {
 
     #[test]
     fn assembled_vector_shaders_end_in_the_entry_and_differ_by_input() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         for input in VectorInput::ALL {
             // The entry is last: the interfaces the other layers declare are
             // in place before the entry calls them. The 3D form's pick
@@ -773,6 +778,11 @@ mod tests {
     /// slot fragments the input reads.
     #[test]
     fn the_path_form_reuses_the_glyph_projection_and_entry() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         let path = fragments(VectorInput::Path);
         let points = fragments(VectorInput::Points);
         for fragment in points {
@@ -797,6 +807,11 @@ mod tests {
     /// and the entry are the same fragments.
     #[test]
     fn the_3d_form_replaces_only_the_projection() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         let three_d = fragments(VectorInput::Points3d);
         let points = fragments(VectorInput::Points);
         let missing: Vec<_> = points.iter().filter(|f| !three_d.contains(f)).collect();

@@ -553,6 +553,11 @@ mod tests {
     /// rule's.
     #[test]
     fn the_ring_start_scan_finds_each_rows_ring_start_across_levels() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         let Some((device, queue)) = crate::data_render::shared_device() else {
             return;
         };

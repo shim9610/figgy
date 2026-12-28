@@ -3555,6 +3555,11 @@ fn unrelated_remove_keeps_gate_storage_while_reused_source_epoch_stales_it() {
 /// holds each source to its fragment list.)
 #[test]
 fn assembled_pick_shaders_start_with_the_core_and_use_every_fragment() {
+    // Reads modules that a build without every series kind leaves
+    // out (#620).
+    if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+        return;
+    }
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gpu_pick");
     let mut used = std::collections::HashSet::new();
     let mut labels = std::collections::HashSet::new();
@@ -3664,6 +3669,11 @@ fn assembled_pick_shaders_start_with_the_core_and_use_every_fragment() {
 /// cue, #564) are the draw's alone.
 #[test]
 fn pick_modules_splice_their_draw_modules_common_fragments() {
+    // Reads modules that a build without every series kind leaves
+    // out (#620).
+    if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+        return;
+    }
     use std::collections::BTreeSet;
     // `arc_walk.wgsl` is the draw's too: its group-3 bindings are the
     // arc-driven instance passes' own, and the pick walks a segment's arc

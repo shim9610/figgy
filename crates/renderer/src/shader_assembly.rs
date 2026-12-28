@@ -51,6 +51,21 @@ pub struct Assembled {
     pub texts: &'static [&'static &'static str],
 }
 
+/// Whether this build has every series kind's modules (#620). The WGSL
+/// contract tests of those modules (fragments, entries, constants, struct
+/// layouts) read their text, so they check it only when all are compiled
+/// in, as with the default features.
+#[cfg(test)]
+pub(crate) const EVERY_MODULE_COMPILED: bool = cfg!(all(
+    feature = "bar",
+    feature = "field",
+    feature = "three_d",
+    feature = "molecule",
+    feature = "vector",
+    feature = "polygon",
+    feature = "ternary"
+));
+
 impl Assembled {
     /// A module of a feature this build leaves out (#620): no fragment and
     /// an empty source, so none of its WGSL is in the binary. A module
@@ -649,7 +664,9 @@ pub const MODULES: &[(&str, Assembled)] = &[
     ),
     #[cfg(feature = "sequence")]
     ("bar_letter", crate::data_render::BAR_LETTER_SHADER),
+    #[cfg(feature = "field")]
     ("field", crate::data_render::FIELD_SHADER),
+    #[cfg(feature = "field")]
     (
         "field_emit",
         crate::data_render::FIELD_EMIT_SHADER_BY_SET.mercator,
@@ -682,7 +699,9 @@ pub const MODULES: &[(&str, Assembled)] = &[
         crate::data_render::lighting::LIGHTING_SHADER_MULTI,
     ),
     ("line_arc", crate::data_render::line_arc::LINE_ARC_SHADER),
+    #[cfg(feature = "field")]
     ("contour_anchor", crate::gpu_contour::CONTOUR_ANCHOR_SHADER),
+    #[cfg(feature = "field")]
     ("contour_label", crate::gpu_contour::CONTOUR_LABEL_SHADER),
     ("errorbar_fit", crate::gpu_extent::ERRORBAR_FIT_SHADER),
     (
@@ -834,7 +853,9 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     ("bar_emit", crate::data_render::BAR_EMIT_SHADER_BY_SET),
     #[cfg(feature = "sequence")]
     ("bar_letter", crate::data_render::BAR_LETTER_SHADER_BY_SET),
+    #[cfg(feature = "field")]
     ("field", crate::data_render::FIELD_SHADER_BY_SET),
+    #[cfg(feature = "field")]
     ("field_emit", crate::data_render::FIELD_EMIT_SHADER_BY_SET),
     (
         "tri_mesh",
@@ -875,10 +896,12 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         "line_arc",
         crate::data_render::line_arc::LINE_ARC_SHADER_BY_SET,
     ),
+    #[cfg(feature = "field")]
     (
         "contour_anchor",
         crate::gpu_contour::CONTOUR_ANCHOR_SHADER_BY_SET,
     ),
+    #[cfg(feature = "field")]
     (
         "contour_label",
         crate::gpu_contour::CONTOUR_LABEL_SHADER_BY_SET,
@@ -1013,6 +1036,11 @@ mod tests {
     /// names the Mercator assembly.
     #[test]
     fn modules_by_set_differ_in_the_variant_fragments_alone() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         use super::{AssemblySet, SET_FRAGMENTS};
         const MERCATOR: (&str, &str) = (
             "data_render/common/mercator_basic.wgsl",
@@ -1120,6 +1148,11 @@ mod tests {
     /// caller can come to depend on one set.
     #[test]
     fn a_basic_fragment_has_its_full_twins_signatures() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         use wgpu::naga::{Module, TypeInner};
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let read = |fragment: &str| std::fs::read_to_string(src.join(fragment)).unwrap();
@@ -1440,6 +1473,11 @@ mod tests {
     /// (`field_polar.wgsl`). Both reach it from every contour entry.
     #[test]
     fn the_basic_contour_entries_compile_no_polar_walk() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         let field = crate::data_render::FIELD_SHADER_BY_SET;
         let basic = parse("field (basic)", &field.basic.source());
         let full = parse("field (full)", &field.full.source());
@@ -1477,6 +1515,11 @@ mod tests {
     /// breaks.
     #[test]
     fn the_field_entries_inline_one_axis_transform_per_boundary() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         let field = crate::data_render::FIELD_SHADER_BY_SET;
         for (set, source) in [
             ("basic", field.basic.source()),
@@ -1540,6 +1583,11 @@ mod tests {
     /// with the range bar's under-label read in every vertex entry.
     #[test]
     fn each_value_label_entry_inlines_only_its_own_kind() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         let bar = crate::data_render::BAR_SHADER_BY_SET;
         let kinds = [
             ("bars", "value_label_bar"),
@@ -1695,6 +1743,11 @@ mod tests {
     /// renamed constant cannot drop out of the check.
     #[test]
     fn wgsl_constants_equal_their_rust_constants() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         use crate::data_config::LineInterpolation as Step;
         use crate::data_render::vector;
         use crate::gpu_pick::types as pick;
@@ -2138,6 +2191,11 @@ mod tests {
     /// `#[repr(C)]` Rust struct.
     #[test]
     fn mirrored_struct_layouts_match_their_rust_twins() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         use crate::data_render::vector::VectorParamsGpu;
         use crate::data_render::{
             BarStyleOverrideGpu, BarStyleSlotGpu, CategoryBarParamsGpu, ValueLabelParamsGpu,

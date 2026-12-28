@@ -205,3 +205,32 @@ fn scatter_and_line_draw_pick_and_export_without_any_series_kind() {
         .unwrap();
     }
 }
+
+/// Every preparation group (#722) begins, compiles, installs and is then
+/// ready in a build without any series kind, and a renderer after
+/// `prewarm_all` needs none of them: a group that still asked for a
+/// pipeline of a module the build leaves out would fail to compile, and one
+/// that waited for it would never be ready.
+#[test]
+fn every_preparation_group_becomes_ready_without_any_series_kind() {
+    let mut r = renderer();
+    for &feature in renderer::PreparationFeature::ALL {
+        if let Some(job) = r.begin_preparation(feature) {
+            let prepared = job
+                .compile_blocking(&mut |_| {})
+                .unwrap_or_else(|error| panic!("{feature:?}: {error}"));
+            r.install_preparation(prepared).unwrap();
+        }
+        assert!(r.preparation_ready(feature), "{feature:?} is not ready");
+        assert!(r.begin_preparation(feature).is_none(), "{feature:?}");
+    }
+    let mut r = renderer();
+    r.prewarm_all_blocking(renderer::PrewarmOptions::new())
+        .unwrap();
+    for &feature in renderer::PreparationFeature::ALL {
+        assert!(
+            r.preparation_ready(feature),
+            "{feature:?} is not ready after prewarm_all"
+        );
+    }
+}

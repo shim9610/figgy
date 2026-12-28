@@ -510,6 +510,11 @@ mod tests {
 
     #[test]
     fn the_passes_name_their_entries() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         let source = MOLECULE_SHADER.source();
         for pass in MoleculePass::ALL {
             let (vs, fs) = pass.entries();

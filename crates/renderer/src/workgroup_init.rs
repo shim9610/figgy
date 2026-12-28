@@ -320,6 +320,10 @@ mod tests {
             cfg!(target_os = "windows") && device.adapter_info().backend == wgpu::Backend::Dx12
         );
         for case in CASES {
+            // A module of a feature this build leaves out (#620).
+            if case.source.fragments.is_empty() {
+                continue;
+            }
             let source = format!(
                 r#"{}
 @group(0) @binding(15) var<storage, read_write> figgy_zero_result: array<u32>;

@@ -97,7 +97,9 @@ impl Renderer {
         observer: &mut dyn FnMut(InitEvent),
     ) -> Result<()> {
         self.check_device_and_pool()?;
-        if self.contour_label_pipelines.is_none() {
+        // Only a field's contours are labelled: without the `field`
+        // feature the contour label modules are left out (#620).
+        if cfg!(feature = "field") && self.contour_label_pipelines.is_none() {
             #[cfg(target_arch = "wasm32")]
             crate::init::prewarm_compute_entries_js(
                 &self.device,
@@ -215,7 +217,8 @@ impl Renderer {
         observer: &mut dyn FnMut(InitEvent),
     ) -> Result<()> {
         self.check_device_and_pool()?;
-        if self.contour_label_pipelines.is_none() {
+        // Without the `field` feature no contour is labelled (#620).
+        if cfg!(feature = "field") && self.contour_label_pipelines.is_none() {
             self.prewarm_contour_labels(observer);
         }
         let layouts = renderer_prewarm_layouts!(self);
@@ -321,6 +324,11 @@ pub(in crate::renderer) fn prewarm_mesh_stage_into(
             // The 3D surface and its floor contours (`Config.view_3d`).
             started(observer, "renderer.prewarm", "surface");
             for pass in data_render::surface_mesh::SurfacePass::ALL {
+                // The floor contours are a field's, drawn by the field
+                // module, which a build without `field` leaves out (#620).
+                if pass.on_floor() && !cfg!(feature = "field") {
+                    continue;
+                }
                 pipelines.ensure_surface_pass(
                     l.device,
                     l.cache,

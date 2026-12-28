@@ -35,34 +35,46 @@ pub(crate) const CONTOUR_ANCHOR_LABELS: [&str; 4] = [
     "figgy contour anchor select pipeline",
 ];
 
-pub(crate) const CONTOUR_ANCHOR_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
-    "data_render/common/transform.wgsl",
-    set,
-    "data_render/common/projection.wgsl",
-    "data_render/common/sample_validity.wgsl",
-    "data_render/common/grid_pair.wgsl",
-    "data_render/common/column_lanes.wgsl",
-    "data_render/common/field_grid.wgsl",
-    field_polar,
-    "contour_anchor.wgsl",
-);
+pub(crate) const CONTOUR_ANCHOR_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
+    // Left out without `field` (#620): only contours of a field are labelled.
+    if cfg!(feature = "field") {
+            crate::shader_assembly::assembled_by_set!(
+                "data_render/common/transform.wgsl",
+                set,
+                "data_render/common/projection.wgsl",
+                "data_render/common/sample_validity.wgsl",
+                "data_render/common/grid_pair.wgsl",
+                "data_render/common/column_lanes.wgsl",
+                "data_render/common/field_grid.wgsl",
+                field_polar,
+                "contour_anchor.wgsl",
+            )
+        } else {
+            crate::shader_assembly::AssembledBySet::COMPILED_OUT
+        };
 /// The full assembly of [`CONTOUR_ANCHOR_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
-#[cfg(any(test, feature = "test-internals"))]
+#[cfg(any(test, all(feature = "test-internals", feature = "field")))]
 pub(crate) const CONTOUR_ANCHOR_SHADER: crate::shader_assembly::Assembled =
     CONTOUR_ANCHOR_SHADER_BY_SET.mercator;
 /// The assembled contour label draw module.
-pub(crate) const CONTOUR_LABEL_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
-    "data_render/common/transform.wgsl",
-    set,
-    "data_render/common/projection.wgsl",
-    "data_render/common/contour_label_box.wgsl",
-    "data_render/common/label_quad.wgsl",
-    "contour_label.wgsl",
-);
+pub(crate) const CONTOUR_LABEL_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
+    // Left out without `field` (#620): only contours of a field are labelled.
+    if cfg!(feature = "field") {
+            crate::shader_assembly::assembled_by_set!(
+                "data_render/common/transform.wgsl",
+                set,
+                "data_render/common/projection.wgsl",
+                "data_render/common/contour_label_box.wgsl",
+                "data_render/common/label_quad.wgsl",
+                "contour_label.wgsl",
+            )
+        } else {
+            crate::shader_assembly::AssembledBySet::COMPILED_OUT
+        };
 /// The full assembly of [`CONTOUR_LABEL_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
-#[cfg(any(test, feature = "test-internals"))]
+#[cfg(any(test, all(feature = "test-internals", feature = "field")))]
 pub(crate) const CONTOUR_LABEL_SHADER: crate::shader_assembly::Assembled =
     CONTOUR_LABEL_SHADER_BY_SET.mercator;
 
@@ -1305,6 +1317,11 @@ mod tests {
 
     #[test]
     fn contour_label_vertex_contract_matches_anchor_record_and_shader() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         assert_eq!(std::mem::size_of::<LabelAnchorGpu>(), 32);
         assert_eq!(CONTOUR_LABEL_VERTEX_ATTRIBUTES.len(), 5);
 
@@ -1354,6 +1371,11 @@ mod tests {
 
     #[test]
     fn label_shader_maps_levels_to_grid_cells_and_clamps_texel_centres() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         let shader = CONTOUR_LABEL_SHADER.source();
         for contract in [
             "let column = a_level % lp.columns;",
