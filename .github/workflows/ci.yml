@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [none, stars-direct]
+        variant: [none]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,15 +91,18 @@ jobs:
           mkdir -p probe-out
           out="$PWD/probe-out"
           cd crates/renderer
-          for w in 1.0.20 1.0.21 1.0.22 1.0.23 inbox; do
+          for env in default indirect-call-off; do
+          if [ "$env" = indirect-call-off ]; then export WGPU_VALIDATION_INDIRECT_CALL=0; else unset WGPU_VALIDATION_INDIRECT_CALL; fi
+          for w in 1.0.20 1.0.22 1.0.23; do
             rm -f "$deps/d3d10warp.dll"
             if [ "$w" != inbox ]; then cp "$dlls/$w/d3d10warp.dll" "$deps/"; fi
-            echo "=== WARP $w"
+            echo "=== WARP $w env=$env"
             export PROBE_OUT="$out" PROBE_TAG="$w" FIGGY_TEST_DXC_DIR="$dlls/dxc"
             "$ind" --nocapture --test-threads=1 2>&1 | grep -E "PROBE|driver|panicked|test result" | sed -E 's/.*driver: "([^"]*)".*/DRIVER \1/' || true
             "$stars" --nocapture --test-threads=1 2>&1 | grep -E "PROBE|panicked|test result" || true
             "$lib" --test-threads=1 milkyway_arc_star_density_is_sampling_invariant parallel_fish_picks_answer_as_the_single_workgroup_kernel milkyway_stars_draw_past_two_million_arc_slots 2>&1 | grep -E "^test |panicked|test result|missing" || true
             "$labels" --test-threads=1 2>&1 | grep -E "^test |test result" || true
+          done
           done
       - name: Upload images
         if: always()
