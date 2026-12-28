@@ -18,6 +18,17 @@ export function params() {
   };
 }
 
+// `canvas=WxH`: the chart's size in CSS px (default 1200x700, device
+// pixel ratio 1), applied before the library sees the element, to tell
+// fragment-bound from vertex-bound frames.
+export function sizeChart(el) {
+  const m = /^(\d+)x(\d+)$/.exec(new URLSearchParams(location.search).get("canvas") || "");
+  if (!m) return;
+  const [w, h] = [Number(m[1]), Number(m[2])];
+  el.style.width = `${w}px`; el.style.height = `${h}px`;
+  if (el instanceof HTMLCanvasElement) { el.width = w; el.height = h; }
+}
+
 // x: seconds from 1.7e9 at 1 ms steps (an f64 time axis whose steps an
 // f32 cannot hold); y: a slow sine with deterministic noise. Built
 // before any timer starts.
