@@ -42,10 +42,15 @@ call: `page.setVolcano(id, { fold, log_p, class })`, and `setMaPlot`,
 `setManhattan`, `setQqPlot`, `setPaeMatrix`, `setPlddtStructure`,
 `setKaplanMeier`, `setForestPlot`, `setSwimmerPlot`, `setSpiderPlot`,
 `setEmbedding`, `setRidgelinePlot`, `setBiplot`, `setMutationLollipop`,
-`setMirrorSpectrum`, `setSbs96` and `setSequenceLogo`, each taking the
+`setMirrorSpectrum`, `setSbs96`, `setSequenceLogo`, `setOncoprint`,
+`setUpSet`, `setDotPlot`, `setClusteredHeatmap`, `setMsa`,
+`setGenomeTracks`, `setKaryotype`, `setLinearSynteny`, `setGenomeDotPlot`,
+`setCircos`, `setHicMap`, `setFluorescenceImage`, `setSpatialOmics`,
+`setTrajectory`, `setPseudotimeTrends`, `setPhylogeny` and
+`setPathwayNetwork`, each taking the
 `FiggyBio*` options of `figgy-types.d.ts`. They compute no data: the host
 registers the values drawn. They are the `bio` Cargo feature, off by
-default (`wasm-pack build -- --features bio`, about 351 KB of wasm);
+default (`wasm-pack build -- --features bio`, about 690 KB of wasm);
 without it the calls are refused with `feature_disabled`.
 
 The JS module [figgy-chart.js](figgy-chart.js) exports a `FiggyPage` that wraps
@@ -173,6 +178,26 @@ node --experimental-vm-modules --test crates/web/tests/figgy-chart.test.mjs
 | [src/lib.rs](src/lib.rs) and [src/web/](src/web/page.rs) | wasm-bindgen bridge to the renderer: `FiggyPage` in `src/web/page.rs` with its calls in `src/web/page/` (the chart calls, the steps, the canvas surface and the radial chart), the chart's work in `src/web/` (one file per concern) |
 | [WASM guide](../renderer/WASM.md) (mostly in Korean; the [streaming contract](../renderer/WASM.md#streaming-contract), the document and monotonic-x line parts of section 7, and section 8, the radial chart host with the annotation layer and Cartesian selection helpers, are in English) | Build, lifecycle, streaming, async export and wrapper methods |
 | [JSON reference](SCHEMA.md) | The wrapper's JSON representation of the shared model |
+
+## npm package
+
+The npm package of this product is `figgyplot` (the Cargo package, the
+generated files and the API keep the name `figgy`). It is not published yet
+([#57](https://github.com/shim9610/figgy/issues/57)).
+[ci/npm_package.py](../../ci/npm_package.py) builds it from this crate and
+runs `npm pack`; it publishes nothing:
+
+```bash
+python3 ci/npm_package.py --pack          # default and full builds
+python3 ci/npm_package.py --no-full --pack
+```
+
+The package holds two builds with the same API: `import "figgyplot"` (the
+default features) and `import "figgyplot/full"` (with `map` and `bio`). Its
+manifest and npm README are in [npm/](npm/). Prereleases go out under the
+npm dist-tag of their prerelease word (`npm install figgyplot@beta`); the
+script refuses a manifest whose `publishConfig.tag` does not match its
+version.
 
 ## Errors and the element's calling convention
 
@@ -455,7 +480,7 @@ on the renderer, with its own deployment and UI.
 원형 차트를 더한다. `page.addMapArchive(id, { url })`는 범위 요청으로 읽는 PMTiles 지도 아카이브를,
 `page.addMapChart(id, canvas, archive, document, width, height)`는 그 아카이브의 지도 차트를 더한다.
 한 아카이브의 차트들은 GPU의 타일을 함께 쓰고, 타일마다 한 번만 받는다. 지도 차트는 기본으로 꺼진 Cargo 기능
-`map`이다(`wasm-pack build -- --features map`). 끄고 빌드하면 지도 호출은 `feature_disabled`로 거부된다. 바이오 차트 호출(`page.setVolcano(id, { fold, log_p, class })` 등 17종, #946)은 페이지 컬럼으로 차트를 한 번에 만들며, 값은 계산하지 않는다. 기본으로 꺼진 Cargo 기능 `bio`이다(`wasm-pack build -- --features bio`, wasm 약 351 KB). 끄고 빌드하면 `feature_disabled`로 거부된다. JS 모듈 `figgy-chart.js`의 `FiggyPage`는 wasm 페이지를 감싸며, `page.chart(id)`가
+`map`이다(`wasm-pack build -- --features map`). 끄고 빌드하면 지도 호출은 `feature_disabled`로 거부된다. 바이오 차트 호출(`page.setVolcano(id, { fold, log_p, class })` 등 34종, #946)은 페이지 컬럼으로 차트를 한 번에 만들며, 값은 계산하지 않는다. 기본으로 꺼진 Cargo 기능 `bio`이다(`wasm-pack build -- --features bio`, wasm 약 690 KB). 끄고 빌드하면 `feature_disabled`로 거부된다. JS 모듈 `figgy-chart.js`의 `FiggyPage`는 wasm 페이지를 감싸며, `page.chart(id)`가
 돌려주는 차트 객체(이 안내서에서 `FiggyChart`라 부른다)는 id 없이 차트 메서드를 그대로 받고 `free()`로
 페이지에서 빠진다. `page.radial(id)`가 돌려주는 원형 차트 객체는 `FiggyBoundedChart`라 부른다.
 wasm 페이지에서는 차트 메서드가 차트 id를 첫 인자로 받고(`page.setConfig(id, config)`), 원형 차트 메서드는
@@ -595,3 +620,11 @@ GitHub README 안에서는 JavaScript와 WASM을 실행할 수 없으므로, 직
 별도 HTTPS 페이지에 올리고 링크로 연결한다. 저장소에는 이 데모를 배포한 실행 페이지 링크가
 아직 없다. [figgyplot.com Studio](https://figgyplot.com/)는 렌더러를 사용하는 별도
 애플리케이션이며 배포와 UI도 이 저장소의 브라우저용 제품과 별개다.
+
+npm 패키지 이름은 `figgyplot`이다(Cargo 패키지, 생성 파일, API 이름은 `figgy` 그대로다). 아직
+배포하지 않았다([#57](https://github.com/shim9610/figgy/issues/57)).
+`python3 ci/npm_package.py --pack`이 이 크레이트로 패키지를 만들고 `npm pack`까지 하며, 배포는 하지
+않는다. 패키지에는 API가 같은 빌드 두 개가 들어 있다. `import "figgyplot"`는 기본 기능이고,
+`import "figgyplot/full"`은 `map`과 `bio`를 켠 빌드다. 둘째를 빼려면 `--no-full`을 준다. 베타는
+npm 태그 `beta`로 올라간다(`npm install figgyplot@beta`). 매니페스트의 `publishConfig.tag`가 버전과
+맞지 않으면 스크립트가 거부한다.

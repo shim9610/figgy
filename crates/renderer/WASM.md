@@ -226,7 +226,7 @@ match frame_decision(
 
 ### 3.3 데이터 등록·교체와 GPU 저장 형식
 
-GPU 풀은 값 하나를 항상 f32 두 개로 저장한다. f32 값은 `(value, 0)`으로, f64 값(`Float64Array`, Rust의 f64 `ColumnSource` / `HiLoColumnSource`)은 `(hi, lo)`로 나눠 기록한다. 셰이더는 f64 연산 대신 두 f32의 합으로 큰 절대값 안의 작은 차이를 보존한다. 이 저장 형식은 네이티브와 WASM에서 같다. Rust 호스트는 `ColumnSource`를 구현해 자기 자료 구조의 값을 바로 올릴 수 있다.
+소스는 값마다 f32 쌍 하나를 기록한다. f32 값은 `(value, 0)`으로, f64 값(`Float64Array`, Rust의 f64 `ColumnSource` / `HiLoColumnSource`)은 `(hi, lo)`로 나눠 기록한다. 셰이더는 f64 연산 대신 두 f32의 합으로 큰 절대값 안의 작은 차이를 보존한다. 풀에 저장하는 폭은 소스의 `lanes()`가 정한다(#630). `ColumnLanes::Single`(f32 소스, `Float32Array`, `[f32]`)인 상주 컬럼은 첫 번째 값만 값마다 4바이트로 저장하고 셰이더는 두 번째 값을 0으로 읽는다. `ColumnLanes::Pair`(기본값, f64 소스)는 값마다 8바이트다. 스트리밍과 구간 업로드는 항상 쌍으로 저장한다. 이 저장 형식은 네이티브와 WASM에서 같다. Rust 호스트는 `ColumnSource`를 구현해 자기 자료 구조의 값을 바로 올릴 수 있다.
 
 ```rust
 use renderer::{ColumnPairWriter, ColumnSource};
@@ -243,6 +243,9 @@ impl ColumnSource for Volts<'_> {
             dst.write_pair(i, sample.volts, 0.0); // f32 값은 (value, 0)
         }
     }
+    fn lanes(&self) -> renderer::ColumnLanes {
+        renderer::ColumnLanes::Single // 풀에 값마다 4바이트
+    }
 }
 ```
 
@@ -250,17 +253,21 @@ impl ColumnSource for Volts<'_> {
 
 사용자 정의 `ColumnSource` / `HiLoColumnSource`는 값을 기록하는 `write_pairs`를 구현해야 한다. 구현이 빠지면 컴파일 오류가 난다. 소스는 통계를 넘기지 않으므로 통계가 데이터와 어긋날 수 없다.
 
-WASM에서는 다음과 같은 메모리 경계 복사가 추가된다.
+업로드 경로마다 데이터가 거치는 곳은 다음과 같다. 남는 사본은 어느 경로에서나 GPU 컬럼 풀의 하나뿐이고, CPU는 통계(최솟값·최댓값·최소 양수)만 갖는다.
 
-1. JavaScript에서 받은 데이터는 JS 힙에서 WASM 선형 메모리로 한 번 복사한다. WASM 안에서 생성하거나 직접 가져온 데이터에는 이 복사가 없다.
-2. wgpu 30.0.1의 웹 백엔드는 쓰기 뷰를 만들 때 브라우저의 매핑 영역을 임시 WASM `Vec`로 복사하고, 뷰를 해제할 때 변경 내용을 되돌려 복사한다. 이는 wgpu가 JS·WASM 경계를 처리하는 방식이며 GPU 결과 읽기와는 다르다. 네이티브 업로드에는 이 복사가 없다.
+| 경로 | 원본에서 풀까지 | 일시적인 사본 | 남는 사본 |
+|---|---|---|---|
+| 네이티브 Rust | 소스 → 기록기의 블록(값 512개, 스택) → 매핑한 스테이징 버퍼 → 풀로 GPU 복사 | 512값 블록, 스테이징 버퍼 | 풀 |
+| WASM 안의 Rust | 소스 → 기록기의 블록 → `Queue::write_buffer`(블록 단위) → 매핑하지 않은 스테이징 버퍼 → 풀로 GPU 복사 | 512값 블록, 브라우저가 `write_buffer`에 쓰는 내부 버퍼, 스테이징 버퍼 | 풀 |
+| 웹 래퍼(`crates/web`) | JS 형식 배열을 제자리에서 값마다 읽음(#722, `borrowed_column.rs`) → 이후는 WASM 안의 Rust와 같음 | 위와 같음. 배열 전체를 WASM 메모리로 옮기지 않는다 | 풀 |
+
+- WASM에서는 스테이징 버퍼를 매핑하지 않는다. wgpu의 WebGPU 백엔드는 매핑한 영역 전체를 WASM 힙으로 복사했다가 되돌려 쓰므로(`WebBufferMappedRange::temporary_mapping`), 매핑으로 올리면 컬럼 크기의 WASM 할당이 남는다. 대신 기록기의 블록을 `Queue::write_buffer`로 넘겨(`PairDst::Queued`) WASM 쪽에는 블록 하나만 남는다.
+- 풀에 저장하는 크기는 `lanes()`가 정한다. `Float32Array`는 값마다 4바이트, `Float64Array`는 값마다 8바이트다.
 
 입력 배열은 데이터 정밀도에 맞춰 고른다.
 
-- **`Float32Array`**: 일반 좌표에 권장한다. JS·WASM 경계에서 원소당 4바이트를 전달하고, GPU에는 `(value, 0)`으로 원소당 8바이트를 저장한다.
-- **`Float64Array`**: 큰 절대 좌표에 사용한다. 경계 전달량과 GPU 저장량은 원소당 8바이트다. 최소·최대 메타데이터뿐 아니라 GPU 좌표 계산도 hi/lo 쌍을 사용하므로 타임스탬프 같은 큰 값에서 f32 하나로 표현할 수 없는 작은 차이를 보존한다.
-
-`crates/web`에는 WASM 메모리에 버퍼를 할당해 주는 메서드가 없다. 인자 변환 비용까지 줄이려면 버퍼를 할당해 포인터와 길이를 돌려주는 WASM 함수를 직접 추가하고, JS가 `new Float32Array(memory.buffer, ptr, len).set(src)`로 채우게 한다. 이 방식도 경계 복사는 한 번 필요하며 wasm-bindgen의 인자 변환 과정만 줄인다.
+- **`Float32Array`**: 일반 좌표에 권장한다. GPU 풀에 값마다 4바이트로 저장한다(#630).
+- **`Float64Array`**: 큰 절대 좌표에 사용한다. GPU 풀에 `(hi, lo)` 쌍으로 값마다 8바이트를 저장한다. 최소·최대 메타데이터뿐 아니라 GPU 좌표 계산도 hi/lo 쌍을 사용하므로 타임스탬프 같은 큰 값에서 f32 하나로 표현할 수 없는 작은 차이를 보존한다.
 
 공개 API는 등록과 교체를 구분한다:
 
@@ -283,7 +290,7 @@ chart.registerColumnsF32(ids, z, valuesPerColumn);   // 업로드 1회
 // chart.registerColumnsF64(ids, z64, valuesPerColumn);
 ```
 
-GPU 풀은 값마다 8바이트를 쓴다. 위 배치는 값 80만 개, 약 6.4MB로 처음 만든 16MiB 웹 풀에 들어간다. 더 큰 배치는 자동 확장이 켜진 기본 상태에서 풀이 늘어나 그대로 들어간다. 풀 크기의 상한은 장치의 버퍼 크기 한도와 스토리지 바인딩 한도 중 작은 값이다. 렌더러는 어댑터가 지원하는 한도를 그대로 요청하므로 이 상한은 하드웨어의 한도다. 이를 넘으면 `device_limit` 오류가 난다. `setPoolAutoGrowth(false)`로 확장을 끄면 풀 공간이 부족할 때 `pool_space` 오류가 난다.
+`Float32Array` 배치는 풀에 값마다 4바이트를 쓴다. 위 배치는 값 80만 개, 약 3.2MB로 처음 만든 16MiB 웹 풀에 들어간다(`Float64Array`면 8바이트씩 약 6.4MB). 더 큰 배치는 자동 확장이 켜진 기본 상태에서 풀이 늘어나 그대로 들어간다. 풀 크기의 상한은 장치의 버퍼 크기 한도와 스토리지 바인딩 한도 중 작은 값이다. 렌더러는 어댑터가 지원하는 한도를 그대로 요청하므로 이 상한은 하드웨어의 한도다. 이를 넘으면 `device_limit` 오류가 난다. `setPoolAutoGrowth(false)`로 확장을 끄면 풀 공간이 부족할 때 `pool_space` 오류가 난다.
 
 일괄 등록은 컬럼별 배열 목록 대신 연속된 배열 하나를 받는다. 직사각형 행렬의 메모리 배치를 그대로 사용하면 JS에서 컬럼마다 순회하고 WASM 경계를 반복해서 넘는 비용을 줄일 수 있다. JS·WASM 경계 복사는 앞서 설명한 규칙을 따른다.
 
@@ -2374,6 +2381,56 @@ a.addEventListener("figgy-release", () => {
   b.upsertRowSet("linked", a.selectedRows("cells"));
 });
 ```
+
+### Lasso and box selection ([#684](https://github.com/shim9610/figgy/issues/684))
+
+`selectRegion(seriesId, points, options)` on `FiggyChart` and the
+`<figgy-chart>` element (and `page.selectRegion(chart, series, points,
+options)`) selects the rows of one series inside a region of the canvas, in
+canvas pixels: a lasso of any vertex count as `[x0, y0, x1, y1, ...]`, or a
+box as its two corners. Each row is tested on the GPU exactly where the draw
+puts it, and the answer is a `Uint32Array` of rows in ascending order.
+`options.mode` (`"replace"` default, `"add"`, `"subtract"`, `"intersect"`)
+joins the result with `options.base` (an earlier result), and
+`options.rowSet` names a row set that receives the result, so a series
+whose `highlight_rows` names it draws it at once. Flat xy series on
+rectangular, polar and genomic axes; other families and streamed series are
+refused. The cost grows with rows times vertices and is not capped.
+
+```js
+const rows = await chart.selectRegion("cells", lassoPath, { mode: "add", base: previous, rowSet: "linked" });
+```
+
+### Flow and fish columns
+
+Besides `registerRagged`, `registerTriangles` and `registerTree`, a page
+registers the column kinds of the 0.20 biology series:
+
+- `registerFlow(id, from, to, weight)` (`Uint32Array`, `Uint32Array`,
+  `Float64Array`, one link per row) and `removeFlow(id)`: the flow column a
+  `Ribbon` series with `flow` draws as a Sankey or chord diagram (#677,
+  #678).
+- `registerFish(id, rows, times)` and `removeFish(id)`: a fish column, one
+  clone per row in pre-order as `[parent, fraction at each time]`
+  (`times + 1` values, the parent `0xFFFFFFFF` for a root), drawn by a
+  `Fish` series (#674).
+
+The renderer reads the arrays once while it lays the column out. The series
+forms are in [SCHEMA.md](https://github.com/shim9610/figgy/blob/master/crates/web/SCHEMA.md#ribbon-render_type).
+
+### Biology charts in one call ([#946](https://github.com/shim9610/figgy/issues/946))
+
+With the web `bio` Cargo feature (off by default, `wasm-pack build --
+--features bio`), the page has one call per `renderer::bio` builder:
+`page.setVolcano(id, { fold, log_p, class })`, `setManhattan`,
+`setKaplanMeier`, `setOncoprint`, `setCircos`, `setPhylogeny` and the
+others, also on `page.chart(id)` and `<figgy-chart>`. Each takes the
+builder's fields as an object naming page columns, installs the chart's
+config and series in one step, and computes no data; a failure leaves the
+chart as it was. Without the feature the calls are refused with
+`feature_disabled`. The list of calls and their option types
+(`FiggyBio*` in `figgy-types.d.ts`) is in the
+[web README](https://github.com/shim9610/figgy/blob/master/crates/web/README.md).
 
 <a id="editor-queries-figgychart-312"></a>
 

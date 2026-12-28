@@ -3,7 +3,9 @@
 A native Rust chart renderer for scientific plots, styled dashboards and small
 data charts. Draw lines, scatter plots, error bars, histograms, heatmaps, contours,
 vector fields, triangle meshes, polar and ternary plots, plus pies, donuts, categorical bars, boxplots and
-radar charts; edit their models and export PNGs.
+radar charts, and biology and genomics charts (genomic axes, trees, tracks, tile
+matrices, ribbons, polygons, networks and one-call builders such as volcano and
+Manhattan plots); edit their models and export PNGs.
 Embed charts in an existing wgpu application or render without a window.
 The default library has no GUI framework dependency.
 
@@ -12,6 +14,7 @@ The default library has no GUI framework dependency.
 [Native usage](https://github.com/shim9610/figgy/blob/master/crates/renderer/USAGE.md) ·
 [API contracts](https://github.com/shim9610/figgy/blob/master/crates/renderer/API.md) ·
 [Configuration](https://github.com/shim9610/figgy/blob/master/crates/renderer/CONFIG.md) ·
+[Biology charts](https://github.com/shim9610/figgy/blob/master/crates/renderer/BIO.md) ·
 [Architecture](https://github.com/shim9610/figgy/blob/master/crates/renderer/ARCHITECTURE.md).
 
 ## Install and run
@@ -42,7 +45,9 @@ This README describes 0.20.0-beta.1 (with figgy-model 0.14.0-beta.1), which is
 not on crates.io: the latest release there is 0.19.8 (with figgy-model 0.13.4). To build against the
 repository's default branch, `master`, replace `version` with
 `git = "https://github.com/shim9610/figgy"`, or, for a local checkout, with
-`path = "../figgy/crates/renderer"`. Code written for 0.18
+`path = "../figgy/crates/renderer"`. The 0.20 parts below (genomic axes, trees,
+tracks, tile matrices, ribbons, polygons, networks, lasso selection and the
+`bio` builders) exist only there until 0.20 is published. Code written for 0.18
 needs the changes listed in the 0.19 entry of the
 [changelog](https://github.com/shim9610/figgy/blob/master/CHANGELOG.md).
 
@@ -93,6 +98,9 @@ its renderers' pipelines through a wgpu pipeline cache whenever the device has
 | Molecules: atoms as spheres and the host's bonds as cylinders in a 3D box, as ball-and-stick, spacefill or licorice | `Renderer` with `Config.view_3d` and a `Molecule` series | Atom coordinate (`x_column`, `y_column`, `z_column`) and element columns, optional radius, chain, residue and value columns, and two bond index columns; colours by element, chain, residue, value or one colour; streamed sources are rejected; [molecule guide](https://github.com/shim9610/figgy/blob/master/crates/renderer/MOLECULE.md) |
 | Cartoons: the backbone trace of proteins and nucleic acids as a coil tube, helix ribbons or cylinders, strand arrows and a nucleic tube in a 3D box | `Renderer` with `Config.view_3d` and a `Cartoon` series | One trace atom per residue (`x_column`, `y_column`, `z_column`), the host's secondary-structure codes and optional chain, residue and value columns; colours by structure, chain, residue, value or one colour; streamed sources are rejected; [cartoon guide](https://github.com/shim9610/figgy/blob/master/crates/renderer/MOLECULE.md#cartoon) |
 | 3D surfaces: a heatmap's grid as a lit surface, contours on the floor, points and trajectories (a scatter or line series with a `z_column`), vector fields (a point vector with a `z_column` and `w`) | `Renderer` with `Config.view_3d` | The heatmap's own columns; overlays, line offsets and streamed sources are rejected; [surface guide](https://github.com/shim9610/figgy/blob/master/crates/renderer/SURFACE.md) |
+| Biology and genomics: genomic axes, trees and dendrograms, docked tracks, tile matrices (oncoprints, UpSet, MSA), ribbons and arcs (Sankey, chord, synteny), polygons and fish/Muller plots, networks, channel images (fluorescence), Hi-C and PAE maps | `Renderer` | New column kinds (`upsert_ragged`, `upsert_tree`, `upsert_fish`, `upsert_flow`, `upsert_row_set`) and segment columns beside the usual columns; streamed sources are rejected; [biology guide](https://github.com/shim9610/figgy/blob/master/crates/renderer/BIO.md) |
+| Volcano, Manhattan, Kaplan-Meier, PAE and 30 more biology charts in one call | `renderer::bio` builders (`bio` feature) | Registered column ids and options; `build(&renderer, w, h)` returns the `Chart` and its series, computing no statistics; [one call per chart](https://github.com/shim9610/figgy/blob/master/crates/renderer/BIO.md#one-call-per-chart-figgy_rendererbio) |
+| Linked, lasso and box selection | `ChartMut::select_region`, `upsert_row_set` | A `RowSelection` of row indices a host passes to other charts as a row set (`SeriesConfig.highlight_rows`); [selection](https://github.com/shim9610/figgy/blob/master/crates/renderer/BIO.md#linked-lasso-and-box-selection) |
 
 The renderer re-exports model types: most applications do not need a separate
 `figgy-model` dependency. Pies and donuts are drawn from one validated
@@ -164,6 +172,18 @@ it returns the same encoded values for the same source revision; see the
 | `parallel` (default) | Parallel coordinates charts. A series kind ([#620](https://github.com/shim9610/figgy/issues/620)): without it a parallel chart and a parallel series are refused by name. |
 | `ternary` (default) | Ternary charts. A series kind ([#620](https://github.com/shim9610/figgy/issues/620)): without it a ternary chart and a ternary series are refused by name. |
 | `streaming` (default) | Streamed sources and streaming charts ([#620](https://github.com/shim9610/figgy/issues/620)). Without it the streaming calls are refused by name; the types stay. |
+| `genomic` (default) | Genomic coordinate axes ([#645](https://github.com/shim9610/figgy/issues/645)): segment columns and the genomic entries of the scatter, line and range bar modules. |
+| `hierarchy` (default) | Trees and dendrograms ([#646](https://github.com/shim9610/figgy/issues/646)) and fish/Muller plots: the tree and fish columns and their layout records. |
+| `tracks` (default) | Annotation tracks docked beside a plot ([#647](https://github.com/shim9610/figgy/issues/647)). |
+| `tile_matrix` (default) | Tile matrix series ([#648](https://github.com/shim9610/figgy/issues/648)): oncoprints, clustered heatmaps, dot plots, UpSet matrices and alignments; needs `bar`. |
+| `ribbon` (default) | Ribbons and arcs between intervals ([#649](https://github.com/shim9610/figgy/issues/649)), Sankey and chord diagrams; needs `bar`. |
+| `polygon` (default) | Polygon series from ragged columns ([#650](https://github.com/shim9610/figgy/issues/650)): fill, outline and pick. |
+| `network` (default) | Edge series between the rows of a node scatter series ([#669](https://github.com/shim9610/figgy/issues/669)). |
+| `sequence` (default) | Letter glyphs from the bundled sans face's outlines (sequence logos, alignment letters); needs `font-sans`. |
+| `annotation-image` (default) | Picture annotations: PNG decoding and the image pieces of the annotation layer. |
+| `region_select` (default) | Lasso and box selection ([#684](https://github.com/shim9610/figgy/issues/684)): `ChartMut::select_region`, its kernel and `RowSelection`. |
+| `vector-text` (default) | Text written as selectable text in the PDF export (`VectorText::Text`): each face embedded as a subset. |
+| `bio` (default) | One call per biology chart ([#946](https://github.com/shim9610/figgy/issues/946)): `renderer::bio` builders such as `Volcano` and `Manhattan`. Plain Rust, no shader; each builder also needs the features of the parts it uses; [biology guide](https://github.com/shim9610/figgy/blob/master/crates/renderer/BIO.md). |
 | `map` | Optional, off by default: map charts ([#699](https://github.com/shim9610/figgy/issues/699)). `register_map_chart` and its `MapChartId`, `MapChartMut` and `MapFrame` draw a pyramid of FGM tiles lent through a `MapSource` (for example `figgy-geo`'s `PmTilesSource`) on their own pipelines; [format and renderer side](https://github.com/shim9610/figgy/blob/master/crates/model/MAP.md). |
 | `serde` | Serialization of re-exported model types; no application file format |
 | `test-internals` | Unstable test support, not for applications: makes the renderer's machinery public for its own tests (the GPU drawing internals, the shader assembly, the CPU raster, the CPU twins of the shader coverage in `renderer::pick::cpu_twin`, …). No semver promise covers it. |

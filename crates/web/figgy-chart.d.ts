@@ -18,13 +18,29 @@ import type {
   FiggyAppendOptions,
   FiggyAxisOptions,
   FiggyBioBiplot,
+  FiggyBioClusteredHeatmap,
+  FiggyBioDotPlot,
   FiggyBioEmbedding,
   FiggyBioForestPlot,
   FiggyBioKaplanMeier,
   FiggyBioMaPlot,
   FiggyBioManhattan,
   FiggyBioMirrorSpectrum,
+  FiggyBioMsa,
+  FiggyBioGenomeTracks,
+  FiggyBioKaryotype,
+  FiggyBioLinearSynteny,
+  FiggyBioGenomeDotPlot,
+  FiggyBioCircos,
+  FiggyBioHicMap,
+  FiggyBioFluorescenceImage,
+  FiggyBioSpatialOmics,
+  FiggyBioTrajectory,
+  FiggyBioPseudotimeTrends,
+  FiggyBioPhylogeny,
+  FiggyBioPathwayNetwork,
   FiggyBioMutationLollipop,
+  FiggyBioOncoprint,
   FiggyBioPaeMatrix,
   FiggyBioPlddtStructure,
   FiggyBioQqPlot,
@@ -33,6 +49,7 @@ import type {
   FiggyBioSequenceLogo,
   FiggyBioSpiderPlot,
   FiggyBioSwimmerPlot,
+  FiggyBioUpSet,
   FiggyBioVolcano,
   FiggyColor,
   FiggyColumnStage,
@@ -78,7 +95,7 @@ import type {
   FiggyStreamingLimits,
   FiggyTheme,
   FiggyThemeScope,
-} from "./figgy-types";
+} from "./figgy-types.js";
 
 /** A map link (`linkMap`), an opaque handle of the wasm page. */
 /** Options of an SVG or PDF export (#752). */
@@ -364,6 +381,23 @@ export declare class FiggyChartElement extends HTMLElement {
   setMirrorSpectrum(options: FiggyBioMirrorSpectrum): void;
   setSbs96(options: FiggyBioSbs96): void;
   setSequenceLogo(options: FiggyBioSequenceLogo): void;
+  setOncoprint(options: FiggyBioOncoprint): void;
+  setUpSet(options: FiggyBioUpSet): void;
+  setDotPlot(options: FiggyBioDotPlot): void;
+  setClusteredHeatmap(options: FiggyBioClusteredHeatmap): void;
+  setMsa(options: FiggyBioMsa): void;
+  setGenomeTracks(options: FiggyBioGenomeTracks): void;
+  setKaryotype(options: FiggyBioKaryotype): void;
+  setLinearSynteny(options: FiggyBioLinearSynteny): void;
+  setGenomeDotPlot(options: FiggyBioGenomeDotPlot): void;
+  setCircos(options: FiggyBioCircos): void;
+  setHicMap(options: FiggyBioHicMap): void;
+  setFluorescenceImage(options: FiggyBioFluorescenceImage): void;
+  setSpatialOmics(options: FiggyBioSpatialOmics): void;
+  setTrajectory(options: FiggyBioTrajectory): void;
+  setPseudotimeTrends(options: FiggyBioPseudotimeTrends): void;
+  setPhylogeny(options: FiggyBioPhylogeny): void;
+  setPathwayNetwork(options: FiggyBioPathwayNetwork): void;
 
   // Fits.
   autoFitX(column: string, padding: number): void;

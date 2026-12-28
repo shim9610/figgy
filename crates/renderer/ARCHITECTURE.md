@@ -601,6 +601,16 @@ A `Polygons` series ([#650](https://github.com/shim9610/figgy/issues/650)) reads
 - Pick: `pick_polygon`, one invocation per polygon over `ceil(N / 64)` workgroups, folded by `pick_reduce_polygon` (`GpuDataPickGeometry::Polygon`); it builds its own group 2 with the neutral colour map, from the same pool columns.
 - The CPU keeps only the pool's scalar statistics; registration checks that the y column holds every ragged value and the colour column one row per group. Auto-fit reads the ragged values' and the y column's statistics. Streamed sources are refused with `StreamedPolygons` (rule 8). Nothing per polygon or per vertex is copied or stored.
 
+### Biology parts: column kinds and builders
+
+The 0.20 biology parts ([BIO.md](BIO.md)) keep the memory rules of every other series: the GPU column pool holds the only copy of the data, and the CPU keeps scalar statistics and the small records each part's rustdoc names.
+- Genomic axes ([#645](https://github.com/shim9610/figgy/issues/645)): no table of segment starts is kept on the CPU. Readers walk the configuration's segment table (`GenomicAxis::starts`, an `O(segments)` pass at layout or hover time, never per frame); the renderer writes the starts once into GPU memory on a genomic edit, and the shaders place row `i` at `start(segment[i]) + position[i]`. An unchanged table is told by its allocation (`Arc::ptr_eq`, "Identity and staleness checks").
+- Tree, flow and fish columns ([#646](https://github.com/shim9610/figgy/issues/646), [#677](https://github.com/shim9610/figgy/issues/677), [#678](https://github.com/shim9610/figgy/issues/678), [#674](https://github.com/shim9610/figgy/issues/674)): `upsert_tree`, `upsert_flow` and `upsert_fish` read their sources once, in row order, and write the column's layout record into the pool as its one member. A flow keeps each node's inflow and outflow on the CPU (`FlowStats`) and nothing per link.
+- Row sets ([#651](https://github.com/shim9610/figgy/issues/651)): `upsert_row_set` stores one `u32` lane per row, 4 bytes, the only copy; `ChartRef::selected_rows` borrows the rows from `picked_data` without allocating.
+- Region selection ([#684](https://github.com/shim9610/figgy/issues/684)): `select_region` runs a GPU compute pass over every row of the series, placing each row by the nearest-datum pick's own projection, and reads back one bit per row into the `RowSelection` the host owns. The renderer keeps no selection.
+- Edge series ([#669](https://github.com/shim9610/figgy/issues/669)) read their end points from the node series' columns by row; an edge costs its two row numbers.
+- The `bio` builders ([#946](https://github.com/shim9610/figgy/issues/946)) are plain Rust that writes a `Config` and its series from column ids: they read only the pool's cached statistics, add no shader, pipeline, binding or cache, and copy nothing.
+
 ### Nearest-datum pick
 
 `ChartMut::pick_nearest` ([#381](https://github.com/shim9610/figgy/issues/381)) answers every series' datum nearest to the cursor and the nearest of them, with no pick reach and without reading any style.
@@ -1176,6 +1186,19 @@ annotation_selection_dirty = false;
 - 그리기: 삼각형마다 인스턴스 하나, 정점 셋이며 정점 버퍼는 없다(렌더러의 현재 세트에 맞는 `TRI_MESH_SHADER_BY_SET`. `TRI_MESH_SHADER`는 그 전체 세트 조립본이다). 정점 단계가 삼각형의 인덱스와 정점을 읽고, 그리는 개수를 넘는 인덱스나 놓을 수 없는 정점이 있는 삼각형은 버린다. 조각 단계는 값을 무게중심 좌표로 섞고, 등고선은 삼각형마다 선형 보간의 등위선이다. 3D 차트에서는 `TRI_SURFACE_SHADER`가 정점을 카메라로 놓고, 바닥 등고선은 메시 모듈의 바닥 진입점이 그린다.
 - 피킹: 평면 차트에서는 워크그룹 하나짜리 계산 셰이더가 모든 삼각형을 훑어(`pick_tri_mesh`, `GpuDataPickGeometry::TriMesh`) 커서 아래의 삼각형이나 그 위의 등고선을 답한다. 3D 차트에서는 1×1 ID 패스가 표면에 종류 2를, 바닥 등고선에 등고선 단어를 쓴다. 둘 다 그리기와 같은 그룹 2 스냅샷을 읽는다.
 - CPU는 인덱스 컬럼의 스칼라 통계(개수, 가장 작은 인덱스와 가장 큰 인덱스)만 갖는다. 등록할 때 가장 큰 인덱스를 정점 개수와 비교한다. 스트리밍 계열은 명시적인 오류로 거부한다.
+
+### GPU의 다각형 시리즈 처리
+
+`Polygons` 시리즈([#650](https://github.com/shim9610/figgy/issues/650))는 비정형 컬럼(값은 꼭짓점의 x, 다각형마다 그룹 하나, `u32` 오프셋), y 컬럼, 그리고 값이나 범주로 칠할 때 다각형마다 한 행인 컬럼을 읽는다(SHADER_COMMON §5.35). 다각형마다 인스턴스 하나와 정점 여섯 개로 그리고, 조각 단계가 변을 한 번 훑어 짝홀 규칙의 정확한 면적 덮임과 외곽선 거리를 구한다. 피킹은 다각형마다 호출 하나(`pick_polygon`)로 한다. CPU는 풀의 스칼라 통계만 가지며 다각형이나 꼭짓점마다의 값은 복사하지도 저장하지도 않는다. 스트리밍 원본은 `StreamedPolygons`로 거부한다.
+
+### 생물학 부품: 컬럼 종류와 빌더
+
+0.20의 생물학 부품([BIO.md](BIO.md#한국어-사용법))도 다른 시리즈와 같은 메모리 규칙을 따른다. 데이터의 유일한 사본은 GPU 컬럼 풀에 있고, CPU는 스칼라 통계와 각 부품의 rustdoc이 밝힌 작은 기록만 갖는다.
+- 유전체 축(#645): 구간 시작 표를 CPU에 두지 않는다. 배치나 호버 때 설정의 구간 표를 훑고(매 프레임이 아니다), 유전체 설정을 바꿀 때 시작 위치를 GPU 메모리에 한 번 쓴다. 셰이더가 행 `i`를 `start(segment[i]) + position[i]`에 놓는다.
+- 트리·흐름·피시 컬럼(#646, #677, #678, #674): `upsert_tree`, `upsert_flow`, `upsert_fish`는 원본을 행 순서로 한 번 읽어 배치 기록을 풀에 컬럼의 한 멤버로 쓴다. 흐름은 노드마다 들어오고 나가는 양(`FlowStats`)만 CPU에 두고 링크마다의 값은 두지 않는다.
+- 행 집합(#651): 행마다 `u32` 하나(4바이트)를 유일한 사본으로 저장한다. `ChartRef::selected_rows`는 `picked_data`에서 할당 없이 빌려 읽는다.
+- 영역 선택(#684): GPU 계산 패스가 시리즈의 모든 행을 최근접 픽과 같은 투영으로 놓고 검사해, 행마다 한 비트를 호스트가 갖는 `RowSelection`으로 읽어 온다. 렌더러는 선택을 보관하지 않는다.
+- `bio` 빌더(#946)는 컬럼 id로 `Config`와 시리즈를 쓰는 일반 Rust 코드다. 풀의 통계만 읽고 셰이더·파이프라인·바인딩·캐시를 더하지 않으며 아무것도 복사하지 않는다.
 
 ### 최근접 데이터 픽
 

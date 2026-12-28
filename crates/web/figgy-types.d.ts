@@ -596,6 +596,12 @@ export interface FiggySeriesConfig {
     x_column: string;
     y_column: string;
     z_column?: string | null;
+    /** The segment column of a genomic x axis (#645): each row's segment index. Required on a genomic x axis, refused on any other. */
+    x_segment_column?: string | null;
+    /** The segment column of a genomic y axis (#645), as `x_segment_column` is for x. */
+    y_segment_column?: string | null;
+    /** A row set column (`registerRowSet`, #651) whose rows this series draws in the chart's selection look. */
+    highlight_rows?: string | null;
     /** Draw the series this many logical pixels beside its data, [x right, y down] (#903). Xy series on a rectangular panel only; omitted at [0, 0]. */
     pixel_offset?: [number, number];
     render_type: FiggyDataRenderType;
@@ -813,6 +819,24 @@ export interface FiggyAxisOptions {
     title_place?: "Edge" | "End";
     /** The label at the other axis' moved line, with `label_place: "Line"` (#797); omitted at "Omit". */
     crossing_label?: "Omit" | "Keep";
+    /** A genomic coordinate axis (#645): named segments laid end to end. Series on it name a segment column (`x_segment_column` / `y_segment_column`). */
+    genomic?: FiggyGenomicAxis | null;
+}
+
+/** A genomic coordinate axis (#645): every segment the data may name, by index, and how they are drawn. */
+export interface FiggyGenomicAxis {
+    /** Name and length in base pairs (finite, positive) of every segment. */
+    segments: { name: string; length: number }[];
+    /** The drawing order as segment indices, each at most once; a segment left out is hidden. Omitted: table order. */
+    order?: number[] | null;
+    /** The space after each drawn segment, a fraction of the drawn length in 0..1. Omitted at 0. */
+    gap_fraction?: number;
+    /** Stacked rows (#668), drawn at y = r; replaces `order`. */
+    rows?: { name: string; segments: number[] }[] | null;
+    /** A compressed display (#670): kept intervals at full scale, the spans between them narrowed. */
+    compress?: { keep: { segment: number; start: number; end: number }[]; squeezed_fraction: number } | null;
+    /** "Shared" (default, omitted): a base pair is as wide in every row. "Fill": each row stretched to the widest. */
+    row_scale?: "Shared" | "Fill";
 }
 
 export interface FiggyColor {
@@ -1004,6 +1028,8 @@ export type FiggyDataRenderType =
     | { RangeBars: FiggyRangeBarSeries }
     | { RangeLinks: FiggyRangeLinkSeries }
     | { Ribbon: FiggyRibbonSeries }
+    | { Tree: FiggyTreeSeries }
+    | { TileMatrix: FiggyTileMatrixSeries }
     | { Radar: FiggyRadarPolygonSeries }
     | { Ternary: FiggyTernarySeries }
     | { Streamlines: FiggyStreamlineSeries }
@@ -1882,6 +1908,69 @@ export interface FiggyChannelImageSeries {
     channels: FiggyImageChannel[];
     shading?: FiggyShading;
     opacity?: number;
+}
+
+/**
+ * A tree or dendrogram (#646). The tree column (`registerTree`) is in the
+ * leaf-axis slot (`y_column` when `depth_axis` is "X", the default), the
+ * distance column in the depth-axis slot (may be "" with "Topology").
+ */
+export interface FiggyTreeSeries {
+    /** The edges' stroke: solid, linear, no fill. */
+    line: FiggyDataLineStyleConfig;
+    /** "Elbow" (default, omitted) or "Slanted". */
+    shape?: "Elbow" | "Slanted";
+    /** "Distance" (default, omitted): the distance column. "Topology": the edge count from the root. */
+    depth?: "Distance" | "Topology";
+    /** The axis the depth runs along; "X" (default, omitted). */
+    depth_axis?: "X" | "Y";
+    /** Extend each leaf to the deepest tip; omitted when false. */
+    align_tips?: boolean;
+    /** Dots on the nodes. */
+    nodes?: { on: "All" | "Leaves" | "Internal"; radius_px: number; color?: FiggyColor | null } | null;
+    /** Rows of collapsed nodes, strictly ascending. */
+    collapsed?: number[] | null;
+    /** The collapsed wedges' fill; the line colour, faded, when absent. */
+    wedge_color?: FiggyColor | null;
+    /** Colours by node (#664): row v of `column` indexes `table`. */
+    node_colors?: { table: FiggyColor[]; column: string } | null;
+    /** Leaders to the tip names (#664), in this line style. */
+    tip_leaders?: FiggyDataLineStyleConfig | null;
+}
+
+/** A glyph of a tile matrix: what an entry draws inside its cell. */
+export interface FiggyTileGlyph {
+    /** The legend's text. */
+    name: string;
+    shape: "Rect" | { Marker: FiggyScatterShape } | { Letter: string };
+    /** [x0, y0, x1, y1] inside the cell, 0..1. */
+    bounds: [number, number, number, number];
+    color: FiggyColor;
+    outline?: { color: FiggyColor; width: number } | null;
+}
+
+/**
+ * A tile matrix (#648): oncoprints, clustered heatmaps, dot plots, UpSet
+ * matrices and alignments. `x_column` and `y_column` hold each entry's
+ * category indices, or are "" with `dense_columns`.
+ */
+export interface FiggyTileMatrixSeries {
+    /** The glyph table, at least one. */
+    glyphs: FiggyTileGlyph[];
+    /** Each entry's glyph index (u32); omitted: glyph 0. */
+    glyph_column?: string | null;
+    /** A dense layout's column count: entries fill the grid row by row. */
+    dense_columns?: number | null;
+    /** Colour each entry by a value column through `Config.colorbar`. */
+    color_map?: FiggyPointColorMap | null;
+    /** Size each glyph box by a value column (dot plots). */
+    size_map?: { column: string; domain_min: number; domain_max: number; min_fraction: number; max_fraction: number; scale?: FiggySizeScale } | null;
+    /** A fill under every cell of the grid. */
+    background?: FiggyColor | null;
+    /** The gap between cells, [across x, across y], logical pixels 0..=64; omitted at [0, 0]. */
+    cell_gap?: [number, number];
+    /** The smallest glyph box, in device pixels, at which a `Letter` glyph draws; omitted at 8. */
+    letter_min_px?: number;
 }
 
 /** A channel of a `ChannelImage`: `window` maps to black..`color`, raised to `gamma`. */
@@ -3408,4 +3497,386 @@ export interface FiggyBioSequenceLogo {
     position: string;
     letters: FiggyBioLogoLetter[];
     max_bits?: number | null;
+}
+
+// ---- Bio tile matrix builders (#946, batch 2): `setOncoprint`, `setUpSet`, `setDotPlot`, `setClusteredHeatmap`, `setMsa`.
+
+/** A tile glyph's shape in its box: the box, a marker inscribed in it, or a letter. */
+export type FiggyBioTileShape = "Rect" | { Marker: FiggyScatterShape } | { Letter: string };
+
+/** One glyph of a tile matrix: what an entry of its code draws in its cell, and its legend name. */
+export interface FiggyBioTileGlyph {
+    name: string;
+    shape: FiggyBioTileShape;
+    /** The glyph's box in its cell as fractions [x0, y0, x1, y1], y upwards. */
+    bounds: [number, number, number, number];
+    color: FiggyColor;
+    outline?: { color: FiggyColor; width: number } | null;
+}
+
+/** Bars beside a matrix: each bar's category index and value, both the host's. */
+export interface FiggyBioMarginBars {
+    position?: string;
+    value?: string;
+    title?: string;
+}
+
+/** Fields left out take the builder's defaults (the five alteration glyphs, index order). Orders are slot lists: slot 0 is the left column and the bottom row. */
+export interface FiggyBioOncoprint {
+    sample?: string;
+    gene?: string;
+    alteration?: string;
+    samples?: string[];
+    genes?: string[];
+    sample_order?: number[] | null;
+    gene_order?: number[] | null;
+    alterations?: FiggyBioTileGlyph[];
+    sample_bars?: FiggyBioMarginBars | null;
+    gene_bars?: FiggyBioMarginBars | null;
+    sample_labels?: boolean;
+    title?: string;
+}
+
+export interface FiggyBioUpSet {
+    position?: string;
+    size?: string;
+    column?: string;
+    set?: string;
+    member?: string;
+    sets?: string[];
+    /** The connectors' x and y columns, NaN between segments. */
+    connectors?: [string, string] | null;
+    set_sizes?: FiggyBioMarginBars | null;
+    title?: string;
+}
+
+/** The dots of a dot plot's size key, registered by the host. */
+export interface FiggyBioSizeKey {
+    column?: string;
+    row?: string;
+    fraction?: string;
+    labels?: string[];
+}
+
+export interface FiggyBioDotPlot {
+    gene?: string;
+    group?: string;
+    fraction?: string;
+    mean?: string;
+    genes?: string[];
+    groups?: string[];
+    key?: FiggyBioSizeKey | null;
+    title?: string;
+}
+
+/** A host's clustering: a tree column, each node's merge height, and the leaf order (slot 0 first). */
+export interface FiggyBioClustering {
+    tree?: string;
+    height?: string;
+    leaves?: number[];
+}
+
+/** A strip of one cell per sample, coloured by the host's class code. */
+export interface FiggyBioSampleStrip {
+    sample?: string;
+    row?: string;
+    class?: string;
+    classes?: FiggyBioClass[];
+}
+
+/** `values` is row-major: entry row * columns.length + column. */
+export interface FiggyBioClusteredHeatmap {
+    values?: string;
+    rows?: string[];
+    columns?: string[];
+    row_tree?: FiggyBioClustering | null;
+    column_tree?: FiggyBioClustering | null;
+    strips?: FiggyBioSampleStrip[];
+    value_title?: string;
+    title?: string;
+}
+
+/** A residue of an alignment's alphabet. */
+export interface FiggyBioResidue {
+    letter: string;
+    color: FiggyColor;
+}
+
+/** `residues` is row-major (entry row * positions + column); a code past the alphabet is a gap. The 20 amino acids by default. */
+export interface FiggyBioMsa {
+    residues?: string;
+    names?: string[];
+    alphabet?: FiggyBioResidue[];
+    /** Each position's index (from 0) and its conservation score. */
+    conservation?: [string, string] | null;
+    title?: string;
+}
+
+/** A genomic axis: its segments (chromosomes), optional draw order, gap, stacked rows and compression. */
+export interface FiggyBioGenomicAxis {
+    segments: { name: string; length: number }[];
+    order?: number[] | null;
+    gap_fraction?: number;
+    rows?: { name: string; segments: number[] }[] | null;
+    compress?: { keep: { segment: number; start: number; end: number }[]; squeezed_fraction: number } | null;
+    row_scale?: "Shared" | "Fill";
+}
+
+/** Columns of x, y and the segment code of each row. */
+export interface FiggyBioGenomicXy {
+    x: string;
+    y: string;
+    segment: string;
+}
+
+export interface FiggyBioGeneModels {
+    lane: string;
+    start: string;
+    end: string;
+    segment: string;
+    introns?: FiggyBioGenomicXy | null;
+    forward?: FiggyBioGenomicXy | null;
+    reverse?: FiggyBioGenomicXy | null;
+    color?: FiggyColor;
+}
+
+export interface FiggyBioJunctions {
+    donor: string;
+    acceptor: string;
+    count: string;
+    /** Each arc's baseline, such as the coverage at its ends. */
+    base: string;
+    segment: string;
+}
+
+export interface FiggyBioCoverageTrack {
+    label?: string;
+    color?: FiggyColor;
+    position: string;
+    depth: string;
+    segment: string;
+    junctions?: FiggyBioJunctions | null;
+}
+
+/** The window is `start..end` inside `segment`; with junctions and `genes_below`, a sashimi plot. */
+export interface FiggyBioGenomeTracks {
+    genome: FiggyBioGenomicAxis;
+    segment: number;
+    start: number;
+    end: number;
+    genes?: FiggyBioGeneModels | null;
+    coverage?: FiggyBioCoverageTrack[];
+    genes_below?: boolean;
+    title?: string;
+}
+
+/** Polygons (x a ragged column, y a column) filled by a class code. */
+export interface FiggyBioClassPolygons {
+    x: string;
+    y: string;
+    class: string;
+    classes: FiggyBioClass[];
+}
+
+export interface FiggyBioKaryotype {
+    chromosomes: string[];
+    bands: FiggyBioClassPolygons;
+    /** Outline polygons: [x (ragged), y]. */
+    outlines?: [string, string] | null;
+    calls?: FiggyBioClassPolygons | null;
+    position_title?: string;
+    title?: string;
+}
+
+/** Intervals on a genomic axis, a lane each, optionally by class. */
+export interface FiggyBioIntervals {
+    start: string;
+    end: string;
+    segment: string;
+    lane: string;
+    class?: string | null;
+    classes?: FiggyBioClass[];
+}
+
+export interface FiggyBioLinkEnd {
+    start: string;
+    end: string;
+    segment: string;
+    lane?: string | null;
+}
+
+export interface FiggyBioLinks {
+    source: FiggyBioLinkEnd;
+    target: FiggyBioLinkEnd;
+    class?: string | null;
+    classes?: FiggyBioClass[];
+    color?: FiggyColor;
+}
+
+export interface FiggyBioLinearSynteny {
+    genome: FiggyBioGenomicAxis;
+    chromosomes: FiggyBioIntervals;
+    links: FiggyBioLinks;
+    title?: string;
+}
+
+export interface FiggyBioGenomeDotPlot {
+    x_genome: FiggyBioGenomicAxis;
+    y_genome: FiggyBioGenomicAxis;
+    x: string;
+    y: string;
+    x_segment: string;
+    y_segment: string;
+    color?: FiggyColor;
+    x_title?: string;
+    y_title?: string;
+    title?: string;
+}
+
+export type FiggyBioRingKind =
+    | { Intervals: FiggyBioIntervals }
+    | { Points: { position: string; value: string; segment: string; color: FiggyColor; stops?: FiggyColor[] | null } }
+    | { Line: { position: string; value: string; segment: string; color: FiggyColor } };
+
+export interface FiggyBioCircosRing {
+    kind: FiggyBioRingKind;
+    range?: [number, number] | null;
+    thickness?: number;
+    gap?: number;
+}
+
+export interface FiggyBioCircos {
+    genome: FiggyBioGenomicAxis;
+    ideogram: FiggyBioIntervals;
+    rings?: FiggyBioCircosRing[];
+    links?: FiggyBioLinks | null;
+    title?: string;
+}
+
+/** `distance` turns the map 45 degrees, the distance between bins up to it along y. */
+export interface FiggyBioHicMap {
+    position: string;
+    matrix: FiggyMatrixRef;
+    contacts?: [number, number] | null;
+    distance?: number | null;
+    position_title?: string;
+    title?: string;
+}
+
+/** Channels add in their own colour over black; pixel centres are `x` and `y`. */
+export interface FiggyBioFluorescenceImage {
+    x: string;
+    y: string;
+    channels: FiggyImageChannel[];
+    interpolated?: boolean;
+    unit?: string;
+    title?: string;
+}
+
+export interface FiggyBioRgbImage {
+    x: string;
+    y: string;
+    red: FiggyMatrixRef;
+    green: FiggyMatrixRef;
+    blue: FiggyMatrixRef;
+}
+
+/** Points coloured by a class code. */
+export interface FiggyBioClassPoints {
+    x: string;
+    y: string;
+    class: string;
+    classes: FiggyBioClass[];
+}
+
+/** `window` is `[[x0, x1], [y0, y1]]`, a zoom into the section. */
+export interface FiggyBioSpatialOmics {
+    image?: FiggyBioRgbImage | null;
+    cells?: FiggyBioClassPolygons | null;
+    cell_fill?: number | null;
+    transcripts?: FiggyBioClassPoints | null;
+    window?: [[number, number], [number, number]] | null;
+    unit?: string;
+    title?: string;
+}
+
+/** An arrowhead on a curve, from one data point towards another. */
+export interface FiggyBioArrowhead {
+    from: [number, number];
+    to: [number, number];
+}
+
+/** `curves` are [x, y] columns, NaN rows between curves. */
+export interface FiggyBioTrajectory {
+    x: string;
+    y: string;
+    time: string;
+    curves?: [string, string] | null;
+    arrows?: FiggyBioArrowhead[];
+    nodes?: FiggyBioNamedPoint[];
+    x_title?: string;
+    y_title?: string;
+    title?: string;
+}
+
+/** A gene's smoothed trend, and its cells when `time` and `expression` are given. */
+export interface FiggyBioGeneTrend {
+    label: string;
+    color: FiggyColor;
+    time?: string | null;
+    expression?: string | null;
+    trend_time: string;
+    trend: string;
+}
+
+export interface FiggyBioPseudotimeTrends {
+    genes: FiggyBioGeneTrend[];
+    branches?: FiggyBioNamedPoint[];
+    y_title?: string;
+    title?: string;
+}
+
+/** Bars beside the tips: each bar's tip slot and its value. */
+export interface FiggyBioTipBars {
+    slot: string;
+    value: string;
+    title?: string;
+}
+
+/** `tree` is a registered tree; tip names are drawn where each gets 5 px. */
+export interface FiggyBioPhylogeny {
+    tree: string;
+    depth: string;
+    tips: string[];
+    node_class?: string | null;
+    tip_class?: string | null;
+    classes?: FiggyBioClass[];
+    bars?: FiggyBioTipBars | null;
+    collapsed?: number[];
+    dates?: boolean;
+    circular?: boolean;
+    depth_title?: string;
+    title?: string;
+}
+
+/** Edges of one kind: source and target rows of the nodes. */
+export interface FiggyBioEdgeGroup {
+    label: string;
+    source: string;
+    target: string;
+    head?: "None" | "Arrow" | "Bar";
+    color?: FiggyColor;
+    width?: number;
+}
+
+/** Nodes at the host's layout, coloured by `color` (such as a log2 fold change) on a symmetric scale. */
+export interface FiggyBioPathwayNetwork {
+    x: string;
+    y: string;
+    color?: string | null;
+    color_title?: string;
+    size?: string | null;
+    edges?: FiggyBioEdgeGroup[];
+    names?: FiggyBioNamedPoint[];
+    title?: string;
 }

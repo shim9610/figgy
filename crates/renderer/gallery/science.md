@@ -12,7 +12,11 @@ palette order.
 Most biology charts here also have a one-call builder in
 `figgy_renderer::bio` (#946): volcano, MA, Manhattan, QQ, PAE, pLDDT,
 Kaplan-Meier, forest, swimmer, spider, embedding, ridgeline, biplot,
-mutation lollipop, MS/MS, SBS96 and sequence logo.
+mutation lollipop, MS/MS, SBS96, sequence logo, oncoprint, UpSet, dot plot,
+clustered heatmap, sequence alignment, genome tracks and sashimi, karyotype,
+linear synteny, genome dot plot, Circos, Hi-C, fluorescence image, spatial
+omics, trajectory, pseudotime trends, phylogeny and pathway network (34 in
+all; see the [biology guide](../BIO.md#one-call-per-chart-figgy_rendererbio)).
 
 ## Energy levels
 
@@ -540,3 +544,111 @@ The 24 human chromosomes with their 862 GRCh38 cytogenetic bands from the bundle
 **Theme:** the documented look (`Theme::default()`), with the conventional stain colours
 
 **Run:** `cargo run --locked --release -p figgy-renderer --example ideogram -- target/ideogram`
+
+## Multichannel fluorescence image
+
+<a href="../examples/fluorescence_channels.rs"><img src="../assets/gallery-fluorescence.png" alt="Cultured cells in three fluorescence channels: nuclei in blue, membranes in green and probe spots in magenta" width="760"></a>
+
+A synthetic 384 by 384 pixel field of cultured cells (0.25 µm pixels) as one channel image series (#662): one grayscale matrix per dye, each shown in its own colour through its own contrast window and gamma and added, as a microscope viewer does. Nuclei are blue (a DNA stain), membranes green and single-molecule probe spots magenta. A fourth, far-red channel is registered but hidden (`visible: false`): it keeps its matrix and settings and adds nothing. The legend lists the drawn channels. A window, gamma, colour or visibility edit rewrites one channel entry and uploads no pixel.
+
+**Code:** [fluorescence_channels.rs](../examples/fluorescence_channels.rs), `main`
+
+**Theme:** the documented look (`Theme::default()`), with the dyes' own colours
+
+**Run:** `cargo run --locked -p figgy-renderer --example fluorescence_channels -- target/fluorescence`
+
+## Hi-C contact map
+
+<a href="../examples/hic_contact_map.rs"><img src="../assets/gallery-hic.png" alt="Hi-C contact map of a 2 Mb region with three domains along the diagonal and two loops" width="760"></a>
+
+A synthetic Hi-C matrix of chr8:126–128 Mb at 10 kb resolution (#663): 200 by 200 bins of normalized contact frequency as a heatmap, through a logarithmic colour bar from white to red, rows running down from the top as contact map viewers draw them. Topologically associating domains show as squares along the diagonal and two loops as points off it. Each matrix column is one bin, so the GPU column pool holds the only copy.
+
+**Code:** [hic_contact_map.rs](../examples/hic_contact_map.rs), `chart`
+
+**Theme:** the documented look (`Theme::default()`), with a white-to-red colour map
+
+**Run:** `cargo run --locked -p figgy-renderer --example hic_contact_map -- target/hic`
+
+## Hi-C contact map turned 45°
+
+<a href="../examples/hic_contact_map.rs"><img src="../assets/gallery-hic-triangle.png" alt="The same Hi-C matrix turned 45 degrees: domains are triangles along the genomic axis" width="760"></a>
+
+The same matrix drawn with `FieldProjection::Diagonal`: the diagonal lies along the genomic axis and the height is the distance between the two bins, so domains are triangles and loops their apexes. The distance axis stops at 1 Mb, as genome browsers crop it, and the plot cuts the cells above it. The turned view uploads nothing more: the renderer maps each pixel back to its cell.
+
+**Code:** [hic_contact_map.rs](../examples/hic_contact_map.rs), `triangle_chart`
+
+**Theme:** the documented look (`Theme::default()`), with a white-to-red colour map
+
+**Run:** `cargo run --locked -p figgy-renderer --example hic_contact_map -- target/hic`
+
+## Predicted aligned error (PAE)
+
+<a href="../examples/alphafold_pae.rs"><img src="../assets/gallery-pae-matrix.png" alt="Predicted aligned error matrix of the U1A protein with one block of cells selected" width="760"></a>
+
+A predicted aligned error matrix (#667) of the U1A protein (chain A of PDB entry 1URN, Oubridge et al., Nature 372, 1994; wwPDB data, CC0 1.0) as a heatmap: residue `i` (aligned) against residue `j` (scored), the expected error in Å through a green colour bar. The values are illustrative, computed by the host from the Cα trace as a prediction file would supply them. The host selects the block where the first helix is aligned and the second scored, as a box selection would, and reads the picked cells back with `ChartRef::selected_rows`.
+
+**Code:** [alphafold_pae.rs](../examples/alphafold_pae.rs), `render`
+
+**Theme:** the gallery chrome (`gallery::chart`), with a green colour map
+
+**Run:** `cargo run --locked -p figgy-renderer --example alphafold_pae -- target/alphafold_pae`
+
+## Structure coloured by pLDDT
+
+<a href="../examples/alphafold_pae.rs"><img src="../assets/gallery-pae-structure.png" alt="The U1A protein as a cartoon coloured by pLDDT in the AlphaFold bands" width="760"></a>
+
+The same protein as a cartoon coloured by its per-residue confidence (pLDDT, 0–100) in the AlphaFold bands. The residues the PAE selection names are written into a row set (`Renderer::upsert_row_set`) and the cartoon draws them highlighted through `highlight_rows` (#651): the host wires the two charts, the renderer only exports and imports rows.
+
+**Code:** [alphafold_pae.rs](../examples/alphafold_pae.rs), `render`
+
+**Theme:** the gallery chrome (`gallery::chart`), with the pLDDT bands as the colour map
+
+**Run:** `cargo run --locked -p figgy-renderer --example alphafold_pae -- target/alphafold_pae`
+
+## Pathway network
+
+<a href="../examples/pathway_network.rs"><img src="../assets/gallery-pathway.png" alt="EGFR signalling pathway with about thirty proteins coloured by fold change" width="760"></a>
+
+The EGFR signalling pathway, about thirty proteins (#669). Nodes are a scatter series, coloured by their log2 fold change in a treatment through the colour bar and sized by their number of partners; interactions are edge series that name the node series, so each edge reads its two end points from the node columns by row and is cut at their markers. Activations end in an arrow, inhibitions in a red bar, and bindings without a direction are grey. The layout is the host's hand-drawn diagram.
+
+**Code:** [pathway_network.rs](../examples/pathway_network.rs), `pathway`
+
+**Theme:** the documented look (`Theme::default()`), with a custom blue-white-red colour map
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example pathway_network -- target/pathway-network`
+
+## Interactome
+
+<a href="../examples/pathway_network.rs"><img src="../assets/gallery-interactome.png" alt="A synthetic interactome of 19,700 proteins and 283,000 interactions, every interaction drawn" width="760"></a>
+
+A synthetic interactome the size of STRING 12.5's human network at high confidence: 19,700 proteins and 283,000 interactions, every interaction drawn, the proteins in communities on a ring placed by the host. An edge costs its two row numbers (8 bytes as whole-number `f32` columns); the end point positions are stored once, in the node columns. The example prints the registration and first export times; a second argument sets the interaction count.
+
+**Code:** [pathway_network.rs](../examples/pathway_network.rs), `interactome`
+
+**Theme:** the documented look (`Theme::default()`), with a turbo colour map by community
+
+**Run:** `cargo run --locked --release -p figgy-renderer --example pathway_network -- target/pathway-network`
+
+## Linked selection: cell embedding
+
+<a href="../examples/linked_selection.rs"><img src="../assets/gallery-linked-embedding.png" alt="1800 cells in an embedding with one cluster selected" width="760"></a>
+
+Linked selection across two charts (#651). 1800 cells of a synthetic single-cell experiment in an embedding; the host picks the cells of one cluster into the chart's picked selection, as a click or a lasso (`ChartMut::select_region`, #684) would, and reads them back with `ChartRef::selected_rows`.
+
+**Code:** [linked_selection.rs](../examples/linked_selection.rs), `render`
+
+**Theme:** `cool-slate`
+
+**Run:** `cargo run --locked -p figgy-renderer --example linked_selection -- target/linked_selection`
+
+## Linked selection: quality metrics
+
+<a href="../examples/linked_selection.rs"><img src="../assets/gallery-linked-qc.png" alt="The same cells as total counts against mitochondrial fraction, the selected cells highlighted" width="760"></a>
+
+The same cells as quality metrics, total counts against the mitochondrial fraction. The rows selected in the embedding are written to a row set with `Renderer::upsert_row_set`, and this chart's series highlights them through `highlight_rows`: the selected cluster is the low-count, high-mitochondrial group. The renderer only exports and imports rows; the host wires the charts.
+
+**Code:** [linked_selection.rs](../examples/linked_selection.rs), `render`
+
+**Theme:** `cool-slate`
+
+**Run:** `cargo run --locked -p figgy-renderer --example linked_selection -- target/linked_selection`
