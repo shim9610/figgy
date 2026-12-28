@@ -5,8 +5,8 @@
 //! A build without a feature leaves its modules' WGSL out of the binary, so
 //! a pipeline created from one of them would fail at creation. This test
 //! goes through the paths that create pipelines whatever the chart holds:
-//! renderer creation, GPU picking (which creates its typed data pick
-//! bundle), on-screen preparation in the basic and the full shader set, a
+//! renderer creation, the prewarm of every pipeline, GPU picking (which
+//! creates its typed data pick bundle), on-screen preparation in the basic and the full shader set, a
 //! point and a data pick, and the PNG (1x and 2x) and SVG exports.
 //!
 //! Run it with
@@ -139,6 +139,9 @@ fn show(r: &mut Renderer, id: ChartId, chart: &Chart) {
 #[test]
 fn scatter_and_line_draw_pick_and_export_without_any_series_kind() {
     let mut r = renderer();
+    // The prewarm creates every pipeline the build has, whatever the charts.
+    r.prewarm_all_blocking(renderer::PrewarmOptions::new())
+        .unwrap();
     r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
         .unwrap();
     let xs: Vec<f64> = (1..=10).map(f64::from).collect();

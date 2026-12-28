@@ -141,8 +141,10 @@ impl TargetPipelines {
         }
 
         // The stacked category-bar fit (#466): a fit pipeline, so only the
-        // full prewarm creates it, never a feature's preparation.
-        if feature.is_none() && self.category_stack_fit.is_none() {
+        // full prewarm creates it, never a feature's preparation. Without the
+        // `bar` feature no chart stacks bars and the bar module is left out
+        // (#620).
+        if cfg!(feature = "bar") && feature.is_none() && self.category_stack_fit.is_none() {
             prewarm_step!("category stack extent", || self
                 .ensure_category_stack_fit(layouts.device, layouts.cache));
         }

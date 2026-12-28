@@ -52,6 +52,16 @@ pub struct Assembled {
 }
 
 impl Assembled {
+    /// A module of a feature this build leaves out (#620): no fragment and
+    /// an empty source, so none of its WGSL is in the binary. A module
+    /// constant takes this form with `if cfg!(feature = ...)`; a build
+    /// without the feature never creates a pipeline from it, which
+    /// `tests/minimal_features.rs` checks for the paths every chart takes.
+    pub const COMPILED_OUT: Self = Self {
+        fragments: &[],
+        texts: &[],
+    };
+
     /// The WGSL source a pipeline compiles: the fragments' texts joined
     /// with one newline, as `concat!` joined them before #620.
     pub fn source(&self) -> String {
@@ -467,6 +477,13 @@ pub struct AssembledBySet {
 }
 
 impl AssembledBySet {
+    /// [`Assembled::COMPILED_OUT`] in each set.
+    pub const COMPILED_OUT: Self = Self {
+        basic: Assembled::COMPILED_OUT,
+        full: Assembled::COMPILED_OUT,
+        mercator: Assembled::COMPILED_OUT,
+    };
+
     /// The assembly for `set`.
     pub const fn of(&self, set: AssemblySet) -> Assembled {
         match set {
@@ -593,6 +610,7 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "bar_range_genomic",
         crate::data_render::RANGE_BAR_GENOMIC_SHADER_BY_SET.mercator,
     ),
+    #[cfg(feature = "bar")]
     (
         "bar_range_polar",
         crate::data_render::RANGE_BAR_POLAR_SHADER_BY_SET.mercator,
@@ -622,7 +640,9 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "errorbar_emit",
         crate::data_render::ERRORBAR_EMIT_SHADER_BY_SET.mercator,
     ),
+    #[cfg(any(feature = "bar", feature = "radial"))]
     ("bar", crate::data_render::BAR_SHADER),
+    #[cfg(feature = "bar")]
     (
         "bar_emit",
         crate::data_render::BAR_EMIT_SHADER_BY_SET.mercator,
@@ -781,6 +801,7 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         "bar_range_genomic",
         crate::data_render::RANGE_BAR_GENOMIC_SHADER_BY_SET,
     ),
+    #[cfg(feature = "bar")]
     (
         "bar_range_polar",
         crate::data_render::RANGE_BAR_POLAR_SHADER_BY_SET,
@@ -807,7 +828,9 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         "errorbar_emit",
         crate::data_render::ERRORBAR_EMIT_SHADER_BY_SET,
     ),
+    #[cfg(any(feature = "bar", feature = "radial"))]
     ("bar", crate::data_render::BAR_SHADER_BY_SET),
+    #[cfg(feature = "bar")]
     ("bar_emit", crate::data_render::BAR_EMIT_SHADER_BY_SET),
     #[cfg(feature = "sequence")]
     ("bar_letter", crate::data_render::BAR_LETTER_SHADER_BY_SET),
