@@ -79,6 +79,7 @@ pub struct Config {
 | `label_place` | `AxisPlace` | Where the tick labels stand when `cross_at` moves the line (#797): `Edge` (default, omitted) at the plot edge, `Line` on the moved line's outer side (below an x line, left of a y line). Labels on the line leave out the ones the other axis' moved line runs through (see `crossing_label`); they are hit, selected and dragged where they are drawn. The margins stay what the edge needs, so the data area does not move |
 | `title_place` | `AxisTitlePlace` | Where the title stands when `cross_at` moves the line (#797): `Edge` (default, omitted) in its margin band, `End` at the far end of the moved line, unrotated: an x title right-aligned above the line's right end (below it for a top axis), a y title right of the line's top end (left of it for a right axis). Its offsets drag it from there. Rectangular charts only |
 | `crossing_label` | `CrossingLabel` | With `label_place: Line`, the label where the other axis' moved line crosses (#797): `Omit` (default, omitted) leaves it out, `Keep` draws it past that line on the low side (an x label left of it, a y label below it). Where both axes keep it, the x axis' label stands for both |
+| `genomic` | `Option<GenomicAxis>` | A genomic coordinate axis ([#645](https://github.com/shim9610/figgy/issues/645)): named segments (chromosomes, contigs) laid end to end, each series placing a row at its segment's start plus its position (`SeriesConfig::x_segment_column` / `y_segment_column`). `order` reorders or hides segments, `gap_fraction` sets the gaps, `rows` stacks genomes (#668), `compress` narrows the spans between kept intervals (#670). Labels name each segment at its midpoint; a range inside one segment ticks positions in Mb, kb or bp (#665). `bottom_x` and `left_y` of a rectangular chart and the angle axis of a polar one, on a linear scale, with no categories, breaks or unit; streamed series refuse it. `None` (default) is omitted from JSON. See [BIO.md](BIO.md#genomic-coordinate-axes) |
 
 <a id="axisbreaks"></a>
 ### `AxisBreaks`
@@ -1062,8 +1063,8 @@ Series are declared via `data_config::SeriesConfig`. Its `render_type` decides w
 
 | Type | Fields | Role |
 |---|---|---|
-| `SeriesConfig` | `series_id, source_id?, label, x_column: ColumnId, y_column: ColumnId, z_column?, render_type` | Full series declaration. `z_column` is the height read on `right_y` on a 3D chart ([`View3d`](#view3d-configview_3d)), kept and unused on a flat chart. `source_id` is optional host provenance for picking; `x_column / y_column` are renderer-registered ids, resident in the pool or backed by a replayable nonresident source. In the web editing flow, `legend.content` is the live label authority; ordinary series edits update recognized legend symbols only and preserve user text. `SeriesConfig.label` becomes authoritative only for an explicit `resetLegendFromSeriesLabels()` rebuild |
-| `DataRenderType` | enum, 16 variants | What the series draws; each variant carries exactly the sub-styles it uses. Markers, a line, error bars and stems are one variant, `Xy(XySeries { scatter, line, errors, stem })` with `ErrorBars { x, y, style }`; a fill, contours and a surface look over a matrix are `Field(FieldSeries { matrix, fill, contour, surface })`. JSON writes one key per combination, listed below |
+| `SeriesConfig` | `series_id, source_id?, label, x_column: ColumnId, y_column: ColumnId, z_column?, x_segment_column?, y_segment_column?, highlight_rows?, pixel_offset, render_type` | Full series declaration. `z_column` is the height read on `right_y` on a 3D chart ([`View3d`](#view3d-configview_3d)), kept and unused on a flat chart. `source_id` is optional host provenance for picking; `x_column / y_column` are renderer-registered ids, resident in the pool or backed by a replayable nonresident source. In the web editing flow, `legend.content` is the live label authority; ordinary series edits update recognized legend symbols only and preserve user text. `SeriesConfig.label` becomes authoritative only for an explicit `resetLegendFromSeriesLabels()` rebuild. `x_segment_column` / `y_segment_column` name the segment of each row on a [genomic axis](#axisoptions-top_x--bottom_x--left_y--right_y) (#645); `highlight_rows` names a row set (`Renderer::upsert_row_set`) drawn as the picked selection draws (#651); `pixel_offset` draws an xy series that many logical pixels beside its data, `[x right, y down]` (#903). Each is omitted from JSON while unset |
+| `DataRenderType` | enum, 26 variants | What the series draws; each variant carries exactly the sub-styles it uses. Markers, a line, error bars and stems are one variant, `Xy(XySeries { scatter, line, errors, stem })` with `ErrorBars { x, y, style }`; a fill, contours and a surface look over a matrix are `Field(FieldSeries { matrix, fill, contour, surface })`. JSON writes one key per combination, listed below |
 | `ErrorRef` | `Symmetric { column }` or `Asymmetric { lower, upper }` | Errorbar column reference. Symmetric = ±σ, Asymmetric = lower/upper split |
 | `DataLineStyleConfig` | `line_style, line_color, line_width, fill?, fill_color?, fill_pattern?, interpolation` | Line appearance. `fill` adds an area under the line (`ToBaseline(y)`) or between this line and another series (`ToSeries(series_id)`); `fill_color` defaults to `line_color` at a quarter of its alpha; `fill_pattern` draws a `FillPattern` over the fill (#901, omitted while unset); `interpolation` is `Linear` (default), `StepPre`, `StepPost` or `StepMid`. See [Area fill and step lines](#area-fill-and-step-lines) |
 | `DataScatterStyleConfig` | `point_color, point_shape, point_size, point_style_table?, point_style_index_column?, point_style_overrides?, point_color_map?, point_size_map?, outline_color?, outline_width?, ground?` | Point appearance. The optional style map applies only to precise scatter; each table/override slot can replace color, shape, size, outline colour, outline width, ground, or any subset. See [Marker outlines](#marker-outlines). `point_color_map` colours each point by a value column through `Config.colorbar`; `point_size_map` sizes each point by a value column over an explicit domain. See [Point colour and size maps](#point-colour-and-size-maps) |
@@ -1076,7 +1077,7 @@ Series are declared via `data_config::SeriesConfig`. Its `render_type` decides w
 | `ContourConfig` | `levels, line, per_level_color?, labels?` | Contour lines. `levels` is an explicit list in data units (at most 1024); `contour.set_nice_levels(&colorbar.axis, n)` writes about `n` round levels strictly inside the colourbar range (`ContourConfig::nice_levels` returns them without writing), and `contour.set_colormap_colors(&colorbar)` fills `per_level_color` from the ramp |
 | `ContourLabelConfig` | `visible, font_size, color, format, significant_digits, spacing_px, anchors, bg_color?, bg_padding_px` | Inline level labels. `spacing_px` must be finite and positive; empty `anchors` means automatic placement |
 
-**The 26 written forms of `DataRenderType`**:
+**The 36 written forms of `DataRenderType`**:
 
 Each row is a JSON key. In Rust, the nine marker, line and error-bar rows
 (`Line` to `LineScatterErrorbarXY`) are `DataRenderType::Xy` with the parts
@@ -1112,6 +1113,15 @@ name.
 | `Streamlines { line, arrows, color_map }` | line | Streamlines the host integrated, one after another in the series' columns with a NaN row between them, with optional arrowheads and a colour column. See [Streamlines](#streamlines) |
 | `TriMesh(TriMeshSeries)` | fill + contour | A field over host-given triangles; a surface on a 3D chart. See [Triangle meshes](#triangle-meshes) |
 | `MonotonicLine(MonotonicLineSeries { group, channel, line })` | line | One channel of a monotonic-x group: evenly spaced samples the host lends on every call, drawn as a line through the first, last, lowest and highest sample of each pixel column. See [MONOTONIC.md](https://github.com/shim9610/figgy/blob/master/crates/model/MONOTONIC.md) |
+| `RangeLinks(RangeLinkSeries)` | range bar | Links between the ends of range bars, such as a waterfall's connectors. See [RANGEBARS.md](RANGEBARS.md) |
+| `Molecule(MoleculeSeries)` | 3D | Atoms and the host's bonds as sphere and cylinder impostors in a 3D chart's box. See [MOLECULE.md](MOLECULE.md) |
+| `Cartoon(CartoonSeries)` | 3D | A protein or nucleic acid cartoon built from one trace atom per residue. See [MOLECULE.md](MOLECULE.md#cartoon) |
+| `Ribbon(RibbonSeries)` | ribbon | A band or arc between two intervals per row, on rectangular, polar and genomic axes; with `flow`, the nodes or links of a Sankey or chord diagram ([#649](https://github.com/shim9610/figgy/issues/649)). See [BIO.md](BIO.md#ribbons-arcs-sankey-and-chord-diagrams) |
+| `Tree(TreeSeries)` | tree | A rooted tree or dendrogram from a tree column ([#646](https://github.com/shim9610/figgy/issues/646)). See [BIO.md](BIO.md#trees-and-dendrograms) |
+| `TileMatrix(TileMatrixSeries)` | tile matrix | A glyph per cell of two categorical axes from a glyph table and a code column: oncoprints, clustered heatmaps, dot plots, UpSet matrices, alignments ([#648](https://github.com/shim9610/figgy/issues/648)). See [BIO.md](BIO.md#tile-matrices) |
+| `Polygons(PolygonSeries)` | polygon | Filled polygons from a ragged vertex column, holes by the even-odd rule ([#650](https://github.com/shim9610/figgy/issues/650)). See [BIO.md](BIO.md#polygons-fish-and-muller-plots) |
+| `Fish(FishSeries)` | polygon | Clones over time as a fish or Muller plot from a fish column ([#674](https://github.com/shim9610/figgy/issues/674)) |
+| `Edges(EdgeSeries)` | network | Edges between the rows of a node scatter series, cut at its markers ([#669](https://github.com/shim9610/figgy/issues/669)). See [BIO.md](BIO.md#networks) |
 
 For a runnable vertical/horizontal example and atomic direction changes, see
 [Histogram orientation](HISTOGRAM.md).
@@ -1884,6 +1894,7 @@ pub struct Config {
 | `label_place` | `AxisPlace` | `cross_at`이 축선을 옮겼을 때 눈금 라벨의 위치(#797). `Edge`(기본값, 생략)는 가장자리, `Line`은 옮긴 축선의 바깥쪽(x축선 아래, y축선 왼쪽)이다. 축선 위의 라벨 가운데 다른 축의 옮긴 축선이 지나가는 라벨은 뺀다(`crossing_label` 참고). 히트, 선택, 끌기는 그려진 자리에서 한다. 여백은 가장자리 기준 그대로라 데이터 영역은 움직이지 않는다 |
 | `title_place` | `AxisTitlePlace` | `cross_at`이 축선을 옮겼을 때 제목의 위치(#797). `Edge`(기본값, 생략)는 여백 띠 안, `End`는 옮긴 축선의 먼 끝에 회전 없이 둔다. x 제목은 축선 오른쪽 끝 위에 오른쪽 정렬(위 축은 아래), y 제목은 축선 위쪽 끝의 오른쪽(오른쪽 축은 왼쪽)이다. 오프셋으로 거기서부터 끈다. 직교 차트만 |
 | `crossing_label` | `CrossingLabel` | `label_place: Line`일 때 다른 축의 옮긴 축선이 지나가는 자리의 라벨(#797). `Omit`(기본값, 생략)은 빼고, `Keep`은 그 축선 너머 낮은 쪽(x 라벨은 왼쪽, y 라벨은 아래)에 그린다. 두 축 모두 `Keep`이면 x축 라벨 하나만 그린다 |
+| `genomic` | `Option<GenomicAxis>` | 유전체 좌표축([#645](https://github.com/shim9610/figgy/issues/645)): 이름 있는 구간(염색체, 콘티그)을 이어 붙이고, 시리즈의 행은 구간 시작에 위치를 더한 곳에 놓인다(`SeriesConfig::x_segment_column` / `y_segment_column`). `order`는 구간 순서를 바꾸거나 숨기고, `gap_fraction`은 간격, `rows`는 유전체를 행으로 쌓고(#668), `compress`는 남길 구간 사이를 좁힌다(#670). 라벨은 구간 가운데에 이름을 쓰며, 범위가 한 구간 안이면 Mb·kb·bp 위치 눈금을 쓴다(#665). 직교 차트의 `bottom_x`·`left_y`와 극좌표 차트의 각도 축에서 선형 척도로만 쓰며 범주·끊기·단위와 함께 쓸 수 없고 스트리밍 시리즈는 거부한다. 기본값 `None`은 JSON에서 생략한다. [BIO.md](BIO.md#한국어-사용법) |
 
 <a id="axisbreaks-ko"></a>
 ### `AxisBreaks`
@@ -2396,8 +2407,8 @@ pub struct Config {
 
 | 타입 | 필드 | 역할 |
 |---|---|---|
-| `SeriesConfig` | `series_id, source_id?, label, x_column: ColumnId, y_column: ColumnId, z_column?, render_type` | 시리즈 설정. `z_column`은 3D 차트에서 `right_y`로 읽는 높이이며 평면 차트에서는 보관만 하고 쓰지 않는다. `source_id`는 생략할 수 있으며, 피킹·선택 결과에서 호스트가 데이터 출처를 구분하는 데 쓴다. 컬럼 ID는 상주 풀 또는 재공급 가능한 비상주 소스를 가리킨다. 웹 편집 중 표시할 라벨은 `legend.content`를 기준으로 하며 일반 시리즈 편집은 기호만 갱신한다. `SeriesConfig.label`은 `resetLegendFromSeriesLabels()`로 범례를 다시 만들 때 사용한다. |
-| `DataRenderType` | 16종 열거형 | 시리즈가 그리는 것. 종류마다 쓰는 스타일만 가진다. 마커·선·오차 막대·스템은 한 종류 `Xy(XySeries { scatter, line, errors, stem })`(`ErrorBars { x, y, style }`)이고, 행렬 위의 채움·등고선·곡면 모양은 `Field(FieldSeries { matrix, fill, contour, surface })`다. JSON에는 조합마다 키 하나를 쓰며 아래 표에 있다. |
+| `SeriesConfig` | `series_id, source_id?, label, x_column: ColumnId, y_column: ColumnId, z_column?, x_segment_column?, y_segment_column?, highlight_rows?, pixel_offset, render_type` | 시리즈 설정. `z_column`은 3D 차트에서 `right_y`로 읽는 높이이며 평면 차트에서는 보관만 하고 쓰지 않는다. `source_id`는 생략할 수 있으며, 피킹·선택 결과에서 호스트가 데이터 출처를 구분하는 데 쓴다. 컬럼 ID는 상주 풀 또는 재공급 가능한 비상주 소스를 가리킨다. 웹 편집 중 표시할 라벨은 `legend.content`를 기준으로 하며 일반 시리즈 편집은 기호만 갱신한다. `SeriesConfig.label`은 `resetLegendFromSeriesLabels()`로 범례를 다시 만들 때 사용한다. `x_segment_column` / `y_segment_column`은 유전체 축에서 행마다 구간을 지정하고(#645), `highlight_rows`는 선택처럼 강조할 행 집합(`Renderer::upsert_row_set`)을 지정하며(#651), `pixel_offset`은 xy 시리즈를 데이터 옆으로 그만큼의 논리 픽셀 옮겨 그린다(`[오른쪽 x, 아래 y]`, #903). 설정하지 않으면 JSON에서 생략한다. |
+| `DataRenderType` | 26종 열거형 | 시리즈가 그리는 것. 종류마다 쓰는 스타일만 가진다. 마커·선·오차 막대·스템은 한 종류 `Xy(XySeries { scatter, line, errors, stem })`(`ErrorBars { x, y, style }`)이고, 행렬 위의 채움·등고선·곡면 모양은 `Field(FieldSeries { matrix, fill, contour, surface })`다. JSON에는 조합마다 키 하나를 쓰며 아래 표에 있다. |
 | `ErrorRef` | `Symmetric { column }` 또는 `Asymmetric { lower, upper }` | 오차 막대 컬럼 참조. Symmetric은 ±σ, Asymmetric은 아래·위 값을 별도 지정 |
 | `DataLineStyleConfig` | `line_style, line_color, line_width, fill?, fill_color?, fill_pattern?, interpolation` | 선 모양. `fill`은 선 아래(`ToBaseline(y)`) 또는 다른 시리즈까지(`ToSeries(series_id)`) 면을 채우고, `fill_color`는 생략 시 `line_color`의 알파를 1/4로 줄인 색이며, `fill_pattern`은 채움 위에 `FillPattern`을 그리고(#901, 없으면 생략), `interpolation`은 `Linear`(기본)·`StepPre`·`StepPost`·`StepMid`다. [면 채움과 계단선](#면-채움과-계단선) 참고 |
 | `DataScatterStyleConfig` | `point_color, point_shape, point_size, point_style_table?, point_style_index_column?, point_style_overrides?, point_color_map?, point_size_map?, outline_color?, outline_width?, ground?` | 점 모양. 정밀 모드에서 선택적인 스타일 표·개별 설정으로 색·모양·크기·테두리 색·테두리 두께·바탕의 전체 또는 일부를 바꿀 수 있다. [마커 테두리](#마커-테두리) 참고. `point_color_map`은 값 컬럼을 `Config.colorbar`로 색에, `point_size_map`은 값 컬럼을 명시한 범위로 크기에 대응시킨다. [점 색과 크기 매핑](#점-색과-크기-매핑) 참고 |
@@ -2409,7 +2420,7 @@ pub struct Config {
 | `ContourConfig` | `levels, line, per_level_color?, labels?` | 등고선. `levels`는 데이터 단위의 명시적 목록(최대 1024개)이다. `contour.set_nice_levels(&colorbar.axis, n)`은 색상 막대 범위 안쪽(양 끝 제외)에 약 `n`개의 깔끔한 레벨을 쓰고(`ContourConfig::nice_levels`는 쓰지 않고 돌려주기만 한다), `contour.set_colormap_colors(&colorbar)`는 색상표에서 `per_level_color`를 채운다 |
 | `ContourLabelConfig` | `visible, font_size, color, format, significant_digits, spacing_px, anchors, bg_color?, bg_padding_px` | 선 위의 레벨 라벨. `spacing_px`는 유한한 양수여야 하며, `anchors`가 비어 있으면 자동으로 배치한다 |
 
-**`DataRenderType`의 26가지 작성 형식**
+**`DataRenderType`의 36가지 작성 형식**
 
 각 행은 JSON 키다. Rust에서는 마커·선·오차 막대의 아홉 행(`Line`부터 `LineScatterErrorbarXY`까지)이 해당 부분을 채운 `DataRenderType::Xy`이고(`err_x` / `err_y` / `err_style`은 `ErrorBars { x, y, style }`), `Heatmap`, `Contour`, `HeatmapContour`는 `fill`, `contour` 또는 둘 다를 채운 `DataRenderType::Field`다. 나머지 행은 같은 이름의 Rust 종류다.
 
@@ -2423,7 +2434,7 @@ pub struct Config {
 | `ScatterErrorbarXY { scatter, err_x, err_y, err_style }` | scatter + errorbar | 점 + X/Y 오차 막대 |
 | `LineScatterErrorbarX / Y / XY` | line + scatter + errorbar | 위 3 + 연결선 |
 | `Histogram { bar }` | bar | 호스트가 집계한 경계·빈도 `(edges, counts)`로 막대를 그린다. `bar.orientation`이 `Vertical`이면 X컬럼이 경계, Y컬럼이 빈도이며 `Horizontal`은 반대다. `edges = counts + 1`이라는 길이 관계로 역할을 추측하지 않는다. |
-| `Heatmap { matrix, fill, surface? }` | fill | 면만. 3D 차트에서는 곡면 |
+| `Heatmap { matrix, fill, surface?, projection? }` | fill | 면만. 3D 차트에서는 곡면. `projection: "Diagonal"`은 Hi-C 접촉 지도처럼 45° 돌려 그린다 |
 | `RgbImage { red, green, blue, range, shading, opacity }` | fill | 컬러 이미지. 같은 격자 위의 행렬 세 개를 R·G·B 채널로 읽어 `range`를 0..1로 선형 매핑한다. 색상 막대를 쓰지 않는다 |
 | `ChannelImage { channels, shading, opacity }` | fill | 다채널(형광) 이미지. 같은 격자 위의 회색조 행렬을 채널마다 창(window)과 색으로 보여 주고 더한다. 색상 막대를 쓰지 않는다 |
 | `Contour { matrix, contour }` | contour | 선만. 3D 차트에서는 바닥에 |
@@ -2440,6 +2451,15 @@ pub struct Config {
 | `Streamlines { line, arrows, color_map }` | line | 호스트가 적분한 유선. 시리즈 컬럼에 차례로 담고 유선 사이에 NaN 행을 둔다. 화살표 머리와 색 컬럼은 선택이다. [유선](#유선) 참고 |
 | `TriMesh(TriMeshSeries)` | fill + contour | 호스트가 준 삼각형 위의 필드. 3D 차트에서는 곡면이다. [삼각 메시](#삼각-메시) 참고 |
 | `MonotonicLine(MonotonicLineSeries { group, channel, line })` | line | 단조 x 그룹의 채널 하나. 호스트가 호출마다 빌려 주는 등간격 표본을, 픽셀 열마다 첫·끝·최저·최고 표본을 지나는 선으로 그린다. [MONOTONIC.md](https://github.com/shim9610/figgy/blob/master/crates/model/MONOTONIC.md) 참고 |
+| `RangeLinks(RangeLinkSeries)` | range bar | 폭포 차트의 연결선처럼 범위 막대 끝을 잇는 선. [RANGEBARS.md](RANGEBARS.md) |
+| `Molecule(MoleculeSeries)` | 3D | 3D 차트 상자 안의 원자와 호스트가 준 결합(구·원기둥 임포스터). [MOLECULE.md](MOLECULE.md) |
+| `Cartoon(CartoonSeries)` | 3D | 잔기마다 추적 원자 하나로 만드는 단백질·핵산 카툰. [MOLECULE.md](MOLECULE.md#cartoon) |
+| `Ribbon(RibbonSeries)` | ribbon | 행마다 두 구간을 잇는 띠나 호(직교·극·유전체 축). `flow`가 있으면 생키·코드 도표의 노드나 링크 ([#649](https://github.com/shim9610/figgy/issues/649)). [BIO.md](BIO.md#ribbons-arcs-sankey-and-chord-diagrams) |
+| `Tree(TreeSeries)` | tree | 트리 컬럼으로 그리는 계통수·덴드로그램 ([#646](https://github.com/shim9610/figgy/issues/646)). [BIO.md](BIO.md#trees-and-dendrograms) |
+| `TileMatrix(TileMatrixSeries)` | tile matrix | 두 범주형 축의 칸마다 글리프 표와 코드 컬럼으로 그리는 글리프: 온코프린트·군집 히트맵·도트 플롯·UpSet·서열 정렬 ([#648](https://github.com/shim9610/figgy/issues/648)). [BIO.md](BIO.md#tile-matrices) |
+| `Polygons(PolygonSeries)` | polygon | 비정형 꼭짓점 컬럼의 다각형. 구멍은 짝홀 규칙 ([#650](https://github.com/shim9610/figgy/issues/650)). [BIO.md](BIO.md#polygons-fish-and-muller-plots) |
+| `Fish(FishSeries)` | polygon | 피시 컬럼으로 그리는 시간에 따른 클론(피시·뮐러 도표) ([#674](https://github.com/shim9610/figgy/issues/674)) |
+| `Edges(EdgeSeries)` | network | 노드 산점 시리즈의 행 사이를 잇고 마커에서 끊기는 간선 ([#669](https://github.com/shim9610/figgy/issues/669)). [BIO.md](BIO.md#networks) |
 
 세로·가로 설정과 기존 차트의 방향 변경 예제는 [히스토그램 사용법](HISTOGRAM.md)에 있다.
 

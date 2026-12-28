@@ -21,8 +21,9 @@
 **Rust 1.99 이상**과 정상 동작하는 GPU 드라이버가 필요합니다. 저장소의 툴체인은 1.99.0으로
 고정했습니다.
 
-이 문서와 안내 문서는 figgy 0.19(crates.io의 figgy-renderer 0.19, figgy-model 0.13)를 설명합니다.
-애플리케이션의 `Cargo.toml`에 다음 의존성을 추가합니다.
+crates.io의 최신 릴리스는 figgy-renderer 0.19.8(figgy-model 0.13.4)입니다. 이 문서와 안내 문서는
+`master` 브랜치의 0.20.0-beta.1(figgy-model 0.14.0-beta.1)을 설명하며, 0.20은 아직 crates.io에
+올라가지 않았습니다. 애플리케이션의 `Cargo.toml`에 다음 의존성을 추가합니다.
 
 ```toml
 [dependencies]
@@ -31,7 +32,8 @@ renderer = { package = "figgy-renderer", version = "0.19" }
 
 저장소의 기본 브랜치 `master`로 빌드하려면 `version` 대신
 `git = "https://github.com/shim9610/figgy"`를, 로컬에 받은 저장소를 쓰려면 애플리케이션 기준 경로인
-`path = "../figgy/crates/renderer"`를 지정합니다.
+`path = "../figgy/crates/renderer"`를 지정합니다. 아래 0.20 생물학 차트는 0.20이 crates.io에
+올라가기 전까지 이 방법으로만 쓸 수 있습니다.
 0.18용 코드에서 바꿔야 할 부분은 [변경 이력](CHANGELOG.md)의 0.19 항목에 있습니다.
 
 [영문 README의 빠른 시작](README.md#quick-start) 코드를 `src/main.rs`에 복사하고
@@ -73,6 +75,17 @@ WebAssembly에서는 시스템 글꼴을 찾지 않습니다.
 렌더러는 GUI 프레임워크에 의존하지 않습니다. egui 예제는 자체 `Cargo.lock`을 가진 별도 크레이트
 [`examples/egui`](examples/egui/README.md)에 있습니다.
 
+## 0.20 생물학·유전체 차트
+
+0.20은 생물학 차트를 위한 부품을 더했습니다. 유전체 좌표축(염색체를 이어 붙인 축), 계통수와
+덴드로그램, 플롯 옆에 붙는 트랙, 타일 행렬(oncoprint, UpSet, 다중 서열 정렬), 리본과 호(Sankey,
+chord, synteny), 다각형과 fish/Muller 그림, 네트워크, 형광 채널 이미지, Hi-C·PAE 행렬, 차트끼리
+연결되는 올가미·박스 선택이 있습니다. `renderer::bio` 빌더(기능 `bio`)는 volcano, Manhattan,
+Kaplan-Meier, PAE 같은 차트를 호출 한 번으로 만듭니다. 빌더는 통계를 계산하지 않고 호스트가 등록한
+컬럼을 그대로 그립니다. 모두 기본 기능으로 켜져 있으며, 사용법은
+[생물학 차트 안내](crates/renderer/BIO.md#한국어-사용법)에, 그림은
+[과학 갤러리](crates/renderer/gallery/science.md)에 있습니다.
+
 ## egui 위젯
 
 [egui_figure](crates/egui/README.md) 크레이트로 figgy 차트를 egui 위젯처럼 넣을 수 있습니다.
@@ -100,6 +113,8 @@ Rust 렌더러는 `wasm32-unknown-unknown`으로도 컴파일되며 브라우저
 | 축·글자·범례·시리즈·색상표 | [설정 명세](crates/renderer/CONFIG.md) |
 | 브라우저 문서 형식 | [JSON 스키마](crates/web/SCHEMA.md) |
 | 선택·이동·영역 크기 조정 | [상호작용](crates/renderer/INTERACTION.md) |
+| 생물학·유전체 차트와 `bio` 빌더 | [생물학 차트](crates/renderer/BIO.md#한국어-사용법) |
+| 지도 차트(선택 기능 `map`) | [지도 형식](crates/model/MAP.md) |
 | 차트별 안내 | [원형](crates/renderer/RADIAL.md#한국어-사용법) · [막대](crates/renderer/CATEGORICAL.md#한국어-사용법) · [박스플롯](crates/renderer/BOXPLOT.md#한국어-사용법) · [레이더](crates/renderer/RADAR.md#한국어-사용법) · [극좌표](crates/renderer/POLAR.md#한국어-사용법) · [히스토그램](crates/renderer/HISTOGRAM.md#한국어-사용법) |
 | 소유권·프레임 유효성·API 호환성 | [API 계약](crates/renderer/API.md) |
 | 메모리·캐시·스트리밍·셰이더 구조 | [기술 문서](crates/renderer/ARCHITECTURE.md) |
