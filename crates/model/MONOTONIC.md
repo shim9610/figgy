@@ -331,7 +331,13 @@ draws the columns shifted by it).
   `8 × (plot width + 131)` rows. None of it grows with the sample count.
   The plot width here is in device pixels.
 - **A full call** reads the samples in view plus the margins, once each.
-- **An append** reads only the new samples.
+  On native targets it splits them into whole pixel columns over up to
+  `Renderer::set_monotonic_threads` threads (#962; default: the machine's
+  threads, at most 4), each share at least `MIN_SAMPLES_PER_THREAD` (2M)
+  samples, so smaller views stay on the calling thread. The threads live for
+  the call only, write disjoint columns and keep the same points as one
+  thread; no lock, no copy. In wasm it runs on the calling thread.
+- **An append** reads only the new samples, on the calling thread.
 
 ### Measured on Apple M4
 
@@ -871,8 +877,12 @@ x 축 스케일·끊기·방향이 여기에 속한다. 차트는 엔벌로프�
 - **메모리**: 묶음마다 그 시리즈가 그려지는 매핑별로 CPU에 열 기록 `채널 수 × (플롯 너비 + 131)`개를
   두며, 너비가 다른 서브플롯이 있으면 하나 더 생긴다. 시리즈마다 `8 × (플롯 너비 + 131)`행짜리 풀
   컬럼 두 개를 둔다. 어느 것도 샘플 수에 따라 늘지 않는다. 여기서 플롯 너비는 장치 픽셀 단위다.
-- **전체 호출**은 보이는 샘플과 여백의 샘플을 한 번씩 읽는다.
-- **덧붙이기**는 새 샘플만 읽는다.
+- **전체 호출**은 보이는 샘플과 여백의 샘플을 한 번씩 읽는다. 네이티브에서는 이를 픽셀 열 단위로
+  나눠 최대 `Renderer::set_monotonic_threads`개 스레드에서 축약한다(#962, 기본값은 기기의 스레드
+  수이되 최대 4). 스레드마다 적어도 `MIN_SAMPLES_PER_THREAD`(2M) 샘플을 맡으므로 그보다 작은 화면은
+  호출한 스레드에서만 돈다. 스레드는 그 호출 동안만 살고 서로 겹치지 않는 열에 쓰며, 남기는 점은
+  스레드 하나일 때와 같다. 잠금도 복사도 없다. wasm에서는 호출한 스레드에서 돈다.
+- **덧붙이기**는 새 샘플만, 호출한 스레드에서 읽는다.
 
 #### Apple M4 측정
 

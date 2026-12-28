@@ -15,7 +15,9 @@ pub mod fields;
 #[cfg(feature = "monotonic")]
 pub mod monotonic {
     pub use crate::monotonic::config::same_mapping;
-    pub use crate::monotonic::envelope::{MonotonicEnvelope, MonotonicView};
+    pub use crate::monotonic::envelope::{
+        MIN_SAMPLES_PER_THREAD, MonotonicEnvelope, MonotonicView,
+    };
     pub use crate::monotonic::grid::{MonotonicGrid, VisibleSlice};
     pub use crate::monotonic::mapping::MonotonicMapping;
     pub use crate::monotonic::reduce::{CELL_POINTS, EnvelopeCell};

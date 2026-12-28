@@ -71,6 +71,27 @@ impl Renderer {
         self.reported(result)
     }
 
+    /// Sets the most threads a monotonic full call reduces on (#962): the
+    /// full calls ([`MonotonicChart::set_monotonic`], `resize`, `fit_layout`
+    /// and the exports that read a source) split the samples in view into
+    /// whole pixel columns, one share per thread. A share holds at least
+    /// 2M samples (the core's `MIN_SAMPLES_PER_THREAD`), so a view below 4M
+    /// stays on the calling thread. 1 reduces on
+    /// the calling thread only; 0 counts as 1. The threads live for the call
+    /// only and write disjoint columns: no lock and no copy of the samples,
+    /// and the kept points are the same for any count. Appends reduce on the
+    /// calling thread. The default is the machine's threads, at most 4. In
+    /// wasm every call runs on the calling thread, whatever is set.
+    pub fn set_monotonic_threads(&mut self, threads: usize) {
+        self.monotonic.threads = threads.max(1);
+    }
+
+    /// The most threads a monotonic full call reduces on
+    /// ([`Self::set_monotonic_threads`]).
+    pub fn monotonic_threads(&self) -> usize {
+        self.monotonic.threads
+    }
+
     /// The calls of monotonic chart `id`.
     pub fn monotonic_chart(&mut self, id: MonotonicChartId) -> Result<MonotonicChart<'_>> {
         if !self.chart_states.contains_key(&id.0) {

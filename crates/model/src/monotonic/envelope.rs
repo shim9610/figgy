@@ -130,16 +130,49 @@ pub struct MonotonicEnvelope {
     /// The column states, channel-major, `channels × (width + 3)` (#271,
     /// M3).
     states: Vec<ColumnState>,
+    /// The most threads a full call reduces on (#962): 1 reduces on the
+    /// calling thread only.
+    threads: usize,
+    /// The fewest samples per thread: [`MIN_SAMPLES_PER_THREAD`], less in
+    /// tests.
+    min_share: usize,
 }
 
 impl MonotonicEnvelope {
     /// An envelope that holds nothing yet. It allocates on the first full
     /// call.
     pub const fn empty() -> Self {
+        Self::with_threads(1)
+    }
+
+    /// An empty envelope whose full calls reduce on up to `threads` threads
+    /// (#962); 0 counts as 1. A full call splits the samples in view into
+    /// whole pixel columns, one share per thread, and only when every share
+    /// holds at least [`MIN_SAMPLES_PER_THREAD`] samples, so a small view
+    /// stays on the calling thread. The threads are scoped to the call and
+    /// write disjoint columns: no lock, no copy of the samples, and the same
+    /// kept points as one thread. Appends always reduce on the calling
+    /// thread. In wasm every call runs on the calling thread.
+    pub const fn with_threads(threads: usize) -> Self {
         Self {
             built: None,
             states: Vec::new(),
+            threads: if threads == 0 { 1 } else { threads },
+            min_share: MIN_SAMPLES_PER_THREAD,
         }
+    }
+
+    /// Splits a full call over threads down to `min_share` samples each,
+    /// so small test data takes every split.
+    #[cfg(test)]
+    pub(crate) fn with_min_share(mut self, min_share: usize) -> Self {
+        self.min_share = min_share.max(1);
+        self
+    }
+
+    /// The most threads a full call reduces on.
+    pub fn threads(&self) -> usize {
+        self.threads
     }
 
     /// The full call: reduces `source` (its samples, `start` and
@@ -178,7 +211,15 @@ impl MonotonicEnvelope {
         allocate(&mut self.states, channels, grid.width())?;
         let len = source.len();
         let range = read_range(&grid, &self.states, 0, len, channels);
-        ingest(&mut self.states, &grid, channels, source, range, 0);
+        ingest(
+            &mut self.states,
+            &grid,
+            channels,
+            source,
+            range,
+            0,
+            (self.threads, self.min_share),
+        );
         let truncated = source.truncated();
         self.built = Some(Built {
             mapping: mapping.clone(),
@@ -322,7 +363,16 @@ impl MonotonicEnvelope {
         let base = built.len;
         let range = read_range(&grid, &self.states, base, len, built.channels);
         let range = range.start.saturating_sub(base)..range.end.saturating_sub(base);
-        ingest(&mut self.states, &grid, built.channels, new, range, base);
+        let threads = (1, MIN_SAMPLES_PER_THREAD);
+        ingest(
+            &mut self.states,
+            &grid,
+            built.channels,
+            new,
+            range,
+            base,
+            threads,
+        );
         next.grid = grid;
         next.len = len;
         next.truncated = new.truncated();
@@ -571,7 +621,8 @@ fn read_range(
 }
 
 /// Merges logical samples `base + range` (source samples `range`) into the
-/// states, each into its column.
+/// states, each into its column, on up to `threads.0` threads of at least
+/// `threads.1` samples each.
 fn ingest<S: MonotonicSource + ?Sized>(
     states: &mut [ColumnState],
     grid: &MonotonicGrid,
@@ -579,6 +630,7 @@ fn ingest<S: MonotonicSource + ?Sized>(
     source: &S,
     range: Range<usize>,
     base: usize,
+    threads: (usize, usize),
 ) {
     if range.is_empty() {
         return;
@@ -586,10 +638,16 @@ fn ingest<S: MonotonicSource + ?Sized>(
     let mut done = false;
     source.lend(range, &mut |run| {
         if !done {
-            done = ingest_run(states, grid, channels, &run, base);
+            done = ingest_run(states, grid, channels, &run, base, threads);
         }
     });
 }
+
+/// The fewest samples (all channels together) each thread of a full call
+/// reduces (#962). Below twice this a call stays on one thread: starting a
+/// thread costs about 0.05 to 0.15 ms, and 2M samples take about 0.3 ms on
+/// one core. A threshold, not a limit (rule 10).
+pub const MIN_SAMPLES_PER_THREAD: usize = 1 << 21;
 
 /// Merges one lent run. Returns `true` once the trail edge is reached, after
 /// which nothing more is kept.
@@ -599,6 +657,7 @@ fn ingest_run<T: MonotonicElement>(
     channels: usize,
     run: &MonotonicRun<'_, T>,
     base: usize,
+    (threads, min_share): (usize, usize),
 ) -> bool {
     let width = grid.width();
     let per = width + 3;
@@ -619,25 +678,20 @@ fn ingest_run<T: MonotonicElement>(
                 r += 1;
             }
             Some(c) if c <= width => {
-                let next = grid.column_start(c + 1, run_base + frames);
-                let end = next.max(i + 1) - run_base;
-                let slot = c + 1;
-                match run.interleaved_parts() {
-                    Some((frames_buf, stride, columns)) => interleaved_column(
-                        states, slot, per, channels, run, frames_buf, stride, columns, r, end,
-                        run_base,
-                    ),
-                    None => {
-                        for n in 0..channels {
-                            if let (Some(channel), Some(state)) =
-                                (run.channel(n), states.get_mut(n * per + slot))
-                            {
-                                extend(state, &channel, r, end, run_base);
-                            }
-                        }
-                    }
-                }
-                r = end;
+                // Every frame up to the first of column `width + 1` falls in
+                // a kept column.
+                let to = grid.column_start(width + 1, run_base + frames).max(i + 1) - run_base;
+                let work = (to - r).saturating_mul(channels);
+                let threads = threads.min(work / min_share).max(1);
+                let part = Part {
+                    states: &mut *states,
+                    per,
+                    slot0: 0,
+                    first: 0,
+                    count: channels,
+                };
+                split(part, grid, run, run_base, r..to, threads);
+                r = to;
             }
             Some(_) => {
                 // Right of the kept columns: only the trail edge sample.
@@ -656,14 +710,187 @@ fn ingest_run<T: MonotonicElement>(
     false
 }
 
-/// Merges frames `from..end` of an interleaved run into one column of every
-/// channel, scanning a batch of channels per pass over the frames.
+/// The column states one thread of a full call writes: channels
+/// `first..first + count`, from slot `slot0` of each, channel `n`'s slot `s`
+/// at `(n - first) * per + s - slot0`. A part either holds whole channels
+/// (`slot0` 0) or a run of slots of one channel, so the parts of a call
+/// never overlap.
+struct Part<'s> {
+    states: &'s mut [ColumnState],
+    per: usize,
+    slot0: usize,
+    first: usize,
+    count: usize,
+}
+
+impl Part<'_> {
+    fn channels(&self) -> Range<usize> {
+        self.first..self.first + self.count
+    }
+
+    fn get(&mut self, n: usize, slot: usize) -> Option<&mut ColumnState> {
+        let i = n.checked_sub(self.first).filter(|&i| i < self.count)?;
+        let s = slot.checked_sub(self.slot0)?;
+        self.states
+            .get_mut(i.checked_mul(self.per)?.checked_add(s)?)
+    }
+}
+
+/// Merges run frames `frames` (all in kept columns) into `part` on up to
+/// `threads` threads: halves the channels while the part holds more than
+/// one, then splits one channel's frames at a column start, and runs the
+/// left half on a scoped thread. A thread that cannot start leaves its half
+/// to the calling thread, after the right half.
+fn split<T: MonotonicElement>(
+    part: Part<'_>,
+    grid: &MonotonicGrid,
+    run: &MonotonicRun<'_, T>,
+    run_base: usize,
+    frames: Range<usize>,
+    threads: usize,
+) {
+    if threads <= 1 || cfg!(target_arch = "wasm32") {
+        let mut part = part;
+        ingest_columns(&mut part, grid, run, run_base, frames);
+        return;
+    }
+    let (left, right) = match halve(part, grid, run, run_base, frames, threads) {
+        Ok(halves) => halves,
+        Err((mut part, frames)) => {
+            ingest_columns(&mut part, grid, run, run_base, frames);
+            return;
+        }
+    };
+    let left_threads = threads / 2;
+    let mut left = Some(left);
+    std::thread::scope(|scope| {
+        let spawned = std::thread::Builder::new().spawn_scoped(scope, || {
+            if let Some((part, frames)) = left.take() {
+                split(part, grid, run, run_base, frames, left_threads);
+            }
+        });
+        let (part, frames) = right;
+        split(part, grid, run, run_base, frames, threads - left_threads);
+        drop(spawned);
+    });
+    if let Some((part, frames)) = left.take() {
+        split(part, grid, run, run_base, frames, left_threads);
+    }
+}
+
+/// A part and the frames it merges.
+type Share<'s> = (Part<'s>, Range<usize>);
+
+/// Splits `part` for `threads` threads, `threads / 2` of them on the left;
+/// gives the part back when it holds a single column.
+fn halve<'s, T: MonotonicElement>(
+    part: Part<'s>,
+    grid: &MonotonicGrid,
+    run: &MonotonicRun<'_, T>,
+    run_base: usize,
+    frames: Range<usize>,
+    threads: usize,
+) -> Result<(Share<'s>, Share<'s>), Share<'s>> {
+    let left_threads = threads / 2;
+    if part.count > 1 {
+        let count = (part.count * left_threads / threads).clamp(1, part.count - 1);
+        let Some(at) = count
+            .checked_mul(part.per)
+            .filter(|&at| at <= part.states.len())
+        else {
+            return Err((part, frames));
+        };
+        let (a, b) = part.states.split_at_mut(at);
+        let left = Part {
+            states: a,
+            per: part.per,
+            slot0: part.slot0,
+            first: part.first,
+            count,
+        };
+        let right = Part {
+            states: b,
+            per: part.per,
+            slot0: part.slot0,
+            first: part.first + count,
+            count: part.count - count,
+        };
+        return Ok(((left, frames.clone()), (right, frames)));
+    }
+    // One channel: split its frames at the start of the column holding the
+    // left share's end.
+    let target = frames.start + frames.len() / threads * left_threads;
+    let mid = grid
+        .column(run_base + target)
+        .map(|c| (c, grid.column_start(c, run_base + run.frames()) - run_base));
+    let Some((c, mid)) = mid.filter(|&(_, mid)| mid > frames.start && mid < frames.end) else {
+        return Err((part, frames));
+    };
+    let Some(at) = (c + 1)
+        .checked_sub(part.slot0)
+        .filter(|&at| at <= part.states.len())
+    else {
+        return Err((part, frames));
+    };
+    let (a, b) = part.states.split_at_mut(at);
+    let left = Part {
+        states: a,
+        per: part.per,
+        slot0: part.slot0,
+        first: part.first,
+        count: 1,
+    };
+    let right = Part {
+        states: b,
+        per: part.per,
+        slot0: c + 1,
+        first: part.first,
+        count: 1,
+    };
+    Ok(((left, frames.start..mid), (right, mid..frames.end)))
+}
+
+/// Merges run frames `frames`, all in kept columns, into `part`, one column
+/// at a time.
+fn ingest_columns<T: MonotonicElement>(
+    part: &mut Part<'_>,
+    grid: &MonotonicGrid,
+    run: &MonotonicRun<'_, T>,
+    run_base: usize,
+    frames: Range<usize>,
+) {
+    let total = run_base + run.frames();
+    let mut r = frames.start;
+    while r < frames.end {
+        let i = run_base + r;
+        let Some(c) = grid.column(i) else {
+            return;
+        };
+        let next = grid.column_start(c + 1, total);
+        let end = (next.max(i + 1) - run_base).min(frames.end);
+        let slot = c + 1;
+        match run.interleaved_parts() {
+            Some((values, stride, columns)) => {
+                interleaved_column(part, slot, run, values, stride, columns, r, end, run_base)
+            }
+            None => {
+                for n in part.channels() {
+                    if let (Some(channel), Some(state)) = (run.channel(n), part.get(n, slot)) {
+                        extend(state, &channel, r, end, run_base);
+                    }
+                }
+            }
+        }
+        r = end;
+    }
+}
+
+/// Merges frames `from..end` of an interleaved run into one column of the
+/// part's channels, scanning a batch of channels per pass over the frames.
 #[allow(clippy::too_many_arguments)]
 fn interleaved_column<T: MonotonicElement>(
-    states: &mut [ColumnState],
+    part: &mut Part<'_>,
     slot: usize,
-    per: usize,
-    channels: usize,
     run: &MonotonicRun<'_, T>,
     frames: &[T],
     stride: usize,
@@ -678,12 +905,15 @@ fn interleaved_column<T: MonotonicElement>(
     // Every channel's column holds the same number of samples, so the
     // one-by-one fill stops at the same frame for all of them.
     let mut i = from;
-    for n in 0..channels {
-        if let (Some(channel), Some(state)) = (run.channel(n), states.get_mut(n * per + slot)) {
+    for n in part.channels() {
+        if let (Some(channel), Some(state)) = (run.channel(n), part.get(n, slot)) {
             i = fill(state, &channel, from, end, run_base);
         }
     }
     let wide = end >= i + 4;
+    let Some(columns) = columns.get(part.channels()) else {
+        return;
+    };
     for (b, batch) in columns.chunks(BATCH).enumerate() {
         let scanned = if wide {
             scan_frames(frames, stride, batch, i, end - 2)
@@ -691,8 +921,8 @@ fn interleaved_column<T: MonotonicElement>(
             [None; BATCH]
         };
         for (j, found) in scanned.into_iter().take(batch.len()).enumerate() {
-            let n = b * BATCH + j;
-            if let (Some(channel), Some(state)) = (run.channel(n), states.get_mut(n * per + slot)) {
+            let n = part.first + b * BATCH + j;
+            if let (Some(channel), Some(state)) = (run.channel(n), part.get(n, slot)) {
                 finish(state, &channel, i, end, run_base, found);
             }
         }
