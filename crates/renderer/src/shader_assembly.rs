@@ -43,22 +43,24 @@ pub struct Assembled {
     /// tests, which check each module's fragment list.
     #[cfg_attr(not(any(test, feature = "test-internals")), allow(dead_code))]
     pub fragments: &'static [&'static str],
-    /// Each fragment's index in `FRAGMENTS`, in the same order, found at
-    /// compile time: a file missing from the table fails the build.
-    pub indices: &'static [usize],
+    /// Each fragment's text, in the same order: a reference to the one
+    /// `static` that holds that file's text ([`fragment_ref`]), found at
+    /// compile time: a file missing from the table fails the build. A
+    /// fragment no compiled module splices is left out of the binary by the
+    /// linker, so a build without a feature carries none of its WGSL.
+    pub texts: &'static [&'static &'static str],
 }
 
 impl Assembled {
-    /// The WGSL source a pipeline compiles: the fragments' texts
-    /// (`FRAGMENTS`) joined with one newline, as `concat!` joined them
-    /// before #620.
+    /// The WGSL source a pipeline compiles: the fragments' texts joined
+    /// with one newline, as `concat!` joined them before #620.
     pub fn source(&self) -> String {
         let mut source = String::new();
-        for (i, &index) in self.indices.iter().enumerate() {
+        for (i, text) in self.texts.iter().enumerate() {
             if i > 0 {
                 source.push('\n');
             }
-            source.push_str(fragment_text(index));
+            source.push_str(text);
         }
         source
     }
@@ -68,14 +70,14 @@ impl Assembled {
     #[cfg(any(test, target_arch = "wasm32"))]
     pub fn is_source(&self, text: &str) -> bool {
         let mut rest = text;
-        for (i, &index) in self.indices.iter().enumerate() {
+        for (i, fragment) in self.texts.iter().enumerate() {
             if i > 0 {
                 match rest.strip_prefix('\n') {
                     Some(after) => rest = after,
                     None => return false,
                 }
             }
-            match rest.strip_prefix(fragment_text(index)) {
+            match rest.strip_prefix(**fragment) {
                 Some(after) => rest = after,
                 None => return false,
             }
@@ -84,25 +86,42 @@ impl Assembled {
     }
 }
 
-/// `FRAGMENTS` from a list of fragment files, each read once with
-/// `include_str!`.
+/// The fragment table from a list of fragment files: their paths
+/// (`FRAGMENT_PATHS`) and [`fragment_ref`], which holds each file's text
+/// in a `static` of its own, read once with `include_str!`.
 macro_rules! fragment_table {
     ($($path:literal),+ $(,)?) => {
-        /// The files of `FRAGMENTS`, in its order, for [`fragment_index`].
+        /// The fragment files, in table order, for [`fragment_index`].
         const FRAGMENT_PATHS: [&str; FRAGMENT_COUNT] = [$($path),+];
 
-        static FRAGMENTS: [(&str, &str); FRAGMENT_COUNT] =
-            [$(($path, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/", $path)))),+];
+        /// The `static` that holds the text of the fragment file `path`,
+        /// or an empty text for a path the table does not list (which
+        /// `assembled!` refuses at compile time). Evaluated at compile
+        /// time only: a module refers to each of its fragments' statics,
+        /// so the binary holds each text once, however many modules
+        /// splice it, and only when a module that splices it is linked
+        /// in (#620).
+        pub const fn fragment_ref(path: &str) -> &'static &'static str {
+            $(
+                if str_eq(path, $path) {
+                    static TEXT: &str =
+                        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/", $path));
+                    return &TEXT;
+                }
+            )+
+            &""
+        }
     };
 }
 
-/// How many fragment files `FRAGMENTS` lists.
+/// How many fragment files the table lists.
 pub const FRAGMENT_COUNT: usize = 159;
 
-// `FRAGMENTS`: every fragment file a module can splice, with its text. A
-// `static`, so the binary holds each fragment's text once, however many
-// modules splice it and however many codegen units name them (#620). A
-// test checks that every listed file is spliced by some module.
+// Every fragment file a module can splice. Each text is a `static` of its
+// own ([`fragment_ref`]), so the binary holds it once, however many modules
+// splice it and however many codegen units name them, and only when some
+// linked module splices it (#620). A test checks that every listed file is
+// spliced by some module.
 fragment_table!(
     "annotation_marks.wgsl",
     "contour_anchor.wgsl",
@@ -265,14 +284,7 @@ fragment_table!(
     "radial_pick.wgsl",
 );
 
-/// The text of `FRAGMENTS` entry `index`. `assembled!` finds every index
-/// at compile time ([`fragment_index`]) and checks it against the table, so
-/// an index past the table does not reach here; it would read as empty.
-fn fragment_text(index: usize) -> &'static str {
-    FRAGMENTS.get(index).map_or("", |(_, text)| *text)
-}
-
-/// The index of the fragment file `path` in `FRAGMENTS`, or the table's
+/// The index of the fragment file `path` in the table, or the table's
 /// length when it is not listed. Evaluated at compile time by `assembled!`,
 /// which fails the build for a path that is not listed.
 pub const fn fragment_index(path: &str) -> usize {
@@ -309,13 +321,15 @@ macro_rules! assembled {
     ($($fragment:literal),+ $(,)?) => {
         $crate::shader_assembly::Assembled {
             fragments: &[$($fragment),+],
-            indices: &[$({
-                const INDEX: usize = $crate::shader_assembly::fragment_index($fragment);
+            texts: &[$({
                 const _: () = assert!(
-                    INDEX < $crate::shader_assembly::FRAGMENT_COUNT,
-                    "a WGSL fragment of this module is not in FRAGMENTS"
+                    $crate::shader_assembly::fragment_index($fragment)
+                        < $crate::shader_assembly::FRAGMENT_COUNT,
+                    "a WGSL fragment of this module is not in the fragment table"
                 );
-                INDEX
+                const TEXT: &'static &'static str =
+                    $crate::shader_assembly::fragment_ref($fragment);
+                TEXT
             }),+],
         }
     };
@@ -2613,19 +2627,29 @@ mod tests {
         }
     }
 
-    /// Every fragment a module splices is the [`super::FRAGMENTS`] entry its
-    /// index names, and every file listed there is spliced by some module
-    /// (#620).
+    /// Every fragment a module splices is the text of the file it names,
+    /// stored once: two modules that splice one file refer to the same
+    /// `static` ([`super::fragment_ref`]). Every file the table lists is
+    /// spliced by some module (#620).
     #[test]
     fn every_fragment_is_in_the_table() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let all = every_assembly();
         for (name, assembled) in &all {
-            assert_eq!(assembled.fragments.len(), assembled.indices.len(), "{name}");
-            for (fragment, &index) in assembled.fragments.iter().zip(assembled.indices) {
-                assert_eq!(super::FRAGMENTS[index].0, *fragment, "{name}");
+            assert_eq!(assembled.fragments.len(), assembled.texts.len(), "{name}");
+            for (fragment, &text) in assembled.fragments.iter().zip(assembled.texts) {
+                assert_eq!(
+                    *text,
+                    std::fs::read_to_string(src.join(fragment)).unwrap(),
+                    "{name}"
+                );
+                assert!(
+                    std::ptr::eq(text, super::fragment_ref(fragment)),
+                    "{name}: {fragment} is not the table's one copy"
+                );
             }
         }
-        for (path, _) in &super::FRAGMENTS {
+        for path in &super::FRAGMENT_PATHS {
             assert!(
                 all.iter()
                     .any(|(_, assembled)| assembled.fragments.contains(path)),
