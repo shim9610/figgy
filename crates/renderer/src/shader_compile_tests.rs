@@ -358,6 +358,18 @@ fn all_shader_compilation_times_and_entry_coverage() {
         }
     }
     assert!(missing.is_empty(), "Unmeasured entries: {missing:?}");
+    // No compiled module, assembled or built at run time (the vector
+    // layers, #25), writes a vector component through a run-time index,
+    // which FXC cannot compile (#974).
+    let mut unaddressable = Vec::new();
+    for source in &capture.sources {
+        let label = source["label"].to_string();
+        let code = source["code"].as_str().unwrap();
+        for store in crate::shader_assembly::tests::fxc_unaddressable_stores(&label, code) {
+            unaddressable.push(format!("{label}: {store}"));
+        }
+    }
+    assert!(unaddressable.is_empty(), "{unaddressable:#?}");
     // Both assemblies of every module by cuts were compiled.
     for (name, by_set) in crate::shader_assembly::MODULES_BY_SET {
         for (which, assembled) in [("basic", by_set.basic), ("mercator", by_set.mercator)] {
