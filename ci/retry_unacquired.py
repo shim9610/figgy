@@ -8,7 +8,10 @@ This script, run by `.github/workflows/retry-unacquired.yml` once a run
 ends, asks GitHub to run the failed and cancelled jobs again, but only when
 every job that did not pass is such a cancellation: a run with a real failure
 is left as it is, so a retry never turns a red test green. It gives up after
-`MAX_ATTEMPTS` attempts of the same run and then the run stays red.
+`MAX_ATTEMPTS` attempts of the same run and then the run stays red. A run
+that a newer run of the same workflow, branch and event has replaced is left
+as well: `ci.yml` cancels a run in progress for the same pull request, so
+re-running the old one would cancel the current head's checks.
 """
 import json
 import os
@@ -43,10 +46,20 @@ def decide(attempt, jobs, annotations_of):
     return True, "never got a runner: " + ", ".join(sorted(j["name"] for j in red))
 
 
+def superseded(run, newest_id):
+    """Whether a newer run of the same workflow, branch and event exists."""
+    return newest_id is not None and newest_id > run["id"]
+
+
 def main():
     repo, run_id = os.environ["GITHUB_REPOSITORY"], os.environ["RUN_ID"]
     run = gh(f"repos/{repo}/actions/runs/{run_id}")
     attempt = run["run_attempt"]
+    newer = gh(f"repos/{repo}/actions/workflows/{run['workflow_id']}/runs"
+               f"?branch={run['head_branch']}&event={run['event']}&per_page=1")["workflow_runs"]
+    if superseded(run, newer[0]["id"] if newer else None):
+        print(f"run {run_id} attempt {attempt}: leave (run {newer[0]['id']} replaced it)")
+        return 0
     jobs, page = [], 1
     while True:
         batch = gh(f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs"

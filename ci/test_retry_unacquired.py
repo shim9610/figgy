@@ -1,7 +1,7 @@
 """When a finished run is run again."""
 import unittest
 
-from retry_unacquired import MAX_ATTEMPTS, decide
+from retry_unacquired import MAX_ATTEMPTS, decide, superseded
 
 NOT_ACQUIRED = [{"message": "The job was not acquired by Runner of type hosted even after "
                             "multiple attempts"}]
@@ -43,6 +43,13 @@ class RetryTests(unittest.TestCase):
 
     def test_green_run_is_left(self):
         self.assertFalse(decide(1, [job("ubuntu", "success")], annotations({}))[0])
+
+    def test_a_replaced_run_is_left(self):
+        # A newer push started another run of the same pull request; re-running
+        # this one would cancel it (ci.yml's concurrency group).
+        self.assertTrue(superseded({"id": 10}, 12))
+        self.assertFalse(superseded({"id": 12}, 12))
+        self.assertFalse(superseded({"id": 12}, None))
 
 
 if __name__ == "__main__":
