@@ -194,6 +194,62 @@ fn records_the_stages_created_inside_the_closure() {
     assert_eq!(keys.len(), 3);
 }
 
+/// A pipeline whose bind group layout was created before the session began
+/// is left out: that group's registers are unknown, and writing it as if
+/// the group were empty would shift the registers of the groups after it.
+#[test]
+fn a_group_created_before_the_session_leaves_the_stage_out() {
+    let (device, _queue) = device();
+    let group = crate::gpu_compile::bind_group_layout(
+        &device,
+        &wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[crate::gpu_compile::storage_entry(0, true)],
+        },
+    );
+    let file = dxil_sources(|| {
+        let module = crate::gpu_compile::shader_module(
+            &device,
+            wgpu::ShaderModuleDescriptor {
+                label: None,
+                source: wgpu::ShaderSource::Wgsl(
+                    "@group(1) @binding(0) var<storage, read> input: array<f32>;
+                     @compute @workgroup_size(1) fn main() { _ = input[0]; }"
+                        .into(),
+                ),
+            },
+        );
+        let inner = crate::gpu_compile::bind_group_layout(
+            &device,
+            &wgpu::BindGroupLayoutDescriptor {
+                label: None,
+                entries: &[crate::gpu_compile::storage_entry(0, true)],
+            },
+        );
+        let layout = crate::gpu_compile::pipeline_layout(
+            &device,
+            &wgpu::PipelineLayoutDescriptor {
+                label: None,
+                bind_group_layouts: &[Some(&group), Some(&inner)],
+                immediate_size: 0,
+            },
+        );
+        crate::gpu_compile::compute_pipeline(
+            &device,
+            None,
+            &wgpu::ComputePipelineDescriptor {
+                label: None,
+                layout: Some(&layout),
+                module: &module,
+                entry_point: Some("main"),
+                compilation_options: Default::default(),
+                cache: None,
+            },
+        );
+    });
+    assert!(records(&file).is_empty());
+}
+
 /// Every stage of every pipeline figgy has gets HLSL: none is refused by
 /// the mapping copy or naga, so a pack can hold all of them.
 #[test]

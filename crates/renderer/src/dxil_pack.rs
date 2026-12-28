@@ -135,11 +135,20 @@ pub(crate) fn bindings(layout: &wgpu::BindGroupLayout, desc: &wgpu::BindGroupLay
 
 pub(crate) fn layout(layout: &wgpu::PipelineLayout, desc: &wgpu::PipelineLayoutDescriptor<'_>) {
     record(|s| {
+        // A group layout created before the session began is unknown, not
+        // empty: leave the whole pipeline layout out so its stages are not
+        // written with the wrong registers.
         let groups = desc
             .bind_group_layouts
             .iter()
-            .map(|g| g.and_then(|g| s.groups.get(g).cloned()))
-            .collect();
+            .map(|g| match g {
+                None => Some(None),
+                Some(g) => s.groups.get(g).cloned().map(Some),
+            })
+            .collect::<Option<Vec<Group>>>();
+        let Some(groups) = groups else {
+            return;
+        };
         s.layouts.insert(
             layout.clone(),
             Layout {
