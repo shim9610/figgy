@@ -3970,6 +3970,14 @@ When shared shader code changes:
 - [ ] A new flag that chooses between two values is in the §3.1 table and
       chooses through a guarded `mix` only
       (`flag_choices_never_blend_by_arithmetic`).
+- [ ] No store writes a vector component or a matrix column through a
+      run-time index (`v[i] = x`): FXC, wgpu's default DX12 compiler,
+      cannot compile it (X3511 in a loop, X3500 elsewhere, #974). Select
+      the value into the whole vector instead,
+      `v = select(v, vec2<f32>(x), vec2<bool>(i == 0u, i == 1u))`, which
+      stores the same value
+      (`no_assembly_stores_through_a_run_time_vector_index`; the compile
+      coverage test checks modules built at run time).
 - [ ] `cargo test -p figgy-renderer --test shader_consistency` passes.
 - [ ] `cargo test -p figgy-renderer` passes (the shader compile test in
       `src/shader_compile_tests.rs` needs a GPU adapter).

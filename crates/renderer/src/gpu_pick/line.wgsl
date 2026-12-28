@@ -332,7 +332,8 @@ fn pick_path_arrow_candidate(
             let range = fma(1.0, tr.data_max[axis] - tr.data_min[axis], tr.data_max_lo[axis] - tr.data_min_lo[axis]);
             let data_t = axis_data_t(v, tr.data_min[axis], tr.data_max[axis], tr.data_min_lo[axis], tr.data_max_lo[axis], tr.scale_log[axis], tr.scale_prob[axis]);
             let panel_scale = tr.data_to_panel_scale[axis] * cut_scale_at(cuts_of(tr.breaks, tr.break_info, axis), data_t);
-            direction[axis] = axis_px_per_unit_at(range, panel_scale, tr.scale_log[axis], tr.scale_prob[axis], tr.pixel_to_ndc[axis], v) * head.tangent[axis];
+            let component = axis_px_per_unit_at(range, panel_scale, tr.scale_log[axis], tr.scale_prob[axis], tr.pixel_to_ndc[axis], v) * head.tangent[axis];
+            direction = select(direction, vec2<f32>(component), vec2<bool>(axis == 0u, axis == 1u));
         }
         let direction_len = length(direction);
         let len_px = px.x * length(head.tangent);

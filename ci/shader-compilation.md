@@ -5900,3 +5900,68 @@ Every difference lies inside the other side's range. Per entry, the largest
 moves are the field cell style data pick (11.8 → 10.4 s) and the selected
 labelled field data pipeline (7.7 → 8.2 s), each within its own run-to-run
 spread. No pipeline approaches the 30 s budget.
+
+## FXC on native DX12 (#974)
+
+wgpu falls back to FXC on DX12 when it finds no DXC (neither its
+`static-dxc` feature nor `dxcompiler.dll`). CI always gives it DXC
+(`ci/setup_windows.py`), so its Windows jobs never ran FXC. On FXC, the line
+clip and the stem baseline failed to compile: each wrote a vector component
+through a run-time index (`v[i] = x`), which FXC cannot address (X3511
+inside a loop, X3500 elsewhere). naga's IR shows seven more such stores, all
+in constant two- or four-step loops that FXC unrolls instead (category bar,
+wedge, range, polar range, box and bar error slots, the path arrow pick).
+All nine now select the value into the whole vector, which stores the same
+value. `no_assembly_stores_through_a_run_time_vector_index`
+scans every assembly, and the compile coverage test scans every module it
+captures, those built at run time included; both fail on the old code.
+
+Measured with `all_shader_compilation_times_and_entry_coverage` (1,029
+pipelines, both shader sets) on a GitHub `windows-2025` runner, inbox WARP,
+`WGPU_DX12_COMPILER=fxc` or `dxc` (DXC 1.9.2602, `ci/setup_windows.py`), one
+run a side (run 52293211550):
+
+| Side | FXC | DXC |
+|---|---|---|
+| Before (b661d069) | fails at the line columnar pipeline: X3511, 19 errors | 346 s of pipeline creation |
+| After | every pipeline compiles, 1,465 s | 352 s (472 changed pipelines 177.3 → 180.8 s, the 557 unchanged 169.1 → 171.6 s) |
+
+On lavapipe in the cloud container, median of three: pipeline creation
+103.0 → 104.3 s (changed pipelines 64.7 → 65.7 s, unchanged 38.2 → 38.5 s,
+each inside a run-to-run spread of about 3 s), slowest pipeline 1.29 →
+1.35 s, peak memory 2,150 MiB on both sides. Every Cartesian playground
+scene exports byte-identical pixels before and after, at 1x and 2x, through
+the basic and the full shaders (188 images). Chromium SwiftShader is left to
+the final 0.20 run.
+
+### Slow FXC compiles
+
+With FXC, 249 of the 1,029 pipelines take over 1 s and 31 over 5 s on that
+runner (times include WARP's own compile). The slowest, against DXC:
+
+| Pipeline | Entries | FXC | DXC |
+|---|---|---:|---:|
+| GPU pick exact candidate | `pick_exact_candidates` | 270.5 s | 4.42 s |
+| field cell style data pick | `pick_field_cell_style` | 23.8 s | 5.59 s |
+| selected labelled field data | `vs_field_selection / fs_data_selection_labelled` | 13.2 s | 4.71 s |
+| selected field data | `vs_field_selection / fs_data_selection` | 11.7 s | 4.27 s |
+| field cell data pick | `pick_field_cell` | 8.3 s | 3.08 s |
+| box plot columnar | `vs_box_plot / fs_box_plot` | 7.7 s | 1.51 s |
+| vector marks box plots | `vector_emit_box_plots` | 7.5 s | 1.65 s |
+| labelled field contour | `vs_main / fs_contour_labelled` | 7.0 s | 2.66 s |
+| radial surfaces | `vs / fs` | 5.9 s | 1.00 s |
+| series fit initial | `reduce_values` | 4.4 s | 0.79 s |
+
+The 270 s exact pick is the test's every-path variant of the marker-and-line
+module (`PickExactKey::ALL_PATHS`, test only); exact picks serve only
+streamed screens (#381), and a real pick compiles the paths its series
+draw. The issue's Wine times (radial `fs` 76.6 s, `reduce_values` 21.1 s)
+are several times what FXC takes on Windows (5.9 s, 4.4 s). None of the slow
+ones has one contained cause: timing `fxc.exe -Ges` on naga's HLSL of
+`reduce_values` (5.0 to 5.4 s) with parts removed, the shared-memory
+reduction costs about 1 s, the series state (pair arithmetic for values,
+error bars and vector tips, inlined) about 3.5 s, and the field state
+about 2 s; the field modules are large on DXC too (3 to 5.6 s). Shrinking
+them means restructuring those shaders, which would also move the other
+backends' compile times, so hosts on Windows are told to use DXC instead
+(`USAGE.md`, "Windows (DX12) shader compiler").

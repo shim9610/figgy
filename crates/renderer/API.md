@@ -1048,7 +1048,9 @@ if let (Some(k), Some(bytes)) = (key, gpu.pipeline_cache_data()) {
   eframe's device and loads and saves the cache.
 - **Platforms:** wgpu implements pipeline caches on Vulkan only. DX12, Metal
   and the browser keep their drivers' and browser's own caches, and the calls
-  above have no effect there. How much a driver stores varies: Mesa's
+  above have no effect there. On DX12 a run therefore compiles every pipeline
+  it creates again, through DXC or, when wgpu finds no DXC, the much slower
+  FXC: see [Windows (DX12) shader compiler](USAGE.md#windows-dx12-shader-compiler). How much a driver stores varies: Mesa's
   lavapipe stores only a header in its Vulkan pipeline cache (it relies on
   Mesa's own disk cache), so lavapipe gains nothing from it.
 - **Not cached:** streaming pipelines (rule 8), the exact pick pipelines that
