@@ -47,10 +47,20 @@ class RetryTests(unittest.TestCase):
     def test_a_replaced_run_is_left(self):
         # A newer push started another run of the same pull request; re-running
         # this one would cancel it (ci.yml's concurrency group).
-        self.assertTrue(superseded({"id": 10}, 12))
-        self.assertFalse(superseded({"id": 12}, 12))
-        self.assertFalse(superseded({"id": 12}, None))
-
+        def pr(i, number, branch="main", head="o/figgy"):
+            return {"id": i, "event": "pull_request", "head_branch": branch,
+                    "head_repository": {"full_name": head},
+                    "pull_requests": [{"number": number}] if number else []}
+        self.assertTrue(superseded(pr(10, 7), [pr(12, 7)]))
+        self.assertFalse(superseded(pr(12, 7), [pr(10, 7), pr(12, 7)]))
+        # Another pull request with the same branch name does not replace it.
+        self.assertFalse(superseded(pr(10, 7), [pr(12, 8)]))
+        # Fork runs list no pull request: head repository and branch decide.
+        self.assertTrue(superseded(pr(10, None, head="a/figgy"), [pr(12, None, head="a/figgy")]))
+        self.assertFalse(superseded(pr(10, None, head="a/figgy"), [pr(12, None, head="b/figgy")]))
+        # Every dispatched run shares one group.
+        d = lambda i, b: {"id": i, "event": "workflow_dispatch", "head_branch": b}
+        self.assertTrue(superseded(d(10, "x"), [d(12, "y")]))
 
 if __name__ == "__main__":
     unittest.main()

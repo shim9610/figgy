@@ -9,7 +9,8 @@ ends, asks GitHub to run the failed and cancelled jobs again, but only when
 every job that did not pass is such a cancellation: a run with a real failure
 is left as it is, so a retry never turns a red test green. It gives up after
 `MAX_ATTEMPTS` attempts of the same run and then the run stays red. A run
-that a newer run of the same workflow, branch and event has replaced is left
+that a newer run in the same concurrency group (same pull request, or
+any later dispatch) has replaced is left
 as well: `ci.yml` cancels a run in progress for the same pull request, so
 re-running the old one would cancel the current head's checks.
 """
@@ -46,19 +47,31 @@ def decide(attempt, jobs, annotations_of):
     return True, "never got a runner: " + ", ".join(sorted(j["name"] for j in red))
 
 
-def superseded(run, newest_id):
-    """Whether a newer run of the same workflow, branch and event exists."""
-    return newest_id is not None and newest_id > run["id"]
+def concurrency_key(run):
+    """What `ci.yml`'s concurrency group keys a run on: its pull request
+    (by number, or by head repository and branch where GitHub lists none, as
+    for a fork), or one group for every dispatched run."""
+    if run["event"] != "pull_request":
+        return (run["event"],)
+    numbers = tuple(sorted(p["number"] for p in run.get("pull_requests") or []))
+    head = (run.get("head_repository") or {}).get("full_name")
+    return ("pull_request", numbers or (head, run["head_branch"]))
+
+
+def superseded(run, others):
+    """Whether a newer run in the same concurrency group exists."""
+    key = concurrency_key(run)
+    return any(o["id"] > run["id"] and concurrency_key(o) == key for o in others)
 
 
 def main():
     repo, run_id = os.environ["GITHUB_REPOSITORY"], os.environ["RUN_ID"]
     run = gh(f"repos/{repo}/actions/runs/{run_id}")
     attempt = run["run_attempt"]
-    newer = gh(f"repos/{repo}/actions/workflows/{run['workflow_id']}/runs"
-               f"?branch={run['head_branch']}&event={run['event']}&per_page=1")["workflow_runs"]
-    if superseded(run, newer[0]["id"] if newer else None):
-        print(f"run {run_id} attempt {attempt}: leave (run {newer[0]['id']} replaced it)")
+    others = gh(f"repos/{repo}/actions/workflows/{run['workflow_id']}/runs"
+                f"?event={run['event']}&per_page=100")["workflow_runs"]
+    if superseded(run, others):
+        print(f"run {run_id} attempt {attempt}: leave (a newer run replaced it)")
         return 0
     jobs, page = [], 1
     while True:
