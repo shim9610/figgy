@@ -24,7 +24,7 @@ const path = require("node:path");
 const here = __dirname;
 const root = path.resolve(here, "../..");
 const benchDir = path.join(root, "target", "web-bench");
-const opt = { variants: null, pages: "figgy", sizes: "1e6,1e7,5e7", dtypes: "f32,f64", reps: "3", frames: "40", draw: "1", out: path.join(benchDir, "results.json") };
+const opt = { variants: null, pages: "figgy", sizes: "1e6,1e7,5e7", dtypes: "f32,f64", reps: "3", frames: "40", draw: "1", settle: "0", quiet: "0", canvas: "", out: path.join(benchDir, "results.json") };
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i += 2) opt[argv[i].replace(/^--/, "")] = argv[i + 1];
 const pages = opt.pages.split(",");
@@ -34,7 +34,10 @@ const variants = opt.variants
   : pages.includes("figgy") ? fs.readdirSync(path.join(benchDir, "v")).sort().reverse() : [];
 // figgy pages run every build; another library's page runs once, its
 // version from fetch_libs.cjs.
-const pageVariants = (name) => (name === "figgy" ? variants : ["npm"]);
+// ChartGPU runs twice: with its defaults ("default": sampling and LOD as
+// the library picks them, which may draw a dense line from fewer points)
+// and drawing every point ("full": sampling "none", lod "strict").
+const pageVariants = (name) => (name === "figgy" ? variants : name === "chartgpu" ? ["default", "full"] : ["npm"]);
 const sizes = opt.sizes.split(",").map(Number);
 const dtypes = opt.dtypes.split(",");
 const reps = Number(opt.reps);
@@ -91,7 +94,10 @@ const server = http.createServer((req, res) => {
       const timeout = opt.timeout ? Number(opt.timeout) * 1000 : 120000 + n / 1e3 * 40;
       let result;
       try {
-        await page.goto(`${base}/${name}.html?n=${n}&dtype=${dtype}&variant=${variant}&frames=${opt.frames}&draw=${opt.draw === "0" ? 0 : 1}`);
+        // The case's own time limit covers the page from its first byte: a
+        // page that builds its data before the load event must not hit
+        // the navigation limit (30 s by default).
+        await page.goto(`${base}/${name}.html?n=${n}&dtype=${dtype}&variant=${variant}&frames=${opt.frames}&draw=${opt.draw === "0" ? 0 : 1}&settle=${Number(opt.settle) || 0}&quiet=${opt.quiet === "1" ? 1 : 0}${opt.canvas ? `&canvas=${encodeURIComponent(opt.canvas)}` : ""}`, { waitUntil: "commit", timeout });
         await page.waitForFunction(() => window.benchResult, null, { timeout, polling: 250 });
         result = await page.evaluate(() => window.benchResult);
       } catch (error) {

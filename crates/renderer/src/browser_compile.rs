@@ -458,6 +458,13 @@ struct QueueState {
     /// Resolves at the next change of any compile's state; replaced each
     /// time it resolves.
     changed: ChangeSignal,
+    /// Whether a `setTimeout` is set to issue the held background
+    /// compiles once the page has been idle long enough
+    /// ([`crate::compile_schedule::BACKGROUND_IDLE_MS`]).
+    idle_timer: bool,
+    /// Screen and export frames begun so far: the idle timer releases the
+    /// held compiles only if none began while it waited for the GPU.
+    frames: u64,
 }
 
 /// A promise and the function that resolves it.
@@ -549,6 +556,8 @@ impl CompileQueue {
             schedule: crate::compile_schedule::CompileSchedule::new(limit),
             descriptors: Vec::new(),
             changed: ChangeSignal::new(),
+            idle_timer: false,
+            frames: 0,
         })));
         // The listener holds the queue weakly: a renderer dropped before
         // its device is lost is not kept alive by it.
@@ -810,12 +819,19 @@ impl CompileQueue {
         }
     }
 
-    /// Issue compiles while fewer than the limit are in flight.
+    /// Issue compiles while fewer than the limit are in flight. Background
+    /// compiles held by a recent frame wait for an idle timer, which pumps
+    /// again.
     fn pump(&self) {
         loop {
             let (index, compiled) = {
                 let mut state = self.0.borrow_mut();
+                let held = state.schedule.background_held_for(js_sys::Date::now());
                 let Some(index) = state.schedule.issue_next() else {
+                    if let Some(delay) = held.filter(|_| state.schedule.next_is_held()) {
+                        drop(state);
+                        self.arm_idle_timer(delay);
+                    }
                     return;
                 };
                 let compiled = match state.descriptors.get(index) {
@@ -854,6 +870,96 @@ impl CompileQueue {
                     state.notify();
                 }
             }
+        }
+    }
+
+    /// Look again in `delay_ms`, once: when the hold has passed, wait for
+    /// the GPU to finish the work submitted so far
+    /// (`queue.onSubmittedWorkDone`), and release the held background
+    /// compiles if no frame was drawn meanwhile; otherwise set the timer
+    /// again. The timer holds the queue weakly, like the compile futures.
+    fn arm_idle_timer(&self, delay_ms: f64) {
+        if std::mem::replace(&mut self.0.borrow_mut().idle_timer, true) {
+            return;
+        }
+        let queue = std::rc::Rc::downgrade(&self.0);
+        let fire = wasm_bindgen::closure::Closure::once_into_js(move || {
+            let Some(state) = queue.upgrade() else {
+                return;
+            };
+            state.borrow_mut().idle_timer = false;
+            let left = state
+                .borrow()
+                .schedule
+                .background_held_for(js_sys::Date::now());
+            match left {
+                Some(left) if left > 0.0 => CompileQueue(state).arm_idle_timer(left),
+                Some(_) => {
+                    let done = {
+                        let state = state.borrow();
+                        get(&state.device, "queue").and_then(|q| {
+                            get(&q, "onSubmittedWorkDone")?
+                                .dyn_into::<Function>()
+                                .map_err(error)?
+                                .call0(&q)
+                                .map_err(error)
+                        })
+                    };
+                    let frames = {
+                        let mut state = state.borrow_mut();
+                        state.idle_timer = true;
+                        state.frames
+                    };
+                    let queue = std::rc::Rc::downgrade(&state);
+                    wasm_bindgen_futures::spawn_local(async move {
+                        if let Ok(done) = done {
+                            // Rejected only on device loss, which ends the
+                            // compiles anyway: release either way.
+                            match wasm_bindgen_futures::JsFuture::from(Promise::from(done)).await {
+                                Ok(_) | Err(_) => {}
+                            }
+                        }
+                        let Some(state) = queue.upgrade() else {
+                            return;
+                        };
+                        let (drawn, left) = {
+                            let mut state = state.borrow_mut();
+                            state.idle_timer = false;
+                            let left = state.schedule.background_held_for(js_sys::Date::now());
+                            (state.frames != frames, left)
+                        };
+                        match left {
+                            // A frame began while the GPU finished: wait for
+                            // its hold, then for its GPU work in turn.
+                            Some(left) if drawn => {
+                                CompileQueue(state).arm_idle_timer(left);
+                            }
+                            _ => {
+                                state.borrow_mut().schedule.release_background();
+                                CompileQueue(state).pump();
+                            }
+                        }
+                    });
+                }
+                None => CompileQueue(state).pump(),
+            }
+        });
+        let set = Reflect::get(&js_sys::global(), &"setTimeout".into())
+            .ok()
+            .and_then(|f| f.dyn_into::<Function>().ok());
+        let armed = set.is_some_and(|set| {
+            set.call2(&JsValue::NULL, &fire, &JsValue::from_f64(delay_ms.ceil()))
+                .is_ok()
+        });
+        if !armed {
+            // No timer to wait with: release the hold and issue now, as
+            // before the hold existed.
+            {
+                let mut state = self.0.borrow_mut();
+                state.idle_timer = false;
+                state.schedule.release_background();
+            }
+            self.pump();
         }
     }
 
@@ -927,7 +1033,10 @@ impl CompileQueue {
     /// A screen frame starts; it marks what it needs with
     /// [`Self::mark_wanted`].
     pub(crate) fn begin_frame(&self) {
-        self.0.borrow_mut().schedule.begin_frame();
+        let mut state = self.0.borrow_mut();
+        state.schedule.begin_frame();
+        state.schedule.hold_background(js_sys::Date::now());
+        state.frames = state.frames.wrapping_add(1);
     }
 
     /// The current frame needs the pipelines of `set` labelled `label`.
