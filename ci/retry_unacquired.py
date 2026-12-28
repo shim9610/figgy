@@ -48,14 +48,16 @@ def decide(attempt, jobs, annotations_of):
 
 
 def concurrency_key(run):
-    """What `ci.yml`'s concurrency group keys a run on: its pull request
-    (by number, or by head repository and branch where GitHub lists none, as
-    for a fork), or one group for every dispatched run."""
+    """What stands for `ci.yml`'s concurrency group: a pull request's head
+    repository and branch (every run of one pull request shares them, while
+    the run's `pull_requests` list can name other open pull requests on the
+    same commit), or one group for every dispatched run. Two pull requests
+    from one head branch share a key; that only skips a retry, which is the
+    safe side."""
     if run["event"] != "pull_request":
         return (run["event"],)
-    numbers = tuple(sorted(p["number"] for p in run.get("pull_requests") or []))
     head = (run.get("head_repository") or {}).get("full_name")
-    return ("pull_request", numbers or (head, run["head_branch"]))
+    return ("pull_request", head, run["head_branch"])
 
 
 def superseded(run, others):

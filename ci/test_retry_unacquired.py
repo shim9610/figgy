@@ -53,11 +53,12 @@ class RetryTests(unittest.TestCase):
                     "pull_requests": [{"number": number}] if number else []}
         self.assertTrue(superseded(pr(10, 7), [pr(12, 7)]))
         self.assertFalse(superseded(pr(12, 7), [pr(10, 7), pr(12, 7)]))
-        # Another pull request with the same branch name does not replace it.
-        self.assertFalse(superseded(pr(10, 7), [pr(12, 8)]))
-        # Fork runs list no pull request: head repository and branch decide.
-        self.assertTrue(superseded(pr(10, None, head="a/figgy"), [pr(12, None, head="a/figgy")]))
+        # The pull_requests list may name other open pull requests on the
+        # same commit; the head repository and branch decide.
+        self.assertTrue(superseded(pr(10, 7), [pr(12, None)]))
+        # A fork's branch of the same name does not replace it.
         self.assertFalse(superseded(pr(10, None, head="a/figgy"), [pr(12, None, head="b/figgy")]))
+        self.assertFalse(superseded(pr(10, 7, branch="x"), [pr(12, 7, branch="y")]))
         # Every dispatched run shares one group.
         d = lambda i, b: {"id": i, "event": "workflow_dispatch", "head_branch": b}
         self.assertTrue(superseded(d(10, "x"), [d(12, "y")]))
