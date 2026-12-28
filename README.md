@@ -393,7 +393,12 @@ With the default `bio` feature, `figgy_renderer::bio` builds the common
 biology charts from columns you have registered: volcano and MA plots,
 Manhattan and QQ plots, PAE and pLDDT, Kaplan-Meier, forest, swimmer and
 spider plots, embeddings, ridgelines, PCA biplots, mutation lollipops, MS/MS
-mirror spectra, SBS96 and sequence logos. You compute the values (p values,
+mirror spectra, SBS96 and sequence logos, oncoprints, UpSet plots, single-cell
+dot plots, clustered heat maps, sequence alignments, genome browser tracks
+and sashimi plots, karyotypes, linear and circular synteny, genome dot plots,
+Circos plots, Hi-C contact maps, multichannel fluorescence images, spatial
+omics sections, single-cell trajectories and pseudotime trends, phylogenies
+with tip tracks and pathway networks. You compute the values (p values,
 densities, survival steps); the builder only lays them out.
 
 ```rust,ignore
