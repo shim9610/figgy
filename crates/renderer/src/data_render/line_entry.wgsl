@@ -3,9 +3,43 @@
 // constellation modes, kept apart so the vector export's line emit
 // (`line_emit.wgsl`) assembles the same functions without them.
 
+// SCRATCH (wide-view measurement, never merged): a plain solid Cartesian
+// linear stroke only. No polar outputs, no dash arc, no step pieces, no
+// arc slots read.
+struct LeanOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(1) along_px: f32,
+    @location(2) side_px: f32,
+    @location(3) segment_len_px: f32,
+};
+
 @vertex
-fn vs_main(in: VsIn, arc: VsArc, @builtin(vertex_index) vid: u32) -> VsOut {
-    return line_vertex(in, arc, vid);
+fn vs_main(in: VsIn, @builtin(vertex_index) vid: u32) -> LeanOut {
+    let tf = transform;
+    var out: LeanOut;
+    if (!sample_valid(tf, in.x_a, in.y_a) || !sample_valid(tf, in.x_b, in.y_b)) {
+        out.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
+        return out;
+    }
+    let pad = abs(tf.pixel_to_ndc) * (max(style.line_width_px, 1.0) + 2.0);
+    let clipped = clip_solid_segment(data_to_ndc(tf, in.x_a, in.y_a), data_to_ndc(tf, in.x_b, in.y_b), pad);
+    let a_px = clipped[0] / tf.pixel_to_ndc;
+    let b_px = clipped[1] / tf.pixel_to_ndc;
+    let delta = b_px - a_px;
+    let len = length(delta);
+    let dir = select(vec2<f32>(0.0, 0.0), delta / max(len, 1e-6), len > 1e-6);
+    let normal_px = vec2<f32>(-dir.y, dir.x);
+    let geom_half_w = max(style.line_width_px, 1.0) * 0.5 + LINE_AA_EXTENT_PX;
+    let local = vid % 4u;
+    let at_b = local >= 2u;
+    let side = select(-1.0, 1.0, (local & 1u) == 1u);
+    let center_px = select(a_px, b_px, at_b);
+    let cap = select(-geom_half_w, geom_half_w, at_b);
+    out.pos = vec4<f32>((center_px + dir * cap + normal_px * geom_half_w * side) * tf.pixel_to_ndc, 0.0, 1.0);
+    out.along_px = select(-geom_half_w, len + geom_half_w, at_b);
+    out.side_px = geom_half_w * side;
+    out.segment_len_px = len;
+    return out;
 }
 
 @vertex
@@ -73,8 +107,15 @@ fn fs_3d_pick(in: VsLinePickOut) -> @location(0) vec4<u32> {
 }
 
 @fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    return line_fragment(in);
+fn fs_main(in: LeanOut) -> @location(0) vec4<f32> {
+    let half_w = max(style.line_width_px, 1.0) * 0.5;
+    let signed_dist = line_stroke_distance(in.along_px, in.side_px, in.segment_len_px, half_w);
+    let aa = max(fwidth(signed_dist), 0.5);
+    let alpha = 1.0 - smoothstep(-aa, aa, signed_dist);
+    if alpha <= 0.0 {
+        discard;
+    }
+    return style.color_premul * alpha;
 }
 
 /// A 3D chart's line in the panel composite (#564): `fs_main` faded by the
