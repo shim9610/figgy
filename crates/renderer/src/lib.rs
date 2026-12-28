@@ -55,6 +55,14 @@ pub mod demo;
 mod dxil_pack;
 #[cfg(all(feature = "dxil-pack", not(target_arch = "wasm32")))]
 pub use dxil_pack::dxil_sources;
+/// What a loaded DX12 shader pack answered (#975), for figgy's own tests.
+#[cfg(all(
+    feature = "dxil-pack",
+    feature = "test-internals",
+    not(target_arch = "wasm32")
+))]
+#[doc(hidden)]
+pub use dxil_pack::runtime::{stats as dxil_pack_stats, table_sizes as dxil_pack_table_sizes};
 mod error;
 mod gpu_compile;
 

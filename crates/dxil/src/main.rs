@@ -109,7 +109,16 @@ fn compile(
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
     }
-    std::fs::read(&output).map_err(|e| e.to_string())
+    let blob = std::fs::read(&output).map_err(|e| e.to_string())?;
+    // D3D12 refuses DXIL without the validator's signature, which DXC adds
+    // only when it finds dxil.dll (libdxil.so) beside it.
+    match blob.get(..20) {
+        Some([b'D', b'X', b'B', b'C', digest @ ..]) if digest.iter().any(|&b| b != 0) => Ok(blob),
+        _ => Err(format!(
+            "{} wrote unsigned DXIL: put dxil.dll (libdxil.so) beside it",
+            dxc.display()
+        )),
+    }
 }
 
 fn run(args: Args) -> Result<(), String> {
@@ -158,7 +167,7 @@ fn run(args: Args) -> Result<(), String> {
     for (i, result) in results {
         let stage = &sources.stages[i];
         match result {
-            Ok(blob) => blobs.push((stage.key, stage.kind, blob)),
+            Ok(blob) => blobs.push((stage.key, stage.wgsl, stage.kind, blob)),
             Err(why) => {
                 failed += 1;
                 eprintln!("figgy-dxil: {} left out: {why}", stage.entry);
