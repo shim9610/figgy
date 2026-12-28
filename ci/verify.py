@@ -393,6 +393,11 @@ def static():
          "wasm32-unknown-unknown", "--no-default-features"])
     run(["cargo", "test", "--locked", "-p", PACKAGES[0], "--lib", "--no-default-features",
          "--features", "helpers", "--", "refused_without_the_feature"])
+    # A build without any kind leaves their modules' WGSL out, so a path
+    # that created one of their pipelines for every chart would fail there:
+    # scatter and line charts draw, pick and export in that build.
+    run(["cargo", "test", "--locked", "-p", PACKAGES[1], "--no-default-features",
+         "--features", "helpers,bundled-fonts", "--test", "minimal_features"])
     # The model's tests also build without serde: a wire test is gated on it.
     run(["cargo", "check", "--locked", "-p", PACKAGES[0], "--lib", "--profile", "test",
          "--no-default-features"])
