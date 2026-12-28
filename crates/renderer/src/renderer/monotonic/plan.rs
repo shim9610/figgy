@@ -249,7 +249,7 @@ impl Renderer {
         let mut members = Vec::new();
         let mut build =
             |group: &str, mapping: &MonotonicMapping| -> Result<Option<Arc<MonotonicEnvelope>>> {
-                let mut envelope = MonotonicEnvelope::empty();
+                let mut envelope = MonotonicEnvelope::with_threads(self.monotonic.threads);
                 match lend(group, &mut envelope, mapping) {
                     Some(Ok(_)) => Ok(Some(Arc::new(envelope))),
                     Some(Err(error)) => Err(FiggyError::Monotonic {

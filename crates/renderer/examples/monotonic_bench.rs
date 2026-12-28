@@ -27,6 +27,8 @@
 //!                  and every K samples a one-sample spike to +32767 / -32768
 //! --y-pad P        i16 y range widened by P counts on each side, so that full-scale
 //!                  spikes stay clear of the plot frame in `check`
+//! --threads T      the renderer's monotonic threads (`set_monotonic_threads`, #962;
+//!                  default: the machine's threads, at most 4)
 //! ```
 //!
 //! The data is generated before the timed calls; an append lends only its
@@ -66,6 +68,9 @@ struct Options {
     noise: i64,
     spike_every: usize,
     y_pad: f64,
+    /// `--threads`: the renderer's monotonic threads; `None` keeps its
+    /// default (#962).
+    threads: Option<usize>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -99,6 +104,7 @@ fn parse(args: &[String]) -> Options {
         noise: 512,
         spike_every: 0,
         y_pad: 0.0,
+        threads: None,
     };
     let mut i = 0;
     while i < args.len() {
@@ -138,6 +144,7 @@ fn parse(args: &[String]) -> Options {
             "--noise" => o.noise = number(i) as i64,
             "--spike-every" => o.spike_every = number(i) as usize,
             "--y-pad" => o.y_pad = number(i),
+            "--threads" => o.threads = Some(number(i) as usize),
             other => panic!("unknown option {other}"),
         }
         i += 2;
@@ -227,6 +234,10 @@ impl Bench {
         let (device, queue) = renderer::gpu::request_device_blocking(&adapter).expect("device");
         let gpu = RendererDevice::new(device.clone(), queue).expect("figgy poll thread");
         let mut r = Renderer::try_new(gpu, FORMAT, 64 * 1024 * 1024).expect("renderer");
+        if let Some(threads) = o.threads {
+            r.set_monotonic_threads(threads);
+        }
+        println!("monotonic threads: {}", r.monotonic_threads());
         let mut config = renderer::default::default_config();
         config.chart_area = ChartArea(Rect {
             x: 0,

@@ -12,8 +12,9 @@ pub(in crate::monotonic) mod sealed {
 /// An element type of a monotonic source.
 ///
 /// Every value the reduction inspects goes through these methods, so a value
-/// the reduction does not read is never touched.
-pub trait MonotonicElement: Copy + sealed::Sealed {
+/// the reduction does not read is never touched. `Send + Sync`, so a full
+/// call can read one run from several threads.
+pub trait MonotonicElement: Copy + Send + Sync + sealed::Sealed {
     /// Whether the value is a gap in the line: a non-finite float (NaN or
     /// ±infinity). Integers have no gaps.
     fn is_gap(self) -> bool;

@@ -208,6 +208,22 @@ pub(in crate::renderer) struct MonotonicState {
     pub(super) groups: HashMap<ChartId, HashMap<String, MonotonicGroupState>>,
     /// The envelope columns, x and y of every series, by pool column id.
     pub(super) columns: HashMap<ColumnId, MonotonicColumn>,
+    /// The most threads a full reduction runs on (#962), set by
+    /// [`crate::Renderer::set_monotonic_threads`].
+    pub(in crate::renderer) threads: usize,
+}
+
+/// The default of [`crate::Renderer::set_monotonic_threads`]: the machine's
+/// threads, at most 4 (#962). Measured on an i7-13700KF, a 1e9-sample i16
+/// view reduced in 111 ms on 1 thread, 41 ms on 4 and 31 ms on 24, while a
+/// 1e7-sample view was fastest on 4 (0.42 ms) and slower on 8 (0.62 ms):
+/// past 4 the share each thread gets is small and the slower cores finish
+/// last. 1 in wasm, which runs one thread.
+pub(in crate::renderer) fn default_monotonic_threads() -> usize {
+    if cfg!(target_arch = "wasm32") {
+        return 1;
+    }
+    std::thread::available_parallelism().map_or(1, |n| n.get().min(4))
 }
 
 /// The envelopes of one group: one per x-to-pixel mapping its series are
@@ -263,6 +279,7 @@ impl MonotonicState {
         Self {
             groups: HashMap::new(),
             columns: HashMap::new(),
+            threads: default_monotonic_threads(),
         }
     }
 

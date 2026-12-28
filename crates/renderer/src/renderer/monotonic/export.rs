@@ -124,7 +124,7 @@ impl Renderer {
                     kind: crate::RuleKind::MonotonicChannel { channel, channels },
                 });
             }
-            let mut envelope = MonotonicEnvelope::empty();
+            let mut envelope = MonotonicEnvelope::with_threads(self.monotonic.threads);
             envelope
                 .set_monotonic_ref(data.source, &mapping)
                 .map_err(|error| FiggyError::Monotonic {

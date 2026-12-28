@@ -705,6 +705,51 @@ fn every_element_type_draws_as_its_f64_conversion() {
     typed!(u8, |&v| (v * 60.0 + 120.0) as u8);
 }
 
+#[test]
+fn threads_draw_the_same_line_962() {
+    // Past twice the share each thread takes, so four threads do split it.
+    let n = 6_000_007;
+    let typed: Vec<i16> = (0..n)
+        .map(|i| {
+            let noise = ((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 54) as f64;
+            (signal(i % 40_000) * 300.0 + noise) as i16
+        })
+        .collect();
+    let config = bare_config(600, 300, (0.0, (n - 1) as f64), (-500.0, 1_500.0));
+    let mut r = renderer();
+    let id = r
+        .register_monotonic_chart(config, vec![monotonic_series(1.0)])
+        .expect("chart");
+    let channels = [typed.as_slice()];
+    let source = MonotonicSlices::new(0.0, 1.0, &channels);
+    let draw = |r: &mut Renderer, threads: usize, range: MonotonicRange| {
+        r.set_monotonic_threads(threads);
+        r.monotonic_chart(id)
+            .expect("monotonic chart")
+            .set_monotonic("g", &source, range)
+            .expect("set_monotonic");
+        export(r, id, 1.0).expect("export")
+    };
+    let whole = x_range(&r, id);
+    let zoomed = MonotonicRange::X {
+        min: 1_000_000.0,
+        max: 5_500_000.0,
+    };
+    for range in [whole, zoomed] {
+        let one = draw(&mut r, 1, range);
+        let inked = (0..one.width)
+            .filter(|&x| (0..one.height).any(|y| painted(&one, x, y)))
+            .count();
+        assert!(inked > 400, "the line crosses the plot: {inked} columns");
+        for threads in [2, 4, 7] {
+            let many = draw(&mut r, threads, range);
+            assert_identical(&one, &many, &format!("{threads} threads, {range:?}"));
+        }
+    }
+    r.set_monotonic_threads(0);
+    assert_eq!(r.monotonic_threads(), 1);
+}
+
 // ---------------------------------------------------------------------------
 // The x-to-pixel mapping: what needs the source and what does not
 // ---------------------------------------------------------------------------
