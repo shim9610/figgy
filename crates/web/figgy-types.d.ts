@@ -596,6 +596,12 @@ export interface FiggySeriesConfig {
     x_column: string;
     y_column: string;
     z_column?: string | null;
+    /** The segment column of a genomic x axis (#645): each row's segment index. Required on a genomic x axis, refused on any other. */
+    x_segment_column?: string | null;
+    /** The segment column of a genomic y axis (#645), as `x_segment_column` is for x. */
+    y_segment_column?: string | null;
+    /** A row set column (`registerRowSet`, #651) whose rows this series draws in the chart's selection look. */
+    highlight_rows?: string | null;
     /** Draw the series this many logical pixels beside its data, [x right, y down] (#903). Xy series on a rectangular panel only; omitted at [0, 0]. */
     pixel_offset?: [number, number];
     render_type: FiggyDataRenderType;
@@ -813,6 +819,24 @@ export interface FiggyAxisOptions {
     title_place?: "Edge" | "End";
     /** The label at the other axis' moved line, with `label_place: "Line"` (#797); omitted at "Omit". */
     crossing_label?: "Omit" | "Keep";
+    /** A genomic coordinate axis (#645): named segments laid end to end. Series on it name a segment column (`x_segment_column` / `y_segment_column`). */
+    genomic?: FiggyGenomicAxis | null;
+}
+
+/** A genomic coordinate axis (#645): every segment the data may name, by index, and how they are drawn. */
+export interface FiggyGenomicAxis {
+    /** Name and length in base pairs (finite, positive) of every segment. */
+    segments: { name: string; length: number }[];
+    /** The drawing order as segment indices, each at most once; a segment left out is hidden. Omitted: table order. */
+    order?: number[] | null;
+    /** The space after each drawn segment, a fraction of the drawn length in 0..1. Omitted at 0. */
+    gap_fraction?: number;
+    /** Stacked rows (#668), drawn at y = r; replaces `order`. */
+    rows?: { name: string; segments: number[] }[] | null;
+    /** A compressed display (#670): kept intervals at full scale, the spans between them narrowed. */
+    compress?: { keep: { segment: number; start: number; end: number }[]; squeezed_fraction: number } | null;
+    /** "Shared" (default, omitted): a base pair is as wide in every row. "Fill": each row stretched to the widest. */
+    row_scale?: "Shared" | "Fill";
 }
 
 export interface FiggyColor {
@@ -1004,6 +1028,8 @@ export type FiggyDataRenderType =
     | { RangeBars: FiggyRangeBarSeries }
     | { RangeLinks: FiggyRangeLinkSeries }
     | { Ribbon: FiggyRibbonSeries }
+    | { Tree: FiggyTreeSeries }
+    | { TileMatrix: FiggyTileMatrixSeries }
     | { Radar: FiggyRadarPolygonSeries }
     | { Ternary: FiggyTernarySeries }
     | { Streamlines: FiggyStreamlineSeries }
@@ -1882,6 +1908,69 @@ export interface FiggyChannelImageSeries {
     channels: FiggyImageChannel[];
     shading?: FiggyShading;
     opacity?: number;
+}
+
+/**
+ * A tree or dendrogram (#646). The tree column (`registerTree`) is in the
+ * leaf-axis slot (`y_column` when `depth_axis` is "X", the default), the
+ * distance column in the depth-axis slot (may be "" with "Topology").
+ */
+export interface FiggyTreeSeries {
+    /** The edges' stroke: solid, linear, no fill. */
+    line: FiggyDataLineStyleConfig;
+    /** "Elbow" (default, omitted) or "Slanted". */
+    shape?: "Elbow" | "Slanted";
+    /** "Distance" (default, omitted): the distance column. "Topology": the edge count from the root. */
+    depth?: "Distance" | "Topology";
+    /** The axis the depth runs along; "X" (default, omitted). */
+    depth_axis?: "X" | "Y";
+    /** Extend each leaf to the deepest tip; omitted when false. */
+    align_tips?: boolean;
+    /** Dots on the nodes. */
+    nodes?: { on: "All" | "Leaves" | "Internal"; radius_px: number; color?: FiggyColor | null } | null;
+    /** Rows of collapsed nodes, strictly ascending. */
+    collapsed?: number[] | null;
+    /** The collapsed wedges' fill; the line colour, faded, when absent. */
+    wedge_color?: FiggyColor | null;
+    /** Colours by node (#664): row v of `column` indexes `table`. */
+    node_colors?: { table: FiggyColor[]; column: string } | null;
+    /** Leaders to the tip names (#664), in this line style. */
+    tip_leaders?: FiggyDataLineStyleConfig | null;
+}
+
+/** A glyph of a tile matrix: what an entry draws inside its cell. */
+export interface FiggyTileGlyph {
+    /** The legend's text. */
+    name: string;
+    shape: "Rect" | { Marker: FiggyScatterShape } | { Letter: string };
+    /** [x0, y0, x1, y1] inside the cell, 0..1. */
+    bounds: [number, number, number, number];
+    color: FiggyColor;
+    outline?: { color: FiggyColor; width: number } | null;
+}
+
+/**
+ * A tile matrix (#648): oncoprints, clustered heatmaps, dot plots, UpSet
+ * matrices and alignments. `x_column` and `y_column` hold each entry's
+ * category indices, or are "" with `dense_columns`.
+ */
+export interface FiggyTileMatrixSeries {
+    /** The glyph table, at least one. */
+    glyphs: FiggyTileGlyph[];
+    /** Each entry's glyph index (u32); omitted: glyph 0. */
+    glyph_column?: string | null;
+    /** A dense layout's column count: entries fill the grid row by row. */
+    dense_columns?: number | null;
+    /** Colour each entry by a value column through `Config.colorbar`. */
+    color_map?: FiggyPointColorMap | null;
+    /** Size each glyph box by a value column (dot plots). */
+    size_map?: { column: string; domain_min: number; domain_max: number; min_fraction: number; max_fraction: number; scale?: FiggySizeScale } | null;
+    /** A fill under every cell of the grid. */
+    background?: FiggyColor | null;
+    /** The gap between cells, [across x, across y], logical pixels 0..=64; omitted at [0, 0]. */
+    cell_gap?: [number, number];
+    /** The smallest glyph box, in device pixels, at which a `Letter` glyph draws; omitted at 8. */
+    letter_min_px?: number;
 }
 
 /** A channel of a `ChannelImage`: `window` maps to black..`color`, raised to `gamma`. */

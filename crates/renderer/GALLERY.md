@@ -121,6 +121,21 @@ Each 0.19 chart kind has a designed scene drawn by its example in a theme family
 
 `readme_gallery` writes the hexbin, colour image, ternary, 3D, mesh, parallel, range-bar, stem, broken-axis and Feynman images with the other images; the rest come from `polar_plot`, `radial_gallery`, `boxplot_gallery`, `overlay_axes` and `nist_grotrian_gallery`. Each example also runs on its own (`cargo run --locked -p figgy-renderer --example <name> -- target/<name>`).
 
+## Charts new in 0.20
+
+The 0.20 biology and genomics charts (genomic axes, trees, tracks, tile
+matrices, ribbons, polygons, fish plots, networks, channel images, Hi-C and PAE
+matrices, linked selection) are drawn by the examples in the
+[0.20 table of the examples list](examples/README.md#charts-new-in-020); their
+images, descriptions, themes and run commands are on the
+[science page](https://github.com/shim9610/figgy/blob/master/crates/renderer/gallery/science.md).
+As for 0.19, the examples compute every value they draw (statistics, layouts,
+clusters, contact counts) and the renderer draws the supplied data. Most of
+these charts can also be built in one call with the `figgy_renderer::bio`
+builders; see the [biology guide](BIO.md). Each example writes its images into
+the directory it is given, for example
+`cargo run --locked --release -p figgy-renderer --example hic_contact_map -- target/hic`.
+
 ## Visual concepts
 
 [`gallery_concepts.rs`](examples/gallery_concepts.rs) renders six complete chart
@@ -359,7 +374,9 @@ python3 ci/gallery_thumbs.py
 ```
 
 It rewrites the thumbnail of every `gallery-*`, `concept-*` and `style-*`
-image; a GIF keeps its frames. A new image also needs an entry on its category
+image; a GIF keeps its frames. The rewrite can change the bytes of thumbnails
+whose images did not change (a different Pillow encodes differently): commit
+only the thumbnails of the new or regenerated images. A new image also needs an entry on its category
 page in [`gallery/`](https://github.com/shim9610/figgy/blob/master/crates/renderer/gallery) and a cell in the README grid.
 
 ## 한국어 사용법
@@ -380,9 +397,11 @@ page in [`gallery/`](https://github.com/shim9610/figgy/blob/master/crates/render
 
 0.19에 추가된 차트(삼각 좌표, 3D 곡면과 3D 화살표, 삼각 메시와 3D 삼각 메시, 육각 빈, 컬러 이미지, 극좌표 히트맵, 장미 차트, 선버스트, 평행 좌표, 반쪽 바이올린, 레인클라우드, 폭포·캔들스틱·간트, 도형 주석, 줄기·롤리팝, 축 끊기, 에너지 준위, 파인만 도표)는 [위 표](#charts-new-in-019)의 예제가 그린다. 예제가 그리는 값(구간별 개수, 밀도, 누적 합, 플로팅 위치, 적합선, 배치)은 모두 예제가 계산하고 렌더러는 받은 데이터만 그린다. 육각 빈, 컬러 이미지, 삼각 좌표, 3D, 메시, 평행 좌표, 범위 막대, 줄기, 축 끊기, 파인만 도표 그림은 `readme_gallery`가 다른 그림과 함께 만들고, 나머지는 `polar_plot`, `radial_gallery`, `boxplot_gallery`, `overlay_axes`, `nist_grotrian_gallery`가 만든다. 예제마다 따로 실행할 수도 있다.
 
+0.20에 추가된 생물학·유전체 차트(유전체 좌표축, 계통수, 트랙, 타일 행렬, 리본, 다각형, fish 그림, 네트워크, 형광 채널 이미지, Hi-C·PAE 행렬, 연결 선택)는 [예제 목록의 0.20 표](examples/README.md#charts-new-in-020)의 예제가 그리고, 그림과 설명·실행 명령은 [과학 갤러리 페이지](https://github.com/shim9610/figgy/blob/master/crates/renderer/gallery/science.md)에 있다. 대부분은 `figgy_renderer::bio` 빌더로 한 번에 만들 수도 있다([생물학 차트 안내](BIO.md#한국어-사용법)).
+
 갤러리 그림은 테마 계열(`gallery`, `cool-slate`, `midnight`, `warm-paper`)이나 직접 만든 테마로 그린다([테마](USAGE.md#테마)). 예제는 계열 구성원을 `ThemeFamily::theme(kind)`(원형 차트는 `ThemeFamily::radial()`)로 얻거나, 계열에 없는 모양을 [examples/support/looks.rs](examples/support/looks.rs)에서 `Theme` 값으로 만들어 `Chart::apply_custom_theme`으로 적용한다. 팔레트 순서나 채움 불투명도처럼 그림에 맞춰 복사본을 조금 고치는 예제도 있다. 그림마다 쓴 테마는 위의 표와 종류별 페이지에 적었다.
 
-README는 갤러리 그림을 종류별로 묶어 작은 그림(썸네일)으로 보여 준다. 썸네일을 누르면 그 종류의 페이지([`gallery/`](https://github.com/shim9610/figgy/blob/master/crates/renderer/gallery))에서 큰 그림과 설명, 실행 명령을 볼 수 있고, 큰 그림을 누르면 그림을 그린 예제 코드가 열린다. 썸네일은 `assets/thumbs/`에 있는 폭 320픽셀짜리 사본이다. 그림을 새로 만들거나 다시 만든 뒤에는 저장소 루트에서 `python3 ci/gallery_thumbs.py`(Pillow 필요)를 실행해 썸네일을 다시 쓴다. 새 그림은 해당 종류 페이지와 README 표에도 추가한다.
+README는 갤러리 그림을 종류별로 묶어 작은 그림(썸네일)으로 보여 준다. 썸네일을 누르면 그 종류의 페이지([`gallery/`](https://github.com/shim9610/figgy/blob/master/crates/renderer/gallery))에서 큰 그림과 설명, 실행 명령을 볼 수 있고, 큰 그림을 누르면 그림을 그린 예제 코드가 열린다. 썸네일은 `assets/thumbs/`에 있는 폭 320픽셀짜리 사본이다. 그림을 새로 만들거나 다시 만든 뒤에는 저장소 루트에서 `python3 ci/gallery_thumbs.py`(Pillow 필요)를 실행해 썸네일을 다시 쓴다. 이 스크립트는 바뀌지 않은 그림의 썸네일도 다시 인코딩할 수 있으므로 새로 만든 그림의 썸네일만 커밋한다. 새 그림은 해당 종류 페이지와 README 표에도 추가한다.
 
 가로 히스토그램 PNG는 방향 설정을 보여주는 추가 예제다. 컬럼 연결과 축 설정, 기존 차트의 방향 변경은 [히스토그램 사용법](HISTOGRAM.md)을 참고한다.
 

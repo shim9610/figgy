@@ -16,6 +16,54 @@ A crate that uses the model types without the renderer depends on
 local checkout, replace `version` with a `path` to `crates/renderer` or
 `crates/model`.
 
+The versions above are the latest on crates.io (figgy-renderer 0.19.8,
+figgy-model 0.13.4). This guide describes 0.20.0-beta.1 (figgy-model
+0.14.0-beta.1), which is not published yet: build against the repository
+(`git = "https://github.com/shim9610/figgy"` or a `path`) to use what is new
+in 0.20, such as the biology parts and the Cargo features below.
+
+### Cargo features
+
+Series kinds are Cargo features (#620), on by default. A build without one
+compiles none of its drawing, picking or shaders and refuses its series by
+name (`RuleKind::FeatureDisabled`); documents that name it still parse. With
+`default-features = false`, enable the kinds the host draws, or every chart
+of that kind is refused.
+
+| Feature | Default | What it compiles |
+|---|---|---|
+| `helpers` | on | `Default` on the document types, `renderer::default`, the theme helpers |
+| `bundled-fonts` (`font-sans`, `font-math`, `font-handwritten`) | on | The bundled faces, about 3 MB ([Fonts](#fonts)) |
+| `font-dashboard` | off | Figgy Dashboard Sans, the `dashboard` themes' face |
+| `vector-text` | on | PDF text written as selectable text (`VectorText::Text`) |
+| `serde` | off | Serialization of the model types |
+| `bar` | on | Histograms, category bars, box plots and violins, range bars and links |
+| `errorbar` | on | Error bars on xy series |
+| `field` | on | Heatmaps, contours, RGB and channel images, field surfaces |
+| `vector` | on | Quiver arrows and streamlines |
+| `radial` | on | The radial chart (pie, donut, sunburst) and radar series |
+| `three_d` | on | 3D charts: surfaces, 3D points and lines, lighting |
+| `molecule` | on | Molecule and cartoon series (needs `three_d`) |
+| `parallel` | on | Parallel coordinates |
+| `ternary` | on | Ternary charts |
+| `feynman` | on | Feynman diagrams |
+| `energy_levels` | on | Energy-level diagrams |
+| `monotonic` | on | Monotonic-x line charts ([MONOTONIC.md](https://github.com/shim9610/figgy/blob/master/crates/model/MONOTONIC.md)) |
+| `streaming` | on | Streamed sources and streaming charts |
+| `genomic` | on | Genomic coordinate axes ([BIO.md](BIO.md#genomic-coordinate-axes)) |
+| `hierarchy` | on | Trees, dendrograms, fish and Muller plots |
+| `tracks` | on | Tracks docked beside a plot or round a polar chart |
+| `tile_matrix` | on | Tile matrices (needs `bar`) |
+| `ribbon` | on | Ribbons, arcs, Sankey and chord diagrams (needs `bar`) |
+| `polygon` | on | Polygon series |
+| `network` | on | Edge series |
+| `sequence` | on | Letter glyphs from the sans face's outlines |
+| `annotation-image` | on | Picture annotations (PNG decoding) |
+| `region_select` | on | Lasso and box selection (`ChartMut::select_region`) |
+| `bio` | on | The one-call biology builders, `renderer::bio` ([BIO.md](BIO.md#one-call-per-chart-figgy_rendererbio)) |
+| `map` | off | The map chart ([MAP.md](https://github.com/shim9610/figgy/blob/master/crates/model/MAP.md)) |
+| `test-internals` | off | Test support for the renderer's own tests; no semver promise |
+
 The renderer re-exports model types. Enable its `serde` feature to serialize
 those types; consumers do not need to name `figgy-model` merely to enable serde.
 The crate has no GUI dependency, optional or not: the egui examples live in the
@@ -151,9 +199,11 @@ default features; its error code for this variant is `no_font`.
 | --- | --- | --- |
 | Cartesian chart of a `Renderer` | `Config`, ordered `SeriesConfig`, registered numeric columns | `prepare` or `prepare_registered` |
 | Radial chart of a `Renderer` (`register_radial_chart`, `RadialChartId`) | `RadialChart` the renderer stores, slice values in the model | `radial_chart(id)?.prepare` |
+| Monotonic chart of a `Renderer` (`register_monotonic_chart`, `MonotonicChartId`) | `MonotonicLine` series, samples lent through a `MonotonicSource` on every call ([MONOTONIC.md](https://github.com/shim9610/figgy/blob/master/crates/model/MONOTONIC.md)) | `prepare_monotonic` |
+| Map chart of a `Renderer` (`register_map_chart`, `MapChartId`, `map` feature) | A map document and vector tiles lent through a `MapSource` ([MAP.md](https://github.com/shim9610/figgy/blob/master/crates/model/MAP.md)) | `map_chart(id)?.prepare` |
 
-One `Renderer` draws both: a host needs one renderer per device and target
-format (#512). A radial chart is reached only through its `RadialChartId`;
+One `Renderer` draws them all: a host needs one renderer per device and target
+format (#512). A radial, monotonic or map chart is reached only through its own id;
 the Cartesian chart calls take a `ChartId` and cannot be given one.
 
 The radial chart is a DataLess chart: every value lives in the chart model
@@ -190,9 +240,24 @@ upload (category positions and one value column per series) borrowed from the
 document. Radar series reject streamed sources. See the
 [radar guide](https://github.com/shim9610/figgy/blob/master/crates/renderer/RADAR.md).
 
-Every uploaded value takes two `f32`s on the GPU. An `f32` source is stored as
-`(value, 0)`; an `f64` source, through `ColumnSource` or `HiLoColumnSource`
-alike, is stored as its `(hi, lo)` split (about 48 bits), which preserves sub-f32 deltas for large coordinates such as Unix timestamps.
+A source writes every value as a pair of `f32`s: an `f32` source as
+`(value, 0)`, an `f64` source, through `ColumnSource` or `HiLoColumnSource`
+alike, as its `(hi, lo)` split (about 48 bits), which preserves sub-f32 deltas
+for large coordinates such as Unix timestamps. The pool stores what the
+source's `lanes()` declares (#630): a `ColumnLanes::Single` source (`[f32]`,
+a `Float32Array`) keeps 4 bytes per value, a `ColumnLanes::Pair` source (the
+default, every `f64` source) 8 bytes; streamed and ranged uploads store pairs.
+
+Where a value goes on its way to the pool, and what stays:
+
+| Path | Source to pool | Transient | Kept |
+|---|---|---|---|
+| Rust, native | The source writes into the writer's 512-value block on the stack, which is copied into a mapped staging buffer; the GPU copies staging into the pool | The block, the staging buffer | The pool |
+| Rust in wasm | The same writer, but each block goes to `Queue::write_buffer` (`PairDst::Queued`) into an unmapped staging buffer, because wgpu's WebGPU backend copies a whole mapped range into the wasm heap and back | The block, the browser's copy for `write_buffer`, the staging buffer | The pool |
+| Web wrapper (`crates/web`) | JS typed arrays are read in place, value by value (#722), then as Rust in wasm | As above; the array is never copied whole into wasm memory | The pool |
+
+The CPU keeps scalar statistics only (minimum, maximum, smallest positive
+value), recorded by the writer as it writes.
 Upload with `Renderer::add_column`, `add_columns` or `upsert_column`, and with
 `add_hilo_column` or `upsert_hilo_column` for hi/lo sources. A source is
 borrowed for the call only.
@@ -513,6 +578,44 @@ cfg.bottom_x.categories = Some(vec![
 assert_eq!(cfg.bottom_x.data_range(), (-0.5, 1.5));
 assert_eq!(cfg.bottom_x.validate_categories(), Ok(()));
 ```
+
+## Column kinds and row sets
+
+Per-point data enters only through `ColumnSource` (rule 5). Besides plain
+columns (`add_column`, `upsert_column`) and records (`upsert_record`), the
+pool holds these column kinds, each registered by its own call, resident
+only (a streamed id is refused), and refused by a build without its feature:
+
+| Call | Source | Drawn by |
+|---|---|---|
+| `upsert_ragged(id, &RaggedSource { values, offsets })` | Groups of values with offsets | Box plot outliers and violins, polygon series (`polygon`) |
+| `upsert_triangles(id, ..)` | Triangle vertex indices | Triangle meshes |
+| `upsert_tree(id, &TreeSource { parent })` | One row per node in pre-order, its parent's row or `TREE_ROOT` | Tree series (`hierarchy`) |
+| `upsert_fish(id, &FishSource { rows, times })` | One row per clone: its parent and its fraction at each time | Fish series (`hierarchy`) |
+| `upsert_flow(id, &FlowSource { from, to, weight })` | One link per row | Sankey and chord ribbons (`ribbon`) |
+| `upsert_row_set(id, &RowSetSource { rows })` / `remove_row_set(id)` | Row indices of a series, any order | `SeriesConfig::highlight_rows` |
+
+Each call reads its sources once, in row order, and keeps on the CPU only
+what its rustdoc names (a tree's and a flow's layout record live in the
+pool too). [BIO.md](BIO.md) shows each kind in use.
+
+Rows leave and enter charts without a copy kept by the renderer:
+
+- `ChartRef::selected_rows(series)` (and `MonotonicChartRef::selected_rows`)
+  yields the rows a series has selected, borrowed from `picked_data`.
+- `ChartMut::select_region(RegionSelectRequest::new(series, region,
+  display_panel_px, display_scale))` (feature `region_select`) tests every
+  row of one series against a `SelectionRegion::Lasso` or `Box` in canvas
+  pixels on the GPU and resolves (`resolve`, `resolve_blocking`,
+  `try_resolve`) to a `RowSelection` the host owns: one bit per row, with
+  `len`, `contains`, `rows`, `step`, `from_rows` and `combine`
+  (`SelectionMode::Replace`, `Add`, `Subtract`, `Intersect`). A
+  `RowSelection` is a `ColumnSource` and uploads as a row set. The cost
+  grows with rows times vertices and is not capped (rule 10).
+- The `bio` builders (`renderer::bio`) write a `Config` and its series from
+  registered column ids; they read only the columns' cached statistics and
+  return `(Chart, Vec<SeriesConfig>)` for the calls above
+  ([BIO.md](BIO.md#one-call-per-chart-figgy_rendererbio)).
 
 ## Native edit, pick and export workflow
 
