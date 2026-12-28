@@ -26,7 +26,9 @@ mod renderer {
     }
 }
 #[path = "../../renderer/src/gpu_compile.rs"]
-#[allow(dead_code, unused_imports)]
+// The renderer's native-only `dxil-pack` hooks name a feature this crate
+// does not have (#975).
+#[allow(dead_code, unused_imports, unexpected_cfgs)]
 mod gpu_compile;
 #[path = "../../renderer/src/streaming_surface.rs"]
 #[allow(dead_code)]

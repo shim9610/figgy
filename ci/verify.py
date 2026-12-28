@@ -775,6 +775,12 @@ def packages(allow_dirty, shard="all", layout=None):
                          "serde,test-internals,font-dashboard"]
             runs.append([*dashboard, "--test", "dashboard_font", "--", "--test-threads=1"])
             runs.append([*dashboard, "--lib", "--", "--test-threads=1", "dashboard_faces"])
+            # DX12 shader packs (#975), off by default: recording and HLSL
+            # for every figgy stage, and on Windows the byte-for-byte
+            # equality with the HLSL wgpu-hal writes.
+            runs.append(["cargo", "test", "--offline", "--locked", "-p", "figgy-renderer",
+                         "--no-fail-fast", "--features", "serde,test-internals,map,dxil-pack",
+                         "--lib", "--", "--test-threads=1", "--nocapture", "dxil_pack"])
         for args in runs:
             try:
                 run(args, cwd=extracted)

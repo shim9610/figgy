@@ -1176,6 +1176,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "figgy-dxil"
+version = "0.1.0"
+
+[[package]]
 name = "figgy-geo"
 version = "0.1.0"
 dependencies = [
@@ -1221,6 +1225,8 @@ dependencies = [
  "fontdb",
  "futures-channel",
  "js-sys",
+ "log",
+ "naga",
  "png",
  "read-fonts 0.47.0",
  "serde",
@@ -1233,6 +1239,7 @@ dependencies = [
  "wasm-bindgen-test",
  "web-sys",
  "wgpu",
+ "wgpu-hal",
  "winit",
 ]
 

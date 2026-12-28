@@ -124,6 +124,8 @@ pub(crate) fn shader_module(
     let result = device.create_shader_module(desc);
     #[cfg(all(test, not(target_arch = "wasm32")))]
     capture::shader(&result, &recorded_desc, started.elapsed());
+    #[cfg(all(feature = "dxil-pack", not(target_arch = "wasm32")))]
+    crate::dxil_pack::shader(&result, &desc);
     result
 }
 
@@ -135,6 +137,8 @@ pub(crate) fn bind_group_layout(
     let result = device.create_bind_group_layout(desc);
     #[cfg(all(test, not(target_arch = "wasm32")))]
     capture::bindings(&result, desc);
+    #[cfg(all(feature = "dxil-pack", not(target_arch = "wasm32")))]
+    crate::dxil_pack::bindings(&result, desc);
     result
 }
 
@@ -176,6 +180,8 @@ pub(crate) fn pipeline_layout(
     let result = device.create_pipeline_layout(desc);
     #[cfg(all(test, not(target_arch = "wasm32")))]
     capture::layout(&result, desc);
+    #[cfg(all(feature = "dxil-pack", not(target_arch = "wasm32")))]
+    crate::dxil_pack::layout(&result, desc);
     result
 }
 
@@ -200,6 +206,8 @@ pub(crate) fn compute_pipeline(
     let result = device.create_compute_pipeline(desc);
     #[cfg(all(test, not(target_arch = "wasm32")))]
     capture::compute(desc, started.elapsed());
+    #[cfg(all(feature = "dxil-pack", not(target_arch = "wasm32")))]
+    crate::dxil_pack::compute(desc);
     #[cfg(all(test, not(target_arch = "wasm32")))]
     capture::cache_use(desc.label, desc.cache.is_some());
     result
@@ -224,6 +232,8 @@ pub(crate) fn render_pipeline(
     let result = device.create_render_pipeline(desc);
     #[cfg(all(test, not(target_arch = "wasm32")))]
     capture::render(desc, started.elapsed());
+    #[cfg(all(feature = "dxil-pack", not(target_arch = "wasm32")))]
+    crate::dxil_pack::render(desc);
     #[cfg(all(test, not(target_arch = "wasm32")))]
     capture::cache_use(desc.label, desc.cache.is_some());
     result
