@@ -73,6 +73,9 @@ fn dxc_version(dxc: &Path) -> Result<String, String> {
     Ok(text.lines().next().unwrap_or("unknown").trim().to_owned())
 }
 
+/// A stage's index and its DXIL, or why DXC refused it.
+type Compiled = (usize, Result<Vec<u8>, String>);
+
 /// Compile one stage with DXC, or say why not.
 fn compile(
     dxc: &Path,
@@ -120,7 +123,7 @@ fn run(args: Args) -> Result<(), String> {
     let started = std::time::Instant::now();
     // Each worker takes the next stage and returns what it compiled; the
     // results meet only after the workers end.
-    let results: Vec<(usize, Result<Vec<u8>, String>)> = std::thread::scope(|scope| {
+    let results: Result<Vec<Compiled>, String> = std::thread::scope(|scope| {
         let workers: Vec<_> = (0..args.jobs.min(sources.stages.len()).max(1))
             .map(|_| {
                 scope.spawn(|| {
@@ -143,11 +146,13 @@ fn run(args: Args) -> Result<(), String> {
             }
         }
         Ok(results)
-    })?;
-    // The HLSL and DXIL files of every stage are in this one directory.
+    });
+    // The HLSL and DXIL files of every stage are in this one directory;
+    // it goes also when a worker failed.
     if let Err(e) = std::fs::remove_dir_all(&dir) {
         eprintln!("figgy-dxil: could not remove {}: {e}", dir.display());
     }
+    let results = results?;
     let mut blobs = Vec::with_capacity(results.len());
     let mut failed = 0;
     for (i, result) in results {

@@ -97,7 +97,9 @@ pub(crate) fn read_sources(bytes: &[u8]) -> Result<Sources, String> {
         ));
     }
     let count = r.u32()?;
-    let mut stages = Vec::with_capacity(count as usize);
+    // A record takes at least 25 bytes (key, kind, two lengths): a damaged
+    // count cannot reserve more than the file can hold.
+    let mut stages = Vec::with_capacity((count as usize).min((bytes.len() - r.at) / 25));
     for _ in 0..count {
         let key = <[u8; 16]>::try_from(r.take(16)?).map_err(|_| "the source file is truncated")?;
         let kind = match r.take(1)?.first() {
@@ -216,6 +218,12 @@ mod tests {
         let mut kind = file.clone();
         kind[8 + 4 + 10 + 10 + 4 + 7 + 4 + 16] = 9;
         assert!(read_sources(&kind).is_err());
+        // A damaged count fails as truncated, without reserving 4 G records.
+        let empty = sources(&[]);
+        let mut count = empty.clone();
+        let at = count.len() - 4;
+        count[at..].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(read_sources(&count).is_err());
     }
 
     /// The index is sorted by key, offsets are aligned and point at the
