@@ -22,26 +22,32 @@ use crate::config::{AxisScale, Config};
 
 /// The assembled surface module of a heatmap grid. The projection fragment
 /// is the layer a later 3D vector glyph reuses.
-pub const SURFACE_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
-    "data_render/common/transform.wgsl",
-    "data_render/common/style.wgsl",
-    set,
-    "data_render/common/projection.wgsl",
-    "data_render/common/sample_validity.wgsl",
-    "data_render/common/grid_pair.wgsl",
-    "data_render/common/column_lanes.wgsl",
-    "data_render/common/field_grid.wgsl",
-    field_polar,
-    "data_render/common/ramp.wgsl",
-    "data_render/common/field_paint.wgsl",
-    "data_render/common/material.wgsl",
-    "data_render/common/project_3d.wgsl",
-    "data_render/common/view_depth.wgsl",
-    "data_render/common/depth_cue.wgsl",
-    "data_render/surface_mesh/surface_params.wgsl",
-    "data_render/surface_mesh/surface_input_grid.wgsl",
-    "data_render/surface_mesh/surface_entry.wgsl",
-);
+pub const SURFACE_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
+    // Left out without `three_d` (#620).
+    if cfg!(feature = "three_d") {
+            crate::shader_assembly::assembled_by_set!(
+                "data_render/common/transform.wgsl",
+                "data_render/common/style.wgsl",
+                set,
+                "data_render/common/projection.wgsl",
+                "data_render/common/sample_validity.wgsl",
+                "data_render/common/grid_pair.wgsl",
+                "data_render/common/column_lanes.wgsl",
+                "data_render/common/field_grid.wgsl",
+                field_polar,
+                "data_render/common/ramp.wgsl",
+                "data_render/common/field_paint.wgsl",
+                "data_render/common/material.wgsl",
+                "data_render/common/project_3d.wgsl",
+                "data_render/common/view_depth.wgsl",
+                "data_render/common/depth_cue.wgsl",
+                "data_render/surface_mesh/surface_params.wgsl",
+                "data_render/surface_mesh/surface_input_grid.wgsl",
+                "data_render/surface_mesh/surface_entry.wgsl",
+            )
+        } else {
+            crate::shader_assembly::AssembledBySet::COMPILED_OUT
+        };
 /// The full assembly of [`SURFACE_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
@@ -52,27 +58,33 @@ pub const SURFACE_SHADER: crate::shader_assembly::Assembled = SURFACE_SHADER_BY_
 /// flat draw shares, and `surface_input_mesh.wgsl`, their placement through
 /// the camera) in place of the grid input. The input and the entry are
 /// separate layers, so other modules can reuse them.
-pub const TRI_SURFACE_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
-    "data_render/common/transform.wgsl",
-    "data_render/common/style.wgsl",
-    set,
-    "data_render/common/projection.wgsl",
-    "data_render/common/sample_validity.wgsl",
-    "data_render/common/grid_pair.wgsl",
-    "data_render/common/column_lanes.wgsl",
-    "data_render/common/field_grid.wgsl",
-    field_polar,
-    "data_render/common/ramp.wgsl",
-    "data_render/common/field_paint.wgsl",
-    "data_render/common/material.wgsl",
-    "data_render/common/project_3d.wgsl",
-    "data_render/common/view_depth.wgsl",
-    "data_render/common/depth_cue.wgsl",
-    "data_render/surface_mesh/surface_params.wgsl",
-    "data_render/tri_mesh/mesh_input.wgsl",
-    "data_render/surface_mesh/surface_input_mesh.wgsl",
-    "data_render/surface_mesh/surface_entry.wgsl",
-);
+pub const TRI_SURFACE_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
+    // Left out without `three_d` (#620).
+    if cfg!(feature = "three_d") {
+            crate::shader_assembly::assembled_by_set!(
+                "data_render/common/transform.wgsl",
+                "data_render/common/style.wgsl",
+                set,
+                "data_render/common/projection.wgsl",
+                "data_render/common/sample_validity.wgsl",
+                "data_render/common/grid_pair.wgsl",
+                "data_render/common/column_lanes.wgsl",
+                "data_render/common/field_grid.wgsl",
+                field_polar,
+                "data_render/common/ramp.wgsl",
+                "data_render/common/field_paint.wgsl",
+                "data_render/common/material.wgsl",
+                "data_render/common/project_3d.wgsl",
+                "data_render/common/view_depth.wgsl",
+                "data_render/common/depth_cue.wgsl",
+                "data_render/surface_mesh/surface_params.wgsl",
+                "data_render/tri_mesh/mesh_input.wgsl",
+                "data_render/surface_mesh/surface_input_mesh.wgsl",
+                "data_render/surface_mesh/surface_entry.wgsl",
+            )
+        } else {
+            crate::shader_assembly::AssembledBySet::COMPILED_OUT
+        };
 /// The full assembly of [`TRI_SURFACE_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]

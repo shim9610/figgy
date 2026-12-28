@@ -27,22 +27,28 @@
 use super::RenderPipelineSpec;
 
 /// The cartoon module.
-pub const CARTOON_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
-    "data_render/common/transform.wgsl",
-    "data_render/common/style.wgsl",
-    set,
-    "data_render/common/projection.wgsl",
-    "data_render/common/sample_validity.wgsl",
-    "data_render/common/ramp.wgsl",
-    "data_render/common/material.wgsl",
-    "data_render/common/project_3d.wgsl",
-    "data_render/common/view_depth.wgsl",
-    "data_render/common/depth_cue.wgsl",
-    "data_render/molecule/molecule_shared.wgsl",
-    "data_render/common/column_lanes.wgsl",
-    "data_render/cartoon/cartoon_input.wgsl",
-    "data_render/cartoon/cartoon_entry.wgsl",
-);
+pub const CARTOON_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
+    // Left out without `molecule` (#620).
+    if cfg!(feature = "molecule") {
+            crate::shader_assembly::assembled_by_set!(
+                "data_render/common/transform.wgsl",
+                "data_render/common/style.wgsl",
+                set,
+                "data_render/common/projection.wgsl",
+                "data_render/common/sample_validity.wgsl",
+                "data_render/common/ramp.wgsl",
+                "data_render/common/material.wgsl",
+                "data_render/common/project_3d.wgsl",
+                "data_render/common/view_depth.wgsl",
+                "data_render/common/depth_cue.wgsl",
+                "data_render/molecule/molecule_shared.wgsl",
+                "data_render/common/column_lanes.wgsl",
+                "data_render/cartoon/cartoon_input.wgsl",
+                "data_render/cartoon/cartoon_entry.wgsl",
+            )
+        } else {
+            crate::shader_assembly::AssembledBySet::COMPILED_OUT
+        };
 
 /// The full assembly of [`CARTOON_SHADER_BY_SET`].
 #[cfg(any(test, feature = "test-internals"))]

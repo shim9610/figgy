@@ -163,25 +163,31 @@ pub const VECTOR_PATH_SHADER: crate::shader_assembly::Assembled =
 /// (`common/project_3d.wgsl`, `vector/project_box3d.wgsl`) and the 3D ID
 /// pick entries after the entry. The glyph, the input and the entry are the
 /// point form's.
-pub const VECTOR_POINTS_3D_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
-    "data_render/common/transform.wgsl",
-    "data_render/common/style.wgsl",
-    set,
-    "data_render/common/projection.wgsl",
-    "data_render/common/sample_validity.wgsl",
-    "data_render/common/ramp.wgsl",
-    "data_render/common/grid_pair.wgsl",
-    "data_render/common/arrow.wgsl",
-    "data_render/common/project_3d.wgsl",
-    "data_render/common/view_depth.wgsl",
-    "data_render/common/depth_cue.wgsl",
-    "data_render/vector/project_box3d.wgsl",
-    "data_render/common/column_lanes.wgsl",
-    "data_render/vector/vector_input_common.wgsl",
-    "data_render/vector/vector_input_points.wgsl",
-    "data_render/vector/vector_entry.wgsl",
-    "data_render/vector/vector_entry_3d.wgsl",
-);
+pub const VECTOR_POINTS_3D_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
+    // Left out without `vector` or `three_d` (#620).
+    if cfg!(all(feature = "vector", feature = "three_d")) {
+            crate::shader_assembly::assembled_by_set!(
+                "data_render/common/transform.wgsl",
+                "data_render/common/style.wgsl",
+                set,
+                "data_render/common/projection.wgsl",
+                "data_render/common/sample_validity.wgsl",
+                "data_render/common/ramp.wgsl",
+                "data_render/common/grid_pair.wgsl",
+                "data_render/common/arrow.wgsl",
+                "data_render/common/project_3d.wgsl",
+                "data_render/common/view_depth.wgsl",
+                "data_render/common/depth_cue.wgsl",
+                "data_render/vector/project_box3d.wgsl",
+                "data_render/common/column_lanes.wgsl",
+                "data_render/vector/vector_input_common.wgsl",
+                "data_render/vector/vector_input_points.wgsl",
+                "data_render/vector/vector_entry.wgsl",
+                "data_render/vector/vector_entry_3d.wgsl",
+            )
+        } else {
+            crate::shader_assembly::AssembledBySet::COMPILED_OUT
+        };
 /// The full assembly of [`VECTOR_POINTS_3D_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]

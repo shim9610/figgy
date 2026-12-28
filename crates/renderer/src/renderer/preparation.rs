@@ -707,16 +707,24 @@ impl Renderer {
             #[cfg(feature = "radial")]
             PreparationFeature::Radial => p.radial.is_some(),
             PreparationFeature::Meshes => {
+                // A build leaves out the kinds of features it lacks (#620):
+                // the surfaces and 3D views need `three_d`, the grid floor
+                // contours `field`, the ternary regions `ternary`.
                 self.ink_mask_pipeline.is_some()
-                    // The grid floor contours are a field's (#620).
-                    && data_render::surface_mesh::SurfacePass::ALL.into_iter().all(|pass| {
-                        p.surface[pass as usize].is_some()
-                            || (pass.on_floor() && cfg!(not(feature = "field")))
-                    })
-                    && p.tri_surface.iter().all(Option::is_some)
-                    && p.view3d.iter().all(Option::is_some)
-                    && p.ternary_region.iter().all(Option::is_some)
-                    && p.ternary_region_scan.is_some()
+                    && data_render::surface_mesh::SurfacePass::ALL
+                        .into_iter()
+                        .all(|pass| {
+                            p.surface[pass as usize].is_some()
+                                || cfg!(not(feature = "three_d"))
+                                || (pass.on_floor() && cfg!(not(feature = "field")))
+                        })
+                    && (p.tri_surface.iter().all(Option::is_some) || cfg!(not(feature = "three_d")))
+                    && View3dPipeline::ALL
+                        .into_iter()
+                        .all(|kind| !kind.compiled() || p.view3d[kind as usize].is_some())
+                    && ((p.ternary_region.iter().all(Option::is_some)
+                        && p.ternary_region_scan.is_some())
+                        || cfg!(not(feature = "ternary")))
             }
         }
     }
