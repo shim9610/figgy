@@ -241,7 +241,7 @@ def native(args, kinds, report):
             print(f"\n== native {kind}, run {r + 1} of {args.runs}", flush=True)
             lines, memory = run_measured([str(exe), "zoom", "--samples", str(args.samples), "--type", kind,
                                           "--frames", str(args.frames), "--views", args.views]
-                                         + (["--threads", str(args.threads)] if args.threads else []))
+                                         + (["--threads", str(args.threads)] if args.threads is not None else []))
             threads = next((int(l.split(": ", 1)[1]) for l in lines if l.startswith("monotonic threads: ")), None)
             adapter = next((l.split(": ", 1)[1] for l in lines if l.startswith("adapter: ")), None)
             runs.append({"adapter": adapter, "threads": threads, "first": tagged(lines, "FIRST")[0], "views": tagged(lines, "ZOOM"),
