@@ -383,7 +383,10 @@ A host that also wants the bytes or pixels calls `export_png_blocking` or
 `export_rgba_blocking` instead. A host that embeds figgy in its own window adds a
 `wgpu = "30"` dependency and shares its device through `RendererDevice`; on
 Vulkan the bundle can also save and reload its
-[pipeline cache](crates/renderer/API.md#pipeline-cache-native).
+[pipeline cache](crates/renderer/API.md#pipeline-cache-native). On Windows,
+give wgpu DXC (its `static-dxc` feature or `dxcompiler.dll`): without it wgpu
+falls back to FXC, which compiles several times slower
+([Windows (DX12) shader compiler](crates/renderer/USAGE.md#windows-dx12-shader-compiler)).
 For your own data, replace the `x`/`y` vectors or implement
 [`ColumnSource`](crates/renderer/USAGE.md#columnsource--the-data-adapter-trait).
 

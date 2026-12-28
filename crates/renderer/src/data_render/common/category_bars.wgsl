@@ -382,7 +382,7 @@ fn category_wedge(resolved: ResolvedBarStyle, position: vec2<f32>, start: vec2<f
     var shares = vec2<f32>(0.0);
     for (var j = 0u; j < 2u; j = j + 1u) {
         let along = (slot_span - span) * 0.5 + f32(category_params.slot + j) * (thickness + gap) - f32(j) * gap;
-        shares[j] = low_d + along / slot_span * (high_d - low_d);
+        shares = select(shares, vec2<f32>(low_d + along / slot_span * (high_d - low_d)), vec2<bool>(j == 0u, j == 1u));
     }
     let full_slot = span >= slot_span;
     let from_d = select(shares.x, low_d, full_slot && category_params.slot == 0u);
@@ -633,7 +633,8 @@ fn category_bar(row: u32, resolved: ResolvedBarStyle) -> CategoryBar {
         let value = select(start, end, k == 1u);
         let cross = select(select(high, low, k == 2u), position, along);
         let px = category_px(data_to_ndc(tf, select(cross, value, horizontal), select(value, cross, horizontal)));
-        px4[k] = select(select(px.x, px.y, horizontal), select(px.y, px.x, horizontal), along);
+        let coordinate = select(select(px.x, px.y, horizontal), select(px.y, px.x, horizontal), along);
+        px4 = select(px4, vec4<f32>(coordinate), vec4<bool>(k == 0u, k == 1u, k == 2u, k == 3u));
     }
     let a = px4.x;
     let b = px4.y;

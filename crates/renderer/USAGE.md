@@ -148,6 +148,28 @@ load them in the next run ([pipeline cache](API.md#pipeline-cache-native)).
 the [budget contract](API.md#gpu-memory-accounting-and-budget-scope) lists its
 initial-pool behavior, tracked lifetime and exclusions.
 
+### Windows (DX12) shader compiler
+
+wgpu compiles shaders on DX12 with DXC when it can: with its `static-dxc`
+feature, or with `dxcompiler.dll` (1.8.2502 or later, from the
+[DirectXShaderCompiler releases](https://github.com/microsoft/DirectXShaderCompiler/releases))
+beside the executable or on the DLL search path. Without either it falls back
+to FXC, the old compiler, which draws the same charts but compiles several
+times slower: on a GitHub `windows-2025` runner the renderer's full pipeline
+set took 1,465 s with FXC against 352 s with DXC, and some field and box plot
+pipelines take 6 to 24 s each on first use
+([measurements](https://github.com/shim9610/figgy/blob/master/ci/shader-compilation.md#fxc-on-native-dx12-974)).
+The easiest choice is the feature in the host's own wgpu dependency,
+`wgpu = { version = "30", features = ["static-dxc"] }`; a host that ships the
+DLL can name it with `wgpu::Dx12Compiler::DynamicDxc` in its
+`InstanceDescriptor`'s `backend_options.dx12.shader_compiler`. The `helpers`
+feature's `Renderer::headless` reads `WGPU_DX12_COMPILER` (`dxc`,
+`staticdxc` or `fxc`) from the environment. The
+[pipeline cache](API.md#pipeline-cache-native) does nothing on DX12, so
+every run compiles again; prewarm the pipelines a host needs
+([constructor/prewarm table](API.md#construction-and-prewarming)) off the
+first frame.
+
 ### Standalone setup and drawing (winit + figgy)
 
 The following initialization/draw fragment belongs in a winit

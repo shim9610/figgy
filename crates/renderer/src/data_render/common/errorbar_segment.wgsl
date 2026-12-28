@@ -209,7 +209,8 @@ fn stem_end_ndc(t: Transform, g: ErrorBarSegment, at_a: bool, flags: u32) -> vec
     if (at_a) {
         // One `axis_baseline_ndc` call for either axis (#363).
         let axis = select(1u, 0u, (flags & ERRORBAR_HAS_X) != 0u);
-        ndc[axis] = axis_baseline_ndc(t, select(g.a.y, g.a.x, axis == 0u), axis);
+        let baseline = axis_baseline_ndc(t, select(g.a.y, g.a.x, axis == 0u), axis);
+        ndc = select(ndc, vec2<f32>(baseline), vec2<bool>(axis == 0u, axis == 1u));
     }
     return ndc;
 }

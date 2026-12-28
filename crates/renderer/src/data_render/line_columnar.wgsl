@@ -148,7 +148,7 @@ fn clip_solid_segment(first: vec2<f32>, second: vec2<f32>, pad: vec2<f32>) -> ma
             let outside = select(b, a, a_out);
             let t = (bound - inside[axis]) / (outside[axis] - inside[axis]);
             var intersection = inside + (outside - inside) * t;
-            intersection[axis] = bound;
+            intersection = select(intersection, vec2<f32>(bound), vec2<bool>(axis == 0u, axis == 1u));
             if (a_out) { a = intersection; } else { b = intersection; }
         }
     }

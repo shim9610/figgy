@@ -672,6 +672,7 @@ pub const MODULES: &[(&str, Assembled)] = &[
         crate::data_render::FIELD_EMIT_SHADER_BY_SET.mercator,
     ),
     ("tri_mesh", crate::data_render::tri_mesh::TRI_MESH_SHADER),
+    #[cfg(feature = "polygon")]
     ("polygon", crate::data_render::polygon::POLYGON_SHADER),
     #[cfg(feature = "hierarchy")]
     (
@@ -723,14 +724,17 @@ pub const MODULES: &[(&str, Assembled)] = &[
     ),
     ("radial", crate::radial::RADIAL_SHADER),
     ("radial_pick", crate::radial::RADIAL_PICK_SHADER),
+    #[cfg(feature = "vector")]
     (
         "vector_points",
         crate::data_render::vector::VECTOR_POINTS_SHADER,
     ),
+    #[cfg(feature = "vector")]
     (
         "vector_grid",
         crate::data_render::vector::VECTOR_GRID_SHADER,
     ),
+    #[cfg(feature = "vector")]
     (
         "vector_path",
         crate::data_render::vector::VECTOR_PATH_SHADER,
@@ -882,10 +886,12 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         "tri_surface",
         crate::data_render::surface_mesh::TRI_SURFACE_SHADER_BY_SET,
     ),
+    #[cfg(feature = "ternary")]
     (
         "ternary_region",
         crate::data_render::ternary_region::TERNARY_REGION_SHADER_BY_SET,
     ),
+    #[cfg(feature = "polygon")]
     (
         "polygon",
         crate::data_render::polygon::POLYGON_SHADER_BY_SET,
@@ -916,14 +922,17 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         "contour_label",
         crate::gpu_contour::CONTOUR_LABEL_SHADER_BY_SET,
     ),
+    #[cfg(feature = "vector")]
     (
         "vector_points",
         crate::data_render::vector::VECTOR_POINTS_SHADER_BY_SET,
     ),
+    #[cfg(feature = "vector")]
     (
         "vector_grid",
         crate::data_render::vector::VECTOR_GRID_SHADER_BY_SET,
     ),
+    #[cfg(feature = "vector")]
     (
         "vector_path",
         crate::data_render::vector::VECTOR_PATH_SHADER_BY_SET,
@@ -1030,7 +1039,7 @@ pub(crate) fn every_assembly() -> Vec<(&'static str, Assembled)> {
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests {
+pub(crate) mod tests {
     use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
 
     use super::every_assembly;
@@ -1667,6 +1676,109 @@ mod tests {
                 "{entry}"
             );
         }
+    }
+
+    /// Every store in `source` that writes a vector component or a matrix
+    /// column through a run-time index, as `v[i] = x` (#974), each as
+    /// "function: type". FXC, wgpu's default DX12 compiler, cannot address
+    /// such a store: inside a loop it fails with X3511 (forced to unroll),
+    /// elsewhere with X3500 (not an l-value). DXC, naga's other backends
+    /// and every browser accept it, so no GPU test sees it; this scan of
+    /// naga's IR does. Write the whole vector instead (`select` on the
+    /// index), as the checklist of SHADER_COMMON.md describes.
+    pub(crate) fn fxc_unaddressable_stores(name: &str, source: &str) -> Vec<String> {
+        use wgpu::naga::{Expression, Statement, TypeInner};
+        let module = parse(name, source);
+        let info = Validator::new(ValidationFlags::all(), Capabilities::all())
+            .validate(&module)
+            .unwrap_or_else(|error| panic!("{name}: {}", error.emit_to_string(source)));
+        fn stores(block: &wgpu::naga::Block, out: &mut Vec<wgpu::naga::Handle<Expression>>) {
+            for statement in block.iter() {
+                match statement {
+                    Statement::Store { pointer, .. } => out.push(*pointer),
+                    Statement::Block(inner) => stores(inner, out),
+                    Statement::If { accept, reject, .. } => {
+                        stores(accept, out);
+                        stores(reject, out);
+                    }
+                    Statement::Loop {
+                        body, continuing, ..
+                    } => {
+                        stores(body, out);
+                        stores(continuing, out);
+                    }
+                    Statement::Switch { cases, .. } => {
+                        for case in cases {
+                            stores(&case.body, out);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let functions = module
+            .functions
+            .iter()
+            .map(|(handle, f)| (f, &info[handle]))
+            .chain(
+                module
+                    .entry_points
+                    .iter()
+                    .enumerate()
+                    .map(|(i, e)| (&e.function, info.get_entry_point(i))),
+            );
+        let mut found = Vec::new();
+        for (function, types) in functions {
+            let mut pointers = Vec::new();
+            stores(&function.body, &mut pointers);
+            for pointer in pointers {
+                // Walk the pointer's access chain to its root.
+                let mut at = pointer;
+                loop {
+                    let base = match function.expressions[at] {
+                        Expression::Access { base, .. } => {
+                            let target = types[base].ty.inner_with(&module.types);
+                            let indexed = match *target {
+                                TypeInner::Pointer { base: pointee, .. } => {
+                                    &module.types[pointee].inner
+                                }
+                                ref other => other,
+                            };
+                            if matches!(
+                                indexed,
+                                TypeInner::Vector { .. }
+                                    | TypeInner::Matrix { .. }
+                                    | TypeInner::ValuePointer { size: Some(_), .. }
+                            ) {
+                                found.push(format!(
+                                    "{}: {:?}",
+                                    function.name.as_deref().unwrap_or("?"),
+                                    indexed
+                                ));
+                            }
+                            base
+                        }
+                        Expression::AccessIndex { base, .. } => base,
+                        _ => break,
+                    };
+                    at = base;
+                }
+            }
+        }
+        found
+    }
+
+    /// No assembled module writes a vector component or a matrix column
+    /// through a run-time index, which FXC cannot compile (#974).
+    #[test]
+    fn no_assembly_stores_through_a_run_time_vector_index() {
+        let mut found = Vec::new();
+        for (name, assembled) in &every_assembly() {
+            for store in fxc_unaddressable_stores(name, &assembled.source()) {
+                found.push(format!("{name}: {store}"));
+            }
+        }
+        assert!(found.is_empty(), "{found:#?}");
     }
 
     /// A function's or entry point's body, by name.

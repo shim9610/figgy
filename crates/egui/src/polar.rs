@@ -288,11 +288,13 @@ impl PolarPlot {
         let mut plot_ui = PolarPlotUi {
             items: Vec::new(),
             marks: Vec::new(),
+            edit: None,
         };
         let inner = build(&mut plot_ui);
         let mut options = self.options;
         options.polar = true;
-        let mut kind = General::new(plot_ui.items, plot_ui.marks, Some(self.polar));
+        let mut kind =
+            General::new(plot_ui.items, plot_ui.marks, Some(self.polar)).with_edit(plot_ui.edit);
         shell::show(ui, self.id.resolve(ui), &options, &mut kind, inner)
     }
 }
@@ -302,7 +304,11 @@ impl PolarPlot {
 pub struct PolarPlotUi<'a> {
     items: Vec<Item<'a>>,
     marks: Vec<Mark<'a>>,
+    /// The host's edit of the document (`configure`).
+    edit: Option<crate::options::Edit<'a, renderer::Config>>,
 }
+
+crate::options::ui_configure!(PolarPlotUi, renderer::Config, "document");
 
 impl<'a> PolarPlotUi<'a> {
     /// Adds a line: x is the angle, y the radius.
@@ -461,11 +467,13 @@ impl RadarChart {
         let mut radar = RadarUi {
             items: Vec::new(),
             marks: Vec::new(),
+            edit: None,
         };
         let inner = build(&mut radar);
         let mut options = self.options;
         options.polar = true;
-        let mut kind = General::new(radar.items, radar.marks, Some(self.polar));
+        let mut kind =
+            General::new(radar.items, radar.marks, Some(self.polar)).with_edit(radar.edit);
         shell::show(ui, self.id.resolve(ui), &options, &mut kind, inner)
     }
 }
@@ -474,7 +482,11 @@ impl RadarChart {
 pub struct RadarUi<'a> {
     items: Vec<Item<'a>>,
     marks: Vec<Mark<'a>>,
+    /// The host's edit of the document (`configure`).
+    edit: Option<crate::options::Edit<'a, renderer::Config>>,
 }
+
+crate::options::ui_configure!(RadarUi, renderer::Config, "document");
 
 impl<'a> RadarUi<'a> {
     /// Adds a polygon.

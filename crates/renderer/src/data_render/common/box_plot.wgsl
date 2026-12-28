@@ -228,7 +228,7 @@ fn box_slot(position: vec2<f32>, at: vec2<f32>, resolved: ResolvedBarStyle) -> B
     for (var k = 0u; k < 2u; k = k + 1u) {
         let edge = category_slot_edge(position, select(-1.0, 1.0, k == 1u));
         let px = category_px(data_to_ndc(tf, select(edge, at, horizontal), select(at, edge, horizontal)));
-        slot[k] = select(px.x, px.y, horizontal);
+        slot = select(slot, vec2<f32>(select(px.x, px.y, horizontal)), vec2<bool>(k == 0u, k == 1u));
     }
     let slot_a = slot.x;
     let slot_b = slot.y;

@@ -271,11 +271,14 @@ impl Plot3D {
         let mut plot = Plot3DUi {
             items: Vec::new(),
             marks: Vec::new(),
+            edit: None,
         };
         let inner = build(&mut plot);
         let mut options = self.options;
         options.three_d = true;
-        let mut kind = General::new(plot.items, plot.marks, None).with_view_3d(self.view);
+        let mut kind = General::new(plot.items, plot.marks, None)
+            .with_edit(plot.edit)
+            .with_view_3d(self.view);
         shell::show(ui, self.id.resolve(ui), &options, &mut kind, inner)
     }
 }
@@ -284,7 +287,11 @@ impl Plot3D {
 pub struct Plot3DUi<'a> {
     items: Vec<Item<'a>>,
     marks: Vec<Mark<'a>>,
+    /// The host's edit of the document (`configure`).
+    edit: Option<crate::options::Edit<'a, renderer::Config>>,
 }
+
+crate::options::ui_configure!(Plot3DUi, renderer::Config, "document");
 
 impl<'a> Plot3DUi<'a> {
     /// Adds a surface.
@@ -323,6 +330,8 @@ impl<'a> Plot3DUi<'a> {
 /// map. The plot fits x, y and z with a 5 % margin on each, so the
 /// surface's peak stays off the box's lid.
 pub struct Surface<'a> {
+    /// The host's edit of the item's series (`configure`).
+    pub(crate) edit: Option<crate::options::Edit<'a, renderer::SeriesConfig>>,
     pub(crate) name: String,
     pub(crate) id: Option<egui::Id>,
     x: Column<'a>,
@@ -356,6 +365,7 @@ impl<'a> Surface<'a> {
         C: Into<PlotColumn<'a>>,
     {
         Self {
+            edit: None,
             name: name.into(),
             id: None,
             x: lend(x),
@@ -456,6 +466,8 @@ impl<'a> Surface<'a> {
 
 /// A line through the points `(x[i], y[i], z[i])`.
 pub struct Line3D<'a> {
+    /// The host's edit of the item's series (`configure`).
+    pub(crate) edit: Option<crate::options::Edit<'a, renderer::SeriesConfig>>,
     pub(crate) name: String,
     pub(crate) id: Option<egui::Id>,
     x: Column<'a>,
@@ -480,6 +492,7 @@ impl<'a> Line3D<'a> {
         Z: Into<PlotColumn<'a>>,
     {
         Self {
+            edit: None,
             name: name.into(),
             id: None,
             x: lend(x),
@@ -552,6 +565,8 @@ impl<'a> Line3D<'a> {
 
 /// Markers at the points `(x[i], y[i], z[i])`.
 pub struct Points3D<'a> {
+    /// The host's edit of the item's series (`configure`).
+    pub(crate) edit: Option<crate::options::Edit<'a, renderer::SeriesConfig>>,
     pub(crate) name: String,
     pub(crate) id: Option<egui::Id>,
     x: Column<'a>,
@@ -579,6 +594,7 @@ impl<'a> Points3D<'a> {
         Z: Into<PlotColumn<'a>>,
     {
         Self {
+            edit: None,
             name: name.into(),
             id: None,
             x: lend(x),
