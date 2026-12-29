@@ -230,6 +230,10 @@ pub(crate) struct MapCache {
     /// The cells of the tile being baked, reused (#699 phase 5): sized by
     /// one tile's labels.
     label_cells: Vec<u32>,
+    /// The blit the frames and layers prepared next draw offscreen with, on
+    /// a browser that refuses viewports past the attachment (#987); set by
+    /// the renderer before each prepare, `None` where it paints directly.
+    pub(crate) offscreen: Option<crate::renderer::OffscreenBlit>,
 }
 
 /// What a frame is built from besides the tiles: the document, the logical
@@ -258,6 +262,7 @@ impl MapCache {
                 pipelines.sample_count,
             ),
             label_cells: Vec::new(),
+            offscreen: None,
         }
     }
 
@@ -315,11 +320,21 @@ impl MapCache {
             && key.guides == guides
             && key.fonts == fonts
             && frame.pending.is_empty()
+            // A frame drawn directly before the renderer began to draw
+            // offscreen is drawn again (#987).
+            && (self.offscreen.is_none() || frame.offscreen.is_some())
         {
             return Ok(Arc::clone(frame));
         }
-        let frame =
-            Arc::new(self.build(arena, chart, config, source, size, scale, stretch, guides)?);
+        let mut frame = self.build(arena, chart, config, source, size, scale, stretch, guides)?;
+        // On a browser that refuses viewports past the attachment, the
+        // frame is drawn once here, as a draw at the target's corner draws
+        // it, and a draw pastes the part on the host's target (#987).
+        if let Some(blit) = &self.offscreen {
+            self.admit_offscreen(frame.size)?;
+            frame.offscreen = Some(frame.draw_offscreen(blit)?);
+        }
+        let frame = Arc::new(frame);
         self.cached = Some((
             FrameKey {
                 config: config.clone(),
@@ -554,6 +569,7 @@ impl MapCache {
             _styles: styles,
             _arena: arena_buffer,
             _live: live,
+            offscreen: None,
         })
     }
 
@@ -639,6 +655,20 @@ impl MapCache {
                 }
             }
             break;
+        }
+        Ok(())
+    }
+
+    /// Refuse a frame of `physical` pixels drawn offscreen (#987) past the
+    /// memory budget.
+    fn admit_offscreen(&self, physical: (u32, u32)) -> crate::Result<()> {
+        let ledger = self.gpu.ledger();
+        let needed = ledger
+            .total_bytes()
+            .saturating_add(crate::renderer::DrawnOffscreen::bytes(physical));
+        let limit = ledger.budget_limit();
+        if needed > limit {
+            return Err(MapError::Budget { needed, limit }.into());
         }
         Ok(())
     }

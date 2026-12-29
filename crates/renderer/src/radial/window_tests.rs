@@ -490,3 +490,115 @@ fn a_windowed_annotation_layer_answers_across_the_chart() {
         }
     }
 }
+
+/// The image of `frame` and its annotation layer drawn into `target` with
+/// the chart's area at the target's corner, by the target's own offset.
+fn drawn_to(
+    r: &RadialCache,
+    frame: &RadialFrame,
+    layer: &crate::annotation::BoundedAnnotationFrame,
+    target: crate::PaintTarget,
+) -> Vec<u8> {
+    let area = Rect {
+        x: 0,
+        y: 0,
+        width: frame.size().0,
+        height: frame.size().1,
+    };
+    r.render_rgba_blocking(target.size(), CLEAR, |pass| {
+        frame.draw_to(pass, target, area).unwrap();
+        layer.draw_overlay_to(pass, target, area).unwrap();
+    })
+    .unwrap()
+    .rgba
+}
+
+/// On a browser that refuses viewports past the attachment (#987), a frame
+/// and its annotation layer are drawn offscreen at their prepare, and a
+/// draw pastes the part on the target: the chart keeps its place and size
+/// and is cut by the target and the clip, as the direct draw is (rule 11),
+/// within the rounding of one 8-bit store (both blend premultiplied). The
+/// placements are at even offsets, where the GPU pairs pixels for
+/// derivatives as the direct draw does; an odd one moves antialiasing only
+/// (`an_offscreen_chart_is_cut_where_the_target_cuts_it`). A window of the
+/// chart is drawn offscreen at its own size, and a frame drawn directly
+/// before the renderer began to draw offscreen is drawn again.
+#[test]
+fn an_offscreen_radial_frame_is_cut_where_the_target_cuts_it() {
+    let mut r = cache(None);
+    let c = chart();
+    let device = r.gpu.device().clone();
+    let blit =
+        crate::renderer::OffscreenBlit::new(&device, None, wgpu::TextureFormat::Rgba8Unorm, 1);
+    let clip = Rect {
+        x: 30,
+        y: 20,
+        width: 200,
+        height: 150,
+    };
+    for scale in [1.0, 2.0] {
+        let (w, h) = (
+            (SIZE.0 as f32 * scale) as u32,
+            (SIZE.1 as f32 * scale) as u32,
+        );
+        let placements = [
+            crate::PaintTarget::new((w, h)),
+            crate::PaintTarget::new((w, h)).with_offset([-40, -26]),
+            crate::PaintTarget::new((w, h)).with_offset([60, 30]),
+            crate::PaintTarget::new((w - 100, h - 60)).with_offset([-16, 10]),
+            crate::PaintTarget::new((w, h))
+                .with_offset([-16, 10])
+                .with_clip(clip),
+        ];
+        r.offscreen = None;
+        let frame = r.prepare(&c, SIZE, scale).unwrap();
+        let layer = r.prepare_annotations(&c, SIZE, scale).unwrap();
+        assert!(!frame.drawn_offscreen() && !layer.drawn_offscreen());
+        let direct: Vec<Vec<u8>> = placements
+            .iter()
+            .map(|&t| drawn_to(&r, &frame, &layer, t))
+            .collect();
+        r.offscreen = Some(blit.clone());
+        let frame = r.prepare(&c, SIZE, scale).unwrap();
+        let layer = r.prepare_annotations(&c, SIZE, scale).unwrap();
+        assert!(
+            frame.drawn_offscreen(),
+            "{scale}x: the frame is drawn again"
+        );
+        assert!(
+            layer.drawn_offscreen(),
+            "{scale}x: the layer is drawn again"
+        );
+        for (k, (&target, want)) in placements.iter().zip(&direct).enumerate() {
+            let got = drawn_to(&r, &frame, &layer, target);
+            let worst = got
+                .iter()
+                .zip(want)
+                .map(|(a, b)| a.abs_diff(*b))
+                .max()
+                .unwrap();
+            assert!(worst <= 1, "{scale}x placement {k}: {worst} levels");
+            let ink = want.chunks_exact(4).filter(|p| *p != CLEAR_RGBA8).count();
+            assert!(ink > 1000, "{scale}x placement {k}: {ink} pixels of ink");
+        }
+        // A window is drawn offscreen at its own size, and pasted where
+        // the direct draw of the window puts it.
+        let window = Rect {
+            x: 64,
+            y: 32,
+            width: 128,
+            height: 96,
+        };
+        r.offscreen = None;
+        let want = windowed(&mut r, &c, scale, window);
+        r.offscreen = Some(blit.clone());
+        let got = windowed(&mut r, &c, scale, window);
+        let worst = got
+            .iter()
+            .zip(&want)
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap();
+        assert!(worst <= 1, "{scale}x window: {worst} levels");
+    }
+}

@@ -46,6 +46,8 @@ pub(crate) use composite::DataSteps;
 #[cfg(feature = "test-internals")]
 pub use composite::draw_chart_panel_columnar;
 mod frame;
+#[cfg(any(feature = "radial", feature = "map"))]
+pub(crate) use frame::offscreen::{DrawnOffscreen, OffscreenBlit};
 pub(crate) use frame::series_panel_index;
 pub use frame::*;
 mod prepare;
