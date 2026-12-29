@@ -496,6 +496,8 @@ impl Renderer {
         // into is refused there, not here (#512, #572).
         self.surface_format = surface_format;
         self.target_sample_count = target_sample_count;
+        // The composite's set (#986) is compiled against the old format.
+        self.composite_pipelines = None;
         self.target_pipeline_generation = target_pipeline_generation;
         Ok(true)
     }

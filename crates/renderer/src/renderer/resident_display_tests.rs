@@ -2501,3 +2501,163 @@ fn four_pass_compile_cost() {
         pick.as_secs_f64() * 1e3,
     );
 }
+
+/// Each scene of [`four_pass_scenes`] on `r`, at 1x and 2x, painted into a
+/// target at `r`'s own sample count: what a host that draws at that count
+/// shows.
+fn host_images(r: &mut Renderer) -> Vec<(&'static str, u32, Vec<u8>)> {
+    four_pass_columns(r);
+    let samples = r.target_sample_count;
+    let mut out = Vec::new();
+    for scene in four_pass_scenes() {
+        for scale in [1, 2] {
+            let (frame, _view, size) = four_pass_frame(r, &scene, scale);
+            assert!(
+                frame
+                    .items
+                    .iter()
+                    .all(|item| item.resident_display.is_some()),
+                "{}: every panel has a display",
+                scene.name
+            );
+            out.push((scene.name, scale, try_paint(r, &frame, samples, size).unwrap()));
+        }
+    }
+    out
+}
+
+/// Hold the images of a 1-sample host (`one`) to a 4x host's (`four`) of
+/// the same scenes: the data is composited at the same count, so they
+/// differ only by the premultiplied rounding of the blit, the picked
+/// highlights and value labels the host's pass draws (none in these
+/// scenes), and nowhere along an edge.
+fn assert_hosts_agree(one: &[(&'static str, u32, Vec<u8>)], four: &[(&'static str, u32, Vec<u8>)]) {
+    assert_eq!(one.len(), four.len());
+    for ((name, scale, a), (_, _, b)) in one.iter().zip(four) {
+        let (mean, p999, max, above) = pixel_differences(a, b);
+        eprintln!("{name} {scale}x: mean {mean:.4} p99.9 {p999} max {max} >1: {above}");
+        assert!(
+            p999 <= 2 && mean <= 0.05,
+            "{name} {scale}x: a 1-sample host differs from a 4x host (mean {mean:.4}, p99.9 {p999}, max {max})"
+        );
+    }
+}
+
+// A host that draws into a 1-sample pass (`Renderer::try_new`, egui_figure)
+// gets its panels' data composited at the device's preferred count, as a
+// window does (#986): its image matches a 4x host's at 1x and 2x. Before
+// the fix the composite followed the target's single sample and every
+// steep edge was stair-stepped, tens of levels from the 4x image.
+#[test]
+fn a_one_sample_host_composites_its_data_at_the_preferred_count() {
+    let _fonts = font_lock();
+    let mut one = plain_renderer(1);
+    assert_eq!(one.target_sample_count, 1);
+    let preferred = super::device::preferred_msaa_sample_count(one.caps, one.surface_format);
+    assert!(preferred > 1, "the test device multisamples this format");
+    let one_images = host_images(&mut one);
+    assert!(
+        !one.resident_displays.is_empty()
+            && one
+                .resident_displays
+                .iter()
+                .all(|display| display.sample_count == preferred && display.msaa.is_some()),
+        "every display was composited at {preferred} samples"
+    );
+    assert!(
+        one.composite_pipelines
+            .as_ref()
+            .is_some_and(|set| set.sample_count == preferred),
+        "the composite has its own set at the preferred count"
+    );
+    let mut four = plain_renderer(4);
+    let four_images = host_images(&mut four);
+    assert!(
+        four.composite_pipelines.is_none(),
+        "a multisampled target composites with its own set"
+    );
+    assert_hosts_agree(&one_images, &four_images);
+}
+
+// On a device that draws four 1-sample passes (an Apple GPU), a 1-sample
+// host's flat panels take the four passes too (#986), with the frame's own
+// one-sample layers, and stand in for a 4x host's image.
+#[test]
+fn a_one_sample_host_takes_the_four_passes() {
+    let _fonts = font_lock();
+    let mut one = four_pass_renderer(1);
+    assert!(one.caps.four_pass, "the test device draws four passes");
+    let one_images = host_images(&mut one);
+    assert!(
+        !one.resident_displays.is_empty()
+            && one.resident_displays.iter().all(|display| display.four_pass),
+        "every display was drawn in four passes"
+    );
+    let mut four = four_pass_renderer(4);
+    let four_images = host_images(&mut four);
+    assert_hosts_agree(&one_images, &four_images);
+}
+
+// A pick on a 1-sample host reads masks drawn as its composite is (#986):
+// the same owners as a 4x host's masks, texel for texel but for the
+// threshold fringe the four-pass masks already allow.
+#[test]
+fn a_one_sample_host_inks_its_masks_as_a_4x_host() {
+    let _fonts = font_lock();
+    for (label, mut one, mut four) in [
+        ("plain", plain_renderer(1), plain_renderer(4)),
+        ("four pass", four_pass_renderer(1), four_pass_renderer(4)),
+    ] {
+        let one_masks = four_pass_masks(&mut one);
+        let four_masks = four_pass_masks(&mut four);
+        let scenes = four_pass_scenes();
+        for (k, (a, b)) in one_masks.iter().zip(&four_masks).enumerate() {
+            let name = scenes[k / 2].name;
+            let inked = b.iter().filter(|&&slot| slot != 0).count();
+            let differing = a.iter().zip(b).filter(|(a, b)| a != b).count();
+            eprintln!(
+                "{label} {name} {}x: {differing} of {inked} inked texels differ",
+                1 + k % 2
+            );
+            assert!(inked > 0, "{name}: the scene inks its mask");
+            assert!(
+                differing * 100 <= inked,
+                "{label} {name} {}x: {differing} of {inked} inked texels differ",
+                1 + k % 2
+            );
+        }
+    }
+}
+
+// A 1-sample host's display keeps the resident display's invalidation
+// (#986): an unchanged repaint draws nothing again, a data edit draws it
+// again, and the edited image still matches a 4x host's.
+#[test]
+fn a_one_sample_display_is_drawn_again_exactly_when_its_data_changes() {
+    let _fonts = font_lock();
+    let edited = |r: &mut Renderer| {
+        four_pass_columns(r);
+        let scene = four_pass_scenes().into_iter().next().unwrap();
+        let (_frame, mut view, size, id) = four_pass_chart_frame(r, &scene, 1);
+        let drawn = r.resident_display_serial(&view);
+        assert!(drawn.is_some());
+        for _ in 0..2 {
+            let _ = prepare(r, id, &mut view);
+            assert_eq!(r.resident_display_serial(&view), drawn, "a repaint drew again");
+        }
+        let mut series = r.chart(id).unwrap().series().to_vec();
+        series[0] = series[0]
+            .clone()
+            .color(Color::from_rgb8(200, 30, 30))
+            .width(3.0);
+        r.chart_mut(id).unwrap().set_series(series).unwrap();
+        let frame = prepare(r, id, &mut view);
+        assert_ne!(r.resident_display_serial(&view), drawn, "an edit drew again");
+        let samples = r.target_sample_count;
+        try_paint(r, &frame, samples, size).unwrap()
+    };
+    let one = edited(&mut plain_renderer(1));
+    let four = edited(&mut plain_renderer(4));
+    let (mean, p999, max, _) = pixel_differences(&one, &four);
+    assert!(p999 <= 2 && mean <= 0.05, "{mean} {p999} {max}");
+}

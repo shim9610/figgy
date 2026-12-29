@@ -150,6 +150,10 @@ pub(super) struct PrepareContext<'a> {
     /// The four 1-sample passes' pipelines (#978), created by the first
     /// panel drawn that way; always `None` on a device that does not.
     pub(super) four_pass: &'a mut Option<super::frame::FourPass>,
+    /// The pipelines at [`Self::composite_sample_count`] when it differs
+    /// from the target's (#986), created by the first panel drawn with
+    /// them.
+    pub(super) composite_pipelines: &'a mut Option<TargetPipelines>,
     /// The hexagonal lattice check's pipeline (#692), created by the first
     /// hexagonal grid prepared.
     pub(super) hex_lattice_pipeline: &'a mut Option<data_render::hex_lattice::HexLatticePipeline>,
@@ -450,17 +454,25 @@ impl PrepareContext<'_> {
             let (w, h) = probe.size;
             let view_id = Arc::as_ptr(&item.view.content_revision) as usize;
             let four_pass = self.four_pass_panel(&probe);
+            let separate = self.separate_composite_panel(&probe);
             let slot = self
                 .resident_displays
                 .iter()
                 .position(|display| display.view.as_ptr() as usize == view_id);
             let current = self.current_display(slot, &probe, four_pass);
             // A panel drawn in four passes draws them with its one-sample
-            // layers, built for it because its display was not current.
-            let single = singles.get(index).and_then(Option::as_ref);
-            if four_pass && current.is_none() && single.is_none() {
+            // layers, and a panel composited at another count than the
+            // target's (#986) with its layers at that count, built for it
+            // because its display was not current. On a 1-sample target the
+            // frame's own layers are the four passes' one-sample layers.
+            let single = singles
+                .get(index)
+                .and_then(Option::as_ref)
+                .or_else(|| (four_pass && self.target_sample_count == 1).then_some(&*item));
+            if (four_pass || separate) && current.is_none() && single.is_none() {
                 continue;
             }
+            let composite_samples = self.composite_sample_count();
             let index = match current {
                 Some(i) => i,
                 None => {
@@ -477,7 +489,7 @@ impl PrepareContext<'_> {
                         display.texture.width() == w
                             && display.texture.height() == h
                             && display.format == self.surface_format
-                            && display.sample_count == self.target_sample_count
+                            && display.sample_count == composite_samples
                             && display.four_pass == four_pass
                             && display.depth.is_some() == probe.needs_depth_stencil()
                             && display.depth_sampled == probe.lighting.is_some()
@@ -529,8 +541,16 @@ impl PrepareContext<'_> {
                         .depth
                         .as_ref()
                         .map(|texture| texture.create_view(&Default::default()));
+                    if four_pass && self.four_pass.is_none() {
+                        // A 1-sample target draws the four passes with the
+                        // frame's layers; only their average is needed.
+                        let four = self.four_pass_set();
+                        *self.four_pass = Some(four);
+                    }
+                    let display = &self.resident_displays[i];
+                    let passes = display.msaa.as_ref().filter(|_| four_pass);
                     if let (Some(single), Some(four), Some(passes)) =
-                        (single, self.four_pass.as_ref(), display.msaa.as_ref())
+                        (single, self.four_pass.as_ref(), passes)
                     {
                         // Four one-sample passes, averaged into the display.
                         let series_list: Vec<_> =
@@ -553,16 +573,22 @@ impl PrepareContext<'_> {
                         );
                         i
                     } else {
+                        // A separate composite (#986) draws its own layers
+                        // with the set at its count, lighting included.
+                        let (drawn, set) = match single.filter(|_| separate) {
+                            Some(single) => (single, self.composite_pipelines.as_ref()),
+                            None => (&*item, Some(&*self.pipelines)),
+                        };
                         let series_list: Vec<_> =
-                            item.series.iter().map(PreparedSeries::layers).collect();
-                        let own = item.own_piece_layers();
+                            drawn.series.iter().map(PreparedSeries::layers).collect();
+                        let own = drawn.own_piece_layers();
                         // A 3D panel with outlines or ambient occlusion (#564):
                         // its lighting pass follows the series and resolves.
                         let lighting = display
                             .key
                             .lighting
                             .as_ref()
-                            .zip(self.pipelines.lighting.as_ref())
+                            .zip(set.and_then(|set| set.lighting.as_ref()))
                             .zip(display.depth.as_ref());
                         draw_panel_composite(
                             encoder,
@@ -754,11 +780,23 @@ impl PrepareContext<'_> {
                     wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
                 );
                 // A panel the screen draws in four passes (#978) inks as
-                // they draw it, with its one-sample layers.
-                let single = singles.get(position).and_then(Option::as_ref).filter(|_| {
-                    input.chart_config.draw_style.is_precise() && self.four_pass_panel(&probe)
-                });
-                let passes = single.map(|_| {
+                // they draw it, with its one-sample layers (the frame's own
+                // on a 1-sample target), and a panel composited at another
+                // count than the target's (#986) with its layers at that
+                // count, so the mask covers what the screen shows.
+                let precise = input.chart_config.draw_style.is_precise();
+                let four_pass = precise && self.four_pass_panel(&probe);
+                let separate = precise && self.separate_composite_panel(&probe);
+                let single = singles
+                    .get(position)
+                    .and_then(Option::as_ref)
+                    .filter(|_| four_pass || separate)
+                    .or_else(|| (four_pass && self.target_sample_count == 1).then_some(item));
+                if four_pass && single.is_some() && self.four_pass.is_none() {
+                    let four = self.four_pass_set();
+                    *self.four_pass = Some(four);
+                }
+                let passes = single.filter(|_| four_pass).map(|_| {
                     super::frame::passes_texture(
                         self.device,
                         self.gpu_ledger,
@@ -766,23 +804,22 @@ impl PrepareContext<'_> {
                         self.surface_format,
                     )
                 });
-                let msaa = (self.target_sample_count > 1 && single.is_none()).then(|| {
+                let samples = if separate && single.is_some() {
+                    self.composite_sample_count()
+                } else {
+                    self.target_sample_count
+                };
+                let msaa = (samples > 1 && passes.is_none()).then(|| {
                     self.panel_texture(
                         "panel ink layer",
                         (w, h),
-                        self.target_sample_count,
+                        samples,
                         self.surface_format,
                         wgpu::TextureUsages::RENDER_ATTACHMENT,
                     )
                 });
                 let depth = probe.needs_depth_stencil().then(|| {
-                    create_composite_depth(
-                        self.device,
-                        self.gpu_ledger,
-                        (w, h),
-                        self.target_sample_count,
-                        false,
-                    )
+                    create_composite_depth(self.device, self.gpu_ledger, (w, h), samples, false)
                 });
                 let layer_view = layer.create_view(&Default::default());
                 let msaa_view = msaa
@@ -1017,9 +1054,10 @@ impl PrepareContext<'_> {
         })
     }
 
-    /// A panel-sized composite target in the surface format and sample
-    /// count, bound for the blit like a raster layer, with a depth-stencil
-    /// attachment when `depth.0` (a 3D panel, or a ternary panel with a
+    /// A panel-sized composite target in the surface format and the
+    /// composite's sample count ([`Self::composite_sample_count`]), bound
+    /// for the blit like a raster layer, with a depth-stencil attachment
+    /// when `depth.0` (a 3D panel, or a ternary panel with a
     /// region fill), which the lighting pass reads when `depth.1` (#564).
     pub(super) fn create_resident_display(
         &self,
@@ -1059,6 +1097,9 @@ impl PrepareContext<'_> {
             1,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         );
+        // The composite's count (#986), which a 1-sample target's panels
+        // draw at too.
+        let samples = self.composite_sample_count();
         // A panel drawn in four passes (#978) holds their layers where the
         // 4x target would be.
         let msaa = if four_pass {
@@ -1069,22 +1110,10 @@ impl PrepareContext<'_> {
                 self.surface_format,
             ))
         } else {
-            (self.target_sample_count > 1).then(|| {
-                target(
-                    self.target_sample_count,
-                    wgpu::TextureUsages::RENDER_ATTACHMENT,
-                )
-            })
+            (samples > 1).then(|| target(samples, wgpu::TextureUsages::RENDER_ATTACHMENT))
         };
-        let depth = depth.then(|| {
-            create_composite_depth(
-                self.device,
-                self.gpu_ledger,
-                (w, h),
-                self.target_sample_count,
-                sampled,
-            )
-        });
+        let depth = depth
+            .then(|| create_composite_depth(self.device, self.gpu_ledger, (w, h), samples, sampled));
         let bind_group = data_render::create_texture_bind_group(
             self.device,
             self.texture_bgl,
@@ -1098,7 +1127,7 @@ impl PrepareContext<'_> {
             key,
             serial,
             format: self.surface_format,
-            sample_count: self.target_sample_count,
+            sample_count: samples,
             four_pass,
             texture,
             msaa,
@@ -1106,16 +1135,36 @@ impl PrepareContext<'_> {
         }
     }
 
+    /// The sample count the resident composite and the ink mask are drawn
+    /// at (#986): the target's when it is multisampled, otherwise the
+    /// device's preferred count for the format, so the data of a host that
+    /// draws into a 1-sample pass is antialiased as a window's is. What the
+    /// host's pass draws keeps the target's count.
+    pub(super) fn composite_sample_count(&self) -> u32 {
+        if self.target_sample_count > 1 {
+            self.target_sample_count
+        } else {
+            super::device::preferred_msaa_sample_count(*self.caps, self.surface_format)
+        }
+    }
+
     /// Whether this device draws the panel `probe` describes in four
     /// 1-sample passes (#978): a device that draws that way (an Apple GPU),
-    /// a multisampled target, and a flat panel with neither a depth-stencil
-    /// attachment (a 3D panel, a ternary region fill) nor a lighting pass,
-    /// which keep the 4x target.
+    /// a multisampled composite, and a flat panel with neither a
+    /// depth-stencil attachment (a 3D panel, a ternary region fill) nor a
+    /// lighting pass, which keep the 4x target.
     pub(super) fn four_pass_panel(&self, probe: &ResidentDisplayProbe<'_>) -> bool {
         self.caps.four_pass
-            && self.target_sample_count > 1
+            && self.composite_sample_count() > 1
             && !probe.needs_depth_stencil()
             && probe.lighting.is_none()
+    }
+
+    /// Whether the panel `probe` describes is composited with
+    /// [`Self::composite_pipelines`] (#986): its composite's sample count
+    /// differs from the target's and it is not drawn in four passes.
+    pub(super) fn separate_composite_panel(&self, probe: &ResidentDisplayProbe<'_>) -> bool {
+        self.composite_sample_count() != self.target_sample_count && !self.four_pass_panel(probe)
     }
 
     /// The resident display at `slot` when it is current for `probe`: its
@@ -1132,61 +1181,126 @@ impl PrepareContext<'_> {
         })
     }
 
-    /// The one-sample layers of every panel this preparation draws in four
-    /// passes (#978), by item, `None` for the rest; empty when none is.
-    /// A screen preparation builds them only for the panels whose resident
-    /// display is not current, an ink preparation for every such panel of
-    /// its charts. They are built with the one-sample pipelines of
-    /// [`super::frame::FourPass`], created here on first need, over the
-    /// renderer's own shader modules, so only what those panels draw with
-    /// is compiled. Their bind groups and transform uniforms are a second
-    /// set beside the frame's; no column is read or copied.
+    /// The layers, by item (`None` for the rest; empty when none is), of
+    /// every panel this preparation composites with a pipeline set other
+    /// than the frame's: the one-sample layers of a panel drawn in four
+    /// passes (#978) on a multisampled target, and the layers at
+    /// [`Self::composite_sample_count`] of a panel whose composite's count
+    /// differs from a 1-sample target's (#986). On a 1-sample target a
+    /// panel drawn in four passes takes the frame's own layers, which are
+    /// one-sample already. A screen preparation builds them only for the
+    /// panels whose resident display is not current, an ink preparation
+    /// for every such panel of its charts. They are built with the set of
+    /// [`super::frame::FourPass`] or [`Self::composite_pipelines`], created
+    /// here on first need, over the renderer's own shader modules, so only
+    /// what those panels draw with is compiled. Their bind groups and
+    /// transform uniforms are a second set beside the frame's; no column is
+    /// read or copied.
     fn four_pass_items(
         &mut self,
         items: &[PanelDraw<'_>],
         panels: &[PreparedPanelProducts],
         prepared: &[PreparedItem],
     ) -> Result<Vec<Option<PreparedItem>>> {
-        if !self.caps.four_pass || self.target_sample_count == 1 {
+        let composite = self.composite_sample_count();
+        let four_layers = self.caps.four_pass && self.target_sample_count > 1;
+        let separate = composite != self.target_sample_count;
+        if !four_layers && !separate {
             return Ok(Vec::new());
         }
         let max = self.caps.max_texture_dimension_2d;
         let ink = !self.ink_charts.is_empty();
-        let select: Vec<bool> = items
+        // Which set each item is built with: `Some(true)` the four
+        // passes', `Some(false)` the composite's, `None` neither.
+        let sets: Vec<Option<bool>> = items
             .iter()
             .zip(prepared)
             .map(|(input, item)| {
                 if !input.chart_config.draw_style.is_precise() {
-                    return false;
+                    return None;
                 }
-                let Some((probe, _)) = self.panel_probe(input, item, max) else {
-                    return false;
+                let (probe, _) = self.panel_probe(input, item, max)?;
+                let four_pass = self.four_pass_panel(&probe);
+                let set = if four_pass && four_layers {
+                    true
+                } else if !four_pass && separate {
+                    false
+                } else {
+                    return None;
                 };
-                if !self.four_pass_panel(&probe) {
-                    return false;
-                }
                 if ink {
-                    return true;
+                    return Some(set);
                 }
                 let view_id = Arc::as_ptr(&item.view.content_revision) as usize;
                 let slot = self
                     .resident_displays
                     .iter()
                     .position(|display| display.view.as_ptr() as usize == view_id);
-                self.current_display(slot, &probe, true).is_none()
+                self.current_display(slot, &probe, four_pass)
+                    .is_none()
+                    .then_some(set)
             })
             .collect();
-        if !select.contains(&true) {
-            return Ok(Vec::new());
+        let mut out: Vec<Option<PreparedItem>> = Vec::new();
+        for four in [true, false] {
+            let select: Vec<bool> = sets.iter().map(|set| *set == Some(four)).collect();
+            if !select.contains(&true) {
+                continue;
+            }
+            let built = if four {
+                self.four_pass_set_items(items, panels, &select)?
+            } else {
+                self.composite_set_items(items, panels, &select, composite)?
+            };
+            if out.is_empty() {
+                out = built;
+            } else {
+                for (slot, layers) in out.iter_mut().zip(built) {
+                    if layers.is_some() {
+                        *slot = layers;
+                    }
+                }
+            }
         }
+        Ok(out)
+    }
+
+    /// The one-sample layers of the `select`ed items with the four passes'
+    /// set (#978), by item.
+    fn four_pass_set_items(
+        &mut self,
+        items: &[PanelDraw<'_>],
+        panels: &[PreparedPanelProducts],
+        select: &[bool],
+    ) -> Result<Vec<Option<PreparedItem>>> {
         let chosen: Vec<PanelDraw<'_>> = items
             .iter()
-            .zip(&select)
+            .zip(select)
             .filter(|(_, chosen)| **chosen)
             .map(|(item, _)| *item)
             .collect();
+        let mut four = self.four_pass_set();
+        // A module does not depend on the sample count: each set takes the
+        // modules the other has compiled (#795's pattern), so no family is
+        // compiled twice.
+        four.pipelines.shaders.adopt(&self.pipelines.shaders);
+        let built = self.four_pass_layers(&mut four.pipelines, items, &chosen, panels, select);
+        // The modules the passes compiled serve the screen too.
+        self.pipelines.shaders.adopt(&four.pipelines.shaders);
+        *self.four_pass = Some(four);
+        let mut built = built?.into_iter();
+        Ok(select
+            .iter()
+            .map(|&chosen| if chosen { built.next() } else { None })
+            .collect())
+    }
+
+    /// The four passes' set (#978), taken out of the renderer: the kept one
+    /// when it serves the renderer's shader set and format, a new one
+    /// otherwise. The caller puts it back.
+    fn four_pass_set(&mut self) -> super::frame::FourPass {
         let set = self.pipelines.shaders.set;
-        let mut four = match self.four_pass.take() {
+        match self.four_pass.take() {
             Some(kept)
                 if kept.pipelines.shaders.set == set && kept.format == self.surface_format =>
             {
@@ -1206,15 +1320,52 @@ impl PrepareContext<'_> {
                 ),
                 self.surface_format,
             ),
+        }
+    }
+
+    /// The layers of the `select`ed items at the composite's sample count
+    /// `samples` (#986), by item, with [`Self::composite_pipelines`] and
+    /// the lighting pass a 3D panel among them turns on.
+    fn composite_set_items(
+        &mut self,
+        items: &[PanelDraw<'_>],
+        panels: &[PreparedPanelProducts],
+        select: &[bool],
+        samples: u32,
+    ) -> Result<Vec<Option<PreparedItem>>> {
+        let chosen: Vec<PanelDraw<'_>> = items
+            .iter()
+            .zip(select)
+            .filter(|(_, chosen)| **chosen)
+            .map(|(item, _)| *item)
+            .collect();
+        let set = self.pipelines.shaders.set;
+        let mut pipelines = match self.composite_pipelines.take() {
+            Some(kept)
+                if kept.shaders.set == set && kept.sample_count == samples =>
+            {
+                kept
+            }
+            _ => target_pipelines_with_shaders(
+                self.device,
+                self.pipeline_cache.as_ref(),
+                self.texture_bgl,
+                self.pipelines.shaders.clone(),
+                self.surface_format,
+                samples,
+                &mut |_| {},
+            ),
         };
-        // A module does not depend on the sample count: each set takes the
-        // modules the other has compiled (#795's pattern), so no family is
-        // compiled twice.
-        four.pipelines.shaders.adopt(&self.pipelines.shaders);
-        let built = self.four_pass_layers(&mut four.pipelines, items, &chosen, panels, &select);
-        // The modules the passes compiled serve the screen too.
-        self.pipelines.shaders.adopt(&four.pipelines.shaders);
-        *self.four_pass = Some(four);
+        pipelines.shaders.adopt(&self.pipelines.shaders);
+        pipelines.ensure_lighting_pipeline(
+            self.device,
+            self.pipeline_cache.as_ref(),
+            self.surface_format,
+            &chosen,
+        );
+        let built = self.four_pass_layers(&mut pipelines, items, &chosen, panels, select);
+        self.pipelines.shaders.adopt(&pipelines.shaders);
+        *self.composite_pipelines = Some(pipelines);
         let mut built = built?.into_iter();
         Ok(select
             .iter()

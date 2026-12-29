@@ -88,6 +88,7 @@ impl Renderer {
                 ink_masks: &mut self.ink_masks,
                 ink_mask_pipeline: &mut self.ink_mask_pipeline,
                 four_pass: &mut self.four_pass,
+                composite_pipelines: &mut self.composite_pipelines,
                 hex_lattice_pipeline: &mut self.hex_lattice_pipeline,
                 health: &self.health,
                 ink_charts: &[],

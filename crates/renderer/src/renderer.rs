@@ -537,6 +537,13 @@ pub struct Renderer {
     /// their one-sample pipelines and the average, created by the first
     /// panel drawn that way. Every other device never creates it.
     four_pass: Option<FourPass>,
+    /// The pipelines the resident composite and the ink mask draw with
+    /// when their sample count differs from the target's (#986): a host
+    /// that draws into a 1-sample pass gets its panels' data drawn at the
+    /// device's preferred count and resolved. Created by the first panel
+    /// drawn that way; a renderer whose target is multisampled never
+    /// creates it.
+    composite_pipelines: Option<TargetPipelines>,
     /// The hexagonal lattice check's pipeline (#692).
     hex_lattice_pipeline: Option<data_render::hex_lattice::HexLatticePipeline>,
     /// How many panels' ink masks have been drawn. Test support.
