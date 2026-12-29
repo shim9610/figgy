@@ -31,9 +31,12 @@ pub(in crate::renderer) struct ResidentDisplay {
     pub(in crate::renderer) serial: u64,
     pub(in crate::renderer) format: wgpu::TextureFormat,
     pub(in crate::renderer) sample_count: u32,
+    /// Drawn as four 1-sample passes (#978), whose layers `msaa` holds.
+    pub(in crate::renderer) four_pass: bool,
     /// Resolved, panel-sized composite the blit samples.
     pub(in crate::renderer) texture: TrackedTexture,
-    /// Multisampled target resolved into `texture`; `None` at 1x.
+    /// Multisampled target resolved into `texture`; `None` at 1x. The four
+    /// passes' layers ([`super::passes_texture`]) of a `four_pass` panel.
     pub(in crate::renderer) msaa: Option<TrackedTexture>,
     /// The depth-stencil attachment of a 3D panel's composite, at the
     /// target's sample count (`surface_mesh::DEPTH_STENCIL_FORMAT`); `None`

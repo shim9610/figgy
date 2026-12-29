@@ -259,6 +259,13 @@ pub(crate) fn create_every_pipeline(device: &wgpu::Device, gpu: &RendererDevice)
     // grid a renderer prepares.
     crate::data_render::hex_lattice::HexLatticePipeline::new(&device, gpu.pipeline_cache())
         .unwrap();
+    // The average of the four 1-sample passes (#978), created by an Apple
+    // GPU's first flat panel drawn that way.
+    super::frame::FourPassAverage::new(
+        &device,
+        gpu.pipeline_cache(),
+        wgpu::TextureFormat::Rgba8Unorm,
+    );
 }
 
 /// Exercise real constructors rather than a second, approximate list of GPU

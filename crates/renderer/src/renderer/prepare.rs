@@ -147,6 +147,9 @@ pub(super) struct PrepareContext<'a> {
     pub(super) resident_display_serial: &'a mut u64,
     pub(super) ink_masks: &'a mut Vec<InkMask>,
     pub(super) ink_mask_pipeline: &'a mut Option<InkMaskPipeline>,
+    /// The four 1-sample passes' pipelines (#978), created by the first
+    /// panel drawn that way; always `None` on a device that does not.
+    pub(super) four_pass: &'a mut Option<super::frame::FourPass>,
     /// The hexagonal lattice check's pipeline (#692), created by the first
     /// hexagonal grid prepared.
     pub(super) hex_lattice_pipeline: &'a mut Option<data_render::hex_lattice::HexLatticePipeline>,
@@ -402,12 +405,15 @@ impl PrepareContext<'_> {
             built = self.resolve_prepared_items(items, &panels, &self.pipelines)?;
         }
         let (mut prepared, column_sources) = built;
+        // The one-sample layers of the panels drawn in four passes on this
+        // device (#978), by item; empty, with no allocation, elsewhere.
+        let singles = self.four_pass_items(items, &panels, &prepared)?;
         if self.ink_charts.is_empty() {
-            self.attach_resident_displays(items, &mut prepared);
+            self.attach_resident_displays(items, &mut prepared, &singles);
         } else {
             // A pick's ink preparation (#569) is never painted: it draws
             // the masks and no composite.
-            self.attach_ink_masks(source, &group_sizes, items, &prepared);
+            self.attach_ink_masks(source, &group_sizes, items, &prepared, &singles);
         }
         Ok(PreparedFrame {
             renderer_identity: self.renderer_identity,
@@ -428,12 +434,13 @@ impl PrepareContext<'_> {
         &mut self,
         inputs: &[PanelDraw<'_>],
         prepared: &mut [PreparedItem],
+        singles: &[Option<PreparedItem>],
     ) {
         self.resident_displays
             .retain(|display| display.view.strong_count() > 0);
         let max = self.caps.max_texture_dimension_2d;
         let mut encoder: Option<wgpu::CommandEncoder> = None;
-        for (input, item) in inputs.iter().zip(prepared.iter_mut()) {
+        for (index, (input, item)) in inputs.iter().zip(prepared.iter_mut()).enumerate() {
             if !input.chart_config.draw_style.is_precise() {
                 continue;
             }
@@ -442,11 +449,18 @@ impl PrepareContext<'_> {
             };
             let (w, h) = probe.size;
             let view_id = Arc::as_ptr(&item.view.content_revision) as usize;
+            let four_pass = self.four_pass_panel(&probe);
             let slot = self
                 .resident_displays
                 .iter()
                 .position(|display| display.view.as_ptr() as usize == view_id);
-            let current = slot.filter(|&i| self.resident_displays[i].key.matches(&probe));
+            let current = self.current_display(slot, &probe, four_pass);
+            // A panel drawn in four passes draws them with its one-sample
+            // layers, built for it because its display was not current.
+            let single = singles.get(index).and_then(Option::as_ref);
+            if four_pass && current.is_none() && single.is_none() {
+                continue;
+            }
             let index = match current {
                 Some(i) => i,
                 None => {
@@ -464,6 +478,7 @@ impl PrepareContext<'_> {
                             && display.texture.height() == h
                             && display.format == self.surface_format
                             && display.sample_count == self.target_sample_count
+                            && display.four_pass == four_pass
                             && display.depth.is_some() == probe.needs_depth_stencil()
                             && display.depth_sampled == probe.lighting.is_some()
                     });
@@ -484,6 +499,7 @@ impl PrepareContext<'_> {
                                 w,
                                 h,
                                 (depth, sampled),
+                                four_pass,
                             );
                             match slot {
                                 Some(i) => {
@@ -513,46 +529,72 @@ impl PrepareContext<'_> {
                         .depth
                         .as_ref()
                         .map(|texture| texture.create_view(&Default::default()));
-                    let series_list: Vec<_> =
-                        item.series.iter().map(PreparedSeries::layers).collect();
-                    let own = item.own_piece_layers();
-                    // A 3D panel with outlines or ambient occlusion (#564):
-                    // its lighting pass follows the series and resolves.
-                    let lighting = display
-                        .key
-                        .lighting
-                        .as_ref()
-                        .zip(self.pipelines.lighting.as_ref())
-                        .zip(display.depth.as_ref());
-                    draw_panel_composite(
-                        encoder,
-                        PanelCompositeTargets {
-                            color: msaa.as_ref().unwrap_or(&target),
-                            resolve: msaa.as_ref().map(|_| &target),
-                            depth: depth.as_ref(),
-                            depth_carried: None,
-                            post: lighting.is_some(),
-                            clip: None,
-                        },
-                        (w, h),
-                        &pieces,
-                        super::composite::PieceSeries::of(&series_list, &own),
-                        CompositeSteps::All,
-                        StrokeSplit::of(self.caps, self.device, self.queue, msaa.is_some()),
-                    );
-                    if let Some(((params, pipeline), depth)) = lighting {
-                        pipeline.record(
-                            self.device,
-                            self.gpu_ledger,
+                    if let (Some(single), Some(four), Some(passes)) =
+                        (single, self.four_pass.as_ref(), display.msaa.as_ref())
+                    {
+                        // Four one-sample passes, averaged into the display.
+                        let series_list: Vec<_> =
+                            single.series.iter().map(PreparedSeries::layers).collect();
+                        let own = single.own_piece_layers();
+                        draw_panel_four_passes(
                             encoder,
-                            msaa.as_ref().unwrap_or(&target),
-                            msaa.as_ref().map(|_| &target),
-                            depth,
-                            params,
-                            lighting_scissor(display.key.data_area, (w, h)),
+                            FourPassTargets {
+                                device: self.device,
+                                average: four.average(),
+                                passes,
+                                target: &target,
+                                clip: None,
+                            },
+                            (w, h),
+                            &pieces,
+                            super::composite::PieceSeries::of(&series_list, &own),
+                            CompositeSteps::All,
+                            StrokeSplit::of(self.caps, self.device, self.queue, false),
                         );
+                        i
+                    } else {
+                        let series_list: Vec<_> =
+                            item.series.iter().map(PreparedSeries::layers).collect();
+                        let own = item.own_piece_layers();
+                        // A 3D panel with outlines or ambient occlusion (#564):
+                        // its lighting pass follows the series and resolves.
+                        let lighting = display
+                            .key
+                            .lighting
+                            .as_ref()
+                            .zip(self.pipelines.lighting.as_ref())
+                            .zip(display.depth.as_ref());
+                        draw_panel_composite(
+                            encoder,
+                            PanelCompositeTargets {
+                                color: msaa.as_ref().unwrap_or(&target),
+                                resolve: msaa.as_ref().map(|_| &target),
+                                depth: depth.as_ref(),
+                                depth_carried: None,
+                                post: lighting.is_some(),
+                                clip: None,
+                                pass: None,
+                            },
+                            (w, h),
+                            &pieces,
+                            super::composite::PieceSeries::of(&series_list, &own),
+                            CompositeSteps::All,
+                            StrokeSplit::of(self.caps, self.device, self.queue, msaa.is_some()),
+                        );
+                        if let Some(((params, pipeline), depth)) = lighting {
+                            pipeline.record(
+                                self.device,
+                                self.gpu_ledger,
+                                encoder,
+                                msaa.as_ref().unwrap_or(&target),
+                                msaa.as_ref().map(|_| &target),
+                                depth,
+                                params,
+                                lighting_scissor(display.key.data_area, (w, h)),
+                            );
+                        }
+                        i
                     }
-                    i
                 }
             };
             let display = &self.resident_displays[index];
@@ -584,6 +626,7 @@ impl PrepareContext<'_> {
         group_sizes: &[usize],
         inputs: &[PanelDraw<'_>],
         prepared: &[PreparedItem],
+        singles: &[Option<PreparedItem>],
     ) {
         if self.ink_charts.len() != source.len() || inputs.len() != prepared.len() {
             return;
@@ -710,7 +753,20 @@ impl PrepareContext<'_> {
                     self.surface_format,
                     wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
                 );
-                let msaa = (self.target_sample_count > 1).then(|| {
+                // A panel the screen draws in four passes (#978) inks as
+                // they draw it, with its one-sample layers.
+                let single = singles.get(position).and_then(Option::as_ref).filter(|_| {
+                    input.chart_config.draw_style.is_precise() && self.four_pass_panel(&probe)
+                });
+                let passes = single.map(|_| {
+                    super::frame::passes_texture(
+                        self.device,
+                        self.gpu_ledger,
+                        (w, h),
+                        self.surface_format,
+                    )
+                });
+                let msaa = (self.target_sample_count > 1 && single.is_none()).then(|| {
                     self.panel_texture(
                         "panel ink layer",
                         (w, h),
@@ -741,8 +797,9 @@ impl PrepareContext<'_> {
                             label: Some("panel ink masks"),
                         })
                 });
-                let series_list: Vec<_> = item.series.iter().map(PreparedSeries::layers).collect();
-                let own = item.own_piece_layers();
+                let drawn = single.unwrap_or(item);
+                let series_list: Vec<_> = drawn.series.iter().map(PreparedSeries::layers).collect();
+                let own = drawn.own_piece_layers();
                 let all = super::composite::PieceSeries::of(&series_list, &own);
                 let pipeline = self.ink_mask_pipeline.get_or_insert_with(|| {
                     InkMaskPipeline::new(self.device, self.pipeline_cache.as_ref())
@@ -771,27 +828,45 @@ impl PrepareContext<'_> {
                         {
                             continue;
                         }
-                        draw_panel_composite(
-                            encoder,
-                            PanelCompositeTargets {
-                                color: msaa_view.as_ref().unwrap_or(&layer_view),
-                                resolve: msaa_view.as_ref().map(|_| &layer_view),
-                                depth: depth_view.as_ref(),
-                                depth_carried: Some(!first),
-                                post: false,
-                                clip: Some(clip),
-                            },
-                            (w, h),
-                            &pieces,
-                            all.series(index),
-                            steps,
-                            StrokeSplit::of(
-                                self.caps,
-                                self.device,
-                                self.queue,
-                                msaa_view.is_some(),
+                        match (&passes, self.four_pass.as_ref()) {
+                            (Some(passes), Some(four)) => draw_panel_four_passes(
+                                encoder,
+                                FourPassTargets {
+                                    device: self.device,
+                                    average: four.average(),
+                                    passes,
+                                    target: &layer_view,
+                                    clip: Some(clip),
+                                },
+                                (w, h),
+                                &pieces,
+                                all.series(index),
+                                steps,
+                                StrokeSplit::of(self.caps, self.device, self.queue, false),
                             ),
-                        );
+                            _ => draw_panel_composite(
+                                encoder,
+                                PanelCompositeTargets {
+                                    color: msaa_view.as_ref().unwrap_or(&layer_view),
+                                    resolve: msaa_view.as_ref().map(|_| &layer_view),
+                                    depth: depth_view.as_ref(),
+                                    depth_carried: Some(!first),
+                                    post: false,
+                                    clip: Some(clip),
+                                    pass: None,
+                                },
+                                (w, h),
+                                &pieces,
+                                all.series(index),
+                                steps,
+                                StrokeSplit::of(
+                                    self.caps,
+                                    self.device,
+                                    self.queue,
+                                    msaa_view.is_some(),
+                                ),
+                            ),
+                        }
                         pipeline.record(encoder, &source, &mask_view, slot, first, clip);
                         first = false;
                         // The passes go out in batches, so no command buffer
@@ -954,6 +1029,7 @@ impl PrepareContext<'_> {
         w: u32,
         h: u32,
         (depth, sampled): (bool, bool),
+        four_pass: bool,
     ) -> ResidentDisplay {
         let target = |sample_count: u32, usage: wgpu::TextureUsages| {
             TrackedTexture::new(
@@ -983,12 +1059,23 @@ impl PrepareContext<'_> {
             1,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         );
-        let msaa = (self.target_sample_count > 1).then(|| {
-            target(
-                self.target_sample_count,
-                wgpu::TextureUsages::RENDER_ATTACHMENT,
-            )
-        });
+        // A panel drawn in four passes (#978) holds their layers where the
+        // 4x target would be.
+        let msaa = if four_pass {
+            Some(super::frame::passes_texture(
+                self.device,
+                self.gpu_ledger,
+                (w, h),
+                self.surface_format,
+            ))
+        } else {
+            (self.target_sample_count > 1).then(|| {
+                target(
+                    self.target_sample_count,
+                    wgpu::TextureUsages::RENDER_ATTACHMENT,
+                )
+            })
+        };
         let depth = depth.then(|| {
             create_composite_depth(
                 self.device,
@@ -1012,10 +1099,210 @@ impl PrepareContext<'_> {
             serial,
             format: self.surface_format,
             sample_count: self.target_sample_count,
+            four_pass,
             texture,
             msaa,
             bind_group,
         }
+    }
+
+    /// Whether this device draws the panel `probe` describes in four
+    /// 1-sample passes (#978): a device that draws that way (an Apple GPU),
+    /// a multisampled target, and a flat panel with neither a depth-stencil
+    /// attachment (a 3D panel, a ternary region fill) nor a lighting pass,
+    /// which keep the 4x target.
+    pub(super) fn four_pass_panel(&self, probe: &ResidentDisplayProbe<'_>) -> bool {
+        self.caps.four_pass
+            && self.target_sample_count > 1
+            && !probe.needs_depth_stencil()
+            && probe.lighting.is_none()
+    }
+
+    /// The resident display at `slot` when it is current for `probe`: its
+    /// key matches, and it was drawn the way (`four_pass`) the panel is.
+    fn current_display(
+        &self,
+        slot: Option<usize>,
+        probe: &ResidentDisplayProbe<'_>,
+        four_pass: bool,
+    ) -> Option<usize> {
+        slot.filter(|&i| {
+            let display = &self.resident_displays[i];
+            display.key.matches(probe) && display.four_pass == four_pass
+        })
+    }
+
+    /// The one-sample layers of every panel this preparation draws in four
+    /// passes (#978), by item, `None` for the rest; empty when none is.
+    /// A screen preparation builds them only for the panels whose resident
+    /// display is not current, an ink preparation for every such panel of
+    /// its charts. They are built with the one-sample pipelines of
+    /// [`super::frame::FourPass`], created here on first need, over the
+    /// renderer's own shader modules, so only what those panels draw with
+    /// is compiled. Their bind groups and transform uniforms are a second
+    /// set beside the frame's; no column is read or copied.
+    fn four_pass_items(
+        &mut self,
+        items: &[PanelDraw<'_>],
+        panels: &[PreparedPanelProducts],
+        prepared: &[PreparedItem],
+    ) -> Result<Vec<Option<PreparedItem>>> {
+        if !self.caps.four_pass || self.target_sample_count == 1 {
+            return Ok(Vec::new());
+        }
+        let max = self.caps.max_texture_dimension_2d;
+        let ink = !self.ink_charts.is_empty();
+        let select: Vec<bool> = items
+            .iter()
+            .zip(prepared)
+            .map(|(input, item)| {
+                if !input.chart_config.draw_style.is_precise() {
+                    return false;
+                }
+                let Some((probe, _)) = self.panel_probe(input, item, max) else {
+                    return false;
+                };
+                if !self.four_pass_panel(&probe) {
+                    return false;
+                }
+                if ink {
+                    return true;
+                }
+                let view_id = Arc::as_ptr(&item.view.content_revision) as usize;
+                let slot = self
+                    .resident_displays
+                    .iter()
+                    .position(|display| display.view.as_ptr() as usize == view_id);
+                self.current_display(slot, &probe, true).is_none()
+            })
+            .collect();
+        if !select.contains(&true) {
+            return Ok(Vec::new());
+        }
+        let chosen: Vec<PanelDraw<'_>> = items
+            .iter()
+            .zip(&select)
+            .filter(|(_, chosen)| **chosen)
+            .map(|(item, _)| *item)
+            .collect();
+        let set = self.pipelines.shaders.set;
+        let mut four = match self.four_pass.take() {
+            Some(kept)
+                if kept.pipelines.shaders.set == set && kept.format == self.surface_format =>
+            {
+                kept
+            }
+            _ => super::frame::FourPass::new(
+                self.device,
+                self.pipeline_cache.as_ref(),
+                target_pipelines_with_shaders(
+                    self.device,
+                    self.pipeline_cache.as_ref(),
+                    self.texture_bgl,
+                    self.pipelines.shaders.clone(),
+                    self.surface_format,
+                    1,
+                    &mut |_| {},
+                ),
+                self.surface_format,
+            ),
+        };
+        // A module does not depend on the sample count: each set takes the
+        // modules the other has compiled (#795's pattern), so no family is
+        // compiled twice.
+        four.pipelines.shaders.adopt(&self.pipelines.shaders);
+        let built = self.four_pass_layers(&mut four.pipelines, items, &chosen, panels, &select);
+        // The modules the passes compiled serve the screen too.
+        self.pipelines.shaders.adopt(&four.pipelines.shaders);
+        *self.four_pass = Some(four);
+        let mut built = built?.into_iter();
+        Ok(select
+            .iter()
+            .map(|&chosen| if chosen { built.next() } else { None })
+            .collect())
+    }
+
+    /// The layers of the `select`ed `items` (`chosen` are those items) with
+    /// `pipelines`, after creating what they draw with, as the frame's own
+    /// prepare does for its set.
+    fn four_pass_layers(
+        &self,
+        pipelines: &mut TargetPipelines,
+        items: &[PanelDraw<'_>],
+        chosen: &[PanelDraw<'_>],
+        panels: &[PreparedPanelProducts],
+        select: &[bool],
+    ) -> Result<Vec<PreparedItem>> {
+        // The polygon edge index build is a compute pipeline: the target
+        // does not enter it.
+        if pipelines.polygon_index.is_none() {
+            pipelines
+                .polygon_index
+                .clone_from(&self.pipelines.polygon_index);
+        }
+        pipelines.ensure_polygon_pipelines(
+            self.device,
+            self.pipeline_cache.as_ref(),
+            self.transform_bgl,
+            self.data_selection_bgl,
+            self.polygon_bgl,
+            self.surface_format,
+            chosen,
+            |cfg| polygon_indexed(self.pool, cfg),
+        );
+        pipelines.ensure_styles_for_items(
+            self.device,
+            self.pipeline_cache.as_ref(),
+            self.queue,
+            self.transform_bgl,
+            self.style_bgl,
+            self.star_data_bgl,
+            self.surface_format,
+            chosen,
+        );
+        pipelines.ensure_precise_variants_for_items(
+            self.device,
+            self.pipeline_cache.as_ref(),
+            self.transform_bgl,
+            self.style_bgl,
+            self.per_point_style_map_bgl,
+            self.point_value_map_bgl,
+            [self.surface_bgl, self.view3d_value_map_bgl],
+            self.data_selection_bgl,
+            self.field_bgl,
+            self.vector_bgl,
+            self.star_data_bgl,
+            self.category_bar_data_bgl,
+            self.parallel_bgl,
+            self.contour_label_pipelines.as_ref(),
+            self.surface_format,
+            chosen,
+            None,
+        );
+        let mut built =
+            self.resolve_prepared_items_where(items, panels, pipelines, Some(select))?;
+        while pipelines.has_missed_lanes()
+            && pipelines.ensure_missed_lanes_for_items(
+                self.device,
+                self.pipeline_cache.as_ref(),
+                self.transform_bgl,
+                self.style_bgl,
+                self.per_point_style_map_bgl,
+                self.point_value_map_bgl,
+                [self.surface_bgl, self.view3d_value_map_bgl],
+                self.data_selection_bgl,
+                self.field_bgl,
+                self.vector_bgl,
+                self.star_data_bgl,
+                self.category_bar_data_bgl,
+                self.parallel_bgl,
+                self.contour_label_pipelines.as_ref(),
+                self.surface_format,
+            )
+        {
+            built = self.resolve_prepared_items_where(items, panels, pipelines, Some(select))?;
+        }
+        Ok(built.0)
     }
 
     pub(super) fn resolve_prepared_items(
@@ -1024,13 +1311,28 @@ impl PrepareContext<'_> {
         panels: &[PreparedPanelProducts],
         pipelines: &TargetPipelines,
     ) -> Result<(Vec<PreparedItem>, HashMap<ColumnId, u64>)> {
+        self.resolve_prepared_items_where(items, panels, pipelines, None)
+    }
+
+    /// [`Self::resolve_prepared_items`] for the items `select` marks only
+    /// (all when `None`), in item order: the four passes' layers (#978).
+    pub(super) fn resolve_prepared_items_where(
+        &self,
+        items: &[PanelDraw<'_>],
+        panels: &[PreparedPanelProducts],
+        pipelines: &TargetPipelines,
+        select: Option<&[bool]>,
+    ) -> Result<(Vec<PreparedItem>, HashMap<ColumnId, u64>)> {
         if items.len() != panels.len() {
             return Err(FiggyError::internal("one prepared panel per draw item"));
         }
         let mut prepared = Vec::with_capacity(items.len());
         let mut column_sources = HashMap::new();
 
-        for (item, panel) in items.iter().zip(panels) {
+        for (index, (item, panel)) in items.iter().zip(panels).enumerate() {
+            if select.is_some_and(|select| !select.get(index).copied().unwrap_or(false)) {
+                continue;
+            }
             // A chart with an axis break, a probability or Web Mercator
             // axis or polar coordinates is drawn with a set that holds them
             // only (#299). Every entry admits its charts first
@@ -1440,6 +1742,10 @@ pub(super) struct PanelCompositeTargets<'t> {
     /// pixels, so the fragments the pick never reads are not shaded. `None`
     /// (the resident display and the export) draws the whole data area.
     pub(super) clip: Option<Rect>,
+    /// One of a flat panel's four 1-sample passes (#978): `Some(k)` draws
+    /// pass `k` ([`super::frame::pass_viewport`]). `None` draws the panel
+    /// as before.
+    pub(super) pass: Option<usize>,
 }
 
 /// How a panel composite splits its bodies pass on an Apple GPU (#978):
@@ -1496,6 +1802,65 @@ pub(super) fn lighting_scissor(area: Rect, (w, h): (u32, u32)) -> [u32; 4] {
     let x = area.x.min(w);
     let y = area.y.min(h);
     [x, y, area.width.min(w - x), area.height.min(h - y)]
+}
+
+/// Where a panel's four 1-sample passes (#978) draw and what averages them.
+pub(super) struct FourPassTargets<'t> {
+    pub(super) device: &'t wgpu::Device,
+    pub(super) average: &'t super::frame::FourPassAverage,
+    /// The passes' layers ([`super::frame::passes_texture`]).
+    pub(super) passes: &'t wgpu::Texture,
+    /// The one-sample texture the average is written to.
+    pub(super) target: &'t wgpu::TextureView,
+    /// The ink mask's box, as in [`PanelCompositeTargets::clip`].
+    pub(super) clip: Option<Rect>,
+}
+
+/// Draw a flat panel's composite as four 1-sample passes, each into its
+/// layer of `targets.passes` with its viewport moved to its sample, and
+/// average them into `targets.target` as a 4x resolve averages the samples
+/// (#978). Each pass splits at the one-sample budget on its own.
+pub(super) fn draw_panel_four_passes(
+    encoder: &mut wgpu::CommandEncoder,
+    targets: FourPassTargets<'_>,
+    (w, h): (u32, u32),
+    data: &super::composite::DataPieces,
+    series: super::composite::PieceSeries<'_, '_>,
+    steps: CompositeSteps,
+    split: Option<StrokeSplit<'_>>,
+) {
+    for k in 0..super::frame::PASSES {
+        let layer = super::frame::layer_view(targets.passes, k);
+        draw_panel_composite(
+            encoder,
+            PanelCompositeTargets {
+                color: &layer,
+                resolve: None,
+                depth: None,
+                depth_carried: None,
+                post: false,
+                clip: targets.clip,
+                pass: Some(k as usize),
+            },
+            (w, h),
+            data,
+            series,
+            steps,
+            split,
+        );
+    }
+    targets.average.record(
+        targets.device,
+        encoder,
+        targets.passes,
+        targets.target,
+        targets.clip.unwrap_or(Rect {
+            x: 0,
+            y: 0,
+            width: w,
+            height: h,
+        }),
+    );
 }
 
 /// Draw one panel's bodies into its composite: cleared, scissored to the
@@ -1572,16 +1937,37 @@ pub(super) fn draw_panel_composite(
         width: w,
         height: h,
     };
+    // A moved pass (#978) draws into a texture with a margin round the
+    // panel: its viewport and every scissor sit `margin` pixels in.
+    let moved = targets.pass;
+    let margin = if moved.is_some() {
+        data_render::centre::PASS_MARGIN
+    } else {
+        0
+    };
     let markers = |piece: &Rect| {
         let wide = cut(&whole).filter(|_| data.whole_markers())?;
         Some(data_render::MarkerScissor {
-            piece: [piece.x, piece.y, piece.width, piece.height],
-            markers: [wide.x, wide.y, wide.width, wide.height],
+            piece: [
+                piece.x + margin,
+                piece.y + margin,
+                piece.width,
+                piece.height,
+            ],
+            markers: [wide.x + margin, wide.y + margin, wide.width, wide.height],
         })
     };
     let scissor = |pass: &mut wgpu::RenderPass<'_>, piece: &Rect| {
-        pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
-        pass.set_scissor_rect(piece.x, piece.y, piece.width, piece.height);
+        match moved {
+            Some(k) => super::frame::pass_viewport(pass, (w, h), k),
+            None => pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0),
+        }
+        pass.set_scissor_rect(
+            piece.x + margin,
+            piece.y + margin,
+            piece.width,
+            piece.height,
+        );
     };
     // Each piece with the series layers it is drawn with.
     let pieces = || {
