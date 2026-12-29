@@ -167,7 +167,7 @@ pub(crate) const RANGE_BAR_POLAR_GENOMIC_SHADER_BY_SET: crate::shader_assembly::
 /// letter bar entries (`bar_letter_entry.wgsl`), which draw a bar as its
 /// series' letter. Its own module, so a renderer that draws no letter bar
 /// never compiles it, and the bar module is unchanged by it.
-#[cfg(feature = "sequence")]
+#[cfg(all(feature = "bar", feature = "sequence"))]
 pub(crate) const BAR_LETTER_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
     "data_render/common/transform.wgsl",
     "data_render/common/style.wgsl",
@@ -194,7 +194,11 @@ pub(crate) const BAR_LETTER_SHADER_BY_SET: crate::shader_assembly::AssembledBySe
     "data_render/bar_letter_entry.wgsl",
 );
 /// The full assembly of [`BAR_LETTER_SHADER_BY_SET`].
-#[cfg(all(feature = "sequence", any(test, feature = "test-internals")))]
+#[cfg(all(
+    feature = "bar",
+    feature = "sequence",
+    any(test, feature = "test-internals")
+))]
 pub(crate) const BAR_LETTER_SHADER: crate::shader_assembly::Assembled =
     BAR_LETTER_SHADER_BY_SET.mercator;
 

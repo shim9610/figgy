@@ -662,7 +662,7 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "bar_emit",
         crate::data_render::BAR_EMIT_SHADER_BY_SET.mercator,
     ),
-    #[cfg(feature = "sequence")]
+    #[cfg(all(feature = "bar", feature = "sequence"))]
     ("bar_letter", crate::data_render::BAR_LETTER_SHADER),
     #[cfg(feature = "field")]
     ("field", crate::data_render::FIELD_SHADER),
@@ -861,7 +861,7 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
     ("bar", crate::data_render::BAR_SHADER_BY_SET),
     #[cfg(feature = "bar")]
     ("bar_emit", crate::data_render::BAR_EMIT_SHADER_BY_SET),
-    #[cfg(feature = "sequence")]
+    #[cfg(all(feature = "bar", feature = "sequence"))]
     ("bar_letter", crate::data_render::BAR_LETTER_SHADER_BY_SET),
     #[cfg(feature = "field")]
     ("field", crate::data_render::FIELD_SHADER_BY_SET),
