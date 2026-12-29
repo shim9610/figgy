@@ -128,6 +128,11 @@ pub(crate) fn shader_module(
     // A device that draws flat panels in four 1-sample passes (#978)
     // compiles every WGSL module with the pixel-centre wrapper; every other
     // device compiles the source as it is.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    let plain = match &desc.source {
+        wgpu::ShaderSource::Wgsl(wgsl) => Some(wgsl.clone()),
+        _ => None,
+    };
     let desc = match desc.source {
         wgpu::ShaderSource::Wgsl(wgsl) => wgpu::ShaderModuleDescriptor {
             label: desc.label,
@@ -150,7 +155,7 @@ pub(crate) fn shader_module(
     #[cfg(target_arch = "wasm32")]
     let result = device.create_shader_module(desc);
     #[cfg(all(test, not(target_arch = "wasm32")))]
-    capture::shader(&result, &recorded_desc, started.elapsed());
+    capture::shader(&result, &recorded_desc, plain.as_deref(), started.elapsed());
     #[cfg(all(feature = "dxil-pack", not(target_arch = "wasm32")))]
     crate::dxil_pack::shader(device, &result, &desc);
     result

@@ -319,7 +319,7 @@ fn all_shader_compilation_times_and_entry_coverage() {
             capture
                 .sources
                 .iter()
-                .any(|s| s["code"].as_str().unwrap().contains(&source)),
+                .any(|s| capture::plain_source(s).contains(&source)),
             "Shader missing from compilation test: {}",
             file.display()
         );
@@ -406,7 +406,7 @@ fn all_shader_compilation_times_and_entry_coverage() {
                 capture
                     .sources
                     .iter()
-                    .any(|s| s["code"].as_str().unwrap() == assembled.source()),
+                    .any(|s| capture::plain_source(s) == assembled.source()),
                 "{name} ({which}) was not compiled"
             );
         }
