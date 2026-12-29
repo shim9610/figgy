@@ -1937,20 +1937,37 @@ pub(super) fn draw_panel_composite(
         width: w,
         height: h,
     };
+    // A moved pass (#978) draws into a texture with a margin round the
+    // panel: its viewport and every scissor sit `margin` pixels in.
+    let moved = targets.pass;
+    let margin = if moved.is_some() {
+        data_render::centre::PASS_MARGIN
+    } else {
+        0
+    };
     let markers = |piece: &Rect| {
         let wide = cut(&whole).filter(|_| data.whole_markers())?;
         Some(data_render::MarkerScissor {
-            piece: [piece.x, piece.y, piece.width, piece.height],
-            markers: [wide.x, wide.y, wide.width, wide.height],
+            piece: [
+                piece.x + margin,
+                piece.y + margin,
+                piece.width,
+                piece.height,
+            ],
+            markers: [wide.x + margin, wide.y + margin, wide.width, wide.height],
         })
     };
-    let moved = targets.pass;
     let scissor = |pass: &mut wgpu::RenderPass<'_>, piece: &Rect| {
         match moved {
             Some(k) => super::frame::pass_viewport(pass, (w, h), k),
             None => pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0),
         }
-        pass.set_scissor_rect(piece.x, piece.y, piece.width, piece.height);
+        pass.set_scissor_rect(
+            piece.x + margin,
+            piece.y + margin,
+            piece.width,
+            piece.height,
+        );
     };
     // Each piece with the series layers it is drawn with.
     let pieces = || {

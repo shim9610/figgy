@@ -13,7 +13,8 @@ fn four_pass_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f3
 
 @fragment
 fn four_pass_fs(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    let texel = vec2<i32>(position.xy);
+    // The layers hold the panel two pixels in (centre::PASS_MARGIN).
+    let texel = vec2<i32>(position.xy) + vec2<i32>(2, 2);
     let sum = (textureLoad(passes, texel, 0, 0) + textureLoad(passes, texel, 1, 0))
         + (textureLoad(passes, texel, 2, 0) + textureLoad(passes, texel, 3, 0));
     return sum * 0.25;

@@ -10,8 +10,19 @@
 //! back out of each interpolated varying, `v - dpdx(v) * o.x - dpdy(v) *
 //! o.y`, exact for the varyings of a flat chart, which are affine in screen
 //! space, and calls the original entry with the corrected inputs. The
-//! fragment position needs nothing: it is the pixel centre in every pass,
-//! where MSAA shades too. Flat and centroid varyings are left as they are.
+//! fragment position is the pixel centre in every pass, where MSAA shades
+//! too; only its whole-pixel margin is taken out (below). Flat and centroid
+//! varyings are left as they are.
+//!
+//! A pass cannot move its viewport left of or above its target, nor past
+//! its right or bottom edge: Safari rejects such a viewport and drops the
+//! pass (WebGPU's validation allows it, wgpu too). So each pass draws into
+//! a texture `PASS_MARGIN` (2) pixels larger on every side, with its viewport
+//! at `PASS_MARGIN - offset`, inside the texture; the scissors move by the
+//! margin, the average reads past it, and the wrapper subtracts it from
+//! the fragment position, so a shader that reads its pixel sees the
+//! panel's pixel, as in the 4x pass. The margin is even, so the 2x2
+//! derivative quads fall on the same panel pixels as in the 4x pass.
 //!
 //! The pass is read from the fragment depth: a moved pass sets its
 //! viewport's depth range to one value, `PASS_DEPTH[k]`, so every fragment
@@ -38,6 +49,15 @@ pub(crate) const SAMPLE_OFFSETS: [[f32; 2]; 4] = [
 /// flat draw writes (0, 0.5 or 1), so no other draw is mistaken for a pass.
 pub(crate) const PASS_DEPTH: [f32; 4] = [0.3125, 0.4375, 0.5625, 0.6875];
 
+/// The whole pixels a pass's texture extends past its panel on each side,
+/// so the moved viewport stays inside it (module doc). Even, so the 2x2
+/// quads the derivatives are taken over cover the same panel pixels as in
+/// the 4x pass: with an odd margin a dash's varying, which wraps at each
+/// dash period, was differenced across the wrap in other quads, and dash
+/// ends moved by up to 19 levels. The WGSL helper `figgy_centre_position`
+/// and `four_pass.wgsl` subtract the same 2.
+pub(crate) const PASS_MARGIN: u32 = 2;
+
 /// The helpers every wrapped module gets once.
 const HELPERS: &str = r"
 // Pixel-centre shading of a moved 1-sample pass (#978, data_render/centre.rs).
@@ -54,6 +74,9 @@ fn figgy_centre_offset(pos: vec4<f32>) -> vec2<f32> {
         o = vec2<f32>(0.125, 0.375);
     }
     return o;
+}
+fn figgy_centre_position(p: vec4<f32>, o: vec2<f32>) -> vec4<f32> {
+    return select(p - vec4<f32>(2.0, 2.0, 0.0, 0.0), p, o.x == 0.0 && o.y == 0.0);
 }
 fn figgy_centre_f32(v: f32, o: vec2<f32>) -> f32 {
     let c = v - dpdxFine(v) * o.x - dpdyFine(v) * o.y;
@@ -214,7 +237,7 @@ pub(crate) fn centred(source: &str) -> String {
         let Some(members) = struct_members(&text, ty) else {
             continue;
         };
-        if !members.iter().any(|m| m.helper.is_some()) {
+        if !members.iter().any(|m| m.helper.is_some() || m.position) {
             continue;
         }
         let Some(ret_type) = ret.strip_prefix("->").map(str::trim) else {
@@ -262,6 +285,13 @@ pub(crate) fn centred(source: &str) -> String {
             None => wrappers.push_str("figgy_pos"),
         }
         wrappers.push_str(");\n    var figgy_c = figgy_in;\n");
+        if let Some(member) = position {
+            wrappers.push_str("    figgy_c.");
+            wrappers.push_str(member);
+            wrappers.push_str(" = figgy_centre_position(figgy_in.");
+            wrappers.push_str(member);
+            wrappers.push_str(", figgy_o);\n");
+        }
         for member in &members {
             if let Some(helper) = member.helper {
                 wrappers.push_str("    figgy_c.");
@@ -301,8 +331,16 @@ mod tests {
             valid::{Capabilities, ValidationFlags, Validator},
         };
         let mut wrapped = 0;
-        for (name, assembled) in crate::shader_assembly::every_assembly() {
-            let source = assembled.source();
+        // Every assembled module, and the stand-alone modules a panel's
+        // passes draw with (the textured layers of an image series).
+        let sources = crate::shader_assembly::every_assembly()
+            .into_iter()
+            .map(|(name, assembled)| (name, assembled.source().to_string()))
+            .chain([(
+                "fullscreen_textured",
+                include_str!("fullscreen_textured.wgsl").to_owned(),
+            )]);
+        for (name, source) in sources {
             let before = wgpu::naga::front::wgsl::parse_str(&source)
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
             let centred = centred(&source);
@@ -335,55 +373,73 @@ mod tests {
                     .functions
                     .iter()
                     .any(|(_, f)| f.name.as_deref() == Some(&inner));
-                let interpolated =
-                    entry
-                        .function
-                        .arguments
-                        .iter()
-                        .any(|arg| match &before.types[arg.ty].inner {
+                // What the entry reads that a moved pass changes: an
+                // interpolated float varying, or the fragment position.
+                let moved = |binding: &Option<wgpu::naga::Binding>, ty| {
+                    let float = matches!(
+                        before.types[ty].inner,
+                        wgpu::naga::TypeInner::Scalar(wgpu::naga::Scalar {
+                            kind: wgpu::naga::ScalarKind::Float,
+                            ..
+                        }) | wgpu::naga::TypeInner::Vector {
+                            scalar: wgpu::naga::Scalar {
+                                kind: wgpu::naga::ScalarKind::Float,
+                                ..
+                            },
+                            ..
+                        }
+                    );
+                    match binding {
+                        Some(wgpu::naga::Binding::BuiltIn(wgpu::naga::BuiltIn::Position {
+                            ..
+                        })) => true,
+                        Some(wgpu::naga::Binding::Location {
+                            interpolation:
+                                Some(
+                                    wgpu::naga::Interpolation::Perspective
+                                    | wgpu::naga::Interpolation::Linear,
+                                )
+                                | None,
+                            sampling: None | Some(wgpu::naga::Sampling::Center),
+                            ..
+                        }) => float,
+                        _ => false,
+                    }
+                };
+                let reads_moved = entry.function.arguments.iter().any(|arg| {
+                    moved(&arg.binding, arg.ty)
+                        || match &before.types[arg.ty].inner {
                             wgpu::naga::TypeInner::Struct { members, .. } => {
-                                members.iter().any(|m| {
-                                    matches!(
-                                        m.binding,
-                                        Some(wgpu::naga::Binding::Location {
-                                            interpolation: Some(
-                                                wgpu::naga::Interpolation::Perspective
-                                            ) | Some(
-                                                wgpu::naga::Interpolation::Linear
-                                            ) | None,
-                                            sampling: None | Some(wgpu::naga::Sampling::Center),
-                                            ..
-                                        })
-                                    ) && matches!(
-                                        before.types[m.ty].inner,
-                                        wgpu::naga::TypeInner::Scalar(wgpu::naga::Scalar {
-                                            kind: wgpu::naga::ScalarKind::Float,
-                                            ..
-                                        }) | wgpu::naga::TypeInner::Vector {
-                                            scalar: wgpu::naga::Scalar {
-                                                kind: wgpu::naga::ScalarKind::Float,
-                                                ..
-                                            },
-                                            ..
-                                        }
-                                    )
-                                })
+                                members.iter().any(|m| moved(&m.binding, m.ty))
                             }
                             _ => false,
-                        });
-                let single_struct = entry.function.arguments.len() == 1
-                    && entry.function.arguments[0].binding.is_none();
-                if interpolated && single_struct {
+                        }
+                });
+                if reads_moved {
+                    // Every such entry is wrapped, whatever its parameters
+                    // look like: one left out would shade at the sample, or
+                    // a whole pixel off, in a moved pass.
+                    // Never drawn in a moved pass: the 3D lighting pass
+                    // follows a 3D panel, which keeps the 4x target, and a
+                    // radial chart paints through its own pipelines.
+                    let never_moved = name.starts_with("lighting") || name == "radial";
                     assert!(
-                        has_inner,
+                        has_inner || never_moved,
                         "{name}: fragment entry {} is not wrapped",
                         entry.name
                     );
-                    wrapped += 1;
+                    wrapped += usize::from(has_inner);
                 }
             }
         }
         assert!(wrapped > 50, "only {wrapped} entries wrapped");
+    }
+
+    /// The wrapper's position helper subtracts `PASS_MARGIN`.
+    #[test]
+    fn the_position_helper_takes_out_the_margin() {
+        let m = PASS_MARGIN;
+        assert!(HELPERS.contains(&format!("p - vec4<f32>({m}.0, {m}.0, 0.0, 0.0)")));
     }
 
     #[test]

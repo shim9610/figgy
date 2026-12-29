@@ -153,8 +153,9 @@ impl FourPassAverage {
     }
 }
 
-/// The texture the four passes draw into: one sample, four layers of the
-/// panel's size in `format`, one per pass. It holds what the 4x target
+/// The texture the four passes draw into: one sample, four layers in
+/// `format`, one per pass, each the panel's size plus `PASS_MARGIN` on
+/// every side ([`pass_origin`]). It holds what the 4x target
 /// held, so it is charged as that target was.
 pub(in crate::renderer) fn passes_texture(
     device: &wgpu::Device,
@@ -167,10 +168,13 @@ pub(in crate::renderer) fn passes_texture(
         GpuResourceKind::MsaaTarget,
         device.create_texture(&wgpu::TextureDescriptor {
             label: Some("panel four pass layers"),
-            size: wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: PASSES,
+            size: {
+                let (width, height) = passes_extent((w, h));
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: PASSES,
+                }
             },
             mip_level_count: 1,
             sample_count: 1,
@@ -196,14 +200,64 @@ pub(in crate::renderer) fn layer_view(passes: &wgpu::Texture, k: u32) -> wgpu::T
     })
 }
 
-/// Pass `k`'s viewport over a `(w, h)` composite: moved by minus the
-/// sample's offset, its depth range the pass's one depth.
+/// Pass `k`'s viewport over a `(w, h)` composite: at [`pass_origin`],
+/// inside its layer, its depth range the pass's one depth.
 pub(in crate::renderer) fn pass_viewport(
     pass: &mut wgpu::RenderPass<'_>,
     (w, h): (u32, u32),
     k: usize,
 ) {
-    let [ox, oy] = centre::SAMPLE_OFFSETS[k];
+    let [x, y] = pass_origin(k);
     let depth = centre::PASS_DEPTH[k];
-    pass.set_viewport(-ox, -oy, w as f32, h as f32, depth, depth);
+    pass.set_viewport(x, y, w as f32, h as f32, depth, depth);
+}
+
+/// Where pass `k`'s viewport starts in its layer: the panel's corner moved
+/// by minus sample `k`'s offset, `PASS_MARGIN` pixels in, so the viewport
+/// lies inside the layer, which is `2 * PASS_MARGIN` larger than the panel
+/// each way (Safari drops a pass whose viewport leaves its target).
+pub(in crate::renderer) fn pass_origin(k: usize) -> [f32; 2] {
+    let [ox, oy] = centre::SAMPLE_OFFSETS[k];
+    let margin = centre::PASS_MARGIN as f32;
+    [margin - ox, margin - oy]
+}
+
+/// The size of each layer of a `(w, h)` panel's passes texture.
+pub(in crate::renderer) fn passes_extent((w, h): (u32, u32)) -> (u32, u32) {
+    (w + 2 * centre::PASS_MARGIN, h + 2 * centre::PASS_MARGIN)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every pass's viewport lies inside its layer, as Safari requires
+    /// (#978: a viewport left of the layer made Safari drop the pass), and
+    /// is moved by exactly minus its sample's offset from the panel's
+    /// corner `PASS_MARGIN` in, which the average reads back.
+    #[test]
+    fn every_pass_viewport_stays_inside_its_layer() {
+        let margin = centre::PASS_MARGIN as f32;
+        for (w, h) in [(1, 1), (2, 3), (360, 260), (1200, 700), (8192, 1)] {
+            let (lw, lh) = passes_extent((w, h));
+            for k in 0..PASSES as usize {
+                let [x, y] = pass_origin(k);
+                assert!(x >= 0.0 && y >= 0.0, "pass {k}: origin ({x}, {y})");
+                assert!(
+                    x + w as f32 <= lw as f32 && y + h as f32 <= lh as f32,
+                    "pass {k}: viewport ({x}, {y}, {w}, {h}) leaves its {lw}x{lh} layer"
+                );
+                let [ox, oy] = centre::SAMPLE_OFFSETS[k];
+                assert_eq!([x - margin, y - margin], [-ox, -oy], "pass {k}");
+            }
+        }
+        // Even, so derivative quads keep the panel's pixel parity, and the
+        // average and the wrapper's position read the same margin.
+        assert_eq!(centre::PASS_MARGIN % 2, 0);
+        assert!(
+            include_str!("four_pass.wgsl").contains("vec2<i32>(position.xy) + vec2<i32>(2, 2)")
+                && centre::PASS_MARGIN == 2,
+            "four_pass.wgsl reads the layers at the margin"
+        );
+    }
 }
