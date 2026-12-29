@@ -64,6 +64,16 @@ pub(crate) fn snapshot_pipelines() -> Vec<Value> {
     ACTIVE.with(|slot| slot.borrow().as_ref().unwrap().pipelines.clone())
 }
 
+/// The source a recorded module was made from, before a four-pass
+/// device's pixel-centre wrapper (#978): its compiled code elsewhere.
+pub(crate) fn plain_source(source: &Value) -> &str {
+    source
+        .get("plain")
+        .unwrap_or(&source["code"])
+        .as_str()
+        .unwrap()
+}
+
 fn web(value: impl std::fmt::Debug) -> String {
     let s = format!("{value:?}");
     let mut out = String::new();
@@ -76,9 +86,17 @@ fn web(value: impl std::fmt::Debug) -> String {
     out
 }
 
+/// Record a compiled module. `code` is the WGSL the device compiled;
+/// `plain` is the source the constructor gave, which differs only on a
+/// device that draws flat panels in four 1-sample passes (#978), where
+/// every module is compiled with the pixel-centre wrapper. The plain source
+/// is kept beside the code then, so the coverage checks and the browser
+/// prewarm contract, which wraps at compile time itself, read the same
+/// sources on every device.
 pub(crate) fn shader(
     shader: &wgpu::ShaderModule,
     desc: &wgpu::ShaderModuleDescriptor<'_>,
+    plain: Option<&str>,
     elapsed: Duration,
 ) {
     record(|c| {
@@ -91,7 +109,11 @@ pub(crate) fn shader(
             .position(|v| v["code"] == code.as_ref())
             .unwrap_or_else(|| {
                 let index = c.sources.len();
-                c.sources.push(json!({"label":desc.label,"code":code}));
+                let mut source = json!({"label":desc.label,"code":code});
+                if let Some(plain) = plain.filter(|p| *p != code.as_ref()) {
+                    source["plain"] = json!(plain);
+                }
+                c.sources.push(source);
                 index
             });
         c.shaders.insert(shader.clone(), index);
@@ -227,7 +249,7 @@ impl Capture {
                 // basic twin's key (#299): the two compile to the same
                 // descriptors, so each pipeline is stored once.
                 let key = super::source_key(&crate::shader_assembly::contract_source(
-                    self.sources[index]["code"].as_str().unwrap(),
+                    plain_source(&self.sources[index]),
                 ));
                 if let Some(previous) = &source {
                     assert_eq!(
