@@ -304,6 +304,11 @@ const MAX_PREPARE_ALLOCATIONS_PER_PANEL: u64 = 12;
 /// host's pass and the frame's handle to the texture.
 const MAX_OFFSCREEN_DRAW_ALLOCATIONS: u64 = 16;
 
+/// How far a frame with no panels may count above the direct renderer's on
+/// a 1-sample host (#986): far below the floor any offscreen draw pays (an
+/// encoder, a pass and a submit: 32 to 34 in wgpu alone).
+const NO_PANEL_ALLOCATION_SPREAD: u64 = 2;
+
 /// Measured 135 on llvmpipe: allocator bookkeeping for the relayout, not data.
 const MAX_GROWTH_ALLOCATIONS: u64 = 200;
 
@@ -1357,7 +1362,19 @@ fn a_one_sample_hosts_offscreen_draw_costs_a_constant_per_frame() {
         let (a, b) = (frame(&mut direct, panels), frame(&mut offscreen, panels));
         println!("{panels:>8} {a:>10} {b:>10}");
         if panels == 0 {
-            assert_eq!(b, a, "a frame with no panels draws nothing offscreen");
+            // No offscreen draw: the frame says so, and the count stays
+            // far below the floor any offscreen draw pays. Two renderers'
+            // counts may differ by a host allocation inside wgpu's backend
+            // (WARP 1.0.20 measured 33 direct and 34 offscreen, wgpu alone
+            // 32; lavapipe 37 and 37), so the count is not held equal.
+            assert!(
+                !offscreen.prepare(&mut []).unwrap().drawn_offscreen(),
+                "a frame with no panels draws nothing offscreen"
+            );
+            assert!(
+                b <= a + NO_PANEL_ALLOCATION_SPREAD,
+                "a frame with no panels cost {b} allocations offscreen against {a} directly"
+            );
         } else {
             assert!(
                 b <= a + floor + MAX_OFFSCREEN_DRAW_ALLOCATIONS,
