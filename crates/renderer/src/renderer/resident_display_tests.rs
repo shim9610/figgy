@@ -2425,18 +2425,21 @@ fn a_four_pass_display_is_drawn_again_exactly_when_its_data_changes() {
 #[test]
 #[ignore = "a measurement, run by hand"]
 fn four_pass_compile_cost() {
-    let four = match std::env::var("FIGGY_FOUR_PASS_MEASURE").as_deref() {
-        Ok("four") => true,
-        Ok("plain") => false,
+    // `one`: a 1-sample host on the shared device (#986), whose panels
+    // are composited at the preferred count.
+    let (mode, four, samples) = match std::env::var("FIGGY_FOUR_PASS_MEASURE").as_deref() {
+        Ok("four") => ("four", true, 4),
+        Ok("plain") => ("plain", false, 4),
+        Ok("one") => ("one", false, 1),
         _ => return,
     };
     let _fonts = font_lock();
     let session = crate::gpu_compile::capture::Session::begin();
     let started = std::time::Instant::now();
     let mut r = if four {
-        four_pass_renderer(4)
+        four_pass_renderer(samples)
     } else {
-        plain_renderer(4)
+        plain_renderer(samples)
     };
     four_pass_columns(&mut r);
     let created = started.elapsed();
@@ -2448,7 +2451,7 @@ fn four_pass_compile_cost() {
     for scene in four_pass_scenes() {
         let started = std::time::Instant::now();
         let (frame, view, size, id) = four_pass_chart_frame(&mut r, &scene, 1);
-        let _ = try_paint(&r, &frame, 4, size).unwrap();
+        let _ = try_paint(&r, &frame, samples, size).unwrap();
         wait(&r);
         first += started.elapsed();
         last = Some((view, size, id));
@@ -2459,7 +2462,7 @@ fn four_pass_compile_cost() {
     r.chart_mut(id).unwrap().set_series(series).unwrap();
     let started = std::time::Instant::now();
     let frame = prepare(&mut r, id, &mut view);
-    let _ = try_paint(&r, &frame, 4, size).unwrap();
+    let _ = try_paint(&r, &frame, samples, size).unwrap();
     wait(&r);
     let later = started.elapsed();
     // The first pick's own draw: the ink mask of the edited chart.
@@ -2494,7 +2497,7 @@ fn four_pass_compile_cost() {
         .sum();
     println!(
         "FOUR_PASS_MEASURE {} renderer {:.1} ms; modules {modules} ({source_bytes} B WGSL) {module_ms:.1} ms; render pipelines {pipelines} {pipeline_ms:.1} ms; first frames {:.1} ms; later frame {:.1} ms; first pick draw {:.1} ms; peak RSS {peak} kB",
-        if four { "four" } else { "plain" },
+        mode,
         created.as_secs_f64() * 1e3,
         first.as_secs_f64() * 1e3,
         later.as_secs_f64() * 1e3,
@@ -2520,7 +2523,11 @@ fn host_images(r: &mut Renderer) -> Vec<(&'static str, u32, Vec<u8>)> {
                 "{}: every panel has a display",
                 scene.name
             );
-            out.push((scene.name, scale, try_paint(r, &frame, samples, size).unwrap()));
+            out.push((
+                scene.name,
+                scale,
+                try_paint(r, &frame, samples, size).unwrap(),
+            ));
         }
     }
     out
@@ -2590,7 +2597,10 @@ fn a_one_sample_host_takes_the_four_passes() {
     let one_images = host_images(&mut one);
     assert!(
         !one.resident_displays.is_empty()
-            && one.resident_displays.iter().all(|display| display.four_pass),
+            && one
+                .resident_displays
+                .iter()
+                .all(|display| display.four_pass),
         "every display was drawn in four passes"
     );
     let mut four = four_pass_renderer(4);
@@ -2643,7 +2653,11 @@ fn a_one_sample_display_is_drawn_again_exactly_when_its_data_changes() {
         assert!(drawn.is_some());
         for _ in 0..2 {
             let _ = prepare(r, id, &mut view);
-            assert_eq!(r.resident_display_serial(&view), drawn, "a repaint drew again");
+            assert_eq!(
+                r.resident_display_serial(&view),
+                drawn,
+                "a repaint drew again"
+            );
         }
         let mut series = r.chart(id).unwrap().series().to_vec();
         series[0] = series[0]
@@ -2652,7 +2666,11 @@ fn a_one_sample_display_is_drawn_again_exactly_when_its_data_changes() {
             .width(3.0);
         r.chart_mut(id).unwrap().set_series(series).unwrap();
         let frame = prepare(r, id, &mut view);
-        assert_ne!(r.resident_display_serial(&view), drawn, "an edit drew again");
+        assert_ne!(
+            r.resident_display_serial(&view),
+            drawn,
+            "an edit drew again"
+        );
         let samples = r.target_sample_count;
         try_paint(r, &frame, samples, size).unwrap()
     };

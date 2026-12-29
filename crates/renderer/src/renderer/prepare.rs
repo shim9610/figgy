@@ -1112,8 +1112,9 @@ impl PrepareContext<'_> {
         } else {
             (samples > 1).then(|| target(samples, wgpu::TextureUsages::RENDER_ATTACHMENT))
         };
-        let depth = depth
-            .then(|| create_composite_depth(self.device, self.gpu_ledger, (w, h), samples, sampled));
+        let depth = depth.then(|| {
+            create_composite_depth(self.device, self.gpu_ledger, (w, h), samples, sampled)
+        });
         let bind_group = data_render::create_texture_bind_group(
             self.device,
             self.texture_bgl,
@@ -1341,11 +1342,7 @@ impl PrepareContext<'_> {
             .collect();
         let set = self.pipelines.shaders.set;
         let mut pipelines = match self.composite_pipelines.take() {
-            Some(kept)
-                if kept.shaders.set == set && kept.sample_count == samples =>
-            {
-                kept
-            }
+            Some(kept) if kept.shaders.set == set && kept.sample_count == samples => kept,
             _ => target_pipelines_with_shaders(
                 self.device,
                 self.pipeline_cache.as_ref(),
