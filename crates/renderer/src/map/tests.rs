@@ -721,12 +721,42 @@ fn an_offscreen_map_frame_is_cut_where_the_target_cuts_it_and_picks_alike() {
             frame.offscreen.is_some(),
             "{samples}x: drawn again offscreen"
         );
+        // On a driver whose 4x draws leak one pixel past a scissor's top
+        // and left edges, the direct draw tints the pixels just outside the
+        // host's clip: they are not compared there, and the pasted draw must
+        // leave them untouched as everywhere outside the clip (rule 11).
+        let leaks = samples > 1
+            && crate::test_driver_quirks::msaa_scissor_leaks(
+                cache.gpu().device(),
+                cache.gpu().queue(),
+            );
         for (k, (&target, want)) in placements.iter().zip(&direct).enumerate() {
             let got = draw(&cache, &frame, target);
+            let width = target.size().0;
+            let skipped: HashSet<usize> = target
+                .clip()
+                .filter(|_| leaks)
+                .into_iter()
+                .flat_map(crate::test_driver_quirks::msaa_scissor_leak_pixels)
+                .map(|(x, y)| (y * width + x) as usize)
+                .collect();
+            if let Some(clip) = target.clip() {
+                for (i, p) in got.iter().enumerate() {
+                    let (x, y) = (i as u32 % width, i as u32 / width);
+                    let inside = (clip.x..clip.x + clip.width).contains(&x)
+                        && (clip.y..clip.y + clip.height).contains(&y);
+                    assert!(
+                        inside || *p == [0, 255, 0, 255],
+                        "{samples}x placement {k}: ({x}, {y}) outside the clip is drawn"
+                    );
+                }
+            }
             let worst = got
                 .iter()
                 .zip(want)
-                .flat_map(|(a, b)| (0..4).map(move |c| a[c].abs_diff(b[c])))
+                .enumerate()
+                .filter(|(i, _)| !skipped.contains(i))
+                .flat_map(|(_, (a, b))| (0..4).map(move |c| a[c].abs_diff(b[c])))
                 .max()
                 .unwrap();
             assert!(worst <= 1, "{samples}x placement {k}: {worst} levels");

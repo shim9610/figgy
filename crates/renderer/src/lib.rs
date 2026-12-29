@@ -480,6 +480,9 @@ pub use model::radar::{MIN_RADAR_CATEGORIES, RadarChart};
 #[path = "../tests/support/gpu.rs"]
 mod test_gpu;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod test_driver_quirks;
+
 pub use model::decoration::{DecorationId, DecorationLayout, DecorationOffset};
 #[doc(hidden)]
 pub use model::internal::{ExpandedPanel, Expansion};
