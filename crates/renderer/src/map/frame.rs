@@ -135,6 +135,10 @@ pub struct MapFrame {
     /// The tile arena keeps a `Weak` of this: while the frame lives, the
     /// tiles it draws are not evicted.
     pub(crate) _live: Arc<()>,
+    /// The frame drawn offscreen at its prepare, on a browser that refuses
+    /// viewports past the attachment (#987): [`Self::draw_to`] pastes the
+    /// part on the target. `None` where frames draw directly.
+    pub(crate) offscreen: Option<crate::renderer::DrawnOffscreen>,
 }
 
 impl std::fmt::Debug for MapFrame {
@@ -211,9 +215,36 @@ impl MapFrame {
                 ),
             });
         }
+        if let Some(offscreen) = &self.offscreen {
+            offscreen.paint(pass, target, area);
+            return Ok(());
+        }
         self.record(pass, false, target, area);
         self.record_overlay(pass, false, target, area);
         Ok(())
+    }
+
+    /// The frame drawn as [`Self::draw`] draws it, into a texture of its
+    /// size with `blit`'s format, through `blit`'s samples (#987): what
+    /// [`Self::draw_to`] pastes on a browser that refuses viewports past
+    /// the attachment.
+    pub(crate) fn draw_offscreen(
+        &self,
+        blit: &crate::renderer::OffscreenBlit,
+    ) -> crate::Result<crate::renderer::DrawnOffscreen> {
+        crate::renderer::DrawnOffscreen::draw(&self.gpu, blit, self.size, true, |pass| {
+            let area = self.area_at([0, 0]);
+            let target = crate::PaintTarget::new(self.size);
+            self.record(pass, false, target, area);
+            self.record_overlay(pass, false, target, area);
+        })
+    }
+
+    /// Whether the frame was drawn offscreen at its prepare (#987). Test
+    /// support.
+    #[cfg(feature = "test-internals")]
+    pub fn drawn_offscreen(&self) -> bool {
+        self.offscreen.is_some()
     }
 
     /// The export's draw into its own multisampled target of the frame's
@@ -261,7 +292,7 @@ impl MapFrame {
         pass.draw(0..3, 0..1);
     }
 
-    fn area_at(&self, [x, y]: [u32; 2]) -> Rect {
+    pub(crate) fn area_at(&self, [x, y]: [u32; 2]) -> Rect {
         Rect {
             x,
             y,

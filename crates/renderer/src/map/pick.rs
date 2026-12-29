@@ -73,14 +73,22 @@ impl MapFrame {
         self.gpu.health().check()?;
         let device = self.gpu.device();
         let ledger = self.gpu.ledger();
+        // On a browser that refuses viewports past the attachment, where
+        // the frame was drawn offscreen (#987), the pick draws the frame
+        // into a target of its size, cut by a scissor to the pointer's
+        // pixel. Elsewhere it draws into one pixel, the frame placed so
+        // the pointer's pixel is the target's, and its viewport reaches past.
+        let at = [pixel[0].floor() as u32, pixel[1].floor() as u32];
+        let whole = self.offscreen.is_some();
+        let (width, height) = if whole { self.size } else { (1, 1) };
         // gpu-alloc: PickScratch
         let target = crate::renderer::create_texture_checked(
             device,
             &wgpu::TextureDescriptor {
                 label: Some("map pick"),
                 size: wgpu::Extent3d {
-                    width: 1,
-                    height: 1,
+                    width,
+                    height,
                     depth_or_array_layers: 1,
                 },
                 mip_level_count: 1,
@@ -121,16 +129,36 @@ impl MapFrame {
                 })],
                 ..Default::default()
             });
-            // The frame placed so the pointer's pixel is the target's one.
-            let corner = [-(pixel[0].floor() as i32), -(pixel[1].floor() as i32)];
-            let (area, paint) = crate::PaintTarget::new((1, 1)).place(corner, self.size);
-            self.record_pick(&mut pass, paint, area);
+            if whole {
+                let pointer = crate::layout::Rect {
+                    x: at[0],
+                    y: at[1],
+                    width: 1,
+                    height: 1,
+                };
+                let paint = crate::PaintTarget::new(self.size).with_clip(pointer);
+                self.record_pick(&mut pass, paint, self.area_at([0, 0]));
+            } else {
+                // The frame placed so the pointer's pixel is the target's one.
+                let corner = [-(at[0] as i32), -(at[1] as i32)];
+                let (area, paint) = crate::PaintTarget::new((1, 1)).place(corner, self.size);
+                self.record_pick(&mut pass, paint, area);
+            }
         }
+        let origin = if whole {
+            wgpu::Origin3d {
+                x: at[0],
+                y: at[1],
+                z: 0,
+            }
+        } else {
+            wgpu::Origin3d::ZERO
+        };
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
                 texture: &target,
                 mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
+                origin,
                 aspect: wgpu::TextureAspect::All,
             },
             wgpu::TexelCopyBufferInfo {

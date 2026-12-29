@@ -137,7 +137,8 @@ impl Renderer {
                     view: &mut *item.view,
                 }));
                 self.prepare_registered_items_unreported(&mut registered)
-            });
+            })
+            .and_then(|frame| self.with_offscreen(frame));
         self.reported(result)
     }
 }

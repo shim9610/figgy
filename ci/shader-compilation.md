@@ -6036,3 +6036,41 @@ path (`FIGGY_TEST_FOUR_PASS` device):
 - Chromium/SwiftShader was not measured: SwiftShader is not an Apple
   device, so a browser on it compiles exactly the WGSL and pipelines it
   compiled before. An Apple browser has not been measured yet.
+
+## Charts drawn offscreen on browsers that refuse outer viewports (#987)
+
+Safari 27 refuses a render pass whose viewport reaches past its attachment,
+which the WebGPU specification allows and Chromium and native wgpu draw. On
+such a browser (a one-time probe at the first device: a 1x1 pass with a
+viewport one pixel to its left inside a validation error scope) every
+prepared chart is drawn whole into a texture of its own size at prepare, and
+the paint blits the part on the target. The blit is one new module
+(`renderer/frame/offscreen.wgsl`, 1,500 B, in the prewarm contract) and one
+pipeline at the target's format and sample count, created by the first
+prepare that draws offscreen. Every other device creates neither: its
+modules, pipelines and frames are unchanged. In Chromium the probe answers
+"drawn", so nothing in this table runs there.
+
+lavapipe, `resident_display_tests::offscreen_paint_cost`, the 8 scenes of
+the four-pass tolerance test on a 4x target, each painted 40 px left of and
+26 px above the target; median of 3 processes. "off" is the direct paint
+every other device keeps, "on" the forced offscreen path
+(`caps.offscreen_paint`).
+
+| | off | on |
+|---|---:|---:|
+| Shader modules | 11 (1,037,024 B) | 12 (1,038,524 B) |
+| Render pipelines | 12, 349.7 ms | 13, 360.2 ms |
+| First frames, 8 scenes | 760.8 ms | 767.4 ms |
+| Later frame (data edit) | 4.6 ms | 5.4 ms |
+| First pick draw | 10.8 ms | 9.6 ms |
+| Peak RSS | 247,772 kB | 250,616 kB |
+
+Spread over the three runs: first frames off 735.0 to 782.7 ms and on 743.1
+to 775.5 ms, so the first-frame difference is within noise. The later frame
+gains the offscreen pass and the blit (+0.8 ms here). Memory gains the
+offscreen textures: a chart-sized one-sample texture per prepared frame,
+plus the multisampled draw target, of which at most 4 sizes are kept.
+Chromium with SwiftShader was not measured, because it never takes this
+path. The browser test `offscreen_paint_browser` checks the probe's answer
+and that both paths encode without a validation error.

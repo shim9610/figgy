@@ -423,6 +423,7 @@ impl PrepareContext<'_> {
             target_pipeline_generation: self.target_pipeline_generation,
             grid_sources,
             registered_charts: Vec::new(),
+            offscreen: None,
         })
     }
 
