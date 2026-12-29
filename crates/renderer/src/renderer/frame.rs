@@ -7,7 +7,7 @@ use super::*;
 mod chart_view;
 mod four_pass;
 mod ink_mask;
-mod offscreen;
+pub(super) mod offscreen;
 mod paint;
 mod panels;
 mod prepared;

@@ -247,6 +247,10 @@ pub struct RadialFrame {
     targets: Vec<RadialTarget>,
     scale: f32,
     space: model::annotation::PixelSpace,
+    /// The frame drawn offscreen at its prepare, on a browser that refuses
+    /// viewports past the attachment (#987): [`Self::draw_to`] pastes the
+    /// part on the target. `None` where frames draw directly.
+    offscreen: Option<crate::renderer::DrawnOffscreen>,
 }
 #[cfg(feature = "radial")]
 /// Where a radial chart is drawn at a size (#832), from
@@ -366,6 +370,10 @@ pub(crate) struct RadialCache {
     )>,
     /// The dedicated annotation layer, drawn over the frame by its own pass.
     annotation_layer: crate::annotation::RadialAnnotationCache,
+    /// The blit the frames and layers prepared next draw offscreen with, on
+    /// a browser that refuses viewports past the attachment (#987); set by
+    /// the renderer before each prepare, `None` where it paints directly.
+    pub(crate) offscreen: Option<crate::renderer::OffscreenBlit>,
     cached: Option<(
         (FrameKey, crate::layout::SnapGuides),
         ((u32, u32), crate::layout::Rect),

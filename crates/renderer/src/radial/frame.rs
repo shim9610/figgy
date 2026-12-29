@@ -442,10 +442,42 @@ impl RadialFrame {
     ) -> crate::Result<()> {
         let clip = self.placed(target, area)?;
         if let Some(clip) = clip {
+            if let Some(offscreen) = &self.offscreen {
+                offscreen.paint(pass, target, self.window_in(area));
+                return Ok(());
+            }
             let pipeline = self.target_pipeline();
             self.record(pass, pipeline, &self.bind_group, target, area, clip);
         }
         Ok(())
+    }
+    /// The window drawn by the export's draw into a texture of its size with
+    /// `blit`'s format (#987): what [`Self::draw_to`] pastes on a browser
+    /// that refuses viewports past the attachment. The fullscreen draw
+    /// shades every sample of a pixel alike, so it needs no samples.
+    pub(super) fn draw_offscreen(
+        &self,
+        blit: &crate::renderer::OffscreenBlit,
+    ) -> crate::Result<crate::renderer::DrawnOffscreen> {
+        let size = (self.window.width, self.window.height);
+        crate::renderer::DrawnOffscreen::draw(&self.gpu, blit, size, false, |pass| {
+            let corner = [-(self.window.x as i32), -(self.window.y as i32)];
+            let target = crate::PaintTarget::new(size).with_offset(corner);
+            let area = self.area_at([0, 0]);
+            let whole = crate::layout::Rect {
+                x: 0,
+                y: 0,
+                width: size.0,
+                height: size.1,
+            };
+            self.record(pass, &self.pipeline, &self.bind_group, target, area, whole);
+        })
+    }
+    /// Whether the frame was drawn offscreen at its prepare (#987). Test
+    /// support.
+    #[cfg(feature = "test-internals")]
+    pub fn drawn_offscreen(&self) -> bool {
+        self.offscreen.is_some()
     }
     /// The export's draw into its own single-sample target, with
     /// `bind_group` in place of the frame's own when given: an export's

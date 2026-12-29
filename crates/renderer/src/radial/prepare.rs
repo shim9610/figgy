@@ -80,6 +80,7 @@ impl RadialCache {
             selected,
             guides,
             keep,
+            self.offscreen.as_ref(),
             &mut |bytes| {
                 let needed = ledger.total_bytes().saturating_add(bytes);
                 let limit = ledger.budget_limit();
@@ -191,16 +192,19 @@ impl RadialCache {
         };
         let (width, height) = (window.width, window.height);
         let fonts = crate::text_render::font_generation();
-        if let Some((_, _, _, _, frame)) =
-            self.cached
-                .as_ref()
-                .filter(|((c, g), s, k, generation, _)| {
-                    c.matches(chart)
-                        && *g == guides
-                        && *s == (size, window)
-                        && *k == scale
-                        && *generation == fonts
-                })
+        if let Some((_, _, _, _, frame)) = self
+            .cached
+            .as_ref()
+            .filter(|((c, g), s, k, generation, _)| {
+                c.matches(chart)
+                    && *g == guides
+                    && *s == (size, window)
+                    && *k == scale
+                    && *generation == fonts
+            })
+            // A frame drawn directly before the renderer began to draw
+            // offscreen is drawn again (#987).
+            .filter(|(.., frame)| !keep || self.offscreen.is_none() || frame.offscreen.is_some())
         {
             return Ok(Arc::clone(frame));
         }
@@ -219,7 +223,12 @@ impl RadialCache {
             } else {
                 u64::from(width) * u64::from(height) * 4
             } + 112
-                + count as u64 * std::mem::size_of::<Sector>() as u64,
+                + count as u64 * std::mem::size_of::<Sector>() as u64
+                + if keep && self.offscreen.is_some() {
+                    crate::renderer::DrawnOffscreen::bytes((width, height))
+                } else {
+                    0
+                },
         )?;
         let labels = if reused.is_none() {
             layout::Labels::Window(guides, window)
@@ -278,7 +287,7 @@ impl RadialCache {
         };
         let globals = frame_globals(chart, &l, window, self.pipelines.format);
         let (uniform, sectors, bind_group) = self.bind_frame(&globals, &l, &annotations)?;
-        let frame = Arc::new(RadialFrame {
+        let mut frame = RadialFrame {
             decorations: l.decorations,
             gpu: self.gpu.clone(),
             size: physical,
@@ -297,7 +306,17 @@ impl RadialCache {
             targets: l.targets,
             scale,
             space: l.space,
-        });
+            offscreen: None,
+        };
+        // On a browser that refuses viewports past the attachment, the
+        // window is drawn once here, as the export draws it, and a draw
+        // pastes the part on the host's target (#987). An export's own
+        // frame draws directly into its target.
+        if let Some(blit) = self.offscreen.as_ref().filter(|_| keep) {
+            let drawn = frame.draw_offscreen(blit)?;
+            frame.offscreen = Some(drawn);
+        }
+        let frame = Arc::new(frame);
         if !keep {
             return Ok(frame);
         }

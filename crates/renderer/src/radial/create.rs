@@ -274,6 +274,7 @@ impl RadialCache {
                 pipelines.format,
                 pipelines.sample_count,
             ),
+            offscreen: None,
         }
     }
 

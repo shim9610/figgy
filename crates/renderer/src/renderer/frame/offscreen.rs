@@ -19,9 +19,11 @@
 
 use super::*;
 
-/// The blit pipeline of [`ChartOffscreen`]s at one target format and
-/// sample count, with its bind group layout.
-pub(in crate::renderer) struct OffscreenBlit {
+/// The blit pipeline of [`ChartOffscreen`]s and [`DrawnOffscreen`]s at one
+/// target format and sample count, with its bind group layout: shared
+/// handles, so a frame that blits itself holds a clone.
+#[derive(Clone)]
+pub(crate) struct OffscreenBlit {
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
     format: wgpu::TextureFormat,
@@ -29,7 +31,7 @@ pub(in crate::renderer) struct OffscreenBlit {
 }
 
 impl OffscreenBlit {
-    pub(in crate::renderer) fn new(
+    pub(crate) fn new(
         device: &wgpu::Device,
         cache: Option<&wgpu::PipelineCache>,
         format: wgpu::TextureFormat,
@@ -118,7 +120,7 @@ pub(in crate::renderer) const SCRATCH_KEPT: usize = 4;
 /// into 16 bits, as `offscreen.wgsl` reads it. `None` outside that range,
 /// which no visible chart reaches: a viewport is at most
 /// `maxTextureDimension2D` (16,384 at most on any adapter) wide.
-pub(in crate::renderer) fn pack_origin([x, y]: [i64; 2]) -> Option<u32> {
+fn pack_origin([x, y]: [i64; 2]) -> Option<u32> {
     let biased = |v: i64| u32::try_from(v + 32_768).ok().filter(|v| *v <= 0xffff);
     Some(biased(x)? | (biased(y)? << 16))
 }
@@ -156,6 +158,187 @@ pub(in crate::renderer) fn offscreen_bounds(items: &[PreparedItem]) -> Option<Re
     })
 }
 
+#[cfg(any(feature = "radial", feature = "map"))]
+/// A frame that draws itself (a radial or map frame, an annotation layer
+/// over one) drawn offscreen at its prepare (#987), on a browser that
+/// refuses viewports past the attachment: its own draw, at the corner of a
+/// texture of its size, and the blit that pastes the part on a host's
+/// target where the direct draw would put it. The frame owns the texture,
+/// which holds premultiplied colour over transparent; the frame's draws are
+/// premultiplied too, so the image is the direct draw's within the rounding
+/// of one 8-bit store.
+pub(crate) struct DrawnOffscreen {
+    texture: TrackedTexture,
+    bind_group: wgpu::BindGroup,
+    pipeline: wgpu::RenderPipeline,
+}
+
+#[cfg(any(feature = "radial", feature = "map"))]
+impl std::fmt::Debug for DrawnOffscreen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DrawnOffscreen")
+            .field("size", &(self.texture.width(), self.texture.height()))
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(any(feature = "radial", feature = "map"))]
+impl DrawnOffscreen {
+    /// The GPU bytes a frame of `size` drawn offscreen holds: one texel of
+    /// four bytes per pixel. Its multisampled draw target lives only while
+    /// the draw is recorded and submitted.
+    pub(crate) fn bytes((width, height): (u32, u32)) -> u64 {
+        u64::from(width) * u64::from(height) * 4
+    }
+
+    /// `record` drawn into a cleared texture of `size` with `blit`'s format,
+    /// through a transient draw target at `blit`'s sample count when
+    /// `multisampled` (geometry the host's samples cut) or straight into
+    /// the texture otherwise (a fullscreen draw every sample of a pixel
+    /// shades alike), and submitted.
+    pub(crate) fn draw(
+        gpu: &crate::RendererDevice,
+        blit: &OffscreenBlit,
+        (width, height): (u32, u32),
+        multisampled: bool,
+        record: impl FnOnce(&mut wgpu::RenderPass<'_>),
+    ) -> Result<Self> {
+        let device = gpu.device();
+        let extent = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        // gpu-alloc: PanelTexture
+        let texture = super::create_texture_checked(
+            device,
+            &wgpu::TextureDescriptor {
+                label: Some("figgy offscreen frame"),
+                size: extent,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: blit.format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            "offscreen frame texture",
+        )?;
+        let texture = TrackedTexture::new(gpu.ledger(), GpuResourceKind::PanelTexture, texture);
+        let samples = if multisampled { blit.sample_count } else { 1 };
+        let scratch = if samples > 1 {
+            // gpu-alloc: MsaaTarget
+            let scratch = super::create_texture_checked(
+                device,
+                &wgpu::TextureDescriptor {
+                    label: Some("figgy offscreen frame samples"),
+                    size: extent,
+                    mip_level_count: 1,
+                    sample_count: samples,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: blit.format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                },
+                "offscreen frame samples",
+            )?;
+            Some(TrackedTexture::new(
+                gpu.ledger(),
+                GpuResourceKind::MsaaTarget,
+                scratch,
+            ))
+        } else {
+            None
+        };
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let scratch_view = scratch
+            .as_ref()
+            .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("figgy offscreen frame encoder"),
+        });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("figgy offscreen frame pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: scratch_view.as_ref().unwrap_or(&view),
+                    depth_slice: None,
+                    resolve_target: scratch_view.as_ref().map(|_| &view),
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: if scratch_view.is_some() {
+                            wgpu::StoreOp::Discard
+                        } else {
+                            wgpu::StoreOp::Store
+                        },
+                    },
+                })],
+                ..Default::default()
+            });
+            record(&mut pass);
+        }
+        gpu.queue().submit(std::iter::once(encoder.finish()));
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("figgy offscreen frame bind group"),
+            layout: &blit.layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            }],
+        });
+        Ok(Self {
+            texture,
+            bind_group,
+            pipeline: blit.pipeline.clone(),
+        })
+    }
+
+    /// Paste the part of the texture on `target` into `pass`, the texture's
+    /// corner at `rect`'s, `rect` in the target's coordinates before its
+    /// offset (where the direct draw sets its viewport), inside the host's
+    /// clip.
+    pub(crate) fn paint(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        target: data_render::PaintTarget,
+        rect: Rect,
+    ) {
+        blit_visible(pass, &self.pipeline, &self.bind_group, target, rect);
+    }
+}
+
+/// Blit the texture bound by `bind_group`, whose corner lies at `bounds`
+/// of `target` (before its offset), over the part of `bounds` on the
+/// target and inside its clip: the viewport is that part, so it never
+/// leaves the attachment.
+fn blit_visible(
+    pass: &mut wgpu::RenderPass<'_>,
+    pipeline: &wgpu::RenderPipeline,
+    bind_group: &wgpu::BindGroup,
+    target: data_render::PaintTarget,
+    bounds: Rect,
+) {
+    let Some(visible) = target.clamp(bounds) else {
+        return;
+    };
+    let Some(packed) = pack_origin(target.origin(bounds)) else {
+        return;
+    };
+    pass.set_viewport(
+        visible.x as f32,
+        visible.y as f32,
+        visible.width as f32,
+        visible.height as f32,
+        0.0,
+        1.0,
+    );
+    pass.set_scissor_rect(visible.x, visible.y, visible.width, visible.height);
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, bind_group, &[]);
+    pass.draw(0..3, packed..packed + 1);
+}
+
 impl PreparedFrame {
     /// Whether the frame's charts were drawn offscreen for a browser that
     /// refuses viewports past the attachment (#987). Test support.
@@ -182,13 +365,20 @@ impl Renderer {
         super::device::outer_viewport_answer()
     }
 
-    /// Whether this renderer draws every prepared chart offscreen (#987):
-    /// on a browser that refuses viewports past the attachment, and until
-    /// the probe has answered. Never natively, unless a test forces it.
+    /// Whether this renderer draws every prepared chart offscreen: on a
+    /// browser that refuses viewports past the attachment, and until the
+    /// probe has answered (#987), and on a 1-sample host (#986). Natively,
+    /// only on a 1-sample host, unless a test forces it.
     pub(in crate::renderer) fn paints_offscreen(&self) -> bool {
-        self.caps.offscreen_paint
-            || super::device::browser_refuses_outer_viewports()
-            || self.draws_above_host_samples()
+        self.refuses_outer_viewports() || self.draws_above_host_samples()
+    }
+
+    /// Whether the target refuses viewports past the attachment (#987), the
+    /// reason frames that draw themselves (radial, map) draw offscreen:
+    /// their pipelines keep the host's count, so a 1-sample host alone is
+    /// no reason (#986).
+    fn refuses_outer_viewports(&self) -> bool {
+        self.caps.offscreen_paint || super::device::browser_refuses_outer_viewports()
     }
 
     /// Whether the pipelines draw at another sample count than the host's
@@ -196,6 +386,27 @@ impl Renderer {
     /// preferred count and blitted at the host's.
     pub(in crate::renderer) fn draws_above_host_samples(&self) -> bool {
         self.target_sample_count != self.host_sample_count
+    }
+
+    /// The blit pipeline for the renderer's target, created with the first
+    /// chart drawn offscreen and again after a target change.
+    fn ensure_offscreen_blit(&mut self) -> &OffscreenBlit {
+        // The blit is recorded into the host's pass, at its count (#986).
+        let (format, samples) = (self.surface_format, self.host_sample_count);
+        let blit = match self.offscreen_blit.take() {
+            Some(blit) if blit.serves(format, samples) => blit,
+            _ => OffscreenBlit::new(&self.device, self.pipeline_cache.as_ref(), format, samples),
+        };
+        self.offscreen_blit.insert(blit)
+    }
+
+    #[cfg(any(feature = "radial", feature = "map"))]
+    /// The blit a frame that draws itself (radial, map, their annotation
+    /// layers) takes to its prepare to draw offscreen (#987): `None` when
+    /// the target takes viewports past the attachment.
+    pub(crate) fn self_drawn_offscreen(&mut self) -> Option<OffscreenBlit> {
+        self.refuses_outer_viewports()
+            .then(|| self.ensure_offscreen_blit().clone())
     }
 
     /// `frame` with its charts drawn offscreen when this renderer paints
@@ -234,20 +445,7 @@ impl Renderer {
             return Ok(frame);
         }
         let (format, samples) = (self.surface_format, self.target_sample_count);
-        // The blit is recorded into the host's pass, at its count.
-        let host = self.host_sample_count;
-        if !self
-            .offscreen_blit
-            .as_ref()
-            .is_some_and(|blit| blit.serves(format, host))
-        {
-            self.offscreen_blit = Some(OffscreenBlit::new(
-                &self.device,
-                self.pipeline_cache.as_ref(),
-                format,
-                host,
-            ));
-        }
+        self.ensure_offscreen_blit();
         let size = (bounds.width, bounds.height);
         let texture = self.offscreen_texture(size, format);
         let scratch = (samples > 1).then(|| self.offscreen_scratch(size, format, samples));
@@ -405,25 +603,14 @@ impl Renderer {
                 reason: "the offscreen blit pipeline is gone".into(),
             });
         };
-        let Some(visible) = target.clamp(offscreen.bounds) else {
-            return Ok(());
-        };
-        let Some(packed) = pack_origin(target.origin(offscreen.bounds)) else {
-            return Ok(());
-        };
         let _ = &offscreen.texture;
-        pass.set_viewport(
-            visible.x as f32,
-            visible.y as f32,
-            visible.width as f32,
-            visible.height as f32,
-            0.0,
-            1.0,
+        blit_visible(
+            pass,
+            &blit.pipeline,
+            &offscreen.bind_group,
+            target,
+            offscreen.bounds,
         );
-        pass.set_scissor_rect(visible.x, visible.y, visible.width, visible.height);
-        pass.set_pipeline(&blit.pipeline);
-        pass.set_bind_group(0, &offscreen.bind_group, &[]);
-        pass.draw(0..3, packed..packed + 1);
         Ok(())
     }
 }
