@@ -363,12 +363,14 @@ impl Renderer {
         self.surface_format
     }
 
-    /// The MSAA sample count the render pipelines target, beside
+    /// The MSAA sample count of the host's pass, beside
     /// [`Self::surface_format`] (#722). A host that draws into its own
     /// surfaces through [`Self::paint_prepared_to`] makes each colour
-    /// target, or its multisampled twin, at this count.
+    /// target, or its multisampled twin, at this count. A renderer made
+    /// for a 1-sample pass still antialiases its charts: it draws them
+    /// offscreen at the device's preferred count and blits them (#986).
     pub fn target_sample_count(&self) -> u32 {
-        self.target_sample_count
+        self.host_sample_count
     }
 
     /// Rebuild render-target pipelines if the host swap-chain format changed.
@@ -378,18 +380,32 @@ impl Renderer {
     /// this instead of tearing down the whole renderer state.
     pub fn ensure_target_format(&mut self, surface_format: wgpu::TextureFormat) -> Result<bool> {
         self.check_device_and_pool()?;
-        self.ensure_target(surface_format, self.target_sample_count)
+        self.ensure_target(surface_format, self.host_sample_count)
     }
 
+    /// Make the target the host's pass `surface_format` at
+    /// `host_sample_count` samples, with the pipelines at
+    /// [`pipeline_sample_count`] of it (#986). A renderer with the
+    /// streaming runtime keeps its pipelines at the host's count: the
+    /// runtime draws into the host's targets with them, and streaming is
+    /// not extended (rule 8).
     pub(in crate::renderer) fn ensure_target(
         &mut self,
         surface_format: wgpu::TextureFormat,
-        target_sample_count: u32,
+        host_sample_count: u32,
     ) -> Result<bool> {
-        if self.surface_format == surface_format && self.target_sample_count == target_sample_count
+        let target_sample_count = if self.stream_runtime.is_some() {
+            host_sample_count
+        } else {
+            pipeline_sample_count(self.caps, surface_format, host_sample_count)
+        };
+        if self.surface_format == surface_format
+            && self.target_sample_count == target_sample_count
+            && self.host_sample_count == host_sample_count
         {
             return Ok(false);
         }
+        validate_target_sample_count(self.caps, surface_format, host_sample_count)?;
         validate_target_sample_count(self.caps, surface_format, target_sample_count)?;
         let target_pipeline_generation =
             self.target_pipeline_generation
@@ -496,6 +512,7 @@ impl Renderer {
         // into is refused there, not here (#512, #572).
         self.surface_format = surface_format;
         self.target_sample_count = target_sample_count;
+        self.host_sample_count = host_sample_count;
         self.target_pipeline_generation = target_pipeline_generation;
         Ok(true)
     }

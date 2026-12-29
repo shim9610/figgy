@@ -894,6 +894,34 @@ Construction and full Cartesian prewarming are separate operations:
 | `headless(HeadlessOptions)` / `headless_blocking` | A renderer with its own device and no window (`helpers` feature). |
 | `prewarm_all(PrewarmOptions)` / `prewarm_all_blocking` | Compile and retain the resident Cartesian graphics/style pipelines, contour-label compute, path-length scans, fit reduction and GPU picking machinery for the current renderer/target generation. |
 
+### Sample counts
+
+Each constructor fixes the sample count of the pass the host draws into
+(`Renderer::target_sample_count`). The charts are antialiased on every
+constructor ([#986](https://github.com/shim9610/figgy/issues/986)):
+
+| Constructor | Host's pass | Charts drawn at |
+| --- | --- | --- |
+| `Renderer::try_new`, `try_new_async`, `headless`, `headless_blocking` | 1 sample | The device's preferred count for the format: 4 where the format can multisample and resolve at 4, else 2, else 1. Above 1, every chart a prepare returns is drawn offscreen at that count, resolved, and `paint_prepared_to` blits it into the host's pass at its place, cut by the target and the clip. At 1 the charts are drawn directly. |
+| Native `for_window` / `for_window_blocking`, browser `for_window` | The preferred count, chosen the same way, for the surface's format; the window keeps a multisampled target at it | The same count, directly into the window's pass. |
+
+A host that draws into its own surfaces makes them at
+`target_sample_count()` (1 for the `try_new` family). On an Apple GPU the
+data of a flat panel is drawn in four 1-sample passes instead of at 4x
+([#978](https://github.com/shim9610/figgy/issues/978)), on both rows.
+Exports choose their own count the same way and do not depend on the
+constructor. Radial and map frames are drawn into the host's pass at its
+count. A renderer whose streaming runtime is configured draws its charts at
+the host's count, as before, because the runtime draws into the host's
+targets (rule 8).
+
+Drawing offscreen costs, per chart of a 1-sample host, a multisampled twin
+of each panel's cached composite and the chart-sized resolved texture a
+held `PreparedFrame` keeps; the multisampled draw target is shared by every
+chart of the same size. A host that prepares every frame redraws that
+offscreen texture each time; one that paints a `PreparedFrame` again does
+not.
+
 Normal preparation creates missing pipelines lazily. To move that work before
 first use, await `prewarm_all`, or compile and install the required detached
 preparation groups described below. Repeating prewarm reuses installed caches

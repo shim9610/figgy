@@ -365,17 +365,34 @@ impl Renderer {
         super::device::outer_viewport_answer()
     }
 
-    /// Whether this renderer draws every prepared chart offscreen (#987):
-    /// on a browser that refuses viewports past the attachment, and until
-    /// the probe has answered. Never natively, unless a test forces it.
+    /// Whether this renderer draws every prepared chart offscreen: on a
+    /// browser that refuses viewports past the attachment, and until the
+    /// probe has answered (#987), and on a 1-sample host (#986). Natively,
+    /// only on a 1-sample host, unless a test forces it.
     pub(in crate::renderer) fn paints_offscreen(&self) -> bool {
+        self.refuses_outer_viewports() || self.draws_above_host_samples()
+    }
+
+    /// Whether the target refuses viewports past the attachment (#987), the
+    /// reason frames that draw themselves (radial, map) draw offscreen:
+    /// their pipelines keep the host's count, so a 1-sample host alone is
+    /// no reason (#986).
+    fn refuses_outer_viewports(&self) -> bool {
         self.caps.offscreen_paint || super::device::browser_refuses_outer_viewports()
+    }
+
+    /// Whether the pipelines draw at another sample count than the host's
+    /// pass (#986): a 1-sample host's charts are drawn offscreen at the
+    /// preferred count and blitted at the host's.
+    pub(in crate::renderer) fn draws_above_host_samples(&self) -> bool {
+        self.target_sample_count != self.host_sample_count
     }
 
     /// The blit pipeline for the renderer's target, created with the first
     /// chart drawn offscreen and again after a target change.
     fn ensure_offscreen_blit(&mut self) -> &OffscreenBlit {
-        let (format, samples) = (self.surface_format, self.target_sample_count);
+        // The blit is recorded into the host's pass, at its count (#986).
+        let (format, samples) = (self.surface_format, self.host_sample_count);
         let blit = match self.offscreen_blit.take() {
             Some(blit) if blit.serves(format, samples) => blit,
             _ => OffscreenBlit::new(&self.device, self.pipeline_cache.as_ref(), format, samples),
@@ -386,9 +403,9 @@ impl Renderer {
     #[cfg(any(feature = "radial", feature = "map"))]
     /// The blit a frame that draws itself (radial, map, their annotation
     /// layers) takes to its prepare to draw offscreen (#987): `None` when
-    /// this renderer paints directly ([`Self::paints_offscreen`]).
+    /// the target takes viewports past the attachment.
     pub(crate) fn self_drawn_offscreen(&mut self) -> Option<OffscreenBlit> {
-        self.paints_offscreen()
+        self.refuses_outer_viewports()
             .then(|| self.ensure_offscreen_blit().clone())
     }
 
@@ -403,11 +420,28 @@ impl Renderer {
         if !self.paints_offscreen() {
             return Ok(frame);
         }
+        // A 1-sample host's frame cannot paint directly: its pipelines
+        // draw at another count than the host's pass (#986). A stream
+        // display never reaches it (the streaming runtime keeps the
+        // host's count).
+        let required = self.draws_above_host_samples();
         let Some(bounds) = offscreen_bounds(&frame.items) else {
+            if required && frame.items.iter().any(|item| item.stream_display.is_some()) {
+                return Err(FiggyError::internal(
+                    "a stream display on a renderer drawing above the host's sample count",
+                ));
+            }
             return Ok(frame);
         };
         let max = self.caps.max_texture_dimension_2d;
         if bounds.width > max || bounds.height > max {
+            if required {
+                return Err(FiggyError::GpuResourceLimit {
+                    resource: "offscreen chart texture (the charts a 1-sample host draws)",
+                    requested: u64::from(bounds.width.max(bounds.height)),
+                    limit: u64::from(max),
+                });
+            }
             return Ok(frame);
         }
         let (format, samples) = (self.surface_format, self.target_sample_count);

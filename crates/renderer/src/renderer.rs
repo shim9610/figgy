@@ -437,7 +437,16 @@ pub struct Renderer {
     pending_defrag: bool,
     picker: RendererPicker,
     errorbar_extent_engine: Option<crate::gpu_extent::GpuErrorbarExtentEngine>,
+    /// The sample count the render pipelines draw at
+    /// ([`device::pipeline_sample_count`], #986): the host's pass count
+    /// when that is multisampled, the device's preferred count for a
+    /// 1-sample host, whose charts are then drawn offscreen at this count
+    /// and blitted into its pass.
     target_sample_count: u32,
+    /// The sample count of the host's pass, which
+    /// [`Self::target_sample_count`] reports and every draw recorded into
+    /// the host's pass (the offscreen blit, radial and map frames) uses.
+    host_sample_count: u32,
     target_pipeline_generation: u64,
 
     // Bind group layouts (exposed so callers can build per-panel bind groups).

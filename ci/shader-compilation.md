@@ -6074,3 +6074,57 @@ plus the multisampled draw target, of which at most 4 sizes are kept.
 Chromium with SwiftShader was not measured, because it never takes this
 path. The browser test `offscreen_paint_browser` checks the probe's answer
 and that both paths encode without a validation error.
+
+## Antialiased charts in 1-sample hosts (#986)
+
+`Renderer::try_new`, `try_new_async` and the headless constructors describe
+a 1-sample host pass. Their chart pipelines now draw at the device's
+preferred count (4, 2 or 1, as `for_window` uses), into the offscreen
+texture of #987, and one blit at the host's count pastes the chart into the
+host's pass. No new module: the blit is #987's `offscreen.wgsl`. Radial and
+map frames, the blit and a configured streaming runtime keep the host's
+count. Windows (`for_window`) and browsers are unchanged.
+
+lavapipe, `resident_display_tests::four_pass_compile_cost`, the 8 scenes of
+the four-pass tolerance test; median of 3 processes, interleaved. "1-sample
+before" is a 1-sample host on 04240137 (no antialiasing), "1-sample after"
+this change, "4x host" the shared 4x path for comparison. Version A, the
+rejected design that kept a second pipeline set at 4x, measured 23
+pipelines, 769 ms and 1,274 ms first frames on the same scenes.
+
+| | 1-sample before | 1-sample after | 4x host |
+|---|---:|---:|---:|
+| Shader modules | 11 (1,037,024 B) | 12 (1,038,524 B) | 11 (1,037,024 B) |
+| Render pipelines | 12, 374.7 ms | 13, 388.9 ms | 12, 378.8 ms |
+| First frames, 8 scenes | 786.6 ms | 812.0 ms | 814.6 ms |
+| Later frame (data edit) | 4.2 ms | 5.2 ms | 4.7 ms |
+| First pick draw | 9.7 ms | 9.9 ms | 10.4 ms |
+| Peak RSS | 241,948 kB | 253,484 kB | 249,968 kB |
+
+Spread: first frames before 776.6 to 806.8 ms, after 810.4 to 812.7 ms, 4x
+host 804.7 to 842.0 ms; pipelines after 385.0 to 389.2 ms. The first frames
+cost what a 4x host's cost (+3.2% over the aliased 1-sample draw). The later
+frame gains the offscreen pass and the blit. Peak RSS gains the 4x textures
+(lavapipe keeps them in process memory).
+
+GPU memory, `resident_display_tests::host_chart_memory`, 800x500 charts of
+12 lines, by the renderer's ledger:
+
+| | per chart kept | shared |
+|---|---:|---:|
+| 1-sample before | panel 4.8 MB | none |
+| 1-sample after | panel with its 4x twin 6.4 MB, offscreen texture 1.6 MB | 4x draw target 6.4 MB per chart size (at most 4 sizes) |
+| 4x host | panel with its 4x twin 6.4 MB | none (the host's own 4x target, 6.4 MB, is the host's) |
+
+One chart: 19.2 MB after against 4.8 MB before (+14.4 MB). Ten charts of
+one size: 134.4 MB against 48.0 MB (+86.4 MB, 8.0 MB a chart plus one shared
+6.4 MB draw target).
+
+Repaint of an unchanged chart, prepared and painted every frame as
+egui_figure does (`one_sample_host_repaint_cost`, 800x500, 12 lines, 200
+frames, median): 13.2 ms on a 1-sample host against 11.1 ms on a 4x host,
+as each prepare draws the chart again into the offscreen texture (its
+cached panel included) before the blit.
+
+Chromium with SwiftShader was not measured: the web build uses
+`for_window`, whose counts this change leaves alone.

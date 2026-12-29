@@ -230,7 +230,8 @@ impl Renderer {
                 &self.device,
                 self.pipeline_cache.as_ref(),
                 self.surface_format,
-                self.target_sample_count,
+                // Map frames are drawn into the host's pass (#986).
+                self.host_sample_count,
             )?;
             self.pipelines.map = Some(pipelines);
         }
