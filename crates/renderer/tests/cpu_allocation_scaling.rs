@@ -287,27 +287,43 @@ fn host_bytes_do_not_scale_with_uploaded_data() {
 /// run with backtrace capture off (`measured`).
 const MAX_PREPARE_ALLOCATIONS_PER_PANEL: u64 = 12;
 
-/// Allocations a 1-sample host's offscreen draw (#986) adds to a warm
-/// frame, prepare and paint together, past what wgpu alone takes for one
-/// encoder with one resolving pass, finished and submitted.
+/// Allocations a 1-sample host's offscreen draw (#986) may take past the
+/// same frame drawn by hand the way it works: the chart drawn by a 4x
+/// window renderer into its own multisampled pass, resolved and submitted,
+/// then the host's own pass and submit with the blit's commands (a
+/// pipeline, a bind group, a viewport, a scissor and a draw), each counted
+/// on the same device.
 ///
-/// The chart a 1-sample host shows is drawn at prepare into a texture at
-/// the device's preferred count and blitted by the paint, so the draw the
-/// paint used to record moves into the prepare, in its own encoder, pass
-/// and submit. The texture, its view, the multisampled scratch's view and
-/// the blit's bind group are kept and reused, so a warm frame makes none of
-/// them. Measured on lavapipe: wgpu's encoder, pass and submit take 34,
-/// and prepare and paint of one to four panels cost 43 to 46 more than the
-/// same frame drawn directly (63 to 66 before the views and the bind group
-/// were kept); per panel they cost nothing more (the panels' draws are
-/// recorded either way). The margin covers the blit's few commands in the
-/// host's pass and the frame's handle to the texture.
-const MAX_OFFSCREEN_DRAW_ALLOCATIONS: u64 = 16;
+/// So what wgpu and its backend take per pass, per draw and per submit
+/// cancels, and what is left is the renderer's own bookkeeping for the
+/// offscreen texture (its handle in the frame and in the renderer's list,
+/// the frame's offscreen record): a few allocations per frame, whatever the
+/// panel count. Measured on lavapipe: 8 past the hand-drawn frame for one to
+/// four panels (9 with four passes); wgpu alone takes 34 for the offscreen
+/// pass and submit, 33 for the host's and 4 for the blit's commands. An
+/// earlier bound against the direct frame plus wgpu's floor failed on
+/// Metal, where draws themselves cost more (21 past the floor). The texture,
+/// its view, the scratch's view and the blit's bind group are kept, so a
+/// warm frame makes none of them.
+const MAX_OFFSCREEN_DRAW_ALLOCATIONS: u64 = 12;
 
 /// How far a frame with no panels may count above the direct renderer's on
 /// a 1-sample host (#986): far below the floor any offscreen draw pays (an
 /// encoder, a pass and a submit: 32 to 34 in wgpu alone).
 const NO_PANEL_ALLOCATION_SPREAD: u64 = 2;
+
+/// A shader shaped as the offscreen blit's (one triangle, one texel load),
+/// for counting what wgpu alone takes for the blit's commands.
+const BLIT_STAND_IN: &str = "
+@group(0) @binding(0) var chart: texture_2d<f32>;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    let c = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    return vec4<f32>(c * 2.0 - 1.0, 0.0, 1.0);
+}
+@fragment fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
+    return textureLoad(chart, vec2<i32>(p.xy), 0);
+}
+";
 
 /// Measured 135 on llvmpipe: allocator bookkeeping for the relayout, not data.
 const MAX_GROWTH_ALLOCATIONS: u64 = 200;
@@ -1219,7 +1235,7 @@ fn a_one_sample_hosts_offscreen_draw_costs_a_constant_per_frame() {
     let chart = Chart::new(panel_config(320, 240));
     // Prepare and paint of a warm frame of `panels` panels: the
     // allocations of each, on `renderer`.
-    let frame = |renderer: &mut Renderer, panels: usize| -> u64 {
+    let frame = |renderer: &mut Renderer, panels: usize, samples: u32| -> u64 {
         let device = renderer.device().clone();
         let mut views: Vec<_> = (0..panels)
             .map(|_| {
@@ -1255,6 +1271,21 @@ fn a_one_sample_hosts_offscreen_draw_costs_a_constant_per_frame() {
             view_formats: &[],
         });
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        // A window's multisampled target, resolved into `view`.
+        let multisampled = (samples > 1).then(|| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("allocation samples"),
+                    size: target.size(),
+                    mip_level_count: 1,
+                    sample_count: samples,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                })
+                .create_view(&wgpu::TextureViewDescriptor::default())
+        });
         let draw = |renderer: &mut Renderer, items: &mut [ChartDrawItem<'_>]| {
             let prepared = renderer.prepare(items).unwrap();
             let mut encoder = device.create_command_encoder(&Default::default());
@@ -1262,12 +1293,16 @@ fn a_one_sample_hosts_offscreen_draw_costs_a_constant_per_frame() {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: None,
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &view,
+                        view: multisampled.as_ref().unwrap_or(&view),
                         depth_slice: None,
-                        resolve_target: None,
+                        resolve_target: multisampled.as_ref().map(|_| &view),
                         ops: wgpu::Operations {
                             load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
-                            store: wgpu::StoreOp::Store,
+                            store: if multisampled.is_some() {
+                                wgpu::StoreOp::Discard
+                            } else {
+                                wgpu::StoreOp::Store
+                            },
                         },
                     })],
                     ..Default::default()
@@ -1304,7 +1339,7 @@ fn a_one_sample_hosts_offscreen_draw_costs_a_constant_per_frame() {
     };
     // What wgpu alone costs for the work the offscreen draw adds: one
     // encoder with one resolving pass, finished and submitted.
-    let floor = {
+    let floor: (u64, u64) = {
         let texture = |samples| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -1341,26 +1376,142 @@ fn a_one_sample_hosts_offscreen_draw_costs_a_constant_per_frame() {
             }));
             queue.submit([encoder.finish()]);
         };
-        pass();
-        pass();
-        (0..3)
-            .map(|_| {
-                let before = calls();
-                pass();
-                calls() - before
-            })
-            .min()
-            .unwrap_or(0)
+        // The blit's commands in the host's pass: a pipeline over one
+        // texture, its bind group, a viewport and scissor and one draw,
+        // counted as what they add to an empty host pass.
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(BLIT_STAND_IN.into()),
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: None,
+            layout: Some(
+                &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: None,
+                    bind_group_layouts: &[Some(&layout)],
+                    immediate_size: 0,
+                }),
+            ),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::TextureFormat::Rgba8Unorm.into())],
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let source = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: 320,
+                height: 240,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(
+                    &source.create_view(&wgpu::TextureViewDescriptor::default()),
+                ),
+            }],
+        });
+        let host = |blit: bool| {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &resolve,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+                if blit {
+                    pass.set_viewport(0.0, 0.0, 320.0, 240.0, 0.0, 1.0);
+                    pass.set_scissor_rect(0, 0, 320, 240);
+                    pass.set_pipeline(&pipeline);
+                    pass.set_bind_group(0, &bind_group, &[]);
+                    pass.draw(0..3, 0..1);
+                }
+            }
+            queue.submit([encoder.finish()]);
+        };
+        let fewest = |work: &dyn Fn()| {
+            work();
+            work();
+            (0..3)
+                .map(|_| {
+                    let before = calls();
+                    work();
+                    calls() - before
+                })
+                .min()
+                .unwrap_or(0)
+        };
+        let offscreen_pass = fewest(&pass);
+        let host_pass = fewest(&|| host(false));
+        let blit = fewest(&|| host(true)).saturating_sub(host_pass);
+        println!(
+            "\nin wgpu alone: offscreen pass and submit {offscreen_pass}, host pass and \
+             submit {host_pass}, blit commands {blit}"
+        );
+        (offscreen_pass + blit, host_pass + blit)
     };
+    let (floor, host_and_blit) = floor;
     let mut direct = new();
     direct.draw_at_host_sample_count().unwrap();
     let mut offscreen = new();
-    println!("\none encoder, resolving pass and submit in wgpu alone: {floor}");
+    let mut window = new();
+    window.use_host_sample_count(4).unwrap();
     println!("\nwarm frame, prepare and paint");
-    println!("{:>8} {:>10} {:>10}", "panels", "direct", "offscreen");
+    println!(
+        "{:>8} {:>10} {:>10} {:>10}",
+        "panels", "direct", "offscreen", "4x window"
+    );
     for panels in [0usize, 1, 2, 4] {
-        let (a, b) = (frame(&mut direct, panels), frame(&mut offscreen, panels));
-        println!("{panels:>8} {a:>10} {b:>10}");
+        let (a, b) = (
+            frame(&mut direct, panels, 1),
+            frame(&mut offscreen, panels, 1),
+        );
+        let w = frame(&mut window, panels, 4);
+        println!("{panels:>8} {a:>10} {b:>10} {w:>10}");
         if panels == 0 {
             // No offscreen draw: the frame says so, and the count stays
             // far below the floor any offscreen draw pays. Two renderers'
@@ -1377,11 +1528,11 @@ fn a_one_sample_hosts_offscreen_draw_costs_a_constant_per_frame() {
             );
         } else {
             assert!(
-                b <= a + floor + MAX_OFFSCREEN_DRAW_ALLOCATIONS,
-                "{panels} panel(s): the offscreen draw cost {} allocations past the \
-                 direct draw's {a} and wgpu's {floor}, over \
-                 {MAX_OFFSCREEN_DRAW_ALLOCATIONS}",
-                b.saturating_sub(a + floor)
+                b <= w + host_and_blit + MAX_OFFSCREEN_DRAW_ALLOCATIONS,
+                "{panels} panel(s): the offscreen draw cost {b}, {} past the 4x window's \
+                 {w} with the host's pass and the blit's {host_and_blit}, over \
+                 {MAX_OFFSCREEN_DRAW_ALLOCATIONS} (direct {a}, wgpu's offscreen pass {floor})",
+                b.saturating_sub(w + host_and_blit)
             );
         }
     }
