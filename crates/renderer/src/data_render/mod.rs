@@ -15,6 +15,41 @@ use wgpu::util::DeviceExt;
 mod surface;
 pub use surface::*;
 pub(crate) mod centre;
+
+/// The modules the renderer's browser test compiles in the browser's own
+/// WGSL compiler (#978), by name: every assembly and the stand-alone
+/// modules a frame draws with, each as every device compiles it, and as an
+/// Apple GPU compiles it, with the four-pass wrapper (`<name> (Apple)`).
+/// Naga, which the native tests compile with, accepts what Tint and WebKit
+/// refuse (a derivative or an implicit-LOD sample outside uniform control
+/// flow), and no browser on a non-Apple machine compiles the wrapped
+/// modules otherwise. Test support (`test-internals`).
+#[cfg(feature = "test-internals")]
+pub fn browser_check_modules() -> Vec<(String, String)> {
+    let plain: Vec<(String, String)> = crate::shader_assembly::every_assembly()
+        .into_iter()
+        .map(|(name, assembled)| (name.to_owned(), assembled.source().to_string()))
+        .chain(
+            [
+                (
+                    "fullscreen_textured",
+                    include_str!("fullscreen_textured.wgsl"),
+                ),
+                (
+                    "four_pass",
+                    include_str!("../renderer/frame/four_pass.wgsl"),
+                ),
+                ("ink_mask", include_str!("../renderer/frame/ink_mask.wgsl")),
+            ]
+            .map(|(name, source)| (name.to_owned(), source.to_owned())),
+        )
+        .collect();
+    let wrapped: Vec<(String, String)> = plain
+        .iter()
+        .map(|(name, source)| (format!("{name} (Apple)"), centre::centred(source)))
+        .collect();
+    plain.into_iter().chain(wrapped).collect()
+}
 mod textured;
 pub use textured::*;
 mod transform;

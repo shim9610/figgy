@@ -62,7 +62,12 @@ pub(crate) const PASS_MARGIN: u32 = 2;
 const HELPERS: &str = r"
 // Pixel-centre shading of a moved 1-sample pass (#978, data_render/centre.rs).
 fn figgy_centre_offset(pos: vec4<f32>) -> vec2<f32> {
-    let flat_depth = dpdxFine(pos.z) == 0.0 && dpdyFine(pos.z) == 0.0;
+    // Both derivatives first: `&&` short-circuits, and a derivative in the
+    // branch it opens is not in uniform control flow (Tint and WebKit
+    // refuse the module; naga accepts it).
+    let dzx = dpdxFine(pos.z);
+    let dzy = dpdyFine(pos.z);
+    let flat_depth = dzx == 0.0 && dzy == 0.0;
     var o = vec2<f32>(0.0, 0.0);
     if (flat_depth && pos.z == 0.3125) {
         o = vec2<f32>(-0.125, -0.375);

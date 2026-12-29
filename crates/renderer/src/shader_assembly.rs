@@ -1017,8 +1017,9 @@ pub fn module(name: &str) -> Option<String> {
 /// Every assembly a pipeline can compile: [`MODULES`] and the three
 /// assemblies of [`MODULES_BY_SET`] (#299), each under a name that says
 /// which it is. Test support: the shader checks walk it, so a new module
-/// is checked without being listed again.
-#[cfg(all(test, not(target_arch = "wasm32")))]
+/// is checked without being listed again; the browser check of the
+/// four-pass wrapper (#978) walks it too (`test-internals`).
+#[cfg(any(all(test, not(target_arch = "wasm32")), feature = "test-internals"))]
 pub(crate) fn every_assembly() -> Vec<(&'static str, Assembled)> {
     let mut all: Vec<(&'static str, Assembled)> = MODULES.to_vec();
     for (name, by_set) in MODULES_BY_SET {
