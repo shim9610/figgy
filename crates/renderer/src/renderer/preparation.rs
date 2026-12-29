@@ -187,6 +187,8 @@ pub struct PipelinePreparation {
     pipeline_cache: Option<wgpu::PipelineCache>,
     format: wgpu::TextureFormat,
     pipelines: TargetPipelines,
+    /// The host's pass count, which the radial frames are drawn at (#986).
+    host_sample_count: u32,
     transform: wgpu::BindGroupLayout,
     style: wgpu::BindGroupLayout,
     mapped: wgpu::BindGroupLayout,
@@ -298,7 +300,7 @@ impl PipelinePreparation {
             crate::radial::RadialPipelines::compile_async(
                 &self.device,
                 self.format,
-                self.pipelines.sample_count,
+                self.host_sample_count,
             )
             .await?;
             self.create_radial()?;
@@ -628,7 +630,7 @@ impl PipelinePreparation {
             &self.device,
             self.pipeline_cache.as_ref(),
             self.format,
-            self.pipelines.sample_count,
+            self.host_sample_count,
         )?);
         Ok(())
     }
@@ -836,6 +838,7 @@ impl Renderer {
             pipeline_cache: self.pipeline_cache.clone(),
             format: self.surface_format,
             pipelines: TargetPipelines::empty_for_preparation(&self.pipelines),
+            host_sample_count: self.host_sample_count,
             transform: self.transform_bgl.clone(),
             style: self.style_bgl.clone(),
             mapped: self.per_point_style_map_bgl.clone(),
@@ -876,6 +879,7 @@ impl Renderer {
             || self.device != job.device
             || self.surface_format != job.format
             || self.target_sample_count != job.pipelines.sample_count
+            || self.host_sample_count != job.host_sample_count
             // Begun before the renderer moved to the full shaders
             // (#299): its pipelines are the basic ones.
             || self.pipelines.shaders.set != job.pipelines.shaders.set
@@ -1175,7 +1179,7 @@ mod tests {
         assert!(r.preparation_ready(PreparationFeature::Radial));
         assert!(r.begin_preparation(PreparationFeature::Radial).is_none());
         let held = r.pipelines.radial.as_ref().map(|p| p.sample_count);
-        assert_eq!(held, Some(r.target_sample_count));
+        assert_eq!(held, Some(r.host_sample_count));
     }
 
     #[test]

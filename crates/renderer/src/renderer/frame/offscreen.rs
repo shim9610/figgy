@@ -186,7 +186,16 @@ impl Renderer {
     /// on a browser that refuses viewports past the attachment, and until
     /// the probe has answered. Never natively, unless a test forces it.
     pub(in crate::renderer) fn paints_offscreen(&self) -> bool {
-        self.caps.offscreen_paint || super::device::browser_refuses_outer_viewports()
+        self.caps.offscreen_paint
+            || super::device::browser_refuses_outer_viewports()
+            || self.draws_above_host_samples()
+    }
+
+    /// Whether the pipelines draw at another sample count than the host's
+    /// pass (#986): a 1-sample host's charts are drawn offscreen at the
+    /// preferred count and blitted at the host's.
+    pub(in crate::renderer) fn draws_above_host_samples(&self) -> bool {
+        self.target_sample_count != self.host_sample_count
     }
 
     /// `frame` with its charts drawn offscreen when this renderer paints
@@ -200,24 +209,43 @@ impl Renderer {
         if !self.paints_offscreen() {
             return Ok(frame);
         }
+        // A 1-sample host's frame cannot paint directly: its pipelines
+        // draw at another count than the host's pass (#986). A stream
+        // display never reaches it (the streaming runtime keeps the
+        // host's count).
+        let required = self.draws_above_host_samples();
         let Some(bounds) = offscreen_bounds(&frame.items) else {
+            if required && frame.items.iter().any(|item| item.stream_display.is_some()) {
+                return Err(FiggyError::internal(
+                    "a stream display on a renderer drawing above the host's sample count",
+                ));
+            }
             return Ok(frame);
         };
         let max = self.caps.max_texture_dimension_2d;
         if bounds.width > max || bounds.height > max {
+            if required {
+                return Err(FiggyError::GpuResourceLimit {
+                    resource: "offscreen chart texture (the charts a 1-sample host draws)",
+                    requested: u64::from(bounds.width.max(bounds.height)),
+                    limit: u64::from(max),
+                });
+            }
             return Ok(frame);
         }
         let (format, samples) = (self.surface_format, self.target_sample_count);
+        // The blit is recorded into the host's pass, at its count.
+        let host = self.host_sample_count;
         if !self
             .offscreen_blit
             .as_ref()
-            .is_some_and(|blit| blit.serves(format, samples))
+            .is_some_and(|blit| blit.serves(format, host))
         {
             self.offscreen_blit = Some(OffscreenBlit::new(
                 &self.device,
                 self.pipeline_cache.as_ref(),
                 format,
-                samples,
+                host,
             ));
         }
         let size = (bounds.width, bounds.height);

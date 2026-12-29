@@ -740,6 +740,24 @@ pub(super) fn validate_target_sample_count(
     Ok(())
 }
 
+/// The sample count the render pipelines draw at for a host whose pass has
+/// `host` samples (#986): the host's own count when its pass is
+/// multisampled, and for a 1-sample pass the device's preferred count for
+/// `format`, at which its charts are drawn offscreen and resolved before
+/// one blit at the host's count (#987's path). A device or format that
+/// cannot multisample gives 1, and the charts are drawn directly as before.
+pub(super) fn pipeline_sample_count(
+    caps: RendererDeviceCaps,
+    format: wgpu::TextureFormat,
+    host: u32,
+) -> u32 {
+    if host > 1 {
+        host
+    } else {
+        preferred_msaa_sample_count(caps, format)
+    }
+}
+
 pub(super) fn preferred_msaa_sample_count(
     caps: RendererDeviceCaps,
     format: wgpu::TextureFormat,
