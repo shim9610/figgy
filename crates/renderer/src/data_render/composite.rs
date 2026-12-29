@@ -9,7 +9,7 @@ use super::*;
 pub struct SeriesLayers<'a> {
     /// A line's area fill. Not drawn by `issue_series_data`: every series'
     /// fill is issued first by `issue_series_fill`, in series order, before
-    /// any series body — see `issue_series_bodies`.
+    /// any series body — see `issue_series_bodies_in`.
     pub area: Option<ColumnAreaLayer<'a>>,
     /// The field covers the whole grid, so it goes under everything else —
     /// see `issue_series_data` for the full order.
@@ -444,7 +444,7 @@ impl DrawCursor {
 
     /// Whether a draw that is not a line stroke, at the current position,
     /// belongs to this pass.
-    fn here(&self) -> bool {
+    pub(crate) fn here(&self) -> bool {
         self.start <= self.at && self.at < self.end
     }
 
@@ -470,7 +470,7 @@ pub(crate) fn series_line_segments(series_list: &[SeriesLayers<'_>]) -> u64 {
 }
 
 /// Issue one series' area fill. Called for every series before any series
-/// body (`issue_series_bodies`): the data pass is "every fill → every
+/// body (`issue_series_bodies_in`): the data pass is "every fill → every
 /// body → every picked highlight", in SSOT series order with no sorting, so
 /// a fill composites over earlier fills and under every line.
 pub(crate) fn issue_series_fill(pass: &mut wgpu::RenderPass<'_>, series: &SeriesLayers<'_>) {
@@ -1076,17 +1076,8 @@ impl MarkerScissor {
 }
 
 /// Every series' fill, then every series' body, the markers under their
-/// own scissor when `markers` gives one (#895).
-pub(crate) fn issue_series_bodies(
-    pass: &mut wgpu::RenderPass<'_>,
-    series_list: &[SeriesLayers<'_>],
-    markers: Option<MarkerScissor>,
-) {
-    issue_series_bodies_in(pass, series_list, markers, &mut DrawCursor::all());
-}
-
-/// [`issue_series_bodies`] for the part of the draw sequence `cursor`
-/// issues (#978).
+/// own scissor when `markers` gives one (#895), in the part of the draw
+/// sequence `cursor` issues (#978).
 pub(crate) fn issue_series_bodies_in(
     pass: &mut wgpu::RenderPass<'_>,
     series_list: &[SeriesLayers<'_>],
@@ -1097,7 +1088,7 @@ pub(crate) fn issue_series_bodies_in(
     issue_series_bodies_without_fills_in(pass, series_list, markers, cursor);
 }
 
-/// The first step of [`issue_series_bodies`]: every series' fill, under
+/// The first step of [`issue_series_bodies_in`]: every series' fill, under
 /// every series' body, in the part of the draw sequence `cursor` issues
 /// (#978). A fill is not split: it goes in the pass where its position
 /// falls.
@@ -1113,7 +1104,7 @@ pub(crate) fn issue_series_fills_in(
     }
 }
 
-/// The second step of [`issue_series_bodies`]: every series' body over the
+/// The second step of [`issue_series_bodies_in`]: every series' body over the
 /// fills, the markers under their own scissor when `markers` gives one
 /// (#895), in the part of the draw sequence `cursor` issues (#978).
 pub(crate) fn issue_series_bodies_without_fills_in(
