@@ -230,7 +230,8 @@ impl Renderer {
                 &self.device,
                 self.pipeline_cache.as_ref(),
                 self.surface_format,
-                self.target_sample_count,
+                // Map frames are drawn into the host's pass (#986).
+                self.host_sample_count,
             )?;
             self.pipelines.map = Some(pipelines);
         }
@@ -330,6 +331,7 @@ impl MapChartMut<'_> {
         self.renderer
             .sync_map_links(super::map_link::Side::Map(self.id))?;
         self.renderer.ensure_map_pipelines()?;
+        let offscreen = self.renderer.self_drawn_offscreen();
         let renderer = &mut *self.renderer;
         if renderer.map_arena.is_none() {
             renderer.map_arena = Some(MapArena::new(renderer.renderer_device())?);
@@ -348,6 +350,7 @@ impl MapChartMut<'_> {
             .as_mut()
             .ok_or(FiggyError::internal("the map arena was just created"))?;
         entry.cache.use_pipelines(pipelines);
+        entry.cache.offscreen = offscreen;
         Ok((&entry.config, &mut entry.cache, arena, entry.stretch))
     }
 
@@ -641,6 +644,7 @@ fn annotations(
         selected,
         guides,
         keep,
+        cache.offscreen.clone().as_ref(),
         &mut |bytes| {
             let needed = used.saturating_add(bytes);
             if needed > limit {

@@ -599,3 +599,140 @@ fn a_labelled_tile_copies_only_the_bytes_before_its_text() {
     assert_eq!(arena.stats(), (needed, 1), "no growth: the text stayed out");
     assert_eq!(arena.copies, 1);
 }
+
+/// A tile filled over `[x0, y0, x1, y1]` (tile-local) in layer 0, as
+/// feature `feature`.
+fn feature_tile([x0, y0, x1, y1]: [f64; 4], feature: u32) -> Vec<u8> {
+    let vertices = [v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1)];
+    let mut out = Vec::new();
+    fgm::write_tile(
+        &[SectionData {
+            layer: 0,
+            kind: SectionKind::Fill,
+            vertices: &vertices,
+            indices: &[0, 1, 2, 0, 2, 3],
+            item_starts: &[0, 4],
+            item_features: &[feature],
+            edge_flags: &[],
+            labels: &[],
+            strings: &[],
+        }],
+        fgm::DEFAULT_BUFFER,
+        &mut out,
+    )
+    .unwrap();
+    out
+}
+
+/// On a browser that refuses viewports past the attachment (#987), a map
+/// frame is drawn offscreen at its prepare, through the target's samples,
+/// and a draw pastes the part on the target: the map keeps its place and
+/// size and is cut by the target and the clip (rule 11), within the
+/// rounding of one 8-bit store. A pick then draws into a target of the
+/// frame's size, cut to the pointer's pixel, and answers as the direct
+/// pick does. A frame drawn directly before is drawn again.
+#[test]
+fn an_offscreen_map_frame_is_cut_where_the_target_cuts_it_and_picks_alike() {
+    let mut tiles = HashMap::new();
+    tiles.insert(
+        TileId { z: 1, x: 0, y: 0 },
+        feature_tile([0.0, 0.0, 1.0, 1.0], 3),
+    );
+    tiles.insert(
+        TileId { z: 1, x: 1, y: 1 },
+        feature_tile([0.1, 0.1, 0.6, 0.5], 7),
+    );
+    let archive = Archive {
+        tiles,
+        pending: HashSet::new(),
+        max_level: 1,
+    };
+    let config = MapConfig::new(MapCamera::new(0.0, 0.0, 1.0), crate::Color::WHITE)
+        .with_layer(MapLayerStyle::new(0).with_fill(crate::Color::new(0.1, 0.2, 0.7, 0.6)));
+    let size = (240, 180);
+    let clip = Rect {
+        x: 30,
+        y: 20,
+        width: 120,
+        height: 90,
+    };
+    let placements = [
+        crate::PaintTarget::new(size),
+        crate::PaintTarget::new(size).with_offset([-40, -26]),
+        crate::PaintTarget::new(size).with_offset([60, 30]),
+        crate::PaintTarget::new((180, 120)).with_offset([-16, 10]),
+        crate::PaintTarget::new(size)
+            .with_offset([-16, 10])
+            .with_clip(clip),
+    ];
+    let area = Rect {
+        x: 0,
+        y: 0,
+        width: size.0,
+        height: size.1,
+    };
+    for samples in [1, 4] {
+        let (mut cache, mut arena) = setup(samples);
+        let prepare = |cache: &mut MapCache, arena: &mut MapArena| {
+            cache
+                .prepare(
+                    arena,
+                    chart_id(1),
+                    &config,
+                    &archive,
+                    size,
+                    1.0,
+                    1.0,
+                    crate::layout::SnapGuides::NONE,
+                )
+                .unwrap()
+        };
+        let draw = |cache: &MapCache, frame: &MapFrame, target: crate::PaintTarget| {
+            pixels(cache.gpu(), target.size(), samples, |pass| {
+                frame.draw_to(pass, target, area).unwrap()
+            })
+        };
+        let picks = |frame: &Arc<MapFrame>| -> Vec<Option<MapPick>> {
+            (0..size.1)
+                .step_by(7)
+                .flat_map(|y| (0..size.0).step_by(7).map(move |x| [x as f32, y as f32]))
+                .map(|at| frame.pick(at).unwrap().resolve_blocking().unwrap())
+                .collect()
+        };
+        let frame = prepare(&mut cache, &mut arena);
+        assert!(frame.offscreen.is_none());
+        let direct: Vec<_> = placements
+            .iter()
+            .map(|&t| draw(&cache, &frame, t))
+            .collect();
+        let want = picks(&frame);
+        let features: HashSet<_> = want.iter().flatten().map(|p| p.feature).collect();
+        assert_eq!(features.len(), 2, "{samples}x: both features answer");
+        assert!(want.contains(&None), "{samples}x: the background answers");
+        let device = cache.gpu().device().clone();
+        cache.offscreen = Some(crate::renderer::OffscreenBlit::new(
+            &device,
+            None,
+            wgpu::TextureFormat::Rgba8Unorm,
+            samples,
+        ));
+        let frame = prepare(&mut cache, &mut arena);
+        assert!(
+            frame.offscreen.is_some(),
+            "{samples}x: drawn again offscreen"
+        );
+        for (k, (&target, want)) in placements.iter().zip(&direct).enumerate() {
+            let got = draw(&cache, &frame, target);
+            let worst = got
+                .iter()
+                .zip(want)
+                .flat_map(|(a, b)| (0..4).map(move |c| a[c].abs_diff(b[c])))
+                .max()
+                .unwrap();
+            assert!(worst <= 1, "{samples}x placement {k}: {worst} levels");
+            let ink = want.iter().filter(|p| **p != [255, 255, 255, 255]).count();
+            assert!(ink > 200, "{samples}x placement {k}: {ink} pixels of map");
+        }
+        assert_eq!(picks(&frame), want, "{samples}x: picks");
+    }
+}

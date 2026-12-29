@@ -5270,6 +5270,19 @@ impl Renderer {
             #[cfg(test)]
             reject_next_completion_reserve: false,
         });
+        // The runtime draws into the host's targets with the renderer's
+        // pipelines, so a 1-sample host's pipelines return to its count
+        // (#986): streaming keeps drawing as it always has (rule 8).
+        let (format, host) = (self.surface_format, self.host_sample_count);
+        let changed = self.ensure_target(format, host);
+        let generation = self.target_pipeline_generation;
+        if let Some(runtime) = stream_runtime_mut(&mut self.stream_runtime) {
+            runtime.target_generation = generation;
+        }
+        if let Err(error) = changed {
+            self.stream_runtime = None;
+            return Err(error.into());
+        }
         Ok(())
     }
 

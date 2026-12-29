@@ -847,11 +847,15 @@ fn size_mapped_markers_follow_the_display_scale() {
     };
     map.point_size_map =
         Some(PointSizeMap::new("size", 0.0, 1.0, 0.0, 6.0).with_scale(SizeScale::Radius));
+    // A red pixel the eye sees: straight-alpha red at least half covered.
+    // A corner fringe at alpha 1 of 255 is red in straight alpha too, and
+    // whether a 4x resolve keeps it (the export) or rounds it to 0 (a
+    // composite, #986) is not paint.
     let red = |image: &RasterImage| {
         image
             .rgba
             .chunks_exact(4)
-            .filter(|p| p[0] > 128 && p[1] < 64 && p[2] < 64)
+            .filter(|p| p[0] > 128 && p[1] < 64 && p[2] < 64 && p[3] >= 128)
             .count()
     };
     for scale in [1.0f32, 0.5, 2.0] {

@@ -266,6 +266,14 @@ pub(crate) fn create_every_pipeline(device: &wgpu::Device, gpu: &RendererDevice)
         gpu.pipeline_cache(),
         wgpu::TextureFormat::Rgba8Unorm,
     );
+    // The blit of a chart drawn offscreen (#987), created by the first
+    // prepare on a browser that refuses viewports past the attachment.
+    super::frame::OffscreenBlit::new(
+        &device,
+        gpu.pipeline_cache(),
+        wgpu::TextureFormat::Rgba8Unorm,
+        1,
+    );
 }
 
 /// Exercise real constructors rather than a second, approximate list of GPU

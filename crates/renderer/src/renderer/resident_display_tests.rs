@@ -140,6 +140,17 @@ fn try_paint(
     samples: u32,
     size: impl Into<crate::PaintTarget>,
 ) -> Result<Vec<u8>> {
+    try_paint_over(r, frame, samples, size, wgpu::Color::WHITE)
+}
+
+/// [`try_paint`] over a target cleared to `clear`.
+fn try_paint_over(
+    r: &Renderer,
+    frame: &PreparedFrame,
+    samples: u32,
+    size: impl Into<crate::PaintTarget>,
+    clear: wgpu::Color,
+) -> Result<Vec<u8>> {
     // The target's size, with the host's clip when the test gives one.
     let size = size.into();
     let target = target(r, samples, size.size());
@@ -152,7 +163,7 @@ fn try_paint(
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                    load: wgpu::LoadOp::Clear(clear),
                     store: wgpu::StoreOp::Store,
                 },
             })],
@@ -2456,18 +2467,21 @@ fn a_four_pass_display_is_drawn_again_exactly_when_its_data_changes() {
 #[test]
 #[ignore = "a measurement, run by hand"]
 fn four_pass_compile_cost() {
-    let four = match std::env::var("FIGGY_FOUR_PASS_MEASURE").as_deref() {
-        Ok("four") => true,
-        Ok("plain") => false,
+    // `one`: a 1-sample host on the shared device (#986), whose charts are
+    // drawn offscreen at the preferred count and blitted.
+    let (mode, four, samples) = match std::env::var("FIGGY_FOUR_PASS_MEASURE").as_deref() {
+        Ok("four") => ("four", true, 4),
+        Ok("plain") => ("plain", false, 4),
+        Ok("one") => ("one", false, 1),
         _ => return,
     };
     let _fonts = font_lock();
     let session = crate::gpu_compile::capture::Session::begin();
     let started = std::time::Instant::now();
     let mut r = if four {
-        four_pass_renderer(4)
+        four_pass_renderer(samples)
     } else {
-        plain_renderer(4)
+        plain_renderer(samples)
     };
     four_pass_columns(&mut r);
     let created = started.elapsed();
@@ -2479,7 +2493,7 @@ fn four_pass_compile_cost() {
     for scene in four_pass_scenes() {
         let started = std::time::Instant::now();
         let (frame, view, size, id) = four_pass_chart_frame(&mut r, &scene, 1);
-        let _ = try_paint(&r, &frame, 4, size).unwrap();
+        let _ = try_paint(&r, &frame, samples, size).unwrap();
         wait(&r);
         first += started.elapsed();
         last = Some((view, size, id));
@@ -2490,7 +2504,7 @@ fn four_pass_compile_cost() {
     r.chart_mut(id).unwrap().set_series(series).unwrap();
     let started = std::time::Instant::now();
     let frame = prepare(&mut r, id, &mut view);
-    let _ = try_paint(&r, &frame, 4, size).unwrap();
+    let _ = try_paint(&r, &frame, samples, size).unwrap();
     wait(&r);
     let later = started.elapsed();
     // The first pick's own draw: the ink mask of the edited chart.
@@ -2525,10 +2539,566 @@ fn four_pass_compile_cost() {
         .sum();
     println!(
         "FOUR_PASS_MEASURE {} renderer {:.1} ms; modules {modules} ({source_bytes} B WGSL) {module_ms:.1} ms; render pipelines {pipelines} {pipeline_ms:.1} ms; first frames {:.1} ms; later frame {:.1} ms; first pick draw {:.1} ms; peak RSS {peak} kB",
-        if four { "four" } else { "plain" },
+        mode,
         created.as_secs_f64() * 1e3,
         first.as_secs_f64() * 1e3,
         later.as_secs_f64() * 1e3,
         pick.as_secs_f64() * 1e3,
+    );
+}
+
+// A measurement, not a check (#987): what drawing every chart offscreen
+// costs, as a browser that refuses viewports past the attachment does.
+// `FIGGY_OFFSCREEN_MEASURE=on` draws the scenes of `four_pass_compile_cost`
+// offscreen and blits them partly off the target, `off` paints them there
+// directly (the path every other device keeps), on a 4x target, from a
+// fresh renderer, and prints the same line as that measurement. Run each
+// path in its own process, three times, with --ignored --nocapture.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn offscreen_paint_cost() {
+    let offscreen = match std::env::var("FIGGY_OFFSCREEN_MEASURE").as_deref() {
+        Ok("on") => true,
+        Ok("off") => false,
+        _ => return,
+    };
+    // A chart partly left of and above the target, as a host scrolls it.
+    let cut = |size: (u32, u32)| crate::PaintTarget::new(size).with_offset([-40, -26]);
+    let _fonts = font_lock();
+    let session = crate::gpu_compile::capture::Session::begin();
+    let started = std::time::Instant::now();
+    let mut r = plain_renderer(4);
+    r.caps.offscreen_paint = offscreen;
+    four_pass_columns(&mut r);
+    let created = started.elapsed();
+    let wait = |r: &Renderer| {
+        r.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    };
+    let mut first = std::time::Duration::ZERO;
+    let mut last = None;
+    for scene in four_pass_scenes() {
+        let started = std::time::Instant::now();
+        let (frame, view, size, id) = four_pass_chart_frame(&mut r, &scene, 1);
+        let _ = try_paint(&r, &frame, 4, cut(size)).unwrap();
+        wait(&r);
+        first += started.elapsed();
+        last = Some((view, size, id));
+    }
+    let (mut view, size, id) = last.unwrap();
+    let mut series = r.chart(id).unwrap().series().to_vec();
+    series[0] = series[0].clone().width(2.5);
+    r.chart_mut(id).unwrap().set_series(series).unwrap();
+    let started = std::time::Instant::now();
+    let frame = prepare(&mut r, id, &mut view);
+    let _ = try_paint(&r, &frame, 4, cut(size)).unwrap();
+    wait(&r);
+    let later = started.elapsed();
+    // The first pick's own draw: the ink mask of the edited chart.
+    let started = std::time::Instant::now();
+    r.refresh_ink_masks(id, None).unwrap();
+    wait(&r);
+    let pick = started.elapsed();
+    let capture = session.finish();
+    let sum = |kind: &str| {
+        capture
+            .timings
+            .iter()
+            .filter(|t| t["kind"] == kind)
+            .map(|t| t["ms"].as_f64().unwrap_or(0.0))
+            .fold((0usize, 0.0f64), |(n, ms), t| (n + 1, ms + t))
+    };
+    let (modules, module_ms) = sum("module");
+    let (pipelines, pipeline_ms) = sum("render");
+    let peak = std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+            status
+                .lines()
+                .find(|line| line.starts_with("VmHWM:"))
+                .map(|line| line.split_whitespace().nth(1).unwrap_or("0").to_owned())
+        })
+        .unwrap_or_default();
+    let source_bytes: usize = capture
+        .sources
+        .iter()
+        .map(|s| s["code"].as_str().map_or(0, str::len))
+        .sum();
+    println!(
+        "OFFSCREEN_MEASURE {} renderer {:.1} ms; modules {modules} ({source_bytes} B WGSL) {module_ms:.1} ms; render pipelines {pipelines} {pipeline_ms:.1} ms; first frames {:.1} ms; later frame {:.1} ms; first pick draw {:.1} ms; peak RSS {peak} kB",
+        if offscreen { "on" } else { "off" },
+        created.as_secs_f64() * 1e3,
+        first.as_secs_f64() * 1e3,
+        later.as_secs_f64() * 1e3,
+        pick.as_secs_f64() * 1e3,
+    );
+}
+
+// #987: on a browser that refuses viewports past the attachment (Safari
+// 27), every prepared chart is drawn whole offscreen and the paint blits
+// the part on the target. Forced here on any GPU, a chart painted whole,
+// partly left of and above the target, partly past its right and bottom
+// edges, and inside a host clip lands at the place and size of the chart
+// painted uncut into a larger target, cut by the target's edges, its
+// colours within the rounding of the one 8-bit store of the offscreen
+// texture. The offscreen draw happens before the paint's offset is known,
+// at an even one: where the offset is odd, the 2x2 derivative quads of
+// the direct paint fall the other way, which already moves a few dash-end
+// pixels by tens of levels when a chart is painted one pixel over (the
+// reference at an odd shift differs from one at an even shift in the same
+// pixels). There only the coverage and the share of such pixels are held.
+#[test]
+fn an_offscreen_chart_is_cut_where_the_target_cuts_it() {
+    let _fonts = font_lock();
+    let size = (PANEL.width, PANEL.height);
+    const MARGIN: u32 = 100;
+    let big = (size.0 + 2 * MARGIN, size.1 + 2 * MARGIN);
+    let clip = Rect {
+        x: 30,
+        y: 20,
+        width: 200,
+        height: 150,
+    };
+    let placements: [([i32; 2], Option<Rect>); 5] = [
+        ([0, 0], None),
+        ([-40, -26], None),
+        ([60, 30], None),
+        ([-16, 10], Some(clip)),
+        ([-15, 7], None),
+    ];
+    // The pixels of the target's window of a paint into the larger target,
+    // where nothing of the chart is cut; white outside the clip.
+    let window = |image: &[u8], clip: Option<Rect>| -> Vec<u8> {
+        let mut out = Vec::with_capacity((size.0 * size.1 * 4) as usize);
+        for y in 0..size.1 {
+            for x in 0..size.0 {
+                let inside = clip.is_none_or(|c| {
+                    x >= c.x && x < c.x + c.width && y >= c.y && y < c.y + c.height
+                });
+                let at = (((y + MARGIN) * big.0 + x + MARGIN) * 4) as usize;
+                if inside {
+                    out.extend_from_slice(&image[at..at + 4]);
+                } else {
+                    out.extend_from_slice(&[255; 4]);
+                }
+            }
+        }
+        out
+    };
+    for samples in [1, 4] {
+        let mut r = renderer(wgpu::TextureFormat::Rgba8Unorm, samples);
+        let id = split_scene(&mut r);
+        let mut view = r
+            .create_chart_view(
+                &Chart::new(r.chart_config(id).unwrap().clone()),
+                PANEL,
+                crate::ViewOptions::new(),
+            )
+            .unwrap();
+        let reference: Vec<Vec<u8>> = {
+            let frame = prepare(&mut r, id, &mut view);
+            // A 1-sample host's charts are always drawn offscreen at the
+            // preferred count (#986): its reference is the blit into a
+            // target that cuts nothing.
+            assert_eq!(
+                frame.offscreen.is_some(),
+                samples == 1,
+                "{samples}x: drawn offscreen unasked, or a 1-sample host painted directly"
+            );
+            placements
+                .iter()
+                .map(|&(offset, clip)| {
+                    let shifted = [offset[0] + MARGIN as i32, offset[1] + MARGIN as i32];
+                    let whole = try_paint(
+                        &r,
+                        &frame,
+                        samples,
+                        crate::PaintTarget::new(big).with_offset(shifted),
+                    )
+                    .unwrap();
+                    window(&whole, clip)
+                })
+                .collect()
+        };
+        r.caps.offscreen_paint = true;
+        let frame = prepare(&mut r, id, &mut view);
+        assert!(frame.offscreen.is_some(), "{samples}x: not drawn offscreen");
+        for (k, &(offset, clip)) in placements.iter().enumerate() {
+            let mut target = crate::PaintTarget::new(size).with_offset(offset);
+            if let Some(clip) = clip {
+                target = target.with_clip(clip);
+            }
+            let blitted = try_paint(&r, &frame, samples, target).unwrap();
+            let inked = |image: &[u8]| -> Vec<bool> {
+                image
+                    .chunks_exact(4)
+                    .map(|p| p != [255, 255, 255, 255])
+                    .collect()
+            };
+            let (a, b) = (inked(&reference[k]), inked(&blitted));
+            let ink = a.iter().filter(|p| **p).count();
+            let moved = a.iter().zip(&b).filter(|(x, y)| x != y).count();
+            let diff: Vec<u8> = reference[k]
+                .iter()
+                .zip(&blitted)
+                .map(|(x, y)| x.abs_diff(*y))
+                .collect();
+            let max = diff.iter().copied().max().unwrap_or(0);
+            let over_one = diff.iter().filter(|d| **d > 1).count();
+            eprintln!(
+                "{samples}x placement {k}: inked {ink}, coverage moved {moved}, max {max}, >1 {over_one}"
+            );
+            assert!(ink > 1000, "{samples}x placement {k}: the chart drew");
+            assert!(
+                moved * 1000 <= ink,
+                "{samples}x placement {k}: {moved} of {ink} inked pixels moved"
+            );
+            let even = offset.iter().all(|v| v % 2 == 0);
+            assert!(
+                !even || max <= 2,
+                "{samples}x placement {k}: a channel differs by {max}"
+            );
+            assert!(
+                over_one * 200 <= diff.len(),
+                "{samples}x placement {k}: {over_one} channels differ by more than one level"
+            );
+        }
+        // A frame the paint no longer needs gives its texture to the next.
+        let first = Arc::as_ptr(&frame.offscreen.as_ref().unwrap().texture);
+        drop(frame);
+        let again = prepare(&mut r, id, &mut view);
+        assert_eq!(
+            Arc::as_ptr(&again.offscreen.as_ref().unwrap().texture),
+            first,
+            "{samples}x: the offscreen texture was allocated again"
+        );
+    }
+}
+
+/// Each scene of [`four_pass_scenes`] on `r`, at 1x and 2x, painted into a
+/// target at `r`'s own sample count: what a host that draws at that count
+/// shows.
+fn host_images(r: &mut Renderer) -> Vec<(&'static str, u32, Vec<u8>)> {
+    four_pass_columns(r);
+    let samples = r.host_sample_count;
+    let mut out = Vec::new();
+    for scene in four_pass_scenes() {
+        for scale in [1, 2] {
+            let (frame, _view, size) = four_pass_frame(r, &scene, scale);
+            assert!(
+                frame
+                    .items
+                    .iter()
+                    .all(|item| item.resident_display.is_some()),
+                "{}: every panel has a display",
+                scene.name
+            );
+            out.push((
+                scene.name,
+                scale,
+                try_paint(r, &frame, samples, size).unwrap(),
+            ));
+        }
+    }
+    out
+}
+
+/// Hold the images of a 1-sample host (`one`) to a 4x host's (`four`) of
+/// the same scenes: the data is composited at the same count, so they
+/// differ only by the premultiplied rounding of the blit, the picked
+/// highlights and value labels the host's pass draws (none in these
+/// scenes), and nowhere along an edge.
+fn assert_hosts_agree(one: &[(&'static str, u32, Vec<u8>)], four: &[(&'static str, u32, Vec<u8>)]) {
+    assert_eq!(one.len(), four.len());
+    for ((name, scale, a), (_, _, b)) in one.iter().zip(four) {
+        let (mean, p999, max, above) = pixel_differences(a, b);
+        eprintln!("{name} {scale}x: mean {mean:.4} p99.9 {p999} max {max} >1: {above}");
+        assert!(
+            p999 <= 2 && mean <= 0.05,
+            "{name} {scale}x: a 1-sample host differs from a 4x host (mean {mean:.4}, p99.9 {p999}, max {max})"
+        );
+    }
+}
+
+// A host that draws into a 1-sample pass (`Renderer::try_new`, egui_figure)
+// gets its panels' data composited at the device's preferred count, as a
+// window does (#986): its image matches a 4x host's at 1x and 2x. Before
+// the fix the composite followed the target's single sample and every
+// steep edge was stair-stepped, tens of levels from the 4x image.
+#[test]
+fn a_one_sample_host_composites_its_data_at_the_preferred_count() {
+    let _fonts = font_lock();
+    let mut one = plain_renderer(1);
+    let preferred = super::device::preferred_msaa_sample_count(one.caps, one.surface_format);
+    assert!(preferred > 1, "the test device multisamples this format");
+    let one_images = host_images(&mut one);
+    assert_eq!(one.target_sample_count(), 1, "the host's pass count");
+    assert_eq!(one.target_sample_count, preferred, "the pipelines' count");
+    assert!(one.paints_offscreen());
+    assert!(
+        !one.resident_displays.is_empty()
+            && one
+                .resident_displays
+                .iter()
+                .all(|display| display.sample_count == preferred && display.msaa.is_some()),
+        "every display was composited at {preferred} samples"
+    );
+    let mut four = plain_renderer(4);
+    assert!(!four.paints_offscreen(), "a 4x host paints directly");
+    let four_images = host_images(&mut four);
+    assert_hosts_agree(&one_images, &four_images);
+}
+
+// On a device that draws four 1-sample passes (an Apple GPU), a 1-sample
+// host's flat panels take the four passes too (#986), with the frame's own
+// one-sample layers, and stand in for a 4x host's image.
+#[test]
+fn a_one_sample_host_takes_the_four_passes() {
+    let _fonts = font_lock();
+    let mut one = four_pass_renderer(1);
+    assert!(one.caps.four_pass, "the test device draws four passes");
+    let one_images = host_images(&mut one);
+    assert!(
+        !one.resident_displays.is_empty()
+            && one
+                .resident_displays
+                .iter()
+                .all(|display| display.four_pass),
+        "every display was drawn in four passes"
+    );
+    let mut four = four_pass_renderer(4);
+    let four_images = host_images(&mut four);
+    assert_hosts_agree(&one_images, &four_images);
+}
+
+// A pick on a 1-sample host reads masks drawn as its composite is (#986):
+// the same owners as a 4x host's masks, texel for texel but for the
+// threshold fringe the four-pass masks already allow.
+#[test]
+fn a_one_sample_host_inks_its_masks_as_a_4x_host() {
+    let _fonts = font_lock();
+    for (label, mut one, mut four) in [
+        ("plain", plain_renderer(1), plain_renderer(4)),
+        ("four pass", four_pass_renderer(1), four_pass_renderer(4)),
+    ] {
+        let one_masks = four_pass_masks(&mut one);
+        let four_masks = four_pass_masks(&mut four);
+        let scenes = four_pass_scenes();
+        for (k, (a, b)) in one_masks.iter().zip(&four_masks).enumerate() {
+            let name = scenes[k / 2].name;
+            let inked = b.iter().filter(|&&slot| slot != 0).count();
+            let differing = a.iter().zip(b).filter(|(a, b)| a != b).count();
+            eprintln!(
+                "{label} {name} {}x: {differing} of {inked} inked texels differ",
+                1 + k % 2
+            );
+            assert!(inked > 0, "{name}: the scene inks its mask");
+            assert!(
+                differing * 100 <= inked,
+                "{label} {name} {}x: {differing} of {inked} inked texels differ",
+                1 + k % 2
+            );
+        }
+    }
+}
+
+// A 1-sample host's display keeps the resident display's invalidation
+// (#986): an unchanged repaint draws nothing again, a data edit draws it
+// again, and the edited image still matches a 4x host's.
+#[test]
+fn a_one_sample_display_is_drawn_again_exactly_when_its_data_changes() {
+    let _fonts = font_lock();
+    let edited = |r: &mut Renderer| {
+        four_pass_columns(r);
+        let scene = four_pass_scenes().into_iter().next().unwrap();
+        let (_frame, mut view, size, id) = four_pass_chart_frame(r, &scene, 1);
+        let drawn = r.resident_display_serial(&view);
+        assert!(drawn.is_some());
+        for _ in 0..2 {
+            let _ = prepare(r, id, &mut view);
+            assert_eq!(
+                r.resident_display_serial(&view),
+                drawn,
+                "a repaint drew again"
+            );
+        }
+        let mut series = r.chart(id).unwrap().series().to_vec();
+        series[0] = series[0]
+            .clone()
+            .color(Color::from_rgb8(200, 30, 30))
+            .width(3.0);
+        r.chart_mut(id).unwrap().set_series(series).unwrap();
+        let frame = prepare(r, id, &mut view);
+        assert_ne!(
+            r.resident_display_serial(&view),
+            drawn,
+            "an edit drew again"
+        );
+        let samples = r.host_sample_count;
+        try_paint(r, &frame, samples, size).unwrap()
+    };
+    let one = edited(&mut plain_renderer(1));
+    let four = edited(&mut plain_renderer(4));
+    let (mean, p999, max, _) = pixel_differences(&one, &four);
+    assert!(p999 <= 2 && mean <= 0.05, "{mean} {p999} {max}");
+}
+
+// Translucent ink over the host's own background (#986): a chart with no
+// background of its own, its translucent fills and lines drawn over a
+// coloured host clear, blitted premultiplied from the offscreen, matches a
+// 4x host's direct paint within one level.
+#[test]
+fn translucent_ink_over_the_host_background_matches_a_4x_host() {
+    let _fonts = font_lock();
+    let clear = wgpu::Color {
+        r: 0.18,
+        g: 0.32,
+        b: 0.55,
+        a: 1.0,
+    };
+    let images = |r: &mut Renderer| {
+        four_pass_columns(r);
+        let samples = r.host_sample_count;
+        let mut out = Vec::new();
+        for scene in four_pass_scenes()
+            .into_iter()
+            .filter(|scene| matches!(scene.name, "fills" | "bars" | "markers"))
+        {
+            assert!(scene.chart.config().background.is_none());
+            for scale in [1, 2] {
+                let (frame, _view, size) = four_pass_frame(r, &scene, scale);
+                out.push((
+                    scene.name,
+                    scale,
+                    try_paint_over(r, &frame, samples, size, clear).unwrap(),
+                ));
+            }
+        }
+        out
+    };
+    let one = images(&mut plain_renderer(1));
+    let four = images(&mut plain_renderer(4));
+    for ((name, scale, a), (_, _, b)) in one.iter().zip(&four) {
+        let (mean, p999, max, above) = pixel_differences(a, b);
+        eprintln!(
+            "{name} {scale}x over the host colour: mean {mean:.4} p99.9 {p999} max {max} >1: {above}"
+        );
+        assert!(max <= 1, "{name} {scale}x: a channel differs by {max}");
+    }
+}
+
+// A measurement, not a check (#986): what a 1-sample host pays per frame
+// and in GPU memory. `FIGGY_HOST_REPAINT_MEASURE=one` draws an 800x500
+// line chart on a 1-sample host (offscreen at the preferred count and
+// blitted), `four` on a 4x host (direct). After the first frame it
+// prepares and paints the unchanged chart 200 times, as a host that
+// prepares every frame does (egui_figure), and prints the median and 90th
+// percentile frame (prepare to the GPU's completion) and the renderer's
+// live panel and multisampled target bytes. A 4x host's own 4x target is
+// outside the renderer's ledger and is printed beside it.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn one_sample_host_repaint_cost() {
+    let samples = match std::env::var("FIGGY_HOST_REPAINT_MEASURE").as_deref() {
+        Ok("one") => 1,
+        Ok("four") => 4,
+        _ => return,
+    };
+    let _fonts = font_lock();
+    let size = (800u32, 500u32);
+    let mut r = plain_renderer(samples);
+    four_pass_columns(&mut r);
+    let mut chart = Chart::sized(size.0, size.1);
+    chart.set_x_range(0.0, 10.0);
+    chart.set_y_range(-1.0, 10.0);
+    chart.fit_layout();
+    let series: Vec<SeriesConfig> = (0..12)
+        .map(|k| SeriesConfig::line(format!("l{k}"), "x", format!("y{k}")).width(1.5))
+        .collect();
+    let id = r.register_chart(chart.config().clone(), series).unwrap();
+    let mut view = r
+        .create_chart_view(
+            &chart,
+            chart.config().chart_area.0,
+            crate::ViewOptions::new(),
+        )
+        .unwrap();
+    let wait = |r: &Renderer| {
+        r.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    };
+    let frame = prepare(&mut r, id, &mut view);
+    let _ = try_paint(&r, &frame, samples, size).unwrap();
+    drop(frame);
+    wait(&r);
+    let mut times = Vec::with_capacity(200);
+    for _ in 0..200 {
+        let started = std::time::Instant::now();
+        let frame = prepare(&mut r, id, &mut view);
+        let _ = try_paint(&r, &frame, samples, size).unwrap();
+        drop(frame);
+        r.end_gpu_frame();
+        wait(&r);
+        times.push(started.elapsed().as_secs_f64() * 1e3);
+    }
+    times.sort_by(f64::total_cmp);
+    let usage = r.gpu_memory_usage();
+    let msaa = usage.live_bytes_of(GpuResourceKind::MsaaTarget);
+    let panel = usage.live_bytes_of(GpuResourceKind::PanelTexture);
+    let host = if samples > 1 {
+        u64::from(size.0) * u64::from(size.1) * 4 * u64::from(samples)
+    } else {
+        0
+    };
+    println!(
+        "HOST_REPAINT_MEASURE {samples}x host: frame median {:.2} ms p90 {:.2} ms; renderer MSAA {:.1} MB, panel {:.1} MB; host's own MSAA {:.1} MB",
+        times[times.len() / 2],
+        times[times.len() * 9 / 10],
+        msaa as f64 / 1e6,
+        panel as f64 / 1e6,
+        host as f64 / 1e6,
+    );
+}
+
+// A measurement, not a check (#986): the GPU memory of `FIGGY_HOST_CHARTS`
+// 800x500 line charts on a 1-sample host (`FIGGY_HOST_SAMPLES=1`) or a 4x
+// host (`4`), every chart's frame held at once, as a host that paints
+// several charts in one frame holds them. Prints the renderer's live
+// multisampled and panel bytes.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn host_chart_memory() {
+    let (Ok(charts), Ok(samples)) = (
+        std::env::var("FIGGY_HOST_CHARTS").map(|v| v.parse::<usize>().unwrap()),
+        std::env::var("FIGGY_HOST_SAMPLES").map(|v| v.parse::<u32>().unwrap()),
+    ) else {
+        return;
+    };
+    let _fonts = font_lock();
+    let mut r = plain_renderer(samples);
+    four_pass_columns(&mut r);
+    let mut held = Vec::new();
+    for _ in 0..charts {
+        let mut chart = Chart::sized(800, 500);
+        chart.set_x_range(0.0, 10.0);
+        chart.set_y_range(-1.0, 10.0);
+        chart.fit_layout();
+        let series: Vec<SeriesConfig> = (0..12)
+            .map(|k| SeriesConfig::line(format!("l{k}"), "x", format!("y{k}")).width(1.5))
+            .collect();
+        let id = r.register_chart(chart.config().clone(), series).unwrap();
+        let mut view = r
+            .create_chart_view(
+                &chart,
+                chart.config().chart_area.0,
+                crate::ViewOptions::new(),
+            )
+            .unwrap();
+        let frame = prepare(&mut r, id, &mut view);
+        held.push((frame, view));
+    }
+    let usage = r.gpu_memory_usage();
+    println!(
+        "HOST_CHART_MEMORY {charts} charts, {samples}x host: MSAA {:.1} MB, panel {:.1} MB",
+        usage.live_bytes_of(GpuResourceKind::MsaaTarget) as f64 / 1e6,
+        usage.live_bytes_of(GpuResourceKind::PanelTexture) as f64 / 1e6,
     );
 }

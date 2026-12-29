@@ -109,6 +109,11 @@ impl Renderer {
             });
         }
         validate_target_sample_count(caps, surface_format, target_sample_count)?;
+        // The host's pass count, and the count the pipelines draw at: a
+        // 1-sample host's charts are drawn offscreen at the preferred count
+        // and blitted (#986).
+        let host_sample_count = target_sample_count;
+        let target_sample_count = pipeline_sample_count(caps, surface_format, host_sample_count);
 
         // Clamp the pool to what the arc-scan / star-pass storage bindings
         // can address — graceful fallback instead of a first-dashed-line
@@ -215,6 +220,7 @@ impl Renderer {
             picker: RendererPicker::disabled(),
             errorbar_extent_engine: None,
             target_sample_count,
+            host_sample_count,
             target_pipeline_generation: 1,
             mark_bindings,
             texture_bgl,
@@ -250,6 +256,9 @@ impl Renderer {
             ink_masks: Vec::new(),
             ink_mask_pipeline: None,
             four_pass: None,
+            offscreen_blit: None,
+            offscreen_textures: Vec::new(),
+            offscreen_scratches: Vec::new(),
             hex_lattice_pipeline: None,
             #[cfg(any(test, feature = "test-internals"))]
             ink_mask_draws: 0,
@@ -325,6 +334,11 @@ impl Renderer {
             });
         }
         validate_target_sample_count(caps, surface_format, target_sample_count)?;
+        // The host's pass count, and the count the pipelines draw at: a
+        // 1-sample host's charts are drawn offscreen at the preferred count
+        // and blitted (#986).
+        let host_sample_count = target_sample_count;
+        let target_sample_count = pipeline_sample_count(caps, surface_format, host_sample_count);
 
         let pool_capacity = effective_pool_capacity(pool_capacity_bytes, caps);
         if pool_capacity < pool_capacity_bytes {
@@ -429,6 +443,7 @@ impl Renderer {
             picker: RendererPicker::disabled(),
             errorbar_extent_engine: None,
             target_sample_count,
+            host_sample_count,
             target_pipeline_generation: 1,
             mark_bindings,
             texture_bgl,
@@ -464,6 +479,9 @@ impl Renderer {
             ink_masks: Vec::new(),
             ink_mask_pipeline: None,
             four_pass: None,
+            offscreen_blit: None,
+            offscreen_textures: Vec::new(),
+            offscreen_scratches: Vec::new(),
             hex_lattice_pipeline: None,
             #[cfg(any(test, feature = "test-internals"))]
             ink_mask_draws: 0,

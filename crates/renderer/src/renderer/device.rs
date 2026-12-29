@@ -342,6 +342,123 @@ pub(super) struct RendererDeviceCaps {
     /// 4x target holds (`data_render::centre`). False on every other GPU,
     /// which draws exactly as before.
     pub(super) four_pass: bool,
+    /// Draw every prepared chart offscreen and blit it (#987), as on a
+    /// browser that refuses viewports past the attachment. Set only by
+    /// tests (`FIGGY_TEST_OFFSCREEN_PAINT=on`, `test-internals`); a browser
+    /// is told apart by [`browser_refuses_outer_viewports`].
+    pub(super) offscreen_paint: bool,
+}
+
+/// The renderer's own tests only (`test-internals`, #987):
+/// `FIGGY_TEST_OFFSCREEN_PAINT=on` draws every chart offscreen and blits
+/// it, as a browser that refuses viewports past the attachment does. In a
+/// browser the first device starts the probe of that rule.
+fn offscreen_paint_override(device: &wgpu::Device) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    probe_outer_viewports(device);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = device;
+    #[cfg(all(feature = "test-internals", not(target_arch = "wasm32")))]
+    if std::env::var("FIGGY_TEST_OFFSCREEN_PAINT").is_ok_and(|v| v.eq_ignore_ascii_case("on")) {
+        return true;
+    }
+    false
+}
+
+/// What the browser answered to a viewport past the attachment (#987):
+/// 0 not asked, 1 asking, 2 refused, 3 drawn. One answer per page: the
+/// rule is the browser's, not the adapter's.
+#[cfg(target_arch = "wasm32")]
+static OUTER_VIEWPORTS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Ask the browser once whether it draws a viewport that reaches past its
+/// attachment, as the WebGPU specification allows (Chromium) or refuses
+/// it (Safari 27): encode a pass on a 1x1 texture with a viewport one
+/// pixel to its left inside a validation error scope, and never submit
+/// it. The answer arrives asynchronously; until then the renderer draws
+/// offscreen, which every browser draws.
+#[cfg(target_arch = "wasm32")]
+fn probe_outer_viewports(device: &wgpu::Device) {
+    use std::sync::atomic::Ordering;
+    if OUTER_VIEWPORTS
+        .compare_exchange(0, 1, Ordering::Relaxed, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("figgy viewport probe"),
+        size: wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("figgy viewport probe"),
+    });
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("figgy viewport probe"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Discard,
+                },
+            })],
+            ..Default::default()
+        });
+        pass.set_viewport(-1.0, 0.0, 1.0, 1.0, 0.0, 1.0);
+    }
+    drop(encoder.finish());
+    let answer = scope.pop();
+    wasm_bindgen_futures::spawn_local(async move {
+        let refused = answer.await.is_some();
+        OUTER_VIEWPORTS.store(if refused { 2 } else { 3 }, Ordering::Relaxed);
+        drop(texture);
+    });
+}
+
+/// Whether the browser refuses viewports past the attachment (#987), or
+/// has not answered yet. Never natively: wgpu follows the specification.
+pub(super) fn browser_refuses_outer_viewports() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        OUTER_VIEWPORTS.load(std::sync::atomic::Ordering::Relaxed) != 3
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        false
+    }
+}
+
+/// The browser's answer to the probe (#987): `Some(true)` refused,
+/// `Some(false)` drawn, `None` not yet, or natively.
+#[cfg(feature = "test-internals")]
+pub(super) fn outer_viewport_answer() -> Option<bool> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        match OUTER_VIEWPORTS.load(std::sync::atomic::Ordering::Relaxed) {
+            2 => Some(true),
+            3 => Some(false),
+            _ => None,
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        None
+    }
 }
 
 /// The Apple split budgets (#978), in line stroke segments per pass: at
@@ -519,6 +636,7 @@ impl RendererDeviceCaps {
             stroke_split: stroke_split_override()
                 .unwrap_or_else(|| is_apple_gpu(device).then_some(APPLE_STROKE_SPLIT)),
             four_pass: draws_four_passes(device),
+            offscreen_paint: offscreen_paint_override(device),
         }
     }
 }
@@ -620,6 +738,24 @@ pub(super) fn validate_target_sample_count(
         });
     }
     Ok(())
+}
+
+/// The sample count the render pipelines draw at for a host whose pass has
+/// `host` samples (#986): the host's own count when its pass is
+/// multisampled, and for a 1-sample pass the device's preferred count for
+/// `format`, at which its charts are drawn offscreen and resolved before
+/// one blit at the host's count (#987's path). A device or format that
+/// cannot multisample gives 1, and the charts are drawn directly as before.
+pub(super) fn pipeline_sample_count(
+    caps: RendererDeviceCaps,
+    format: wgpu::TextureFormat,
+    host: u32,
+) -> u32 {
+    if host > 1 {
+        host
+    } else {
+        preferred_msaa_sample_count(caps, format)
+    }
 }
 
 pub(super) fn preferred_msaa_sample_count(

@@ -1141,6 +1141,11 @@ pub struct BoundedAnnotationFrame {
     /// The part of the chart the marks cover, in its physical pixels: the
     /// whole chart, or a radial frame's window (#615).
     window: crate::layout::Rect,
+    /// The layer drawn offscreen at its prepare, on a browser that refuses
+    /// viewports past the attachment (#987): [`Self::draw_overlay_to`]
+    /// pastes the part on the target. `None` where layers draw directly.
+    #[cfg(any(feature = "radial", feature = "map"))]
+    offscreen: Option<crate::renderer::DrawnOffscreen>,
 }
 
 #[cfg(feature = "map")]
@@ -1284,9 +1289,51 @@ impl BoundedAnnotationFrame {
             });
         }
         if let Some(clip) = target.clamp(self.window_in(area)) {
+            #[cfg(any(feature = "radial", feature = "map"))]
+            if let Some(offscreen) = &self.offscreen {
+                offscreen.paint(pass, target, self.window_in(area));
+                return Ok(());
+            }
             self.draw(pass, self.target.as_ref(), target, area, clip);
         }
         Ok(())
+    }
+
+    #[cfg(any(feature = "radial", feature = "map"))]
+    /// The window drawn as [`Self::draw_overlay_to`] draws it into a
+    /// texture of its size with `blit`'s format and samples (#987): what
+    /// that call pastes on a browser that refuses viewports past the
+    /// attachment. `None` for a layer that draws nothing.
+    fn draw_offscreen(
+        &self,
+        gpu: &crate::RendererDevice,
+        blit: &crate::renderer::OffscreenBlit,
+    ) -> crate::Result<Option<crate::renderer::DrawnOffscreen>> {
+        if !self.draws_overlay() {
+            return Ok(None);
+        }
+        let size = (self.window.width, self.window.height);
+        let multisampled = self.target.is_some();
+        crate::renderer::DrawnOffscreen::draw(gpu, blit, size, multisampled, |pass| {
+            let corner = [-(self.window.x as i32), -(self.window.y as i32)];
+            let target = crate::PaintTarget::new(size).with_offset(corner);
+            let whole = whole_window(size);
+            self.draw(
+                pass,
+                self.target.as_ref(),
+                target,
+                self.area_at_origin(),
+                whole,
+            );
+        })
+        .map(Some)
+    }
+
+    /// Whether the layer was drawn offscreen at its prepare (#987). Test
+    /// support.
+    #[cfg(all(feature = "test-internals", any(feature = "radial", feature = "map")))]
+    pub fn drawn_offscreen(&self) -> bool {
+        self.offscreen.is_some()
     }
 
     #[cfg(any(feature = "radial", feature = "map"))]
@@ -1468,13 +1515,18 @@ impl RadialAnnotationCache {
         selected: Option<usize>,
         guides: crate::layout::SnapGuides,
         keep: bool,
+        offscreen: Option<&crate::renderer::OffscreenBlit>,
         admit: &mut dyn FnMut(u64) -> crate::Result<()>,
     ) -> crate::Result<Arc<BoundedAnnotationFrame>> {
         let key = Self::key(layer, space, window, scale, selected, guides);
+        // A layer is drawn offscreen for the screen only, never for an
+        // export (#987).
+        let offscreen = offscreen.filter(|_| keep);
         if let Some((k, visible, frame)) = &self.frame
             && *k == key
             && *visible == layer.visible
             && frame.size == size
+            && (offscreen.is_none() || frame.offscreen.is_some() || !frame.draws_overlay())
         {
             return Ok(Arc::clone(frame));
         }
@@ -1529,14 +1581,23 @@ impl RadialAnnotationCache {
                 rasters
             }
         };
-        let frame = Arc::new(BoundedAnnotationFrame {
+        let mut frame = BoundedAnnotationFrame {
             rasters,
             pipeline: self.pipeline.as_ref().map(|p| p.pipeline.clone()),
             target: self.pipeline.as_ref().and_then(|p| p.target.clone()),
             visible: layer.visible,
             size,
             window,
-        });
+            offscreen: None,
+        };
+        if let Some(blit) = offscreen.filter(|_| frame.draws_overlay()) {
+            admit(crate::renderer::DrawnOffscreen::bytes((
+                window.width,
+                window.height,
+            )))?;
+            frame.offscreen = frame.draw_offscreen(gpu, blit)?;
+        }
+        let frame = Arc::new(frame);
         if keep {
             self.frame = Some((key, layer.visible, Arc::clone(&frame)));
         }
