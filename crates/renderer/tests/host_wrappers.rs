@@ -361,6 +361,12 @@ fn settled_retired(r: &Renderer) -> u64 {
 /// Before the host submits, the ledger also counts the batch the prepare
 /// handed to the queue's completion: at most the previous frame's raster
 /// beside this frame's, until the GPU finishes the previous frame.
+///
+/// A 1-sample host draws its chart into an offscreen texture (#986). With
+/// no boundary the renderer cannot tell whether the host has submitted the
+/// pass that blits the last one, so each prepare takes a new texture and
+/// the last one retires with the batch: each batch counted may hold one
+/// offscreen texture beside its raster.
 #[test]
 fn a_loop_without_end_gpu_frame_keeps_retired_bytes_within_one_frame() {
     let mut fixture = FrameFixture::new();
@@ -370,10 +376,15 @@ fn a_loop_without_end_gpu_frame_keeps_retired_bytes_within_one_frame() {
     // The largest single raster retired, the peak after the GPU is idle,
     // and the peak counted right after a prepare (before submit).
     let (mut raster, mut settled_peak, mut before_submit) = (0, 0, 0);
+    // The largest offscreen texture a frame drew its chart into (#986).
+    let mut offscreen = 0;
     let mut last = 0;
     for frame in 0..200u32 {
         let prepared = FrameFixture::prepare_at(r, &mut parts, frame % 7);
         before_submit = before_submit.max(r.gpu_memory_usage().retired_bytes());
+        if prepared.drawn_offscreen() {
+            offscreen = offscreen.max(u64::from(400 + (frame % 7) * 10) * 300 * 4);
+        }
         drop(prepared);
         let retired = settled_retired(r);
         raster = raster.max(
@@ -391,9 +402,9 @@ fn a_loop_without_end_gpu_frame_keeps_retired_bytes_within_one_frame() {
          ({raster} per raster at most)"
     );
     assert!(
-        before_submit <= 3 * raster,
+        before_submit <= 3 * (raster + offscreen),
         "before submit the ledger counted {before_submit} retired bytes \
-         ({raster} per raster at most)"
+         ({raster} per raster and {offscreen} per offscreen texture at most)"
     );
     // A later boundary releases the rest.
     r.end_gpu_frame();

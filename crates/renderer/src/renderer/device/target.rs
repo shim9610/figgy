@@ -419,6 +419,15 @@ impl Renderer {
         self.ensure_target_at(self.surface_format, host, host)
     }
 
+    /// The renderer made for a host pass of `host` samples, as
+    /// [`Self::for_window`] makes one for a multisampled window: pipelines
+    /// at that count, charts drawn directly into the host's pass. Test
+    /// support, for comparing a 1-sample host with a window.
+    #[cfg(any(test, feature = "test-internals"))]
+    pub fn use_host_sample_count(&mut self, host: u32) -> Result<bool> {
+        self.ensure_target(self.surface_format, host)
+    }
+
     /// [`Self::ensure_target`] with the pipelines' count given.
     fn ensure_target_at(
         &mut self,

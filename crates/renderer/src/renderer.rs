@@ -562,7 +562,7 @@ pub struct Renderer {
     offscreen_free: Vec<Arc<frame::OffscreenTexture>>,
     /// The multisampled targets of those draws, most recent first, at most
     /// [`SCRATCH_KEPT`].
-    offscreen_scratches: Vec<TrackedTexture>,
+    offscreen_scratches: Vec<(TrackedTexture, wgpu::TextureView)>,
     /// The hexagonal lattice check's pipeline (#692).
     hex_lattice_pipeline: Option<data_render::hex_lattice::HexLatticePipeline>,
     /// How many panels' ink masks have been drawn. Test support.

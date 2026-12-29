@@ -529,3 +529,51 @@ fn short_range_bar_wicks_keep_their_colour() {
     }
     assert!(drawn > 0, "no wick drew");
 }
+
+/// Since #986 a 1-sample host draws these strokes as a multisampled window
+/// does: the same charts at every display scale give the window's image,
+/// within one level. (The tests above hold the 1-sample floor of #765,
+/// which devices that cannot multisample still take.)
+#[test]
+fn an_embedded_host_draws_thin_strokes_as_a_window_does() {
+    let setup = |r: &mut Renderer| {
+        r.add_column("pos", &col((0..COUNT).map(|i| i as f64).collect()))
+            .unwrap();
+        r.add_column("start", &col(vec![10.0; COUNT])).unwrap();
+        r.add_column("end", &col(vec![20.0; COUNT])).unwrap();
+        r.add_column("low", &col(vec![70.0; COUNT])).unwrap();
+        r.add_column("high", &col(vec![70.1; COUNT])).unwrap();
+    };
+    let mut ranges = RangeBarSeries::new(BLUE, "start")
+        .with_style(flat_style())
+        .with_color_by(RangeColor::Single)
+        .with_labels(CategoryBarSeriesLabels::default());
+    ranges.whiskers = Some(RangeWhiskers::new("low", "high", STROKE).with_color(Some(RED)));
+    let series = [SeriesConfig::new(
+        "ranges",
+        "pos",
+        "end",
+        DataRenderType::RangeBars(ranges),
+    )];
+    let chart = bare_chart(true);
+    let mut embedded = harness::renderer_bgra();
+    let mut window = harness::renderer_bgra();
+    window.use_host_sample_count(4).unwrap();
+    setup(&mut embedded);
+    setup(&mut window);
+    for scale in [1.0, 0.9, 0.7, 0.5] {
+        let a = screen(&mut embedded, &chart, &series, scale);
+        let b = screen(&mut window, &chart, &series, scale);
+        let max = a
+            .rgba
+            .iter()
+            .zip(&b.rgba)
+            .map(|(x, y)| x.abs_diff(*y))
+            .max()
+            .unwrap_or(0);
+        assert!(
+            max <= 1,
+            "{scale}: the embedded host differs from the window by {max}"
+        );
+    }
+}

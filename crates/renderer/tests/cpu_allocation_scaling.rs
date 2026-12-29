@@ -288,17 +288,21 @@ fn host_bytes_do_not_scale_with_uploaded_data() {
 const MAX_PREPARE_ALLOCATIONS_PER_PANEL: u64 = 12;
 
 /// Allocations a 1-sample host's offscreen draw (#986) adds to a warm
-/// frame, prepare and paint together, whatever the panel count.
+/// frame, prepare and paint together, past what wgpu alone takes for one
+/// encoder with one resolving pass, finished and submitted.
 ///
 /// The chart a 1-sample host shows is drawn at prepare into a texture at
 /// the device's preferred count and blitted by the paint, so the draw the
-/// paint used to record moves into the prepare, with wgpu's own objects
-/// for it: the command encoder, the render pass, two texture views, the
-/// blit's bind group and the submit. Measured on lavapipe: prepare and
-/// paint of one to four panels cost 63 to 66 more than the same frame
-/// drawn directly; per panel they cost nothing more (the panels' draws are
-/// recorded either way).
-const MAX_OFFSCREEN_DRAW_ALLOCATIONS: u64 = 80;
+/// paint used to record moves into the prepare, in its own encoder, pass
+/// and submit. The texture, its view, the multisampled scratch's view and
+/// the blit's bind group are kept and reused, so a warm frame makes none of
+/// them. Measured on lavapipe: wgpu's encoder, pass and submit take 34,
+/// and prepare and paint of one to four panels cost 43 to 46 more than the
+/// same frame drawn directly (63 to 66 before the views and the bind group
+/// were kept); per panel they cost nothing more (the panels' draws are
+/// recorded either way). The margin covers the blit's few commands in the
+/// host's pass and the frame's handle to the texture.
+const MAX_OFFSCREEN_DRAW_ALLOCATIONS: u64 = 16;
 
 /// Measured 135 on llvmpipe: allocator bookkeeping for the relayout, not data.
 const MAX_GROWTH_ALLOCATIONS: u64 = 200;
@@ -1246,7 +1250,7 @@ fn a_one_sample_hosts_offscreen_draw_costs_a_constant_per_frame() {
             view_formats: &[],
         });
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-        let mut draw = |renderer: &mut Renderer, items: &mut [ChartDrawItem<'_>]| {
+        let draw = |renderer: &mut Renderer, items: &mut [ChartDrawItem<'_>]| {
             let prepared = renderer.prepare(items).unwrap();
             let mut encoder = device.create_command_encoder(&Default::default());
             {
@@ -1271,12 +1275,18 @@ fn a_one_sample_hosts_offscreen_draw_costs_a_constant_per_frame() {
             drop(prepared);
             renderer.end_gpu_frame();
         };
-        // Warm this shape, and the reused offscreen texture.
+        // Warm this shape, and the reused offscreen texture. The fewest of
+        // three frames: the device's poll thread allocates now and then.
         draw(renderer, &mut items);
         draw(renderer, &mut items);
-        let before = calls();
-        draw(renderer, &mut items);
-        calls() - before
+        (0..3)
+            .map(|_| {
+                let before = calls();
+                draw(renderer, &mut items);
+                calls() - before
+            })
+            .min()
+            .unwrap_or(0)
     };
     let (device, queue) = test_gpu::device();
     let new = || {
@@ -1287,9 +1297,60 @@ fn a_one_sample_hosts_offscreen_draw_costs_a_constant_per_frame() {
         )
         .expect("required GPU test: renderer initialization failed")
     };
+    // What wgpu alone costs for the work the offscreen draw adds: one
+    // encoder with one resolving pass, finished and submitted.
+    let floor = {
+        let texture = |samples| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: None,
+                    size: wgpu::Extent3d {
+                        width: 320,
+                        height: 240,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: samples,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                })
+                .create_view(&wgpu::TextureViewDescriptor::default())
+        };
+        let (samples, resolve) = (texture(4), texture(1));
+        let pass = || {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &samples,
+                    depth_slice: None,
+                    resolve_target: Some(&resolve),
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Discard,
+                    },
+                })],
+                ..Default::default()
+            }));
+            queue.submit([encoder.finish()]);
+        };
+        pass();
+        pass();
+        (0..3)
+            .map(|_| {
+                let before = calls();
+                pass();
+                calls() - before
+            })
+            .min()
+            .unwrap_or(0)
+    };
     let mut direct = new();
     direct.draw_at_host_sample_count().unwrap();
     let mut offscreen = new();
+    println!("\none encoder, resolving pass and submit in wgpu alone: {floor}");
     println!("\nwarm frame, prepare and paint");
     println!("{:>8} {:>10} {:>10}", "panels", "direct", "offscreen");
     for panels in [0usize, 1, 2, 4] {
@@ -1299,10 +1360,11 @@ fn a_one_sample_hosts_offscreen_draw_costs_a_constant_per_frame() {
             assert_eq!(b, a, "a frame with no panels draws nothing offscreen");
         } else {
             assert!(
-                b <= a + MAX_OFFSCREEN_DRAW_ALLOCATIONS,
+                b <= a + floor + MAX_OFFSCREEN_DRAW_ALLOCATIONS,
                 "{panels} panel(s): the offscreen draw cost {} allocations past the \
-                 direct draw's {a}, over {MAX_OFFSCREEN_DRAW_ALLOCATIONS}",
-                b - a.min(b)
+                 direct draw's {a} and wgpu's {floor}, over \
+                 {MAX_OFFSCREEN_DRAW_ALLOCATIONS}",
+                b.saturating_sub(a + floor)
             );
         }
     }
