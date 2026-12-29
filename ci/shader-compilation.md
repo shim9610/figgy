@@ -6128,3 +6128,65 @@ cached panel included) before the blit.
 
 Chromium with SwiftShader was not measured: the web build uses
 `for_window`, whose counts this change leaves alone.
+
+## The 0.20 shader set after the first beta (62ba82ee → 21b93ba2)
+
+The full-run check after 0.20.0-beta.1 compared the beta merge (62ba82ee)
+with integration/0.20 at 21b93ba2, on 2026-12-29. The span covers split
+stroke drawing and four 1-sample passes on Apple GPUs (#978), split PNG
+export, the offscreen paint for browsers that refuse outer viewports (#987),
+antialiased charts in 1-sample hosts (#986), DXIL packs (#975), FXC fixes
+(#974) and the per-feature WGSL split (#620). Each side was built in its own
+worktree and target directory as a release build in the same 4-core cloud
+container; each figure is the median of three runs with the runs in
+brackets. Compare only within this table: the container is not the one of
+earlier sections.
+
+The capture is the lib test `all_shader_compilation_times_and_entry_coverage`
+with `FIGGY_SHADER_COMPILE_REPORT` on lavapipe (mesa 25.2.8); `ci/shader_compile.cjs`
+then creates every captured pipeline in headless Chromium 159.0.8154.112 on
+SwiftShader. "Apple set" is the same capture at 21b93ba2 with
+`FIGGY_TEST_FOUR_PASS=on`, so every module is the pixel-centre wrapped one an
+Apple GPU or Safari compiles. (In that mode the test reports `ink_mask.wgsl`
+as uncompiled, because four-pass devices draw ink masks through the four
+passes; the capture itself is complete.)
+
+| | beta (62ba82ee) | 21b93ba2 | 21b93ba2, Apple set |
+|---|---:|---:|---:|
+| WGSL sources / bytes | 121 / 11.60 MB | 123 / 11.61 MB | 123 / 11.81 MB |
+| Pipelines created | 1,029 | 1,033 | 1,033 |
+| lavapipe, capture wall time | 86.4 s (84.3, 87.1, 86.4) | 81.0 s (76.7, 81.0, 87.2) | 84.4 s (95.8, 82.4, 84.4) |
+| lavapipe, peak RSS | 2,143 MiB (2,143, 2,140, 2,144) | 2,146 MiB (2,146, 2,146, 2,146) | 2,175 MiB (2,175, 2,175, 2,168) |
+| SwiftShader, every pipeline, sum | 585.5 s (585.5, 532.4, 586.0) | 534.1 s (534.1, 582.4, 518.7) | 506.4 s (506.4, 499.3, 558.1) |
+| SwiftShader, wall time | 605 s (606, 551, 605) | 552 s (552, 602, 537) | 525 s (525, 516, 577) |
+| SwiftShader, GPU process peak | 1,490 MiB (1,485, 1,490, 1,490) | 1,490 MiB (1,490, 1,490, 1,490) | 1,508 MiB (1,508, 1,508, 1,511) |
+| SwiftShader, slowest pipeline | 10.45 s (10.45, 10.49, 10.24) | 11.92 s (10.43, 11.92, 12.14) | 10.35 s (10.35, 9.64, 10.58) |
+| SwiftShader, pipelines over 30 s / errors | 0 / 0 | 0 / 0 | 0 / 0 |
+
+The two new pipelines are `figgy four pass average pipeline` and `figgy
+offscreen chart pipeline`. The slowest pipeline on every side is `figgy
+field cell style data pick pipeline` (#827); its 21b93ba2 range overlaps
+the beta's, and no other pipeline moved outside its spread. The pixel-centre
+wrapper adds 0.2 MB of WGSL and about 20 MiB of compile memory; it is not
+slower to compile on SwiftShader.
+
+Existing charts, one per process, through the export path
+(`value_label_measure.rs`, `MESA_SHADER_CACHE_DISABLE=true`), on lavapipe, in
+seconds, beta → 21b93ba2:
+
+| Scene | First frame | Later frame | First pick | Peak at the end |
+|---|---:|---:|---:|---:|
+| `bars-labels` | 1.194 → 1.150 | 0.025 → 0.022 | 1.090 → 0.954 | 187 → 188 MiB |
+| `box-plots` | 1.011 → 0.970 | 0.031 → 0.030 | 0.635 → 0.602 | 192 → 193 MiB |
+| `candles` | 0.743 → 0.851 | 0.035 → 0.028 | 0.446 → 0.398 | 169 → 171 MiB |
+| `hexbin` | 0.785 → 0.694 | 0.030 → 0.035 | 1.067 → 0.965 | 211 → 212 MiB |
+| `histogram-bins` | 0.506 → 0.476 | 0.022 → 0.022 | 0.320 → 0.320 | 159 → 160 MiB |
+| `points-linear` | 0.453 → 0.339 | 0.023 → 0.026 | 0.330 → 0.396 | 188 → 198 MiB |
+| `radar-plain` | 1.841 → 1.493 | 0.020 → 0.021 | 0.617 → 0.664 | 199 → 200 MiB |
+| `xy-linear` | 0.897 → 0.806 | 0.062 → 0.051 | 0.477 → 0.401 | 223 → 237 MiB |
+
+The export path draws at one sample, so these scenes do not exercise the
+four passes. The `xy-linear` and `points-linear` peaks grow by 14 and 10 MiB
+at the end of the run. Every first frame and first pick of 21b93ba2 lies
+inside the beta's range of three runs (the widest: `candles` first frame,
+beta 0.739–1.102 s, 21b93ba2 0.851 s).
