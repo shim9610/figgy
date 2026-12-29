@@ -2242,6 +2242,7 @@ fn pixel_differences(a: &[u8], b: &[u8]) -> (f64, u8, u8, usize) {
 /// rounding every cached display already has. `(name, scale, stats)`.
 fn four_pass_comparison(r: &mut Renderer) -> Vec<(&'static str, u32, (f64, u8, u8, usize))> {
     four_pass_columns(r);
+    let leaks = crate::test_driver_quirks::msaa_scissor_leaks(&r.device, &r.queue);
     let mut out = Vec::new();
     for scene in four_pass_scenes() {
         for scale in [1, 2] {
@@ -2273,7 +2274,23 @@ fn four_pass_comparison(r: &mut Renderer) -> Vec<(&'static str, u32, (f64, u8, u
             for item in &mut frame.items {
                 item.resident_display = None;
             }
-            let direct = try_paint(r, &frame, 4, size).unwrap();
+            let mut direct = try_paint(r, &frame, 4, size).unwrap();
+            // On a driver whose 4x draws leak one pixel past a scissor's
+            // top and left edges, the direct draw tints the pixels just
+            // outside each plot piece, which no correct 4x draw touches:
+            // they are not compared.
+            if leaks {
+                for item in &frame.items {
+                    for &piece in item.data_pieces.rects() {
+                        for (x, y) in crate::test_driver_quirks::msaa_scissor_leak_pixels(piece) {
+                            if x < size.0 && y < size.1 {
+                                let at = ((y * size.0 + x) * 4) as usize;
+                                direct[at..at + 4].copy_from_slice(&cached[at..at + 4]);
+                            }
+                        }
+                    }
+                }
+            }
             out.push((scene.name, scale, pixel_differences(&cached, &direct)));
         }
     }
