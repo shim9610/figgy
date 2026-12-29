@@ -553,11 +553,16 @@ pub struct Renderer {
     /// past the attachment.
     offscreen_blit: Option<OffscreenBlit>,
     /// The one-sample textures charts were drawn offscreen into (#987):
-    /// those a prepared frame still holds, and the one each prepare reuses.
-    offscreen_textures: Vec<Arc<TrackedTexture>>,
+    /// those a prepared frame may still hold, or a command buffer the host
+    /// recorded from one and has not submitted yet.
+    offscreen_textures: Vec<Arc<frame::OffscreenTexture>>,
+    /// Those no prepared frame held at the last submission boundary
+    /// ([`Self::end_gpu_frame`]), which a prepare may draw into again; the
+    /// ones still here at the next boundary are released (#986).
+    offscreen_free: Vec<Arc<frame::OffscreenTexture>>,
     /// The multisampled targets of those draws, most recent first, at most
     /// [`SCRATCH_KEPT`].
-    offscreen_scratches: Vec<TrackedTexture>,
+    offscreen_scratches: Vec<(TrackedTexture, wgpu::TextureView)>,
     /// The hexagonal lattice check's pipeline (#692).
     hex_lattice_pipeline: Option<data_render::hex_lattice::HexLatticePipeline>,
     /// How many panels' ink masks have been drawn. Test support.

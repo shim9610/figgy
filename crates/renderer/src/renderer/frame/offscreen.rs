@@ -97,9 +97,34 @@ impl OffscreenBlit {
 /// A prepared frame's charts drawn offscreen (#987): the texture and where
 /// it lies, in the prepared coordinates the paint's viewports use.
 pub(in crate::renderer) struct ChartOffscreen {
-    pub(in crate::renderer) texture: Arc<TrackedTexture>,
+    pub(in crate::renderer) texture: Arc<OffscreenTexture>,
     bind_group: wgpu::BindGroup,
     bounds: Rect,
+}
+
+/// A texture a chart is drawn offscreen into (#987, #986), charged to the
+/// ledger as a panel texture for as long as a prepared frame or the
+/// renderer's reuse lists hold it. Unlike a [`TrackedTexture`] it is never
+/// destroyed explicitly: a command buffer the host recorded from a frame
+/// and has not submitted yet keeps it alive through its bind group, so a
+/// host that drops the frame before it submits still pastes the chart
+/// (the pattern of the line arc buffers, [`crate::gpu_memory::GpuByteCharge`]).
+pub(in crate::renderer) struct OffscreenTexture {
+    texture: wgpu::Texture,
+    /// Its view and the blit's bind group over it, made once with the
+    /// texture and kept while it is reused, so a host that prepares every
+    /// frame does not make them again each time (#986). The bind group is
+    /// kept with the blit layout it was made for (allocation identity).
+    view: wgpu::TextureView,
+    bind_group: Option<(wgpu::BindGroupLayout, wgpu::BindGroup)>,
+    _charge: crate::gpu_memory::GpuByteCharge,
+}
+
+impl std::ops::Deref for OffscreenTexture {
+    type Target = wgpu::Texture;
+    fn deref(&self) -> &wgpu::Texture {
+        &self.texture
+    }
 }
 
 impl std::fmt::Debug for ChartOffscreen {
@@ -445,14 +470,11 @@ impl Renderer {
             return Ok(frame);
         }
         let (format, samples) = (self.surface_format, self.target_sample_count);
-        self.ensure_offscreen_blit();
+        let layout = self.ensure_offscreen_blit().layout.clone();
         let size = (bounds.width, bounds.height);
-        let texture = self.offscreen_texture(size, format);
-        let scratch = (samples > 1).then(|| self.offscreen_scratch(size, format, samples));
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let scratch_view = scratch
-            .as_ref()
-            .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
+        let texture = self.offscreen_texture(size, format, &layout);
+        let scratch_view = (samples > 1).then(|| self.offscreen_scratch(size, format, samples));
+        let view = &texture.view;
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -462,9 +484,9 @@ impl Renderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("figgy offscreen chart pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: scratch_view.as_ref().unwrap_or(&view),
+                    view: scratch_view.as_ref().unwrap_or(view),
                     depth_slice: None,
-                    resolve_target: scratch_view.as_ref().map(|_| &view),
+                    resolve_target: scratch_view.as_ref().map(|_| view),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                         store: if scratch_view.is_some() {
@@ -488,17 +510,11 @@ impl Renderer {
             )?;
         }
         self.queue.submit(std::iter::once(encoder.finish()));
-        let Some(blit) = self.offscreen_blit.as_ref() else {
-            return Ok(frame);
+        let Some((_, bind_group)) = texture.bind_group.clone() else {
+            return Err(FiggyError::internal(
+                "an offscreen chart texture without its bind group",
+            ));
         };
-        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("figgy offscreen chart bind group"),
-            layout: &blit.layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&view),
-            }],
-        });
         frame.offscreen = Some(ChartOffscreen {
             texture,
             bind_group,
@@ -507,25 +523,26 @@ impl Renderer {
         Ok(frame)
     }
 
-    /// A one-sample texture of `size` no prepared frame holds, reused from
-    /// an earlier prepare when one is free; the free ones of other sizes
-    /// are released. A host that drops its last token before it prepares
-    /// the next one (egui_figure does) reuses the same texture every frame.
+    /// A one-sample texture of `size` for a chart drawn offscreen: one that
+    /// was free at the last submission boundary when there is one, so no
+    /// command buffer the host recorded from an earlier frame and has not
+    /// submitted can read what this prepare draws (#986); a new one
+    /// otherwise. A host that drops its frame and ends its GPU frame before
+    /// the next prepare (egui_figure does) reuses the same texture.
     fn offscreen_texture(
         &mut self,
         (width, height): (u32, u32),
         format: wgpu::TextureFormat,
-    ) -> Arc<TrackedTexture> {
-        let free = |t: &Arc<TrackedTexture>| Arc::strong_count(t) == 1;
-        let reused = self.offscreen_textures.iter().position(|t| {
-            free(t) && t.width() == width && t.height() == height && t.format() == format
-        });
-        let texture = match reused {
-            Some(index) => self.offscreen_textures.swap_remove(index),
-            None => Arc::new(TrackedTexture::new(
-                &self.gpu_ledger,
-                GpuResourceKind::PanelTexture,
-                self.device.create_texture(&wgpu::TextureDescriptor {
+        layout: &wgpu::BindGroupLayout,
+    ) -> Arc<OffscreenTexture> {
+        let reused = self
+            .offscreen_free
+            .iter()
+            .position(|t| t.width() == width && t.height() == height && t.format() == format);
+        let mut texture = match reused {
+            Some(index) => self.offscreen_free.swap_remove(index),
+            None => {
+                let texture = self.device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("figgy offscreen chart"),
                     size: wgpu::Extent3d {
                         width,
@@ -539,12 +556,63 @@ impl Renderer {
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                         | wgpu::TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
-                }),
-            )),
+                });
+                let bytes = crate::gpu_memory::texture_bytes(&texture);
+                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                Arc::new(OffscreenTexture {
+                    texture,
+                    view,
+                    bind_group: None,
+                    _charge: crate::gpu_memory::GpuByteCharge::new(
+                        &self.gpu_ledger,
+                        GpuResourceKind::PanelTexture,
+                        bytes,
+                    ),
+                })
+            }
         };
-        self.offscreen_textures.retain(|t| !free(t));
+        // The blit's bind group over it, made again only when the blit was
+        // rebuilt with another layout. The texture is this call's alone
+        // here: a free one is held by no frame, a new one by nothing else.
+        if let Some(unique) = Arc::get_mut(&mut texture)
+            && unique.bind_group.as_ref().map(|(l, _)| l) != Some(layout)
+        {
+            let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("figgy offscreen chart bind group"),
+                layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&unique.view),
+                }],
+            });
+            unique.bind_group = Some((layout.clone(), bind_group));
+        }
+        // Textures freed since the last boundary are released rather than
+        // kept, so a host that never ends a GPU frame holds no more than
+        // its live frames' (dropping is safe: a recorded command buffer
+        // keeps its own reference).
+        self.offscreen_textures.retain(|t| Arc::strong_count(t) > 1);
         self.offscreen_textures.push(Arc::clone(&texture));
         texture
+    }
+
+    /// At a submission boundary: the offscreen textures no prepared frame
+    /// holds any more become free for the next prepare, and the free ones
+    /// no prepare took since the last boundary are released (their charge
+    /// retires as any dropped texture's does).
+    pub(in crate::renderer) fn release_offscreen_textures(&mut self) {
+        let free = |t: &Arc<OffscreenTexture>| Arc::strong_count(t) == 1;
+        self.offscreen_free.clear();
+        let mut kept = 0;
+        for index in 0..self.offscreen_textures.len() {
+            if free(&self.offscreen_textures[index]) {
+                continue;
+            }
+            self.offscreen_textures.swap(kept, index);
+            kept += 1;
+        }
+        self.offscreen_free
+            .extend(self.offscreen_textures.drain(kept..));
     }
 
     /// The multisampled draw target of `size`, kept for the next prepare
@@ -556,38 +624,42 @@ impl Renderer {
         (width, height): (u32, u32),
         format: wgpu::TextureFormat,
         samples: u32,
-    ) -> wgpu::Texture {
-        let fits = |t: &TrackedTexture| {
+    ) -> wgpu::TextureView {
+        let fits = |(t, _): &(TrackedTexture, wgpu::TextureView)| {
             t.width() == width
                 && t.height() == height
                 && t.format() == format
                 && t.sample_count() == samples
         };
-        let texture = match self.offscreen_scratches.iter().position(|t| fits(t)) {
+        let entry = match self.offscreen_scratches.iter().position(fits) {
             Some(index) => self.offscreen_scratches.remove(index),
-            None => TrackedTexture::new(
-                &self.gpu_ledger,
-                GpuResourceKind::MsaaTarget,
-                self.device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some("figgy offscreen chart samples"),
-                    size: wgpu::Extent3d {
-                        width,
-                        height,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: samples,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                    view_formats: &[],
-                }),
-            ),
+            None => {
+                let texture = TrackedTexture::new(
+                    &self.gpu_ledger,
+                    GpuResourceKind::MsaaTarget,
+                    self.device.create_texture(&wgpu::TextureDescriptor {
+                        label: Some("figgy offscreen chart samples"),
+                        size: wgpu::Extent3d {
+                            width,
+                            height,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: samples,
+                        dimension: wgpu::TextureDimension::D2,
+                        format,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                        view_formats: &[],
+                    }),
+                );
+                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                (texture, view)
+            }
         };
-        let handle = wgpu::Texture::clone(&texture);
-        self.offscreen_scratches.insert(0, texture);
+        let view = entry.1.clone();
+        self.offscreen_scratches.insert(0, entry);
         self.offscreen_scratches.truncate(SCRATCH_KEPT);
-        handle
+        view
     }
 
     /// Blit the part of `offscreen` on `target` into `pass`, at the place

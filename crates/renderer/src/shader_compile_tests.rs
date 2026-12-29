@@ -49,6 +49,13 @@ pub(crate) fn create_every_pipeline(device: &wgpu::Device, gpu: &RendererDevice)
             samples,
         )
         .unwrap();
+        // A 1-sample host draws offscreen at the preferred count (#986);
+        // 1-sample pipelines remain for devices that cannot multisample
+        // and for a streaming runtime, and are measured here.
+        if samples == 1 {
+            renderer.draw_at_host_sample_count().unwrap();
+        }
+        assert_eq!(renderer.target_sample_count, samples);
         assert_eq!(renderer.pipelines.shaders.set, AssemblySet::Basic);
         renderer.admit_shaders(set);
         assert_eq!(renderer.pipelines.shaders.set, set);

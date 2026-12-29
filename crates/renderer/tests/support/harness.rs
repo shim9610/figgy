@@ -136,14 +136,35 @@ pub fn capture_prepared(
         view_formats: &[],
     });
     let target = texture.create_view(&Default::default());
+    // A multisampled host (a window) draws into its multisampled target
+    // and resolves it into the captured one.
+    let samples = r.target_sample_count();
+    let msaa = (samples > 1).then(|| {
+        device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("screen capture samples"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: samples,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+            .create_view(&Default::default())
+    });
     let mut encoder = device.create_command_encoder(&Default::default());
     {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("screen capture"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &target,
+                view: msaa.as_ref().unwrap_or(&target),
                 depth_slice: None,
-                resolve_target: None,
+                resolve_target: msaa.as_ref().map(|_| &target),
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                     store: wgpu::StoreOp::Store,

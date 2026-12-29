@@ -178,7 +178,13 @@ async fn a_chart_past_the_target_paints_without_a_validation_error() {
             ViewOptions::new(),
         )
         .unwrap();
-    for forced in [false, true] {
+    // A 1-sample host draws its charts offscreen at the preferred count
+    // whatever the browser (#986); with its pipelines at its own count it
+    // draws offscreen only where the browser refuses (#987), or forced.
+    for (host_count, forced) in [(false, false), (true, false), (true, true)] {
+        if host_count {
+            r.draw_at_host_sample_count().unwrap();
+        }
         r.force_offscreen_paint(forced);
         let frame = r
             .prepare_registered(&mut [renderer::RegisteredChartDrawItem {
@@ -187,7 +193,7 @@ async fn a_chart_past_the_target_paints_without_a_validation_error() {
             }])
             .unwrap();
         // A refusing browser draws offscreen unforced.
-        let offscreen = forced || refused;
+        let offscreen = !host_count || forced || refused;
         assert_eq!(frame.drawn_offscreen(), offscreen);
         for offset in OFFSETS {
             let target = PaintTarget::new(SIZE).with_offset(offset);

@@ -2762,9 +2762,12 @@ fn an_offscreen_chart_is_cut_where_the_target_cuts_it() {
                 "{samples}x placement {k}: {over_one} channels differ by more than one level"
             );
         }
-        // A frame the paint no longer needs gives its texture to the next.
+        // A frame the paint no longer needs gives its texture to the next
+        // once the host has ended its GPU frame: before that, a command
+        // buffer recorded from it may still be waiting to be submitted.
         let first = Arc::as_ptr(&frame.offscreen.as_ref().unwrap().texture);
         drop(frame);
+        r.end_gpu_frame();
         let again = prepare(&mut r, id, &mut view);
         assert_eq!(
             Arc::as_ptr(&again.offscreen.as_ref().unwrap().texture),

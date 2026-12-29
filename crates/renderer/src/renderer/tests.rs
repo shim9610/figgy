@@ -12855,17 +12855,29 @@ fn prepared_view_keeps_panel_charges_after_chart_view_drop() {
     };
     drop(view);
 
+    // A 1-sample renderer (this one) draws the prepared chart into an
+    // offscreen texture of the chart's size (#986), also a panel texture.
+    // The renderer keeps it for the next prepare once the frame is gone,
+    // so it stays live; the view's own panels are what this test follows.
+    let offscreen = if renderer.paints_offscreen() {
+        320 * 240 * 4
+    } else {
+        0
+    };
     let held = renderer.gpu_memory_usage();
     assert_eq!(
         held.live_bytes_of(GpuResourceKind::PanelTexture),
-        panel_bytes,
+        panel_bytes + offscreen,
         "the prepared bind groups and their accounting lifetime must agree"
     );
     assert_eq!(held.retired_bytes_of(GpuResourceKind::PanelTexture), 0);
 
     drop(prepared);
     let retired = renderer.gpu_memory_usage();
-    assert_eq!(retired.live_bytes_of(GpuResourceKind::PanelTexture), 0);
+    assert_eq!(
+        retired.live_bytes_of(GpuResourceKind::PanelTexture),
+        offscreen
+    );
     assert_eq!(
         retired.retired_bytes_of(GpuResourceKind::PanelTexture),
         panel_bytes
@@ -12883,7 +12895,7 @@ fn prepared_view_keeps_panel_charges_after_chart_view_drop() {
         renderer
             .gpu_memory_usage()
             .bytes_of(GpuResourceKind::PanelTexture),
-        0
+        offscreen
     );
 }
 

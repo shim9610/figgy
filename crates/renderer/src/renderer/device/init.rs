@@ -258,6 +258,7 @@ impl Renderer {
             four_pass: None,
             offscreen_blit: None,
             offscreen_textures: Vec::new(),
+            offscreen_free: Vec::new(),
             offscreen_scratches: Vec::new(),
             hex_lattice_pipeline: None,
             #[cfg(any(test, feature = "test-internals"))]
@@ -481,6 +482,7 @@ impl Renderer {
             four_pass: None,
             offscreen_blit: None,
             offscreen_textures: Vec::new(),
+            offscreen_free: Vec::new(),
             offscreen_scratches: Vec::new(),
             hex_lattice_pipeline: None,
             #[cfg(any(test, feature = "test-internals"))]
