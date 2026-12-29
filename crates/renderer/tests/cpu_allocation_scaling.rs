@@ -287,6 +287,19 @@ fn host_bytes_do_not_scale_with_uploaded_data() {
 /// run with backtrace capture off (`measured`).
 const MAX_PREPARE_ALLOCATIONS_PER_PANEL: u64 = 12;
 
+/// Allocations a 1-sample host's offscreen draw (#986) adds to a warm
+/// frame, prepare and paint together, whatever the panel count.
+///
+/// The chart a 1-sample host shows is drawn at prepare into a texture at
+/// the device's preferred count and blitted by the paint, so the draw the
+/// paint used to record moves into the prepare, with wgpu's own objects
+/// for it: the command encoder, the render pass, two texture views, the
+/// blit's bind group and the submit. Measured on lavapipe: prepare and
+/// paint of one to four panels cost 63 to 66 more than the same frame
+/// drawn directly; per panel they cost nothing more (the panels' draws are
+/// recorded either way).
+const MAX_OFFSCREEN_DRAW_ALLOCATIONS: u64 = 80;
+
 /// Measured 135 on llvmpipe: allocator bookkeeping for the relayout, not data.
 const MAX_GROWTH_ALLOCATIONS: u64 = 200;
 
@@ -328,6 +341,10 @@ fn a_warm_prepare_costs_a_constant_per_panel_and_nothing_for_no_panels() {
         no_gpu("prepare allocation measurement");
         return;
     };
+    // The prepare's own work, drawn directly at the host's count. A
+    // 1-sample host's default path adds the offscreen draw (#986), measured
+    // on its own below.
+    renderer.draw_at_host_sample_count().unwrap();
     let chart = Chart::new(panel_config(320, 240));
     let mut views: Vec<_> = (0..4)
         .map(|_| {
@@ -1178,5 +1195,115 @@ fn value_label_frames_picks_and_pans_do_not_allocate_per_label() {
             small.1,
             large.1
         );
+    }
+}
+
+/// The offscreen draw of a 1-sample host (#986) adds a constant to a warm
+/// frame, the same for one panel as for four, and nothing for no panels.
+#[test]
+fn a_one_sample_hosts_offscreen_draw_costs_a_constant_per_frame() {
+    let Some(_measurement) =
+        measured("a_one_sample_hosts_offscreen_draw_costs_a_constant_per_frame")
+    else {
+        return;
+    };
+    let chart = Chart::new(panel_config(320, 240));
+    // Prepare and paint of a warm frame of `panels` panels: the
+    // allocations of each, on `renderer`.
+    let frame = |renderer: &mut Renderer, panels: usize| -> u64 {
+        let device = renderer.device().clone();
+        let mut views: Vec<_> = (0..panels)
+            .map(|_| {
+                renderer
+                    .create_chart_view(
+                        &chart,
+                        chart.config().chart_area.0,
+                        renderer::ViewOptions::new(),
+                    )
+                    .unwrap()
+            })
+            .collect();
+        let mut items: Vec<ChartDrawItem<'_>> = views
+            .iter_mut()
+            .map(|view| ChartDrawItem {
+                view,
+                chart: &chart,
+                series: &[],
+            })
+            .collect();
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("allocation target"),
+            size: wgpu::Extent3d {
+                width: 320,
+                height: 240,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut draw = |renderer: &mut Renderer, items: &mut [ChartDrawItem<'_>]| {
+            let prepared = renderer.prepare(items).unwrap();
+            let mut encoder = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+                renderer
+                    .paint_prepared(&mut pass, (320, 240), &prepared)
+                    .unwrap();
+            }
+            renderer.queue().submit([encoder.finish()]);
+            drop(prepared);
+            renderer.end_gpu_frame();
+        };
+        // Warm this shape, and the reused offscreen texture.
+        draw(renderer, &mut items);
+        draw(renderer, &mut items);
+        let before = calls();
+        draw(renderer, &mut items);
+        calls() - before
+    };
+    let (device, queue) = test_gpu::device();
+    let new = || {
+        Renderer::try_new(
+            RendererDevice::new(device.clone(), queue.clone()).expect("figgy poll thread"),
+            wgpu::TextureFormat::Rgba8Unorm,
+            4 << 20,
+        )
+        .expect("required GPU test: renderer initialization failed")
+    };
+    let mut direct = new();
+    direct.draw_at_host_sample_count().unwrap();
+    let mut offscreen = new();
+    println!("\nwarm frame, prepare and paint");
+    println!("{:>8} {:>10} {:>10}", "panels", "direct", "offscreen");
+    for panels in [0usize, 1, 2, 4] {
+        let (a, b) = (frame(&mut direct, panels), frame(&mut offscreen, panels));
+        println!("{panels:>8} {a:>10} {b:>10}");
+        if panels == 0 {
+            assert_eq!(b, a, "a frame with no panels draws nothing offscreen");
+        } else {
+            assert!(
+                b <= a + MAX_OFFSCREEN_DRAW_ALLOCATIONS,
+                "{panels} panel(s): the offscreen draw cost {} allocations past the \
+                 direct draw's {a}, over {MAX_OFFSCREEN_DRAW_ALLOCATIONS}",
+                b - a.min(b)
+            );
+        }
     }
 }

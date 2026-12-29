@@ -1,5 +1,5 @@
 //! Box plot, range bar and histogram strokes thinner than one device pixel
-//! (#765): drawn into a single-sample target, every whisker, cap, median,
+//! (#765): drawn at 1 sample into a single-sample target, every whisker, cap, median,
 //! candle wick, connector and bar border keeps ink in proportion to its
 //! width wherever it falls between pixel centres, as the error bars do
 //! (`thin_stroke_coverage.rs`). A quad thinner than a pixel is drawn one
@@ -88,6 +88,17 @@ fn bare_chart(categories: bool) -> Chart {
     let mut chart = Chart::new(config);
     chart.set_y_range(0.0, 100.0);
     chart
+}
+
+/// A renderer that draws into a 1-sample host pass at 1 sample, where the
+/// one-pixel floor applies. Since #986 a 1-sample host draws at the
+/// device's preferred count and blits, and its image is held to a 4x
+/// host's (`resident_display_tests`); 1-sample pipelines remain for
+/// devices that cannot multisample and for a streaming runtime.
+fn one_sample_renderer() -> Renderer {
+    let mut r = harness::renderer_bgra();
+    r.draw_at_host_sample_count().expect("1-sample pipelines");
+    r
 }
 
 /// The on-screen image of `series` on `chart` at display scale `scale`,
@@ -224,7 +235,7 @@ fn background(img: &RasterImage) -> [f64; 3] {
 /// 50): every whisker, cap and median keeps its ink at every width.
 #[test]
 fn thin_box_plot_whiskers_caps_and_medians_keep_their_ink() {
-    let mut r = harness::renderer_bgra();
+    let mut r = one_sample_renderer();
     let field = |v: f64| col(vec![v; COUNT]);
     let nan = col(vec![f64::NAN; COUNT]);
     let columns = [
@@ -332,7 +343,7 @@ fn thin_box_plot_whiskers_caps_and_medians_keep_their_ink() {
 /// at their ends: every wick and connector keeps its ink at every width.
 #[test]
 fn thin_range_bar_wicks_and_connectors_keep_their_ink() {
-    let mut r = harness::renderer_bgra();
+    let mut r = one_sample_renderer();
     r.add_column("pos", &col((0..COUNT).map(|i| i as f64).collect()))
         .unwrap();
     r.add_column("start", &col(vec![40.0; COUNT])).unwrap();
@@ -383,7 +394,7 @@ fn thin_range_bar_wicks_and_connectors_keep_their_ink() {
 /// bodies narrowed below a pixel by the width ratio keep theirs.
 #[test]
 fn thin_histogram_borders_and_bodies_keep_their_ink() {
-    let mut r = harness::renderer_bgra();
+    let mut r = one_sample_renderer();
     r.add_column(
         "edges",
         &col((0..=COUNT).map(|i| i as f64 * 1.013).collect()),
@@ -478,7 +489,7 @@ fn thin_histogram_borders_and_bodies_keep_their_ink() {
 /// length, as before #765.
 #[test]
 fn short_range_bar_wicks_keep_their_colour() {
-    let mut r = harness::renderer_bgra();
+    let mut r = one_sample_renderer();
     r.add_column("pos", &col((0..COUNT).map(|i| i as f64).collect()))
         .unwrap();
     // The bodies sit well away from the wicks, which span 0.1 of the value

@@ -1,5 +1,5 @@
-//! Error bars and stems thinner than one device pixel (#765): drawn into a
-//! single-sample target, every stem and cap keeps ink in proportion to its
+//! Error bars and stems thinner than one device pixel (#765): drawn at 1
+//! sample into a single-sample target, every stem and cap keeps ink in proportion to its
 //! width wherever it falls between pixel centres, as a line of that width
 //! does. A quad thinner than a pixel is drawn one pixel wide with its
 //! colour weighed by its width (`errorbar_columnar.wgsl`), so it always
@@ -27,6 +27,17 @@ use renderer::{
     Chart, Color, DataRenderType, DataScatterStyleConfig, GpuPickRequest, RasterImage, Renderer,
     ScatterShape, SeriesConfig,
 };
+
+/// A renderer that draws into a 1-sample host pass at 1 sample, where the
+/// one-pixel floor applies. Since #986 a 1-sample host draws at the
+/// device's preferred count and blits, and its image is held to a 4x
+/// host's (`resident_display_tests`); 1-sample pipelines remain for
+/// devices that cannot multisample and for a streaming runtime.
+fn one_sample_renderer() -> renderer::Renderer {
+    let mut r = harness::renderer_bgra();
+    r.draw_at_host_sample_count().expect("1-sample pipelines");
+    r
+}
 
 const WIDTH: u32 = 1000;
 const HEIGHT: u32 = 500;
@@ -254,7 +265,7 @@ fn assert_strokes(what: &str, scale: f32, profiles: &[f64]) {
 /// grid, and their caps, each keep their ink at every width.
 #[test]
 fn thin_y_error_bars_and_caps_keep_their_ink() {
-    let mut r = harness::renderer_bgra();
+    let mut r = one_sample_renderer();
     let xs: Vec<f64> = (0..COUNT).map(|i| i as f64 * 1.013).collect();
     upload(&mut r, xs.clone(), vec![3.0; COUNT]);
     let mut chart = bare_chart(WIDTH, HEIGHT);
@@ -293,7 +304,7 @@ fn thin_y_error_bars_and_caps_keep_their_ink() {
 /// pixel grid each keep their ink at every width.
 #[test]
 fn thin_x_error_bars_keep_their_ink() {
-    let mut r = harness::renderer_bgra();
+    let mut r = one_sample_renderer();
     let ys: Vec<f64> = (0..COUNT).map(|i| i as f64 * 1.013).collect();
     upload(&mut r, vec![3.0; COUNT], ys.clone());
     let mut chart = bare_chart(HEIGHT, WIDTH);
@@ -317,7 +328,7 @@ fn thin_x_error_bars_keep_their_ink() {
 /// at every width, as error bars do: they are built the same way.
 #[test]
 fn thin_stems_keep_their_ink() {
-    let mut r = harness::renderer_bgra();
+    let mut r = one_sample_renderer();
     let at: Vec<f64> = (0..COUNT).map(|i| i as f64 * 1.013).collect();
     for direction in [
         CategoryBarDirection::Vertical,
@@ -462,7 +473,7 @@ fn look_scene(r: &mut Renderer, scale: f32) -> RasterImage {
 #[test]
 fn strokes_a_pixel_or_wider_draw_as_before() {
     for scale in [1u32, 2] {
-        let mut r = harness::renderer_bgra();
+        let mut r = one_sample_renderer();
         let img = look_scene(&mut r, scale as f32);
         if std::env::var_os("FIGGY_UPDATE_ERRORBAR_REFERENCE").is_some() {
             std::fs::write(fixture(scale), renderer::encode_png(&img).unwrap()).unwrap();
@@ -492,7 +503,7 @@ fn strokes_a_pixel_or_wider_draw_as_before() {
 /// #765 and as the pick measures it (`|half_stroke|`).
 #[test]
 fn negative_widths_draw_their_magnitude() {
-    let mut r = harness::renderer_bgra();
+    let mut r = one_sample_renderer();
     let xs: Vec<f64> = (0..COUNT).map(|i| i as f64 * 1.013).collect();
     upload(&mut r, xs.clone(), vec![3.0; COUNT]);
     let mut chart = bare_chart(WIDTH, HEIGHT);

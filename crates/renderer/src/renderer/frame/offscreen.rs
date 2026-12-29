@@ -97,9 +97,28 @@ impl OffscreenBlit {
 /// A prepared frame's charts drawn offscreen (#987): the texture and where
 /// it lies, in the prepared coordinates the paint's viewports use.
 pub(in crate::renderer) struct ChartOffscreen {
-    pub(in crate::renderer) texture: Arc<TrackedTexture>,
+    pub(in crate::renderer) texture: Arc<OffscreenTexture>,
     bind_group: wgpu::BindGroup,
     bounds: Rect,
+}
+
+/// A texture a chart is drawn offscreen into (#987, #986), charged to the
+/// ledger as a panel texture for as long as a prepared frame or the
+/// renderer's reuse lists hold it. Unlike a [`TrackedTexture`] it is never
+/// destroyed explicitly: a command buffer the host recorded from a frame
+/// and has not submitted yet keeps it alive through its bind group, so a
+/// host that drops the frame before it submits still pastes the chart
+/// (the pattern of the line arc buffers, [`crate::gpu_memory::GpuByteCharge`]).
+pub(in crate::renderer) struct OffscreenTexture {
+    texture: wgpu::Texture,
+    _charge: crate::gpu_memory::GpuByteCharge,
+}
+
+impl std::ops::Deref for OffscreenTexture {
+    type Target = wgpu::Texture;
+    fn deref(&self) -> &wgpu::Texture {
+        &self.texture
+    }
 }
 
 impl std::fmt::Debug for ChartOffscreen {
@@ -507,25 +526,25 @@ impl Renderer {
         Ok(frame)
     }
 
-    /// A one-sample texture of `size` no prepared frame holds, reused from
-    /// an earlier prepare when one is free; the free ones of other sizes
-    /// are released. A host that drops its last token before it prepares
-    /// the next one (egui_figure does) reuses the same texture every frame.
+    /// A one-sample texture of `size` for a chart drawn offscreen: one that
+    /// was free at the last submission boundary when there is one, so no
+    /// command buffer the host recorded from an earlier frame and has not
+    /// submitted can read what this prepare draws (#986); a new one
+    /// otherwise. A host that drops its frame and ends its GPU frame before
+    /// the next prepare (egui_figure does) reuses the same texture.
     fn offscreen_texture(
         &mut self,
         (width, height): (u32, u32),
         format: wgpu::TextureFormat,
-    ) -> Arc<TrackedTexture> {
-        let free = |t: &Arc<TrackedTexture>| Arc::strong_count(t) == 1;
-        let reused = self.offscreen_textures.iter().position(|t| {
-            free(t) && t.width() == width && t.height() == height && t.format() == format
-        });
+    ) -> Arc<OffscreenTexture> {
+        let reused = self
+            .offscreen_free
+            .iter()
+            .position(|t| t.width() == width && t.height() == height && t.format() == format);
         let texture = match reused {
-            Some(index) => self.offscreen_textures.swap_remove(index),
-            None => Arc::new(TrackedTexture::new(
-                &self.gpu_ledger,
-                GpuResourceKind::PanelTexture,
-                self.device.create_texture(&wgpu::TextureDescriptor {
+            Some(index) => self.offscreen_free.swap_remove(index),
+            None => {
+                let texture = self.device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("figgy offscreen chart"),
                     size: wgpu::Extent3d {
                         width,
@@ -539,12 +558,44 @@ impl Renderer {
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                         | wgpu::TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
-                }),
-            )),
+                });
+                let bytes = crate::gpu_memory::texture_bytes(&texture);
+                Arc::new(OffscreenTexture {
+                    texture,
+                    _charge: crate::gpu_memory::GpuByteCharge::new(
+                        &self.gpu_ledger,
+                        GpuResourceKind::PanelTexture,
+                        bytes,
+                    ),
+                })
+            }
         };
-        self.offscreen_textures.retain(|t| !free(t));
+        // Textures freed since the last boundary are released rather than
+        // kept, so a host that never ends a GPU frame holds no more than
+        // its live frames' (dropping is safe: a recorded command buffer
+        // keeps its own reference).
+        self.offscreen_textures.retain(|t| Arc::strong_count(t) > 1);
         self.offscreen_textures.push(Arc::clone(&texture));
         texture
+    }
+
+    /// At a submission boundary: the offscreen textures no prepared frame
+    /// holds any more become free for the next prepare, and the free ones
+    /// no prepare took since the last boundary are released (their charge
+    /// retires as any dropped texture's does).
+    pub(in crate::renderer) fn release_offscreen_textures(&mut self) {
+        let free = |t: &Arc<OffscreenTexture>| Arc::strong_count(t) == 1;
+        self.offscreen_free.clear();
+        let mut kept = 0;
+        for index in 0..self.offscreen_textures.len() {
+            if free(&self.offscreen_textures[index]) {
+                continue;
+            }
+            self.offscreen_textures.swap(kept, index);
+            kept += 1;
+        }
+        self.offscreen_free
+            .extend(self.offscreen_textures.drain(kept..));
     }
 
     /// The multisampled draw target of `size`, kept for the next prepare

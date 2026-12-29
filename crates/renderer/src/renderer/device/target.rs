@@ -230,6 +230,10 @@ impl Renderer {
             self.gpu_ledger.close_frame();
         }
         self.frame = FrameState::default();
+        // The host has submitted or discarded what it recorded: the
+        // offscreen textures of frames it dropped may be drawn into again
+        // (#986). A prepare outside a frame is no such statement.
+        self.release_offscreen_textures();
         self.retire_frame_batch();
     }
 
@@ -277,6 +281,7 @@ impl Renderer {
     pub fn begin_frame(&mut self) -> FrameGuard<'_> {
         let opened = !self.frame.open;
         if opened {
+            self.release_offscreen_textures();
             self.retire_frame_batch();
             self.gpu_ledger.open_frame();
             self.frame = FrameState {
@@ -399,6 +404,28 @@ impl Renderer {
         } else {
             pipeline_sample_count(self.caps, surface_format, host_sample_count)
         };
+        self.ensure_target_at(surface_format, host_sample_count, target_sample_count)
+    }
+
+    /// A 1-sample renderer with its pipelines at the host's count, as a
+    /// device that cannot multisample or a streaming runtime has them
+    /// (#986): charts are drawn directly into the host's pass at 1 sample,
+    /// as before #986. Test support, for the tests of that path (the
+    /// compile coverage, the one-pixel floor of #765, the prepare's own
+    /// allocations); a later target change takes the preferred count again.
+    #[cfg(any(test, feature = "test-internals"))]
+    pub fn draw_at_host_sample_count(&mut self) -> Result<bool> {
+        let host = self.host_sample_count;
+        self.ensure_target_at(self.surface_format, host, host)
+    }
+
+    /// [`Self::ensure_target`] with the pipelines' count given.
+    fn ensure_target_at(
+        &mut self,
+        surface_format: wgpu::TextureFormat,
+        host_sample_count: u32,
+        target_sample_count: u32,
+    ) -> Result<bool> {
         if self.surface_format == surface_format
             && self.target_sample_count == target_sample_count
             && self.host_sample_count == host_sample_count
