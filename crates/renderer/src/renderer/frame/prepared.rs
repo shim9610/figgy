@@ -296,6 +296,10 @@ pub struct PreparedFrame {
     /// thousands of columns, and an owned map entry each would put a per-frame
     /// allocation per column on the prepare path.
     pub(in crate::renderer) grid_sources: Vec<Arc<GridSources>>,
+    /// The charts drawn offscreen on a browser that refuses viewports past
+    /// the attachment (#987), which the paint blits; `None` everywhere
+    /// else, where the paint draws them directly.
+    pub(in crate::renderer) offscreen: Option<ChartOffscreen>,
 }
 
 #[derive(Debug)]

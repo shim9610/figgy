@@ -152,7 +152,9 @@ impl Renderer {
     /// submitting keeps the recorded token alive until the submit.
     pub fn prepare(&mut self, items: &mut [ChartDrawItem<'_>]) -> Result<PreparedFrame> {
         self.frame_prepare();
-        let result = self.prepare_items_unreported(items);
+        let result = self
+            .prepare_items_unreported(items)
+            .and_then(|frame| self.with_offscreen(frame));
         self.reported(result)
     }
 
@@ -352,7 +354,9 @@ impl Renderer {
         items: &mut [RegisteredChartDrawItem<'_>],
     ) -> Result<PreparedFrame> {
         self.frame_prepare();
-        let result = self.prepare_registered_items_unreported(items);
+        let result = self
+            .prepare_registered_items_unreported(items)
+            .and_then(|frame| self.with_offscreen(frame));
         self.reported(result)
     }
 

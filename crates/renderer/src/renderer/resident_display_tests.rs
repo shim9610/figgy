@@ -2532,3 +2532,226 @@ fn four_pass_compile_cost() {
         pick.as_secs_f64() * 1e3,
     );
 }
+
+// A measurement, not a check (#987): what drawing every chart offscreen
+// costs, as a browser that refuses viewports past the attachment does.
+// `FIGGY_OFFSCREEN_MEASURE=on` draws the scenes of `four_pass_compile_cost`
+// offscreen and blits them partly off the target, `off` paints them there
+// directly (the path every other device keeps), on a 4x target, from a
+// fresh renderer, and prints the same line as that measurement. Run each
+// path in its own process, three times, with --ignored --nocapture.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn offscreen_paint_cost() {
+    let offscreen = match std::env::var("FIGGY_OFFSCREEN_MEASURE").as_deref() {
+        Ok("on") => true,
+        Ok("off") => false,
+        _ => return,
+    };
+    // A chart partly left of and above the target, as a host scrolls it.
+    let cut = |size: (u32, u32)| crate::PaintTarget::new(size).with_offset([-40, -26]);
+    let _fonts = font_lock();
+    let session = crate::gpu_compile::capture::Session::begin();
+    let started = std::time::Instant::now();
+    let mut r = plain_renderer(4);
+    r.caps.offscreen_paint = offscreen;
+    four_pass_columns(&mut r);
+    let created = started.elapsed();
+    let wait = |r: &Renderer| {
+        r.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    };
+    let mut first = std::time::Duration::ZERO;
+    let mut last = None;
+    for scene in four_pass_scenes() {
+        let started = std::time::Instant::now();
+        let (frame, view, size, id) = four_pass_chart_frame(&mut r, &scene, 1);
+        let _ = try_paint(&r, &frame, 4, cut(size)).unwrap();
+        wait(&r);
+        first += started.elapsed();
+        last = Some((view, size, id));
+    }
+    let (mut view, size, id) = last.unwrap();
+    let mut series = r.chart(id).unwrap().series().to_vec();
+    series[0] = series[0].clone().width(2.5);
+    r.chart_mut(id).unwrap().set_series(series).unwrap();
+    let started = std::time::Instant::now();
+    let frame = prepare(&mut r, id, &mut view);
+    let _ = try_paint(&r, &frame, 4, cut(size)).unwrap();
+    wait(&r);
+    let later = started.elapsed();
+    // The first pick's own draw: the ink mask of the edited chart.
+    let started = std::time::Instant::now();
+    r.refresh_ink_masks(id, None).unwrap();
+    wait(&r);
+    let pick = started.elapsed();
+    let capture = session.finish();
+    let sum = |kind: &str| {
+        capture
+            .timings
+            .iter()
+            .filter(|t| t["kind"] == kind)
+            .map(|t| t["ms"].as_f64().unwrap_or(0.0))
+            .fold((0usize, 0.0f64), |(n, ms), t| (n + 1, ms + t))
+    };
+    let (modules, module_ms) = sum("module");
+    let (pipelines, pipeline_ms) = sum("render");
+    let peak = std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+            status
+                .lines()
+                .find(|line| line.starts_with("VmHWM:"))
+                .map(|line| line.split_whitespace().nth(1).unwrap_or("0").to_owned())
+        })
+        .unwrap_or_default();
+    let source_bytes: usize = capture
+        .sources
+        .iter()
+        .map(|s| s["code"].as_str().map_or(0, str::len))
+        .sum();
+    println!(
+        "OFFSCREEN_MEASURE {} renderer {:.1} ms; modules {modules} ({source_bytes} B WGSL) {module_ms:.1} ms; render pipelines {pipelines} {pipeline_ms:.1} ms; first frames {:.1} ms; later frame {:.1} ms; first pick draw {:.1} ms; peak RSS {peak} kB",
+        if offscreen { "on" } else { "off" },
+        created.as_secs_f64() * 1e3,
+        first.as_secs_f64() * 1e3,
+        later.as_secs_f64() * 1e3,
+        pick.as_secs_f64() * 1e3,
+    );
+}
+
+// #987: on a browser that refuses viewports past the attachment (Safari
+// 27), every prepared chart is drawn whole offscreen and the paint blits
+// the part on the target. Forced here on any GPU, a chart painted whole,
+// partly left of and above the target, partly past its right and bottom
+// edges, and inside a host clip lands at the place and size of the chart
+// painted uncut into a larger target, cut by the target's edges, its
+// colours within the rounding of the one 8-bit store of the offscreen
+// texture. The offscreen draw happens before the paint's offset is known,
+// at an even one: where the offset is odd, the 2x2 derivative quads of
+// the direct paint fall the other way, which already moves a few dash-end
+// pixels by tens of levels when a chart is painted one pixel over (the
+// reference at an odd shift differs from one at an even shift in the same
+// pixels). There only the coverage and the share of such pixels are held.
+#[test]
+fn an_offscreen_chart_is_cut_where_the_target_cuts_it() {
+    let _fonts = font_lock();
+    let size = (PANEL.width, PANEL.height);
+    const MARGIN: u32 = 100;
+    let big = (size.0 + 2 * MARGIN, size.1 + 2 * MARGIN);
+    let clip = Rect {
+        x: 30,
+        y: 20,
+        width: 200,
+        height: 150,
+    };
+    let placements: [([i32; 2], Option<Rect>); 5] = [
+        ([0, 0], None),
+        ([-40, -26], None),
+        ([60, 30], None),
+        ([-16, 10], Some(clip)),
+        ([-15, 7], None),
+    ];
+    // The pixels of the target's window of a paint into the larger target,
+    // where nothing of the chart is cut; white outside the clip.
+    let window = |image: &[u8], clip: Option<Rect>| -> Vec<u8> {
+        let mut out = Vec::with_capacity((size.0 * size.1 * 4) as usize);
+        for y in 0..size.1 {
+            for x in 0..size.0 {
+                let inside = clip.is_none_or(|c| {
+                    x >= c.x && x < c.x + c.width && y >= c.y && y < c.y + c.height
+                });
+                let at = (((y + MARGIN) * big.0 + x + MARGIN) * 4) as usize;
+                if inside {
+                    out.extend_from_slice(&image[at..at + 4]);
+                } else {
+                    out.extend_from_slice(&[255; 4]);
+                }
+            }
+        }
+        out
+    };
+    for samples in [1, 4] {
+        let mut r = renderer(wgpu::TextureFormat::Rgba8Unorm, samples);
+        let id = split_scene(&mut r);
+        let mut view = r
+            .create_chart_view(
+                &Chart::new(r.chart_config(id).unwrap().clone()),
+                PANEL,
+                crate::ViewOptions::new(),
+            )
+            .unwrap();
+        let reference: Vec<Vec<u8>> = {
+            let frame = prepare(&mut r, id, &mut view);
+            assert!(
+                frame.offscreen.is_none(),
+                "{samples}x: drawn offscreen unasked"
+            );
+            placements
+                .iter()
+                .map(|&(offset, clip)| {
+                    let shifted = [offset[0] + MARGIN as i32, offset[1] + MARGIN as i32];
+                    let whole = try_paint(
+                        &r,
+                        &frame,
+                        samples,
+                        crate::PaintTarget::new(big).with_offset(shifted),
+                    )
+                    .unwrap();
+                    window(&whole, clip)
+                })
+                .collect()
+        };
+        r.caps.offscreen_paint = true;
+        let frame = prepare(&mut r, id, &mut view);
+        assert!(frame.offscreen.is_some(), "{samples}x: not drawn offscreen");
+        for (k, &(offset, clip)) in placements.iter().enumerate() {
+            let mut target = crate::PaintTarget::new(size).with_offset(offset);
+            if let Some(clip) = clip {
+                target = target.with_clip(clip);
+            }
+            let blitted = try_paint(&r, &frame, samples, target).unwrap();
+            let inked = |image: &[u8]| -> Vec<bool> {
+                image
+                    .chunks_exact(4)
+                    .map(|p| p != [255, 255, 255, 255])
+                    .collect()
+            };
+            let (a, b) = (inked(&reference[k]), inked(&blitted));
+            let ink = a.iter().filter(|p| **p).count();
+            let moved = a.iter().zip(&b).filter(|(x, y)| x != y).count();
+            let diff: Vec<u8> = reference[k]
+                .iter()
+                .zip(&blitted)
+                .map(|(x, y)| x.abs_diff(*y))
+                .collect();
+            let max = diff.iter().copied().max().unwrap_or(0);
+            let over_one = diff.iter().filter(|d| **d > 1).count();
+            eprintln!(
+                "{samples}x placement {k}: inked {ink}, coverage moved {moved}, max {max}, >1 {over_one}"
+            );
+            assert!(ink > 1000, "{samples}x placement {k}: the chart drew");
+            assert!(
+                moved * 1000 <= ink,
+                "{samples}x placement {k}: {moved} of {ink} inked pixels moved"
+            );
+            let even = offset.iter().all(|v| v % 2 == 0);
+            assert!(
+                !even || max <= 2,
+                "{samples}x placement {k}: a channel differs by {max}"
+            );
+            assert!(
+                over_one * 200 <= diff.len(),
+                "{samples}x placement {k}: {over_one} channels differ by more than one level"
+            );
+        }
+        // A frame the paint no longer needs gives its texture to the next.
+        let first = Arc::as_ptr(&frame.offscreen.as_ref().unwrap().texture);
+        drop(frame);
+        let again = prepare(&mut r, id, &mut view);
+        assert_eq!(
+            Arc::as_ptr(&again.offscreen.as_ref().unwrap().texture),
+            first,
+            "{samples}x: the offscreen texture was allocated again"
+        );
+    }
+}

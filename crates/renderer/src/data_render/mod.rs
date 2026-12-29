@@ -40,6 +40,10 @@ pub fn browser_check_modules() -> Vec<(String, String)> {
                     include_str!("../renderer/frame/four_pass.wgsl"),
                 ),
                 ("ink_mask", include_str!("../renderer/frame/ink_mask.wgsl")),
+                (
+                    "offscreen",
+                    include_str!("../renderer/frame/offscreen.wgsl"),
+                ),
             ]
             .map(|(name, source)| (name.to_owned(), source.to_owned())),
         )

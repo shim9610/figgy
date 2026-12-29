@@ -55,6 +55,12 @@ impl Renderer {
     ) -> Result<()> {
         self.check_device()?;
         self.validate_prepared(prepared)?;
+        // On a browser that refuses viewports past the attachment the
+        // charts were drawn offscreen at prepare (#987): only the part on
+        // the target is copied, at the same place.
+        if let Some(offscreen) = &prepared.offscreen {
+            return self.paint_offscreen(pass, target, offscreen);
+        }
         self.paint_prepared_items(
             pass,
             target,

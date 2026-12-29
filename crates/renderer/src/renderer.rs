@@ -537,6 +537,16 @@ pub struct Renderer {
     /// their one-sample pipelines and the average, created by the first
     /// panel drawn that way. Every other device never creates it.
     four_pass: Option<FourPass>,
+    /// The blit of charts drawn offscreen (#987), created by the first
+    /// prepare that draws one: only on a browser that refuses viewports
+    /// past the attachment.
+    offscreen_blit: Option<OffscreenBlit>,
+    /// The one-sample textures charts were drawn offscreen into (#987):
+    /// those a prepared frame still holds, and the one each prepare reuses.
+    offscreen_textures: Vec<Arc<TrackedTexture>>,
+    /// The multisampled targets of those draws, most recent first, at most
+    /// [`SCRATCH_KEPT`].
+    offscreen_scratches: Vec<TrackedTexture>,
     /// The hexagonal lattice check's pipeline (#692).
     hex_lattice_pipeline: Option<data_render::hex_lattice::HexLatticePipeline>,
     /// How many panels' ink masks have been drawn. Test support.
