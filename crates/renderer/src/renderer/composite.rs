@@ -320,7 +320,7 @@ pub(crate) struct PanelChrome<'a> {
 /// target and the clip, so a panel that partially exits either is clipped,
 /// not squeezed (#573). The data
 /// slot's fills and bodies come from `cached_bodies` when given: a
-/// panel-sized texture of exactly what `issue_series_bodies` draws. The
+/// panel-sized texture of exactly what `issue_series_bodies_in` draws. The
 /// picked highlights always come from `series_list`, so a selection never
 /// needs the bodies drawn again. `series_list` and `cached_bodies` are read
 /// by the `Below` slot only, and `steps` picks which steps of the data slot
@@ -336,6 +336,7 @@ pub(crate) fn draw_chart_panel(
     cached_bodies: Option<AxisLayer<'_>>,
     slot: Slot,
     steps: DataSteps,
+    cursor: &mut crate::data_render::DrawCursor,
 ) {
     let Some(panel_clamped) = target.clamp(panel_rect) else {
         return;
@@ -378,10 +379,16 @@ pub(crate) fn draw_chart_panel(
                 ],
             })
     };
-    let blit = |pass: &mut wgpu::RenderPass<'_>, layer: &AxisLayer<'_>| {
-        pass.set_pipeline(layer.pipeline);
-        pass.set_bind_group(0, layer.bind_group, &[]);
-        pass.draw(0..3, 0..1);
+    // Every draw but a line stroke goes into the pass where its place in
+    // the draw sequence falls (`cursor`, #978): all of them on one pass.
+    let blit = |pass: &mut wgpu::RenderPass<'_>,
+                layer: &AxisLayer<'_>,
+                cursor: &crate::data_render::DrawCursor| {
+        if cursor.here() {
+            pass.set_pipeline(layer.pipeline);
+            pass.set_bind_group(0, layer.bind_group, &[]);
+            pass.draw(0..3, 0..1);
+        }
     };
 
     match slot {
@@ -389,13 +396,15 @@ pub(crate) fn draw_chart_panel(
             // Slot::Below: the grid, then the annotation spans over it.
             panel_scissor(pass);
             if let Some(layer) = &chrome.below {
-                blit(pass, layer);
+                blit(pass, layer, cursor);
             }
             if let Some(layer) = &chrome.annotation_underlay {
                 // The underlay covers the document (#414): placed over it,
                 // clipped to this panel as before.
                 target.set_viewport(pass, chrome.annotation_rect);
-                layer.record(pass);
+                if cursor.here() {
+                    layer.record(pass);
+                }
                 target.set_viewport(pass, panel_rect);
             }
 
@@ -410,15 +419,16 @@ pub(crate) fn draw_chart_panel(
                         // data scissor twice at the edge samples, which a
                         // direct draw applies once.
                         panel_scissor(pass);
-                        blit(pass, &layer);
+                        blit(pass, &layer, cursor);
                     }
                     None => {
                         for (piece, series_list) in pieces() {
                             data_scissor(pass, piece);
-                            crate::data_render::issue_series_bodies(
+                            crate::data_render::issue_series_bodies_in(
                                 pass,
                                 series_list,
                                 markers(piece),
+                                cursor,
                             );
                         }
                     }
@@ -426,7 +436,7 @@ pub(crate) fn draw_chart_panel(
             }
             for (piece, series_list) in pieces() {
                 data_scissor(pass, piece);
-                if steps.gpu {
+                if steps.gpu && cursor.here() {
                     for s in series_list {
                         crate::data_render::issue_series_picked_with(pass, s, markers(piece));
                     }
@@ -436,14 +446,14 @@ pub(crate) fn draw_chart_panel(
                 if steps.cpu {
                     for s in series_list {
                         if let Some(layer) = &s.energy_levels {
-                            blit(pass, layer);
+                            blit(pass, layer, cursor);
                         }
                     }
                 }
                 // The value labels over all of the panel's data and its
                 // picked highlights, never in the cached bodies: a label
                 // drag or a selected label redraws only them.
-                if steps.labels {
+                if steps.labels && cursor.here() {
                     for s in series_list {
                         crate::data_render::issue_series_value_labels(pass, s);
                     }
@@ -455,11 +465,13 @@ pub(crate) fn draw_chart_panel(
             // of everything.
             panel_scissor(pass);
             if let Some(layer) = &chrome.above {
-                blit(pass, layer);
+                blit(pass, layer, cursor);
             }
             if let Some(layer) = &chrome.annotation_overlay {
                 target.set_viewport(pass, chrome.annotation_rect);
-                layer.record(pass);
+                if cursor.here() {
+                    layer.record(pass);
+                }
                 target.set_viewport(pass, panel_rect);
             }
         }
@@ -520,6 +532,7 @@ pub fn draw_chart_panel_columnar(
             None,
             slot,
             DataSteps::ALL,
+            &mut crate::data_render::DrawCursor::all(),
         );
     }
 }

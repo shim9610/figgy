@@ -2445,31 +2445,118 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("figgy export encoder"),
             });
+        let clear_color = wgpu::Color {
+            r: clear.r as f64,
+            g: clear.g as f64,
+            b: clear.b as f64,
+            a: clear.a as f64,
+        };
+
+        // An Apple GPU splits the export pass when the flat panels' line
+        // strokes hold more segments than the budget (#978), as the resident
+        // display splits its composite: the same draw sequence cut into
+        // windows of `budget` stroke segments, each window its own pass and
+        // command buffer, the multisampled target stored between them and
+        // resolved only by the last. Every other GPU, and an export under
+        // the budget, paints in one pass as before.
+        let split = super::prepare::StrokeSplit::of(
+            &self.caps,
+            &self.device,
+            &self.queue,
+            frame.msaa.is_some(),
+        )
+        .and_then(|split| {
+            let total = export_line_segments(prepared_items, (w, h).into(), steps);
+            (total > split.budget).then_some((split, total))
+        });
 
         // 6) Render pass — configured clear + a single paint.
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("figgy export pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: render_view,
-                    depth_slice: None,
-                    resolve_target,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: clear.r as f64,
-                            g: clear.g as f64,
-                            b: clear.b as f64,
-                            a: clear.a as f64,
-                        }),
-                        store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            self.paint_prepared_items(&mut pass, (w, h).into(), prepared_items, chrome, steps)?;
+        match split {
+            None => {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("figgy export pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: render_view,
+                        depth_slice: None,
+                        resolve_target,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(clear_color),
+                            store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                self.paint_prepared_items(
+                    &mut pass,
+                    (w, h).into(),
+                    prepared_items,
+                    chrome,
+                    steps,
+                    &mut data_render::DrawCursor::all(),
+                )?;
+            }
+            Some((split, total)) => {
+                // The count only decides where the windows fall: the last
+                // window is open-ended, so every draw lands in one pass
+                // whatever the walk passes.
+                let passes = total.div_ceil(split.budget);
+                for k in 0..passes {
+                    let last = k + 1 == passes;
+                    let mut cursor = data_render::DrawCursor::window(
+                        k * split.budget,
+                        if last {
+                            u64::MAX
+                        } else {
+                            (k + 1) * split.budget
+                        },
+                    );
+                    {
+                        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("figgy export pass split"),
+                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                view: render_view,
+                                depth_slice: None,
+                                resolve_target: if last { resolve_target } else { None },
+                                ops: wgpu::Operations {
+                                    load: if k == 0 {
+                                        wgpu::LoadOp::Clear(clear_color)
+                                    } else {
+                                        wgpu::LoadOp::Load
+                                    },
+                                    store: if last { store } else { wgpu::StoreOp::Store },
+                                },
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        self.paint_prepared_items(
+                            &mut pass,
+                            (w, h).into(),
+                            prepared_items,
+                            chrome,
+                            steps,
+                            &mut cursor,
+                        )?;
+                    }
+                    #[cfg(test)]
+                    EXPORT_SPLIT_PASSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if !last {
+                        let full = std::mem::replace(
+                            &mut encoder,
+                            self.device
+                                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                    label: Some("figgy export encoder split"),
+                                }),
+                        );
+                        self.queue.submit(std::iter::once(full.finish()));
+                    }
+                }
+            }
         }
         self.queue.submit(std::iter::once(encoder.finish()));
 
@@ -3176,4 +3263,43 @@ impl Renderer {
             fit: None,
         })
     }
+}
+
+/// The split export passes drawn so far in this process (#978): a test
+/// reads that an export it forces to split did split.
+#[cfg(test)]
+pub(crate) static EXPORT_SPLIT_PASSES: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// The line stroke segments an export's paint passes through its draw
+/// cursor (#978): every series of each flat panel it draws directly, once
+/// per piece of its data area on the target. It decides only how many
+/// windows a split export has; a count that differs from the walk moves
+/// window edges, never a draw out of the image.
+fn export_line_segments(
+    items: &[super::frame::PreparedItem],
+    target: data_render::PaintTarget,
+    steps: &dyn Fn(usize) -> super::composite::DataSteps,
+) -> u64 {
+    items
+        .iter()
+        .enumerate()
+        .filter(|(index, item)| {
+            item.stream_display.is_none() && item.resident_display.is_none() && steps(*index).gpu
+        })
+        .map(|(_, item)| {
+            let per_piece: u64 = item
+                .series
+                .iter()
+                .map(|s| data_render::series_line_segments(std::slice::from_ref(&s.layers())))
+                .sum();
+            let pieces = item
+                .data_pieces
+                .rects()
+                .iter()
+                .filter(|piece| target.clamp(**piece).is_some())
+                .count() as u64;
+            per_piece.saturating_mul(pieces)
+        })
+        .sum()
 }

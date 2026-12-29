@@ -1696,7 +1696,10 @@ fn paint_target_place_keeps_the_size_and_the_corner() {
 
 /// The split scene (#978): an area under a line with markers, a dashed line
 /// with markers and a plain wide line, so a split pass cuts strokes inside
-/// a series, between series, and around a fill and markers.
+/// a series, between series, and around a fill and markers. A broken x
+/// axis draws the data in two pieces, and a picked point and a text
+/// annotation lie over the strokes, so a draw that moves to another window
+/// of a split export changes the image.
 fn split_scene(r: &mut Renderer) -> ChartId {
     let mut filled = series("filled", "a");
     let mut dashed = series("dashed", "c");
@@ -1714,6 +1717,27 @@ fn split_scene(r: &mut Renderer) -> ChartId {
     line(&mut plain).line_width = 5.0;
     let mut config = base_config();
     config.left_y.max = 60.0;
+    config.bottom_x.breaks = Some(
+        crate::config::AxisBreaks::new()
+            .with_ranges(vec![crate::config::AxisBreak::new(0.45, 0.55)]),
+    );
+    config.picked_data = Some(
+        DataSelectionsConfig::new()
+            .with_visible(true)
+            .with_refs(vec![PickedDataRef::Point {
+                source_id: None,
+                series_id: "filled".into(),
+                point_index: 3,
+            }])
+            .with_highlight_color(Color::new(1.0, 0.5, 0.0, 1.0)),
+    );
+    config.annotations.items = vec![Annotation::new(AnnotationKind::Text {
+        anchor: Anchor::Ratio { x: 0.3, y: 0.4 },
+        text: RichText::plain("over the lines", Color::BLACK, 12.0, ""),
+        box_style: Some(Default::default()),
+        align: Default::default(),
+        angle_degrees: None,
+    })];
     let config_series = vec![filled, dashed, plain];
     r.register_chart(config, config_series).unwrap()
 }
@@ -1764,11 +1788,9 @@ fn split_outputs(samples: u32, budget: Option<u64>) -> (Vec<u8>, Vec<Vec<u8>>, V
 
 // #978: an Apple GPU splits a panel's bodies pass past a budget of line
 // stroke segments. Forced here on any GPU, every budget draws the image of
-// one pass bit for bit, at 1x and 4x: the resident display and the ink mask
-// a pick reads. A flat panel's export draws directly into the export pass
-// and is not split; its 1x and 2x images are checked to stay the same. The
-// scene's strokes hold 597 segments, so 596 splits off the last one and 597
-// does not split.
+// one pass bit for bit, at 1x and 4x: the resident display, the ink mask
+// a pick reads, and the PNG export at 1x and 2x, whose single pass splits
+// the same way (every draw of the export in its place in the sequence).
 #[test]
 fn a_split_stroke_pass_draws_the_unsplit_image_bit_for_bit() {
     let _fonts = font_lock();
@@ -1778,8 +1800,17 @@ fn a_split_stroke_pass_draws_the_unsplit_image_bit_for_bit() {
             picks.iter().filter(|owner| owner.contains("Some")).count() >= 3,
             "{samples}x: the picks hit the data"
         );
-        for budget in [1, 7, 250, 596, 597, 100_000] {
+        for budget in [1, 7, 250, 100_000] {
+            let passes =
+                || super::export::EXPORT_SPLIT_PASSES.load(std::sync::atomic::Ordering::Relaxed);
+            let before = passes();
             let split = split_outputs(samples, Some(budget));
+            if budget < 250 {
+                assert!(
+                    passes() > before + 2,
+                    "{samples}x budget {budget}: the export did not split"
+                );
+            }
             assert!(
                 split.0 == painted,
                 "{samples}x budget {budget}: the resident display differs"

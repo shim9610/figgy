@@ -55,9 +55,14 @@ impl Renderer {
     ) -> Result<()> {
         self.check_device()?;
         self.validate_prepared(prepared)?;
-        self.paint_prepared_items(pass, target, &prepared.items, true, &|_| {
-            super::composite::DataSteps::ALL
-        })
+        self.paint_prepared_items(
+            pass,
+            target,
+            &prepared.items,
+            true,
+            &|_| super::composite::DataSteps::ALL,
+            &mut data_render::DrawCursor::all(),
+        )
     }
 
     /// Serial of the cached series bodies of `view`'s panel, `None` while it
@@ -272,6 +277,7 @@ impl Renderer {
         prepared: &'a [PreparedItem],
         chrome: bool,
         steps: &dyn Fn(usize) -> super::composite::DataSteps,
+        cursor: &mut data_render::DrawCursor,
     ) -> Result<()> {
         let target_size = target.size();
         for item in prepared {
@@ -341,9 +347,11 @@ impl Renderer {
                                 },
                             );
                             pass.set_scissor_rect(panel.x, panel.y, panel.width, panel.height);
-                            pass.set_pipeline(&item.axis_pipeline);
-                            pass.set_bind_group(0, &display.bind_group, &[]);
-                            pass.draw(0..3, 0..1);
+                            if cursor.here() {
+                                pass.set_pipeline(&item.axis_pipeline);
+                                pass.set_bind_group(0, &display.bind_group, &[]);
+                                pass.draw(0..3, 0..1);
+                            }
                         }
                         continue;
                     }
@@ -406,6 +414,7 @@ impl Renderer {
                         cached,
                         slot,
                         steps(index),
+                        cursor,
                     );
                 }
             }
@@ -418,7 +427,9 @@ impl Renderer {
                 if item.stream_display.is_some() {
                     continue;
                 }
-                if let (_, Some(layer)) = item.view.annotation_layers() {
+                if let (_, Some(layer)) = item.view.annotation_layers()
+                    && cursor.here()
+                {
                     super::composite::draw_annotation_overlay(
                         pass,
                         target,
