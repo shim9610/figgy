@@ -26,7 +26,7 @@ name = "egui_figure"
 # export through the renderer's blocking calls. On wasm32 the library is
 # empty; the browser product is the `figgy` crate (`crates/web`).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.20.0-beta.1" }
+renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.20.0-beta.1", default-features = false, features = ["helpers", "bundled-fonts", "monotonic", "radial", "region_select"] }
 egui = { version = "0.38", default-features = false }
 egui-wgpu = { version = "0.38", default-features = false }
 wgpu = "30"
@@ -43,6 +43,36 @@ egui_plot = "0.39"
 egui_figure = { path = ".", features = ["test-internals"] }
 
 [features]
+# The renderer's series kinds and optional parts (#620), forwarded and on
+# by default, as in the renderer itself. A host that draws only some kinds
+# sets `default-features = false` and names them; a series of a kind left
+# out is refused at registration with an error naming the feature. The
+# renderer's `Cargo.toml` describes each. `monotonic`, `radial` and
+# `region_select` are always on: `MonotonicPlot`, `PieChart` and the lasso
+# and box selection use them.
+default = ["feynman", "energy_levels", "bar", "field", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "hierarchy", "tile_matrix", "tracks", "annotation-image", "polygon", "ribbon", "network", "sequence", "vector-text", "bio"]
+feynman = ["renderer/feynman"]
+energy_levels = ["renderer/energy_levels"]
+bar = ["renderer/bar"]
+field = ["renderer/field"]
+three_d = ["renderer/three_d"]
+molecule = ["three_d", "renderer/molecule"]
+vector = ["renderer/vector"]
+errorbar = ["renderer/errorbar"]
+parallel = ["renderer/parallel"]
+ternary = ["renderer/ternary"]
+streaming = ["renderer/streaming"]
+genomic = ["renderer/genomic"]
+hierarchy = ["renderer/hierarchy"]
+tile_matrix = ["renderer/tile_matrix"]
+tracks = ["renderer/tracks"]
+annotation-image = ["renderer/annotation-image"]
+polygon = ["renderer/polygon"]
+ribbon = ["renderer/ribbon"]
+network = ["renderer/network"]
+sequence = ["renderer/sequence"]
+vector-text = ["renderer/vector-text"]
+bio = ["renderer/bio"]
 # Counters for the crate's tests and benchmark: what a plot asked of the
 # renderer. Not part of the API; a host must not depend on it.
 test-internals = []

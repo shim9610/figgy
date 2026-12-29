@@ -463,7 +463,7 @@ pub(crate) struct ShaderModules {
     #[cfg(feature = "tile_matrix")]
     tile_matrix: Option<wgpu::ShaderModule>,
     /// The letter bar module (#671), compiled by the first letter bar.
-    #[cfg(feature = "sequence")]
+    #[cfg(all(feature = "bar", feature = "sequence"))]
     bar_letter: Option<wgpu::ShaderModule>,
     /// The genomic line module (#645), compiled by the first genomic
     /// chart's line or fill.
@@ -514,7 +514,7 @@ impl ShaderModules {
             monotonic_highlight: None,
             #[cfg(feature = "tile_matrix")]
             tile_matrix: None,
-            #[cfg(feature = "sequence")]
+            #[cfg(all(feature = "bar", feature = "sequence"))]
             bar_letter: None,
             #[cfg(feature = "genomic")]
             line_genomic: None,
@@ -667,7 +667,7 @@ impl ShaderModules {
     }
 
     /// The letter bar module (#671), compiled if missing.
-    #[cfg(feature = "sequence")]
+    #[cfg(all(feature = "bar", feature = "sequence"))]
     pub(crate) fn bar_letter(&mut self) -> &wgpu::ShaderModule {
         let (device, set) = (&self.device, self.set);
         self.bar_letter.get_or_insert_with(|| {
