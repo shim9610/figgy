@@ -3057,3 +3057,48 @@ fn one_sample_host_repaint_cost() {
         host as f64 / 1e6,
     );
 }
+
+// A measurement, not a check (#986): the GPU memory of `FIGGY_HOST_CHARTS`
+// 800x500 line charts on a 1-sample host (`FIGGY_HOST_SAMPLES=1`) or a 4x
+// host (`4`), every chart's frame held at once, as a host that paints
+// several charts in one frame holds them. Prints the renderer's live
+// multisampled and panel bytes.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn host_chart_memory() {
+    let (Ok(charts), Ok(samples)) = (
+        std::env::var("FIGGY_HOST_CHARTS").map(|v| v.parse::<usize>().unwrap()),
+        std::env::var("FIGGY_HOST_SAMPLES").map(|v| v.parse::<u32>().unwrap()),
+    ) else {
+        return;
+    };
+    let _fonts = font_lock();
+    let mut r = plain_renderer(samples);
+    four_pass_columns(&mut r);
+    let mut held = Vec::new();
+    for _ in 0..charts {
+        let mut chart = Chart::sized(800, 500);
+        chart.set_x_range(0.0, 10.0);
+        chart.set_y_range(-1.0, 10.0);
+        chart.fit_layout();
+        let series: Vec<SeriesConfig> = (0..12)
+            .map(|k| SeriesConfig::line(format!("l{k}"), "x", format!("y{k}")).width(1.5))
+            .collect();
+        let id = r.register_chart(chart.config().clone(), series).unwrap();
+        let mut view = r
+            .create_chart_view(
+                &chart,
+                chart.config().chart_area.0,
+                crate::ViewOptions::new(),
+            )
+            .unwrap();
+        let frame = prepare(&mut r, id, &mut view);
+        held.push((frame, view));
+    }
+    let usage = r.gpu_memory_usage();
+    println!(
+        "HOST_CHART_MEMORY {charts} charts, {samples}x host: MSAA {:.1} MB, panel {:.1} MB",
+        usage.live_bytes_of(GpuResourceKind::MsaaTarget) as f64 / 1e6,
+        usage.live_bytes_of(GpuResourceKind::PanelTexture) as f64 / 1e6,
+    );
+}
