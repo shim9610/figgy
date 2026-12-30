@@ -35,6 +35,7 @@ pub(crate) const TREE_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cr
     "data_render/common/arc_walk.wgsl",
     "data_render/common/data_pick.wgsl",
     "data_render/common/fill_pattern.wgsl",
+    "data_render/common/solid_clip.wgsl",
     "data_render/line_columnar.wgsl",
     "data_render/tree_columnar.wgsl",
 );

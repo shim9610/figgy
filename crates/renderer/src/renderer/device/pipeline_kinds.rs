@@ -687,7 +687,7 @@ pub(super) fn create_genomic_pipeline(
 }
 
 /// The highlight ring pipelines (`TargetPipelines::highlight`, #651).
-pub(in crate::renderer) const HIGHLIGHT_PIPELINES: usize = 11;
+pub(in crate::renderer) const HIGHLIGHT_PIPELINES: usize = 12;
 
 /// One highlight ring pipeline (#651): the rings of the rows a series
 /// highlights (`SeriesConfig::highlight_rows`), one instance per row, each
@@ -697,7 +697,9 @@ pub(in crate::renderer) const HIGHLIGHT_PIPELINES: usize = 11;
 /// edges and values as vertex slots, which step by instance and cannot
 /// jump to a row); and a monotonic line's highlighted samples, each over
 /// its pixel column's envelope span. Created by the first frame that draws
-/// a highlight; never prewarmed.
+/// a highlight; never prewarmed. The set also holds the monotonic stroke
+/// (#999), which reads the envelope through the same layout, created by
+/// the first frame that draws a monotonic line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::renderer) enum HighlightPipeline {
     Ring = 0,
@@ -711,9 +713,13 @@ pub(in crate::renderer) enum HighlightPipeline {
     Bar = 8,
     BarMapped = 9,
     Monotonic = 10,
+    /// A monotonic line's stroke, one quad per pixel column (#999,
+    /// `monotonic_stroke_entry.wgsl`): it reads the envelope from the pool
+    /// through the highlight layout, as `Monotonic` does.
+    MonotonicStroke = 11,
 }
 
-const _: () = assert!(HighlightPipeline::Monotonic as usize + 1 == HIGHLIGHT_PIPELINES);
+const _: () = assert!(HighlightPipeline::MonotonicStroke as usize + 1 == HIGHLIGHT_PIPELINES);
 
 impl HighlightPipeline {
     pub(in crate::renderer) const ALL: [Self; HIGHLIGHT_PIPELINES] = [
@@ -728,6 +734,7 @@ impl HighlightPipeline {
         Self::Bar,
         Self::BarMapped,
         Self::Monotonic,
+        Self::MonotonicStroke,
     ];
 
     /// The kind of a ring that is `mapped`, of a series that is ternary,
@@ -765,6 +772,7 @@ impl HighlightPipeline {
             Self::Bar => "figgy highlighted rows histogram bin pipeline",
             Self::BarMapped => "figgy highlighted rows mapped histogram bin pipeline",
             Self::Monotonic => "figgy highlighted rows monotonic line pipeline",
+            Self::MonotonicStroke => "figgy monotonic stroke pipeline",
         }
     }
 
@@ -781,12 +789,14 @@ impl HighlightPipeline {
             Self::Bar => "vs_bar_highlight",
             Self::BarMapped => "vs_bar_highlight_mapped",
             Self::Monotonic => "vs_monotonic_highlight",
+            Self::MonotonicStroke => "vs_monotonic_stroke",
         }
     }
 
     fn fragment_entry(self) -> &'static str {
         match self {
             Self::Monotonic => "fs_monotonic_highlight",
+            Self::MonotonicStroke => "fs_monotonic_stroke",
             _ => "fs_highlight_ring",
         }
     }
@@ -870,7 +880,7 @@ pub(super) fn create_highlight_pipeline(
             #[cfg(not(feature = "bar"))]
             return None;
         }
-        K::Monotonic => {
+        K::Monotonic | K::MonotonicStroke => {
             #[cfg(feature = "monotonic")]
             return Some(data_render::create_highlight_ring_pipeline(
                 device,

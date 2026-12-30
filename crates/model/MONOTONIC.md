@@ -455,8 +455,19 @@ channels or charts per frame, and `check` at scale 2.
 
 Compared with a chart that draws the same samples as an ordinary line:
 
+- **The stroke** (#999) gives each pixel the coverage of the one piece
+  that covers it most. An ordinary line blends every piece over a pixel,
+  so where pieces overlap (every joint, and the short pieces an envelope
+  packs at each column's edges) its edges grow darker than the stroke's
+  width: a steep 1.5 px line read 2.1 px wide, with a knot at every
+  column. A monotonic stroke is as wide as its style says. Each piece is
+  drawn as the ordinary stroke draws it, with the same coverage,
+  antialiasing width and samples, so only overlaps differ. Dashed and
+  sketched monotonic lines keep the ordinary stroke.
 - **Sparse views**, at most 4 visible samples per pixel column, keep every
-  sample, and the images are byte-identical at 1x and 2x.
+  sample. The images match the ordinary line's at 1x and 2x except where
+  pieces overlap, which the stroke never paints darker than the ordinary
+  line.
 - **Dense and mixed views** draw each column's span through its first,
   lowest, highest and last samples. Every pixel either image paints lies
   within one pixel of a pixel the other paints, at 1x and 2x, for hairlines
@@ -474,8 +485,8 @@ Compared with a chart that draws the same samples as an ordinary line:
   column the kept polyline passes through the column's lowest and highest
   samples, so the fill covers `min(lowest, b) ..= max(highest, b)` there,
   the span a fill of every sample covers. Compared with an ordinary line of
-  every sample with the same fill, a sparse view is byte-identical and a
-  dense, mixed, gapped or slid view paints within one pixel, at 1x and 2x,
+  every sample with the same fill, a sparse view matches but for its
+  stroke's overlaps and a dense, mixed, gapped or slid view paints within one pixel, at 1x and 2x,
   whether the baseline is below, inside or above the data. The fill
   follows full calls, appends, slides, `resize` and `fit_layout` exactly as
   the line does.
@@ -622,7 +633,8 @@ M1–M7.
 - **M2. Reduction.** Each pixel column is reduced to its first, lowest,
   highest and last samples. After a full call or a whole-column change,
   each column covers the same span as drawing every segment, and a sparse
-  view draws the same image as a full draw. While sliding by fractions of a
+  view draws the same image as a full draw, except that overlapping pieces
+  are blended once (#999). While sliding by fractions of a
   column, the image differs by less than one pixel column until the next
   full call realigns it. A gap narrower than a column is not shown. A fill
   to a baseline covers each column's span to the baseline, as a fill of
@@ -901,8 +913,14 @@ x 축 스케일·끊기·방향이 여기에 속한다. 차트는 엔벌로프�
 
 같은 샘플을 보통 선으로 그린 차트와 비교하면 다음과 같다.
 
-- **희소한 보기**(픽셀 열마다 보이는 샘플 4개 이하)는 샘플을 모두 남기므로 1배와 2배에서 그림이
-  바이트까지 같다.
+- **선**(#999)은 픽셀마다 그 픽셀을 가장 많이 덮는 조각 하나의 덮임을 칠한다. 보통 선은 픽셀
+  위의 조각을 모두 겹쳐 칠하므로, 조각이 겹치는 곳(모든 이음매, 그리고 엔벨로프가 열 가장자리마다
+  모아 두는 짧은 조각들)의 가장자리가 선 굵기보다 진해진다. 가파른 1.5 px 선이 2.1 px로 보이고
+  열마다 매듭이 생겼다. 단조 선은 스타일에 적힌 굵기 그대로 그린다. 조각 하나하나는 보통 선과 같은
+  덮임, 안티에일리어싱 폭, 샘플로 그리므로 겹치는 곳만 다르다. 점선과 스케치 스타일의 단조 선은
+  보통 선을 그대로 쓴다.
+- **희소한 보기**(픽셀 열마다 보이는 샘플 4개 이하)는 샘플을 모두 남긴다. 1배와 2배에서 조각이
+  겹치는 곳을 빼면 보통 선과 같고, 겹치는 곳도 보통 선보다 진하게 칠하지 않는다.
 - **조밀하거나 섞인 보기**는 열마다 첫 샘플, 가장 낮은 샘플, 가장 높은 샘플, 마지막 샘플로 열의
   범위를 그린다. 한쪽 그림이 칠한 픽셀은 모두 다른 쪽이 칠한 픽셀에서 1픽셀 안에 있으며, 1배와
   2배, 가는 선과 굵은 선에서 모두 그렇다. 바이트까지 같지는 않다. 전체 그리기는 샘플마다
@@ -916,7 +934,7 @@ x 축 스케일·끊기·방향이 여기에 속한다. 차트는 엔벌로프�
 - **기준선까지 채우기**(#532)도 같은 규칙을 따른다. 남긴 점을 이은 선은 열마다 그 열의 가장 낮은
   샘플과 가장 높은 샘플을 지나므로, 채움은 그 열에서 `min(lowest, b) ..= max(highest, b)`를
   덮는다. 모든 샘플을 채운 것과 같은 범위다. 모든 샘플을 같은 채움으로 그린 보통 선과 비교하면
-  희소한 보기는 바이트까지 같고, 조밀하거나 섞이거나 끊기거나 밀어낸 보기는 기준선이 데이터
+  희소한 보기는 선이 겹치는 곳을 빼면 같고, 조밀하거나 섞이거나 끊기거나 밀어낸 보기는 기준선이 데이터
   아래든 안이든 위든 1배와 2배에서 1픽셀 안에서 같다. 채움은 전체 호출, 덧붙이기, 밀어내기,
   `resize`, `fit_layout`을 선과 똑같이 따른다.
 
@@ -1035,7 +1053,7 @@ x 축 스케일·끊기·방향이 여기에 속한다. 차트는 엔벌로프�
   올리지 않는다.
 - **M2. 축약.** 픽셀 열마다 첫 샘플, 가장 낮은 샘플, 가장 높은 샘플, 마지막 샘플로 줄인다. 전체
   호출 뒤나 열 단위 변경 뒤에는 열마다 모든 선분을 그릴 때와 같은 범위를 덮으며, 희소한 보기는
-  전체 그리기와 같은 그림을 그린다. 열보다 작게 밀어내는 동안에는 다음 전체 호출이 다시 맞출
+  겹치는 조각을 한 번만 칠하는 것(#999)을 빼면 전체 그리기와 같은 그림을 그린다. 열보다 작게 밀어내는 동안에는 다음 전체 호출이 다시 맞출
   때까지 픽셀 한 열 미만만큼 다를 수 있다. 열보다 좁은 끊김은 보이지 않는다. 기준선까지 채우면
   열마다 그 열의 범위에서 기준선까지 덮으며, 모든 샘플을 채운 것과 같다.
 - **M3. 메모리.** 차트는 엔벌로프(열마다 점 4개 이하. 크기는 플롯 너비와 채널 수로 정해지며 샘플
