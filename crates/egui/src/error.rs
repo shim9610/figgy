@@ -43,6 +43,10 @@ pub enum Error {
     /// The widget is not in the context's registry: it was removed, or it
     /// belongs to a context that was shut down.
     UnknownWidget,
+    /// A [`Figure`](crate::Figure) frame gave no builder
+    /// ([`FigureUi::build`](crate::FigureUi::build)) where the figure had
+    /// to write its document.
+    FigureWithoutBuilder,
     /// Another widget shown in this pass has the same id: the first one
     /// shown draws, this one draws nothing. Give each its own id source
     /// (`new`), `.id`, or a `ui.push_id` scope.
@@ -86,6 +90,9 @@ impl std::fmt::Display for Error {
             Self::NotInstalled => f.write_str("no figgy context is installed on this render state"),
             Self::UnknownWidget => {
                 f.write_str("the widget is not registered in this figgy context")
+            }
+            Self::FigureWithoutBuilder => {
+                f.write_str("the figure has no builder this frame (FigureUi::build)")
             }
             Self::DuplicateId { id } => write!(
                 f,

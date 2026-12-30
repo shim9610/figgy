@@ -13,7 +13,11 @@ description = "Interactive debug bench for every figgy chart family (winit + egu
 [dependencies]
 renderer = { package = "figgy-renderer", path = "../../crates/renderer" }
 wgpu = "30"
-winit = "0.30.13"
+# winit's defaults without `wayland-csd-adwaita`: that feature draws the
+# Wayland title-bar text with ab_glyph, which pulls in the unmaintained
+# ttf-parser (RUSTSEC-2026-0192). `-notitle` keeps the client-side frame and
+# buttons and leaves out only the title text.
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita-notitle"] }
 egui = "0.37"
 egui-wgpu = "0.37"
 egui-winit = { version = "0.37", default-features = false, features = ["clipboard", "x11", "wayland"] }

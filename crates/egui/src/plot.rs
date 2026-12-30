@@ -301,11 +301,7 @@ fn remove_columns(
 ) -> Result<(), Error> {
     let mut first = Ok(());
     for (column, generation) in columns {
-        let removed = if generation.record {
-            renderer.remove_record(column)
-        } else {
-            renderer.remove_column(column)
-        };
+        let removed = generation.kind.remove(renderer, column);
         if first.is_ok() {
             first = removed.map(drop);
         }
@@ -373,7 +369,9 @@ impl General<'_> {
             let (mut x, mut y) = (shell::EMPTY_EXTENT, shell::EMPTY_EXTENT);
             let (mut x_error, mut y_error) = (0.0_f64, 0.0_f64);
             item.for_each_upload(|role, upload| {
-                if matches!(upload, Upload::Record(_)) {
+                // A record's fields and a ragged column have no statistics
+                // under the upload's id.
+                if !matches!(upload, Upload::Column(_)) {
                     known = false;
                     return;
                 }
@@ -406,7 +404,14 @@ impl General<'_> {
                         }
                     }
                     (_, Role::Z) => all.z = shell::grown(all.z, range),
-                    (_, Role::Record) => known = false,
+                    (
+                        _,
+                        Role::Record | Role::Density(_) | Role::PointPositions | Role::PointValues,
+                    ) => {
+                        known = false;
+                    }
+                    // Ragged: returned above.
+                    (_, Role::Curve(_)) => known = false,
                 }
             });
             all.x = shell::grown(all.x, [x[0] - x_error, x[1] + x_error]);
@@ -462,6 +467,7 @@ impl General<'_> {
     /// until the host asks for another.
     fn document(
         &self,
+        renderer: &Renderer,
         base: renderer::Config,
         frame: &Frame<'_>,
         host_ray: Option<f64>,
@@ -480,6 +486,14 @@ impl General<'_> {
                 index,
                 frame.pixels_per_point,
                 |role| column_id(frame.id, self.keys[index], role),
+                |role| {
+                    renderer::Chart::slot_extent(
+                        renderer,
+                        &column_id(frame.id, self.keys[index], role),
+                    )
+                    .ok()
+                    .map(|extent| extent.max)
+                },
                 &mut written,
             );
             let hidden = frame.hidden.contains(&self.identities[index]);
@@ -731,7 +745,7 @@ impl General<'_> {
                 let generation = ColumnGeneration {
                     revision,
                     len: upload.len(),
-                    record: matches!(upload, Upload::Record(_)),
+                    kind: upload.stored(),
                 };
                 let known = columns
                     .as_ref()
@@ -743,6 +757,8 @@ impl General<'_> {
                 let result = match upload {
                     Upload::Column(source) => renderer.upsert_column(id.as_str(), source).map(drop),
                     Upload::Record(record) => renderer.upsert_record(id.as_str(), record).map(drop),
+                    Upload::Ragged(ragged) => renderer.upsert_ragged(id.as_str(), ragged).map(drop),
+                    Upload::Tree(tree) => renderer.upsert_tree(id.as_str(), tree).map(drop),
                 };
                 attempts += 1;
                 match result {
@@ -760,7 +776,7 @@ impl General<'_> {
                                 | Item::Surface(_)
                                 | Item::Radar(_)
                         );
-                        reshaped |= generation.record
+                        reshaped |= generation.record()
                             || (shaped && known.is_some_and(|known| known.len != generation.len));
                         fresh.push((id, generation));
                     }
@@ -822,7 +838,7 @@ impl PlotKind for General<'_> {
         base.layout_state = LayoutState::Fitted;
         base.chart_area = renderer::layout::ChartArea(frame.panel);
         shell::leave_data_area(&mut base);
-        let (config, series) = self.document(base, frame, None);
+        let (config, series) = self.document(renderer, base, frame, None);
         let id = match renderer.register_chart(config, series) {
             Ok(id) => id,
             Err(error) => {
@@ -839,7 +855,7 @@ impl PlotKind for General<'_> {
                             ColumnGeneration {
                                 revision,
                                 len: upload.len(),
-                                record: matches!(upload, Upload::Record(_)),
+                                kind: upload.stored(),
                             },
                         ));
                     });
@@ -880,7 +896,7 @@ impl PlotKind for General<'_> {
                         ColumnGeneration {
                             revision,
                             len: upload.len(),
-                            record: matches!(upload, Upload::Record(_)),
+                            kind: upload.stored(),
                         },
                     );
                 });
@@ -907,6 +923,9 @@ impl PlotKind for General<'_> {
                 // The host's edit of its series: added, removed or at
                 // another revision.
                 item.edit().map(|edit| edit.revision).hash(hasher);
+                // A violin's scale is its density's maximum: new data
+                // writes it again.
+                item.scale_revision().hash(hasher);
             }
             self.edit.as_ref().map(|edit| edit.revision).hash(hasher);
             if let Some(polar) = &self.polar {
@@ -963,7 +982,7 @@ impl PlotKind for General<'_> {
                 shell::out_margins(&shell::default_config(frame.pixels_per_point))
             });
             let shrunk = shell::place(&mut base, frame.panel, Some(start));
-            let (mut config, mut series) = self.document(base, frame, slot.host_ray);
+            let (mut config, mut series) = self.document(renderer, base, frame, slot.host_ray);
             // The document's series carry the plot's region selection.
             crate::input::region_highlights(slot.target, &slot.regions, &mut series);
             if !shrunk && natural.is_none() && config.layout_state.is_fitted() {
@@ -997,11 +1016,7 @@ impl PlotKind for General<'_> {
                 if live.contains(column) {
                     return true;
                 }
-                let removed = if generation.record {
-                    renderer.remove_record(column)
-                } else {
-                    renderer.remove_column(column)
-                };
+                let removed = generation.kind.remove(renderer, column);
                 if freed.is_ok() {
                     freed = removed.map(drop);
                 }
@@ -1270,7 +1285,12 @@ impl PlotKind for General<'_> {
         Ok(())
     }
 
-    fn readout(&self, hovered: &crate::DataIndex) -> Option<String> {
+    fn readout(
+        &self,
+        _renderer: &Renderer,
+        _target: Target,
+        hovered: &crate::DataIndex,
+    ) -> Option<String> {
         // Series ids are `item{index}`, with a suffix for an item's other
         // series (`item0.lower`).
         let index: usize = hovered
@@ -1301,7 +1321,7 @@ impl PlotKind for General<'_> {
                 let revision = item.revision();
                 item.for_each_upload(|role, upload| {
                     (index, role.to_string(), revision, upload.len()).hash(hasher);
-                    matches!(upload, Upload::Record(_)).hash(hasher);
+                    upload.stored().hash(hasher);
                 });
             }
         }))

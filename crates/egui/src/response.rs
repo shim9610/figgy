@@ -28,6 +28,16 @@ pub enum DataIndex {
         /// The bar's row.
         index: usize,
     },
+    /// One half of a split violin of a box plot: the box's category row
+    /// and the side (a symmetric violin reports [`Self::Bin`]).
+    ViolinHalf {
+        /// The series.
+        series_id: String,
+        /// The box's category row.
+        index: usize,
+        /// The high half (`true`) or the low half.
+        high: bool,
+    },
     /// A summary candle: the host rows `first..=last` it summarises (see
     /// [`Candles`](crate::Candles)).
     Range {
@@ -85,6 +95,7 @@ impl DataIndex {
 
     /// The datum a stored data selection names.
     pub(crate) fn from_ref(reference: &PickedDataRef) -> Self {
+        use renderer::data_config::ViolinSide;
         match reference {
             PickedDataRef::Point {
                 series_id,
@@ -93,6 +104,16 @@ impl DataIndex {
             } => Self::Point {
                 series_id: series_id.clone(),
                 index: *point_index,
+            },
+            PickedDataRef::HistogramBin {
+                series_id,
+                bin_index,
+                half: Some(side @ (ViolinSide::Low | ViolinSide::High)),
+                ..
+            } => Self::ViolinHalf {
+                series_id: series_id.clone(),
+                index: *bin_index,
+                high: *side == ViolinSide::High,
             },
             PickedDataRef::HistogramBin {
                 series_id,
@@ -168,6 +189,7 @@ impl DataIndex {
         match self {
             Self::Point { series_id, .. }
             | Self::Bin { series_id, .. }
+            | Self::ViolinHalf { series_id, .. }
             | Self::Range { series_id, .. }
             | Self::Cell { series_id, .. }
             | Self::ContourLevel { series_id, .. }

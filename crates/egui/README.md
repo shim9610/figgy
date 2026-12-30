@@ -122,6 +122,25 @@ if let Some(hovered) = &response.hovered_data {
   `BoxSpread` order), `Candles` (OHLC) and `Band` (the area between two
   lines, egui_plot's `FilledArea`), styled as in egui_plot (`color`,
   `width`, `style`, `radius`, `shape`, `fill`, …).
+- **Violins and raw points**: `BoxPlot::violin` draws a body behind each box
+  from the host's density curves (`Violin::symmetric`, or `Violin::split`
+  for one curve per side; the host computes the density, the plot draws
+  it), and `BoxPlot::points` the raw points beside the boxes, jittered by
+  the renderer (the same on every draw, pick and export). A curve is a
+  ragged column: box `i`'s positions are `values[offsets[i]..offsets[i+1]]`,
+  with `density` at each, and its widest point fills the half slot. Their
+  look is the item's `configure` (`BoxSeries::violin`, `BoxSeries::points`).
+  A split violin's half reports `DataIndex::ViolinHalf`, a raw point
+  `DataIndex::Point` (with raw points, a pick takes the nearest one); the
+  readout names the box and the value. ([#971](https://github.com/shim9610/figgy/issues/971))
+
+  ```rust,ignore
+  plot_ui.box_plot(
+      BoxPlot::new("dose", &lo, &q1, &med, &q3, &hi)
+          .violin(Violin::symmetric(ViolinCurve::new(&grid, &offsets, &density)))
+          .points(&point_box, &point_value),
+  );
+  ```
 - **Candle summaries**: `Candles` takes the host's `&[f64]` slices (x
   ascending, open, high, low, close). When candles would draw narrower
   than about 3 physical pixels, the widget resamples them into periods of
@@ -1006,13 +1025,54 @@ Plot::new("expression").show(ui, |plot_ui| {
   axis set through `configure` pans and zooms about the pointer, and the
   pointer reads no value inside a broken axis' gap.
 
+## Figures: the renderer's chart builders
+
+`Figure` shows a chart whose whole document a builder writes: the
+renderer's 34 bio charts (`renderer::bio`: volcano, Manhattan, oncoprint,
+Circos, genome tracks, mirror spectra, …) or a host's own builder with the
+same signature. The host lends its columns, which return the ids the
+builder takes, and hands over the builder:
+
+```rust,ignore
+use egui_figure::Figure;
+use egui_figure::renderer::bio::Volcano;
+
+Figure::new("volcano").show(ui, |fig| {
+    let fold = fig.column("fold", revision, &fold);
+    let log_p = fig.column("log_p", revision, &log_p);
+    fig.build(revision, move |renderer, width, height| {
+        Volcano::new(fold, log_p).build(renderer, width, height)
+    });
+});
+```
+
+- **Columns** are lent each frame with `column`, `ragged` (a polygon or a
+  curve per group) and `tree` (parent indices), each with a revision, as
+  plot items are: uploaded once to the GPU pool when the revision or the
+  length moves, freed when a frame stops lending them. The builder reads
+  only their statistics; nothing is copied.
+- **The builder runs** on the first show, when its `revision` or a lent
+  column moves, and when the widget's size in points changes (builders
+  size text and tracks by the chart). It owns the text, series colours and
+  ranges; the chrome's ink follows egui's visuals.
+- **Interaction** is a plot's: hover, the readout, click selection, the
+  arrow keys, pan, zoom, box zoom, double click back to the builder's
+  ranges, the toolbox, and PNG, SVG and PDF export. A drag or wheel over a
+  docked panel (a genome track, the lower half of a mirror spectrum) moves
+  that panel's axes; an axis it links to the main panel moves both.
+- **The host's own layer**: `text`, `note`, `hline`, `vline`, `span` and
+  `arrows` draw over the builder's annotations, and `configure` edits the
+  builder's document on the frames it is written, as on a plot.
+- **Feature**: the builders need the crate's `bio` feature (on by default);
+  a host's own builder needs none.
+
 ## Widgets
 
 Each chart kind gets its own widget in egui_plot's style; the crate does
 not hand out the renderer, and lends the chart document only to
 `configure` (#566, #971). The planned
 widgets are all here: `Plot`, `MonotonicPlot`, `PolarPlot`, `RadarChart`,
-`PieChart` and `Plot3D`. Follow-ups are tracked on #566.
+`PieChart` and `Plot3D`, with `Figure` for the renderer's chart builders. Follow-ups are tracked on #566.
 
 ## Examples
 

@@ -58,6 +58,7 @@ mod buffer;
 mod context;
 mod error;
 mod export;
+mod figure;
 mod input;
 mod interaction;
 mod items;
@@ -83,10 +84,11 @@ pub use context::PlotStats;
 pub use context::{FiggyContext, FiggyOptions};
 pub use error::{Error, RendererError};
 pub use export::ExportScale;
+pub use figure::{Figure, FigureDocument, FigureUi};
 pub use interaction::{Consumed, DragAction, InputPolicy, Interaction, Propagation, ZoomModifiers};
 pub use items::{
     Band, BarChart, BoxPlot, Candles, Heatmap, Histogram, HostColumn, IdSource, Line, LineStyle,
-    MarkerShape, PlotColumn, PlotData, Points, RadarPolygon,
+    MarkerShape, PlotColumn, PlotData, Points, RadarPolygon, Violin, ViolinCurve,
 };
 pub use limits::{Capacity, raise_data_limits};
 pub use monotonic::{MonotonicGroup, MonotonicLine, MonotonicPlot, MonotonicPlotUi};
