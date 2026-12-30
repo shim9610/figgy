@@ -615,8 +615,9 @@ def repository_runs(shard, targets, bins=False):
     (`--examples` on `cargo test` would build them as test harnesses
     instead), and tests the workspace's binaries when it has any (`bins`)."""
     # figgy-geo's GeoParquet reader is off by default; its tests run here.
+    # egui_figure's `bio` is off by default; its Figure tests need it.
     scope = ["--locked", "--workspace", "--features",
-             f"{PACKAGES[1]}/serde,figgy-geo/geoparquet"]
+             f"{PACKAGES[1]}/serde,figgy-geo/geoparquet,egui_figure/bio"]
     base = ["cargo", "test", *scope, "--no-fail-fast"]
     threads = ["--", "--test-threads=1"]
     owned = owned_targets(targets)

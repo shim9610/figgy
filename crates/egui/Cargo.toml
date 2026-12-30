@@ -50,7 +50,7 @@ egui_figure = { path = ".", features = ["test-internals"] }
 # renderer's `Cargo.toml` describes each. `monotonic`, `radial` and
 # `region_select` are always on: `MonotonicPlot`, `PieChart` and the lasso
 # and box selection use them.
-default = ["feynman", "energy_levels", "bar", "field", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "hierarchy", "tile_matrix", "tracks", "annotation-image", "polygon", "ribbon", "network", "sequence", "vector-text", "bio"]
+default = ["feynman", "energy_levels", "bar", "field", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "hierarchy", "tile_matrix", "tracks", "annotation-image", "polygon", "ribbon", "network", "sequence", "vector-text"]
 feynman = ["renderer/feynman"]
 energy_levels = ["renderer/energy_levels"]
 bar = ["renderer/bar"]
@@ -72,6 +72,9 @@ ribbon = ["renderer/ribbon"]
 network = ["renderer/network"]
 sequence = ["renderer/sequence"]
 vector-text = ["renderer/vector-text"]
+# The renderer's bio chart builders (`renderer::bio`) for `Figure`. Off
+# by default so an app without bio charts stays light; `Figure` itself
+# needs no feature.
 bio = ["renderer/bio"]
 # Counters for the crate's tests and benchmark: what a plot asked of the
 # renderer. Not part of the API; a host must not depend on it.

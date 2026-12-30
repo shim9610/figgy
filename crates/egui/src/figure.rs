@@ -40,9 +40,11 @@ type Builder<'a> = Box<dyn FnOnce(&Renderer, u32, u32) -> renderer::Result<Figur
 /// widget keeps the user's pan and zoom across a resize, and a double click
 /// returns to the builder's ranges. Nothing is copied: each column is
 /// uploaded once to the GPU pool and the builder reads only its
-/// statistics.
+/// statistics. The renderer's builders need the crate's `bio` feature
+/// (off by default); a host's own builder needs none.
 ///
 /// ```no_run
+/// # #[cfg(feature = "bio")]
 /// # fn ui(ui: &mut egui::Ui, fold: &[f64], log_p: &[f64], revision: u64) {
 /// use egui_figure::Figure;
 /// use egui_figure::renderer::bio::Volcano;
