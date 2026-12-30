@@ -140,6 +140,24 @@ impl TargetPipelines {
             }
         }
 
+        // A solid monotonic line's stroke (#999), with the basic group: a
+        // monotonic line drew through the precise line before, which that
+        // group prepares, so a host that prepares or records the basic
+        // group still covers its first monotonic frame.
+        #[cfg(feature = "monotonic")]
+        if includes("monotonic_stroke")
+            && self.highlight[HighlightPipeline::MonotonicStroke as usize].is_none()
+        {
+            prewarm_step!(HighlightPipeline::MonotonicStroke.label(), || self
+                .ensure_highlight(
+                    HighlightPipeline::MonotonicStroke,
+                    layouts.device,
+                    layouts.cache,
+                    layouts.monotonic_highlight(),
+                    layouts.surface_format,
+                ));
+        }
+
         // The stacked category-bar fit (#466): a fit pipeline, so only the
         // full prewarm creates it, never a feature's preparation. Without the
         // `bar` feature no chart stacks bars and the bar module is left out

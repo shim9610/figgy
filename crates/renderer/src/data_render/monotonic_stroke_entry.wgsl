@@ -79,16 +79,19 @@ fn mono_reach_slots(column_px: f32) -> u32 {
     return u32(ceil(mono_reach_px() / max(column_px, 1.0e-3)));
 }
 
-/// Point row `row` in NDC, and whether it is a drawn sample.
+/// Point row `row` in NDC, whether it is a drawn sample, and its stored
+/// `(x, y)` pairs, which tell a repeated point from its neighbour exactly.
 struct MonoPoint {
     ndc: vec2<f32>,
     ok: bool,
+    raw: vec4<f32>,
 };
 
 fn mono_point(tf: Transform, lanes_x: u32, lanes_y: u32, row: u32) -> MonoPoint {
     let x = mono_row(highlight_base(HIGHLIGHT_BASE_X), lanes_x, row);
     let y = mono_row(highlight_base(HIGHLIGHT_BASE_Y), lanes_y, row);
     var out: MonoPoint;
+    out.raw = vec4<f32>(x, y);
     out.ok = sample_valid(tf, x, y);
     out.ndc = select(vec2<f32>(0.0), data_to_ndc(tf, x, y), out.ok);
     return out;
@@ -106,7 +109,13 @@ fn mono_goes_on(lanes_x: u32, row: u32) -> bool {
 fn mono_clip(a: vec2<f32>, b: vec2<f32>) -> mat2x2<f32> {
     let pad = abs(transform.pixel_to_ndc) * (max(style.line_width_px, 1.0) + 2.0);
     let c = clip_solid_segment(a, b, pad);
-    return mat2x2<f32>(c[0] / transform.pixel_to_ndc, c[1] / transform.pixel_to_ndc);
+    let a_px = c[0] / transform.pixel_to_ndc;
+    // Two equal ends stay equal after the division, as the precise
+    // stroke's do (#63): a GPU may divide the same coordinate twice to
+    // values an ulp apart, and the piece would get a length and a
+    // direction from rounding, its square cap turned at random.
+    let b_px = select(c[1] / transform.pixel_to_ndc, a_px, all(c[0] == c[1]));
+    return mat2x2<f32>(a_px, b_px);
 }
 
 /// The first point after slot `slot` when the slot is empty and carries the
@@ -390,7 +399,14 @@ fn fs_monotonic_stroke(in: MonotonicStrokeIn) -> @location(0) vec4<f32> {
         let read = min(row, rows.y);
         let next = mono_point(tf, lanes_x, lanes_y, read);
         let s = mono_clip(prev.ndc, next.ndc);
-        let drawn = in_rows && prev.ok && prev_on && next.ok;
+        // A repeated point (an empty slot, or a slot with fewer points
+        // than rows) is no piece, as a zero-length segment draws nothing
+        // in the precise stroke. Its stored pairs are compared, not its
+        // NDC: a GPU may evaluate the same transform at two call sites to
+        // values an ulp apart (fused or not), and the piece would get a
+        // direction from rounding (#999).
+        let repeated = all(prev.raw == next.raw);
+        let drawn = in_rows && prev.ok && prev_on && next.ok && !repeated;
         best = mono_take(best, mono_piece_coverage(p, s[0], s[1], drawn, samples));
         if (in_rows) {
             prev = next;

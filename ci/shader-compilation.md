@@ -6234,3 +6234,26 @@ the forced Apple path, "one" a 1-sample host:
   pool the same way. A GPU allocates nothing more.
 - Chromium (Tint) compiles the module plain and wrapped for Apple; the
   derivative stays in uniform control flow.
+
+### Repeated points (#999, follow-up)
+
+The stroke no longer makes a piece of two equal points, and keeps a clipped
+piece's equal ends equal after the division to pixels. On RTX 4070 Ti and
+Apple M4 the same coordinate divided at two places landed an ulp apart, so
+a repeated point became a tiny piece with a random direction and its
+square cap turned (wide strokes up to 3 px past their edge, small dots on
+thin ones). Lavapipe, 4x host, 1.5 px, median of 3 processes:
+
+| | Before | After |
+|---|---:|---:|
+| WGSL compiled | 47,951 B | 48,909 B |
+| Render pipelines | 2 (37.7 ms) | 2 (42.8 ms) |
+| First frame | 226.6 ms | 228.0 ms |
+| Pan/zoom frame, median | 39.9 ms | 40.0 ms |
+| Pan/zoom frame, largest | 90.3 ms | 94.6 ms |
+| Peak process memory | 224.4 MB | 225.2 MB |
+
+Within the spread of the runs (pipelines 33.4 to 50.4 ms, largest frame
+85.0 to 106.5 ms over all six). The basic preparation group now also
+creates the stroke's pipeline, so a host that prepares or records that
+group covers a monotonic chart's first frame as before this PR.

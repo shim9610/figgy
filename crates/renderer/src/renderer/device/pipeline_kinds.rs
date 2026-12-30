@@ -1774,6 +1774,20 @@ impl PreciseLayouts<'_> {
         kind.compiled() && (!kind.needs_label_engine() || self.label_pipelines.is_some())
     }
 
+    /// The layouts [`create_highlight_pipeline`] takes, for the monotonic
+    /// entries only (#999): they bind the transform and the highlight
+    /// group, which the function makes itself, and read no other slot.
+    #[cfg(feature = "monotonic")]
+    pub(super) fn monotonic_highlight(&self) -> [&wgpu::BindGroupLayout; 5] {
+        [
+            self.transform_bgl,
+            self.per_point_style_map_bgl,
+            self.point_value_map_bgl,
+            self.transform_bgl,
+            self.transform_bgl,
+        ]
+    }
+
     /// The four layouts of a ternary entry ([`create_ternary_pipeline`]).
     pub(super) fn ternary(&self) -> [&wgpu::BindGroupLayout; 4] {
         [

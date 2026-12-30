@@ -4014,6 +4014,15 @@ by the reach.
   fragment writes the mean of its samples, so the resolve is the samples'
   own mean: the precise stroke blended by its largest piece instead of
   once per piece.
+- **Repeated points.** A slot with fewer points than rows, and an empty
+  slot, repeat a point. Two rows with equal stored pairs make no piece
+  (as a zero-length segment draws nothing in the precise stroke), and a
+  clipped piece whose two ends are equal keeps them equal after the
+  division to pixels (#63). Both are decided before any rounding: a GPU
+  that evaluates the same transform or division at two places may land an
+  ulp apart, and the piece would get a direction from rounding, its
+  square cap turned at random (RTX and M4 drew wide strokes up to 3 px
+  past their edge, #999).
 - **Carried slots.** An empty slot repeats the last point while the line
   runs across it; the first point past a carried run beyond the reach is
   found by a fixed 32-step lower bound (`mono_point_after_run`) and passed
