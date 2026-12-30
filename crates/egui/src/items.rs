@@ -815,6 +815,10 @@ pub struct BoxPlot<'a> {
     q3: Column<'a>,
     upper_whisker: Column<'a>,
     mean: Option<Column<'a>>,
+    /// The violin drawn behind the boxes.
+    violin: Option<Violin<'a>>,
+    /// The raw points beside the boxes: positions and values.
+    points: Option<(Column<'a>, Column<'a>)>,
     pub(crate) categories: Option<Vec<String>>,
     color: Option<egui::Color32>,
     revision: u64,
@@ -849,10 +853,41 @@ impl<'a> BoxPlot<'a> {
             q3: lend(q3),
             upper_whisker: lend(upper_whisker),
             mean: None,
+            violin: None,
+            points: None,
             categories: None,
             color: None,
             revision: 0,
         }
+    }
+
+    /// A violin behind each box, from the host's density curves
+    /// ([`Violin`]). The boxes narrow to the violin's box width; its
+    /// look (fill, outline, pattern) is the series' `configure`
+    /// (`BoxSeries::violin`'s style).
+    pub fn violin(mut self, violin: Violin<'a>) -> Self {
+        self.violin = Some(violin);
+        self
+    }
+
+    /// The raw points beside the boxes, jittered across each box's slot
+    /// by the renderer (the same on every draw, pick and export): point
+    /// `i` belongs to the box at `positions[i]` (`0`, `1`, … as the boxes
+    /// are numbered) and has the value `values[i]`. With a one-sided
+    /// violin this draws a raincloud. Their look (size, shape, jitter,
+    /// offset) is the series' `configure` (`BoxSeries::points`'s
+    /// style). A pick of a point reports [`DataIndex::Point`] with its row
+    /// in these columns; with raw points a hover or click selects the
+    /// nearest point, also over a box (the renderer's rule).
+    ///
+    /// [`DataIndex::Point`]: crate::DataIndex::Point
+    pub fn points<P, V>(mut self, positions: P, values: V) -> Self
+    where
+        P: Into<PlotColumn<'a>>,
+        V: Into<PlotColumn<'a>>,
+    {
+        self.points = Some((lend(positions), lend(values)));
+        self
     }
 
     /// The host's mean of each box, drawn as a marker.
@@ -901,6 +936,105 @@ impl<'a> BoxPlot<'a> {
 
     pub(crate) fn len(&self) -> usize {
         self.median.len()
+    }
+}
+
+/// The violin of a [`BoxPlot`]: one body per box, drawn from the host's
+/// density curves. The host evaluates its density (a KDE on its own grid);
+/// the plot draws the curve it is given and estimates nothing.
+///
+/// ```no_run
+/// # fn show<'a>(plot_ui: &mut egui_figure::PlotUi<'a>, lo: &'a [f64], q1: &'a [f64],
+/// #     med: &'a [f64], q3: &'a [f64], hi: &'a [f64], grid: &'a [f64], offsets: &'a [f64],
+/// #     density: &'a [f64]) {
+/// use egui_figure::{BoxPlot, Violin, ViolinCurve};
+///
+/// // `grid[offsets[i]..offsets[i + 1]]` are box i's positions on the value
+/// // axis, ascending; `density` the host's density at each of them.
+/// plot_ui.box_plot(
+///     BoxPlot::new("dose", lo, q1, med, q3, hi)
+///         .violin(Violin::symmetric(ViolinCurve::new(grid, offsets, density))),
+/// );
+/// # }
+/// ```
+pub struct Violin<'a> {
+    body: ViolinBody<'a>,
+    box_width: Option<f32>,
+}
+
+enum ViolinBody<'a> {
+    Symmetric(ViolinCurve<'a>),
+    Split {
+        low: Option<ViolinCurve<'a>>,
+        high: Option<ViolinCurve<'a>>,
+    },
+}
+
+impl<'a> Violin<'a> {
+    /// One curve per box, mirrored on both sides.
+    pub fn symmetric(curve: ViolinCurve<'a>) -> Self {
+        Self {
+            body: ViolinBody::Symmetric(curve),
+            box_width: None,
+        }
+    }
+
+    /// A curve per side: `low` below (left of) each box's position, `high`
+    /// above it, as for comparing two groups. One side may be `None`: a
+    /// half violin.
+    pub fn split(low: Option<ViolinCurve<'a>>, high: Option<ViolinCurve<'a>>) -> Self {
+        Self {
+            body: ViolinBody::Split { low, high },
+            box_width: None,
+        }
+    }
+
+    /// The share of the slot the box keeps, `0..=1` (default a quarter);
+    /// 0 hides the box.
+    pub fn box_width(mut self, share: f32) -> Self {
+        self.box_width = Some(share);
+        self
+    }
+
+    /// The halves present, with the role index each uploads under.
+    fn halves(&self) -> impl Iterator<Item = (u8, &ViolinCurve<'a>)> {
+        let (first, second) = match &self.body {
+            ViolinBody::Symmetric(curve) => (Some(curve), None),
+            ViolinBody::Split { low, high } => (low.as_ref(), high.as_ref()),
+        };
+        first
+            .map(|curve| (0, curve))
+            .into_iter()
+            .chain(second.map(|curve| (1, curve)))
+    }
+}
+
+/// One density curve of a [`Violin`], as a ragged column: box `i`'s
+/// positions along the value axis are `values[offsets[i]..offsets[i + 1]]`,
+/// ascending, and `density[j]` is the host's density at `values[j]`,
+/// drawn as the half width. `offsets` starts at 0, never decreases and ends
+/// at the number of values. The widest point of the curve fills the half
+/// slot (the density column's maximum, a statistic the upload keeps).
+pub struct ViolinCurve<'a> {
+    values: Column<'a>,
+    offsets: Column<'a>,
+    density: Column<'a>,
+}
+
+impl<'a> ViolinCurve<'a> {
+    /// The curve of `values` grouped by `offsets`, with `density` at each
+    /// value.
+    pub fn new<V, O, D>(values: V, offsets: O, density: D) -> Self
+    where
+        V: Into<PlotColumn<'a>>,
+        O: Into<PlotColumn<'a>>,
+        D: Into<PlotColumn<'a>>,
+    {
+        Self {
+            values: lend(values),
+            offsets: lend(offsets),
+            density: lend(density),
+        }
     }
 }
 
@@ -1216,14 +1350,26 @@ impl<'a> RadarPolygon<'a> {
 pub(crate) enum Upload<'s> {
     Column(&'s dyn ColumnSource),
     Record(&'s renderer::RecordSource<'s>),
+    /// A ragged column: a violin's curve, one group per category.
+    Ragged(&'s renderer::RaggedSource<'s>),
 }
 
 impl Upload<'_> {
-    /// The rows the upload holds.
+    /// The rows the upload holds (a ragged column's values).
     pub(crate) fn len(&self) -> usize {
         match self {
             Self::Column(source) => source.len(),
             Self::Record(record) => record.fields.first().map_or(0, |(_, field)| field.len()),
+            Self::Ragged(ragged) => ragged.values.len(),
+        }
+    }
+
+    /// What the upload stores in the pool.
+    pub(crate) fn stored(&self) -> crate::slot::Stored {
+        match self {
+            Self::Column(_) => crate::slot::Stored::Column,
+            Self::Record(_) => crate::slot::Stored::Record,
+            Self::Ragged(_) => crate::slot::Stored::Ragged,
         }
     }
 }
@@ -1276,6 +1422,39 @@ pub(crate) fn shown_value(value: f64) -> String {
         text.trim_end_matches('0').trim_end_matches('.').to_owned()
     } else {
         text
+    }
+}
+
+#[cfg(test)]
+mod violin_readout_tests {
+    use super::{BoxPlot, Item};
+    use crate::DataIndex;
+
+    #[test]
+    fn a_raw_point_reads_its_box_and_value_and_a_half_its_side() {
+        let (lo, q1, med, q3, hi) = ([1.0, 2.0], [2.0, 3.0], [3.0, 4.0], [4.0, 5.0], [5.0, 6.0]);
+        let (positions, values) = ([0.0, 1.0, 1.0], [2.5, 3.5, 7.25]);
+        let item = Item::BoxPlot(
+            BoxPlot::new("b", &lo, &q1, &med, &q3, &hi)
+                .categories(["ctrl", "dose"])
+                .points(&positions, &values),
+        );
+        let point = DataIndex::Point {
+            series_id: "item0".into(),
+            index: 2,
+        };
+        assert_eq!(
+            item.readout(&point, false).as_deref(),
+            Some("dose\nvalue = 7.25")
+        );
+        let half = DataIndex::ViolinHalf {
+            series_id: "item0".into(),
+            index: 1,
+            high: true,
+        };
+        let text = item.readout(&half, false).expect("readout");
+        assert!(text.starts_with("high half\ndose\n"), "{text}");
+        assert!(text.contains("median = 4"), "{text}");
     }
 }
 
@@ -1349,11 +1528,35 @@ impl<'a> Item<'a> {
                     at(&item.y, *y)?
                 ))
             }
+            // A raw point: its box and its value, from the points' columns.
+            (
+                Self::BoxPlot(BoxPlot {
+                    points: Some((positions, values)),
+                    categories,
+                    ..
+                }),
+                DataIndex::Point { index, .. },
+            ) => {
+                let position = positions.value(*index)?;
+                let value = at(values, *index)?;
+                let category = (position >= 0.0 && position.fract() == 0.0)
+                    .then(|| categories.as_ref()?.get(position as usize))
+                    .flatten();
+                Some(match category {
+                    Some(category) => format!("{category}\nvalue = {value}"),
+                    None => format!("box = {}\nvalue = {value}", shown_value(position)),
+                })
+            }
             (
                 Self::BoxPlot(item),
-                DataIndex::Point { index, .. } | DataIndex::Bin { index, .. },
+                datum @ (DataIndex::Point { index, .. }
+                | DataIndex::Bin { index, .. }
+                | DataIndex::ViolinHalf { index, .. }),
             ) => {
                 let mut text = String::new();
+                if let DataIndex::ViolinHalf { high, .. } = datum {
+                    text.push_str(if *high { "high half\n" } else { "low half\n" });
+                }
                 if let Some(category) = item.categories.as_ref().and_then(|names| names.get(*index))
                 {
                     text.push_str(category);
@@ -1469,6 +1672,16 @@ impl<'a> Item<'a> {
         }
     }
 
+    /// The data revision the item's series reads a scale from (a violin's
+    /// density maximum), so a new revision writes the series again; `None`
+    /// for an item whose series reads none.
+    pub(crate) fn scale_revision(&self) -> Option<u64> {
+        match self {
+            Self::BoxPlot(boxes) if boxes.violin.is_some() => Some(boxes.revision),
+            _ => None,
+        }
+    }
+
     /// Visits each upload of the item with its role.
     pub(crate) fn for_each_upload(&self, mut visit: impl FnMut(Role, Upload<'_>)) {
         let mut column = |role, source: &dyn ColumnSource| visit(role, Upload::Column(source));
@@ -1561,6 +1774,20 @@ impl<'a> Item<'a> {
                     fields,
                 };
                 visit(Role::Record, Upload::Record(&record));
+                if let Some(violin) = &boxes.violin {
+                    for (half, curve) in violin.halves() {
+                        let ragged = renderer::RaggedSource {
+                            values: curve.values.as_ref(),
+                            offsets: curve.offsets.as_ref(),
+                        };
+                        visit(Role::Curve(half), Upload::Ragged(&ragged));
+                        visit(Role::Density(half), Upload::Column(curve.density.as_ref()));
+                    }
+                }
+                if let Some((positions, values)) = &boxes.points {
+                    visit(Role::PointPositions, Upload::Column(positions.as_ref()));
+                    visit(Role::PointValues, Upload::Column(values.as_ref()));
+                }
             }
         }
     }
@@ -1609,6 +1836,22 @@ impl<'a> Item<'a> {
                 boxes.color.hash(hasher);
                 boxes.categories.hash(hasher);
                 boxes.mean.is_some().hash(hasher);
+                boxes
+                    .violin
+                    .as_ref()
+                    .map(|violin| {
+                        let halves: [bool; 2] = match &violin.body {
+                            ViolinBody::Symmetric(_) => [true, false],
+                            ViolinBody::Split { low, high } => [low.is_some(), high.is_some()],
+                        };
+                        (
+                            matches!(violin.body, ViolinBody::Symmetric(_)),
+                            halves,
+                            violin.box_width.map(f32::to_bits),
+                        )
+                    })
+                    .hash(hasher);
+                boxes.points.is_some().hash(hasher);
             }
             Self::Candles(candles) => {
                 6_u8.hash(hasher);
@@ -1660,6 +1903,7 @@ impl<'a> Item<'a> {
         index: usize,
         pixels_per_point: f32,
         id: impl Fn(Role) -> String,
+        max: impl Fn(Role) -> Option<f64>,
         out: &mut Vec<SeriesConfig>,
     ) {
         let series_id = format!("item{index}");
@@ -1714,9 +1958,52 @@ impl<'a> Item<'a> {
             )
             .label(&heatmap.name),
             Self::BoxPlot(boxes) => {
-                SeriesConfig::box_plot(series_id, id(Role::X), id(Role::Record))
+                let mut series = SeriesConfig::box_plot(series_id, id(Role::X), id(Role::Record))
                     .label(&boxes.name)
-                    .color(paint(boxes.color))
+                    .color(paint(boxes.color));
+                if let renderer::data_config::DataRenderType::BoxPlot(written) =
+                    &mut series.render_type
+                {
+                    written.violin = boxes.violin.as_ref().map(|violin| {
+                        // Each half at its density's maximum, so its widest
+                        // point fills the half slot: a display scale from
+                        // the column's statistics (1 until it has one).
+                        let half = |role: u8| {
+                            let mut half = renderer::data_config::ViolinHalf::new(
+                                id(Role::Curve(role)),
+                                id(Role::Density(role)),
+                                1.0,
+                            );
+                            if let Some(max) = max(Role::Density(role)) {
+                                half.fit_density_scale(max);
+                            }
+                            half
+                        };
+                        let body = match &violin.body {
+                            ViolinBody::Symmetric(_) => {
+                                renderer::data_config::ViolinBody::Symmetric(half(0))
+                            }
+                            ViolinBody::Split { low, high } => {
+                                renderer::data_config::ViolinBody::Split {
+                                    low: low.as_ref().map(|_| half(0)),
+                                    high: high.as_ref().map(|_| half(1)),
+                                }
+                            }
+                        };
+                        let written = renderer::data_config::Violin::new(body);
+                        match violin.box_width {
+                            Some(share) => written.with_box_width(share),
+                            None => written,
+                        }
+                    });
+                    written.points = boxes.points.as_ref().map(|_| {
+                        renderer::data_config::BoxPoints::new(
+                            id(Role::PointPositions),
+                            id(Role::PointValues),
+                        )
+                    });
+                }
+                series
             }
             Self::Candles(candles) => {
                 // A summary names its period: host candles per drawn one.
@@ -1820,6 +2107,15 @@ pub(crate) enum Role {
     Lower,
     Record,
     Z,
+    /// A violin half's curve (ragged): `0` the symmetric or low half, `1`
+    /// the high half.
+    Curve(u8),
+    /// A violin half's density, as [`Self::Curve`].
+    Density(u8),
+    /// A box plot's raw points: each point's category position.
+    PointPositions,
+    /// A box plot's raw points: each point's value.
+    PointValues,
 }
 
 impl std::fmt::Display for Role {
@@ -1836,6 +2132,10 @@ impl std::fmt::Display for Role {
             Self::Lower => f.write_str("lower"),
             Self::Record => f.write_str("record"),
             Self::Z => f.write_str("z"),
+            Self::Curve(half) => write!(f, "curve{half}"),
+            Self::Density(half) => write!(f, "density{half}"),
+            Self::PointPositions => f.write_str("points_x"),
+            Self::PointValues => f.write_str("points_y"),
         }
     }
 }

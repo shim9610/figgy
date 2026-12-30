@@ -86,7 +86,7 @@ pub use export::ExportScale;
 pub use interaction::{Consumed, DragAction, InputPolicy, Interaction, Propagation, ZoomModifiers};
 pub use items::{
     Band, BarChart, BoxPlot, Candles, Heatmap, Histogram, HostColumn, IdSource, Line, LineStyle,
-    MarkerShape, PlotColumn, PlotData, Points, RadarPolygon,
+    MarkerShape, PlotColumn, PlotData, Points, RadarPolygon, Violin, ViolinCurve,
 };
 pub use limits::{Capacity, raise_data_limits};
 pub use monotonic::{MonotonicGroup, MonotonicLine, MonotonicPlot, MonotonicPlotUi};

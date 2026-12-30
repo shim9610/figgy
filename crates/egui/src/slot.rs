@@ -291,8 +291,42 @@ pub(crate) struct WidgetSlot {
 pub(crate) struct ColumnGeneration {
     pub(crate) revision: u64,
     pub(crate) len: usize,
+    /// What the id names in the pool: a column, a record or a ragged
+    /// column.
+    pub(crate) kind: Stored,
+}
+
+impl ColumnGeneration {
     /// A record of named columns (a box plot's summaries), not a column.
-    pub(crate) record: bool,
+    pub(crate) fn record(self) -> bool {
+        self.kind == Stored::Record
+    }
+}
+
+/// What an upload id names in the pool, so it is removed by the call that
+/// stored it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Stored {
+    Column,
+    /// A record of named columns (a box plot's summaries).
+    Record,
+    /// A ragged column (a violin's curve): groups of values with offsets.
+    Ragged,
+}
+
+impl Stored {
+    /// Removes `id` from the pool with the call that matches its kind.
+    pub(crate) fn remove(
+        self,
+        renderer: &mut renderer::Renderer,
+        id: &str,
+    ) -> renderer::Result<bool> {
+        match self {
+            Self::Column => renderer.remove_column(id),
+            Self::Record => renderer.remove_record(id),
+            Self::Ragged => renderer.remove_ragged(id),
+        }
+    }
 }
 
 impl WidgetSlot {
@@ -383,11 +417,7 @@ impl WidgetSlot {
             }
         }
         for (column, generation) in &self.columns {
-            let removed = if generation.record {
-                renderer.remove_record(column)
-            } else {
-                renderer.remove_column(column)
-            };
+            let removed = generation.kind.remove(renderer, column);
             if first.is_ok() {
                 first = removed.map(drop).map_err(Error::from);
             }

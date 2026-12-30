@@ -2590,9 +2590,12 @@ fn tooltip_text(
                 format!("{name} #{index}\nx = {x:.6}\ny = {y:.6}")
             }
             // A plot item's values, from the host's sources this frame.
-            (DataIndex::Point { index, .. } | DataIndex::Bin { index, .. }, None)
-                if values.is_some() =>
-            {
+            (
+                DataIndex::Point { index, .. }
+                | DataIndex::Bin { index, .. }
+                | DataIndex::ViolinHalf { index, .. },
+                None,
+            ) if values.is_some() => {
                 format!("{name} #{index}\n{}", values.as_deref().unwrap_or_default())
             }
             (DataIndex::Cell { x, y, .. }, _) if values.is_some() => {
@@ -2601,7 +2604,12 @@ fn tooltip_text(
                     values.as_deref().unwrap_or_default()
                 )
             }
-            (DataIndex::Point { index, .. } | DataIndex::Bin { index, .. }, None)
+            (
+                DataIndex::Point { index, .. }
+                | DataIndex::Bin { index, .. }
+                | DataIndex::ViolinHalf { index, .. },
+                None,
+            )
             | (DataIndex::ValueLabel { index, .. }, _) => format!("{name} #{index}"),
             (DataIndex::Cell { x, y, .. }, _) => format!("{name} [{x}, {y}]"),
             (DataIndex::Range { first, last, .. }, _) => format!("{name} #{first}..={last}"),
