@@ -1216,6 +1216,9 @@ pub(super) fn box_plot_part_slots(
 pub struct ChartStyle {
     pub(super) _charge: crate::gpu_memory::SharedCharge,
     pub(super) line_bg: wgpu::BindGroup,
+    /// The buffer `line_bg` binds: a handle, which the monotonic stroke
+    /// (#999) binds again in its own group beside the envelope.
+    pub(super) line_buf: wgpu::Buffer,
     /// The area fill's `Style` (fill colour, baseline, fill flags), only when
     /// the series' line declares a fill.
     pub(super) area_bg: Option<wgpu::BindGroup>,
@@ -1934,6 +1937,7 @@ impl Renderer {
                 GpuResourceKind::Uniform,
             ),
             line_bg: data_render::create_style_bind_group(dev, &self.style_bgl, &line_buf),
+            line_buf,
             area_bg: area_buf
                 .as_ref()
                 .map(|buf| data_render::create_style_bind_group(dev, &self.style_bgl, buf)),

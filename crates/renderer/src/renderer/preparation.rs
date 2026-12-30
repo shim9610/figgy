@@ -82,6 +82,7 @@ impl PreparationFeature {
                     | "errorbar"
                     | "errorbar_mapped"
                     | "errorbar_stem"
+                    | "monotonic_stroke"
             ),
             Self::Bars => field.starts_with("bar"),
             Self::Fields => {
@@ -157,7 +158,8 @@ impl PreparationFeature {
                 | DataRenderType::Ternary(_)
                 | DataRenderType::Parallel(_)
                 // A monotonic envelope draws through the line pipeline
-                // (#271).
+                // (#271), a solid one's stroke through the monotonic stroke
+                // (#999), which the basic group prepares too.
                 | DataRenderType::MonotonicLine(_) => Self::Basic,
                 // Drawn on the CPU and composited (#203, #234): no GPU
                 // pipeline.
@@ -689,6 +691,10 @@ impl Renderer {
                             (p.ternary.iter().all(Option::is_some)
                                 || cfg!(not(feature = "ternary")))
                                 && self.arc_pipelines.is_some()
+                                // A solid monotonic line's stroke (#999).
+                                && (p.highlight[HighlightPipeline::MonotonicStroke as usize]
+                                    .is_some()
+                                    || cfg!(not(feature = "monotonic")))
                                 && self.errorbar_extent_engine.is_some()
                                 && !self.category_stack_fit_missing()
                         }

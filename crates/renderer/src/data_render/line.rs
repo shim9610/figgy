@@ -23,6 +23,7 @@ pub(crate) const LINE_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = cr
     "data_render/common/arc_walk.wgsl",
     "data_render/common/data_pick.wgsl",
     "data_render/common/fill_pattern.wgsl",
+    "data_render/common/solid_clip.wgsl",
     "data_render/line_columnar.wgsl",
     "data_render/line_entry.wgsl",
     "data_render/parallel_columnar.wgsl",
@@ -54,6 +55,7 @@ pub(crate) const LINE_GENOMIC_SHADER_BY_SET: crate::shader_assembly::AssembledBy
     "data_render/common/arc_walk.wgsl",
     "data_render/common/data_pick.wgsl",
     "data_render/common/fill_pattern.wgsl",
+    "data_render/common/solid_clip.wgsl",
     "data_render/line_columnar.wgsl",
     "data_render/common/genomic.wgsl",
     "data_render/common/genomic_draw_binding.wgsl",
@@ -84,6 +86,7 @@ pub(crate) const LINE_EMIT_SHADER_BY_SET: crate::shader_assembly::AssembledBySet
     "data_render/common/arc_walk.wgsl",
     "data_render/common/data_pick.wgsl",
     "data_render/common/fill_pattern.wgsl",
+    "data_render/common/solid_clip.wgsl",
     "data_render/line_columnar.wgsl",
     "data_render/common/vector_emit.wgsl",
     "data_render/line_emit.wgsl",
@@ -433,6 +436,22 @@ pub struct ColumnLineLayer<'a> {
     /// `pipeline` a genomic stroke and `transform_bg` the panel's genomic
     /// group 0. `false` for every other line.
     pub genomic: bool,
+    /// A monotonic line's stroke (#999): `pipeline` is the monotonic
+    /// stroke, drawn one instance per envelope slot with the envelope read
+    /// from the pool. `None` for every other line.
+    pub monotonic: Option<MonotonicStroke>,
+}
+
+/// What a monotonic line's column stroke binds (#999): its group 1 (the
+/// line's style, the pool and the envelope's parameters, the highlight
+/// layout), the unit quad, and the envelope's slots, one instance each.
+/// The group holds handles only, so a frame and an export may keep a copy
+/// of the layer. Made by the prepare that builds the layer.
+#[derive(Clone, Debug)]
+pub struct MonotonicStroke {
+    pub bind_group: wgpu::BindGroup,
+    pub quad_vb: wgpu::Buffer,
+    pub slots: u32,
 }
 
 /// The lanes of a stroke's slots (#630); see [`ColumnLineLayer::lanes`].
@@ -548,6 +567,10 @@ fn line_point_count(l: &ColumnLineLayer<'_>) -> u32 {
 /// points, none below two points. A closed line's closing segment goes
 /// with the last one.
 pub(crate) fn line_segment_count(l: &ColumnLineLayer<'_>) -> u32 {
+    if let Some(stroke) = &l.monotonic {
+        // A monotonic stroke's instances are its envelope slots.
+        return stroke.slots;
+    }
     line_point_count(l).saturating_sub(1)
 }
 
@@ -559,6 +582,20 @@ pub(crate) fn draw_line_layer_range(
     l: &ColumnLineLayer<'_>,
     segments: std::ops::Range<u32>,
 ) {
+    if let Some(stroke) = &l.monotonic {
+        // One quad per envelope slot (`monotonic_stroke_entry.wgsl`): the
+        // envelope comes from the pool through group 1.
+        let slots = segments.start..segments.end.min(stroke.slots);
+        if slots.start >= slots.end {
+            return;
+        }
+        pass.set_pipeline(l.pipeline);
+        pass.set_bind_group(0, l.transform_bg, &[]);
+        pass.set_bind_group(1, &stroke.bind_group, &[]);
+        pass.set_vertex_buffer(0, stroke.quad_vb.slice(..));
+        pass.draw(0..4, slots);
+        return;
+    }
     let count = line_point_count(l);
     if count < 2 || segments.start >= segments.end {
         return;

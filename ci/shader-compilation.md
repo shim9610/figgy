@@ -6190,3 +6190,70 @@ four passes. The `xy-linear` and `points-linear` peaks grow by 14 and 10 MiB
 at the end of the run. Every first frame and first pick of 21b93ba2 lies
 inside the beta's range of three runs (the widest: `candles` first frame,
 beta 0.739–1.102 s, 21b93ba2 0.851 s).
+
+## The monotonic column stroke (#999)
+
+A solid monotonic line in a precise chart is drawn one quad per envelope
+column (`monotonic_stroke_entry.wgsl`, in the monotonic highlight module)
+instead of one quad per segment, so overlapping pieces are blended once.
+A monotonic chart no longer compiles the line module for its stroke; the
+monotonic highlight module grows by the stroke entry and the shared clip
+(`common/solid_clip.wgsl`, moved out of `line_columnar.wgsl`).
+
+| Module | Before | After | Change |
+|---|---:|---:|---:|
+| monotonic_highlight | 41,210 B | 63,077 B | +53.1 % |
+| monotonic_highlight (Apple) | 43,160 B | 65,370 B | +51.5 % |
+| line | 140,305 B | 140,591 B | +0.2 % |
+| tree | 131,895 B | 132,181 B | +0.2 % |
+
+The cost on lavapipe (`resident_display_tests::monotonic_stroke_cost`:
+a fresh renderer, one 800 x 500 chart of 1,000,000 samples, the first
+frame and 24 pan and zoom frames, each a full call, prepare and paint to
+the GPU's completion; median of 3 processes). "4x" is a 4x host, "four"
+the forced Apple path, "one" a 1-sample host:
+
+| | 4x 1.5 px | 4x 3 px | four 1.5 px | four 3 px | one 1.5 px |
+|---|---:|---:|---:|---:|---:|
+| WGSL compiled | 125,179 → 48,049 B | same | 134,857 → 53,185 B | same | 126,679 → 49,549 B |
+| Render pipelines | 2 → 2 | 2 → 2 | 5 → 5 | 5 → 5 | 3 → 3 |
+| Pipeline compile | 42.9 → 43.6 ms | 32.5 → 40.8 ms | 84.0 → 83.6 ms | 91.7 → 81.3 ms | 49.3 → 129.3 ms |
+| First frame | 127.7 → 207.4 ms | 112.8 → 214.3 ms | 186.7 → 303.7 ms | 190.7 → 370.8 ms | 119.7 → 179.0 ms |
+| Pan/zoom frame, median | 27.3 → 37.6 ms | 29.5 → 48.9 ms | 42.0 → 63.8 ms | 47.1 → 88.8 ms | 30.2 → 36.4 ms |
+| Pan/zoom frame, largest | 38.2 → 83.7 ms | 38.3 → 109.6 ms | 54.3 → 155.9 ms | 54.2 → 234.0 ms | 38.7 → 85.5 ms |
+| Peak process memory | 165.6 → 226.8 MB | 165.6 → 226.7 MB | 172.5 → 235.9 MB | 172.4 → 233.6 MB | 180.1 → 240.2 MB |
+
+- Frames are slower on lavapipe: each fragment evaluates every piece
+  within reach (about 21 for a 1.5 px stroke on one-pixel columns), and a
+  CPU rasterizer pays that in full. With the piece loop emptied the frames
+  return to the base's time. A GPU run (RTX, Apple) is pending; the PR
+  holds the commands.
+- The memory is lavapipe making the whole column pool resident once it is
+  bound as storage: the increase follows the pool's size (a 128 MiB pool
+  adds 128 MB), and the monotonic highlight and the data picks bind the
+  pool the same way. A GPU allocates nothing more.
+- Chromium (Tint) compiles the module plain and wrapped for Apple; the
+  derivative stays in uniform control flow.
+
+### Repeated points (#999, follow-up)
+
+The stroke no longer makes a piece of two equal points, and keeps a clipped
+piece's equal ends equal after the division to pixels. On RTX 4070 Ti and
+Apple M4 the same coordinate divided at two places landed an ulp apart, so
+a repeated point became a tiny piece with a random direction and its
+square cap turned (wide strokes up to 3 px past their edge, small dots on
+thin ones). Lavapipe, 4x host, 1.5 px, median of 3 processes:
+
+| | Before | After |
+|---|---:|---:|
+| WGSL compiled | 47,951 B | 48,909 B |
+| Render pipelines | 2 (37.7 ms) | 2 (42.8 ms) |
+| First frame | 226.6 ms | 228.0 ms |
+| Pan/zoom frame, median | 39.9 ms | 40.0 ms |
+| Pan/zoom frame, largest | 90.3 ms | 94.6 ms |
+| Peak process memory | 224.4 MB | 225.2 MB |
+
+Within the spread of the runs (pipelines 33.4 to 50.4 ms, largest frame
+85.0 to 106.5 ms over all six). The basic preparation group now also
+creates the stroke's pipeline, so a host that prepares or records that
+group covers a monotonic chart's first frame as before this PR.

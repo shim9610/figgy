@@ -77,7 +77,8 @@ To change shared shader code:
 | `cartoon/cartoon_input.wgsl` (§5.27) | the cartoon module (with `cartoon_entry.wgsl`) |
 | `vector_emit.wgsl` (§5.30) | the vector export's emit modules: marker, line, error bar, bar and field |
 | `genomic.wgsl` (§5.31) | the genomic scatter module (with `genomic_draw_binding.wgsl` and `scatter_genomic_entry.wgsl`), the genomic line module (with `genomic_draw_binding.wgsl` and `line_genomic_entry.wgsl`), the line arc module (with `genomic_draw_binding.wgsl` and `line_arc_genomic.wgsl`), the genomic range bar module (with `genomic_draw_binding.wgsl` and `range_place_genomic.wgsl`), the genomic nearest-datum pick module (with `gpu_pick/nearest_project_genomic.wgsl`) |
-| `highlight_rows.wgsl` (§5.38) | the scatter highlight module (with `scatter_highlight_input.wgsl` and `scatter_highlight_entry.wgsl`), the genomic scatter highlight module (with `scatter_highlight_input.wgsl` and `scatter_genomic_highlight_entry.wgsl`), bar (the histogram highlight entries in `bar_entry.wgsl`), the monotonic highlight module (with `monotonic_highlight_entry.wgsl`) |
+| `highlight_rows.wgsl` (§5.38) | the scatter highlight module (with `scatter_highlight_input.wgsl` and `scatter_highlight_entry.wgsl`), the genomic scatter highlight module (with `scatter_highlight_input.wgsl` and `scatter_genomic_highlight_entry.wgsl`), bar (the histogram highlight entries in `bar_entry.wgsl`), the monotonic highlight module (with `monotonic_highlight_entry.wgsl` and the monotonic stroke, `monotonic_stroke_entry.wgsl`, §5.41) |
+| `solid_clip.wgsl` (§5.41) | line, line emit, tree, the monotonic highlight module (the stroke's clip, `clip_solid_segment`) |
 | `selection_rows.wgsl` (§5.39) | bar (the category bar, box plot, range bar, range link and violin selection entries), the genomic range bar module, the ribbon modules (plain, genomic and flow) |
 | `ribbon.wgsl` (§5.36) | the ribbon module (with `ribbon_place.wgsl` and `ribbon_entry.wgsl`) and the genomic ribbon module (with `ribbon_place_genomic.wgsl` and `ribbon_entry.wgsl`) |
 
@@ -3981,3 +3982,53 @@ When shared shader code changes:
 - [ ] `cargo test -p figgy-renderer --test shader_consistency` passes.
 - [ ] `cargo test -p figgy-renderer` passes (the shader compile test in
       `src/shader_compile_tests.rs` needs a GPU adapter).
+
+### 5.41 Monotonic stroke (`monotonic_stroke_entry.wgsl`, #999)
+
+A solid monotonic line in a precise chart is drawn one quad per envelope
+slot (`vs_monotonic_stroke` / `fs_monotonic_stroke`, in the monotonic
+highlight module) instead of one quad per segment. The quad spans its
+column's x edges exactly (`mono_edge_px`, one expression for both
+neighbours), so each sample of the target belongs to one instance and is
+written once. Its y range is the span of every piece within reach, widened
+by the reach.
+
+- **Input.** Group 1 is the highlight layout (§5.38): the line's style at
+  binding 0, the pool at 1, `HighlightRowsGpu` at 2 with the bases of
+  `MonotonicHighlightScalars::bases` (x, y, the aligned range start,
+  `x_per_pixel`, margin) and `counts = (slots, target sample count, 0, 0)`.
+  The upload layout is the module doc's: 8 rows a slot, point `k` at row
+  `8s + 2k`, its marker (continue or break) at `8s + 2k + 1`.
+- **Coverage.** For each piece within reach (`mono_reach_slots`: the
+  slots whose points can come within the precise quad's corner reach), the
+  fragment computes what the precise stroke computes for that piece: the
+  square-capped rectangle's signed distance (`line_stroke_distance`),
+  `fwidth` of it, and the smoothstep. `fwidth` is taken for every piece in
+  uniform control flow (the loop's length comes from uniforms only, pieces
+  not drawn are masked after it), so it reads the same 2x2 values as the
+  precise stroke's quad. Each sample keeps the largest coverage of the
+  pieces whose quads hold it (`mono_samples`, `mono_take`): in a 4x target
+  the fragment's covered samples (`sample_mask`) at the standard offsets,
+  in pass `k` of the four 1-sample passes (§ four passes, read from the
+  fragment depth) sample `k`, in a 1-sample target the centre. The
+  fragment writes the mean of its samples, so the resolve is the samples'
+  own mean: the precise stroke blended by its largest piece instead of
+  once per piece.
+- **Repeated points.** A slot with fewer points than rows, and an empty
+  slot, repeat a point. Two rows with equal stored pairs make no piece
+  (as a zero-length segment draws nothing in the precise stroke), and a
+  clipped piece whose two ends are equal keeps them equal after the
+  division to pixels (#63). Both are decided before any rounding: a GPU
+  that evaluates the same transform or division at two places may land an
+  ulp apart, and the piece would get a direction from rounding, its
+  square cap turned at random (RTX and M4 drew wide strokes up to 3 px
+  past their edge, #999).
+- **Carried slots.** An empty slot repeats the last point while the line
+  runs across it; the first point past a carried run beyond the reach is
+  found by a fixed 32-step lower bound (`mono_point_after_run`) and passed
+  flat.
+- **Fallback.** Dashed lines (the dash phase runs along the whole line)
+  and styled charts keep the per-segment stroke
+  (`monotonic_column_stroke`).
+- **Cost.** Per fragment, one pass over the pieces of `2R + 1` slots
+  (about 21 at 1.5 px on one-pixel columns); see `ci/shader-compilation.md`.

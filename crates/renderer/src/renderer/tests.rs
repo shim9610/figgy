@@ -18685,6 +18685,36 @@ fn a_basic_preparation_creates_the_stacked_fit_reduction_a_chart_needs() {
     assert_eq!((fitted.left_y.min, fitted.left_y.max), (0.0, 101.0));
 }
 
+/// The basic preparation job creates a solid monotonic line's stroke
+/// (#999): before it, a monotonic line drew through the precise line,
+/// which that group prepares, so a host that prepares (or records for a
+/// DXIL pack) the basic group still covers its first monotonic frame.
+#[cfg(feature = "monotonic")]
+#[test]
+fn a_basic_preparation_creates_the_monotonic_stroke() {
+    use crate::renderer::device::HighlightPipeline;
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    let stroke = HighlightPipeline::MonotonicStroke as usize;
+    assert!(renderer.pipelines.highlight[stroke].is_none());
+    assert!(!renderer.preparation_ready(crate::PreparationFeature::Basic));
+    while let Some(job) = renderer.begin_preparation(crate::PreparationFeature::Basic) {
+        let prepared = job.compile_blocking(&mut |_| {}).unwrap();
+        renderer.install_preparation(prepared).unwrap();
+    }
+    assert!(renderer.pipelines.highlight[stroke].is_some());
+    // Only the stroke: the other highlight entries are never prewarmed.
+    let others = renderer
+        .pipelines
+        .highlight
+        .iter()
+        .enumerate()
+        .filter(|(i, p)| *i != stroke && p.is_some())
+        .count();
+    assert_eq!(others, 0);
+}
+
 /// The stacked fit's reduction (#466) is created lazily by the first fit
 /// of a stacked group and never by a draw or a pick; a fit requests no
 /// draw or pick pipeline; percent stacks and grouped bars dispatch nothing

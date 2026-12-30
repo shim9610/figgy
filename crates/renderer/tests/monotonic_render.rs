@@ -184,6 +184,105 @@ fn assert_within_one_pixel(a: &RasterImage, b: &RasterImage, what: &str) {
     );
 }
 
+/// A monotonic stroke against the full draw of the same samples (#999).
+/// The stroke gives each pixel the coverage of the piece that covers it
+/// most, where the full draw blends every piece over it and darkens the
+/// pixels where pieces overlap: the two paint the same pixels within one
+/// pixel, and the stroke never paints more than the full draw. The one
+/// allowance is a sample on the edge of a piece's quad, which the
+/// rasteriser's fixed point may count for one draw and not the other (a
+/// quarter of the piece's coverage), in a few pixels at most.
+/// With `FIGGY_TEST_MONO_REPORT` set, prints how the stroke differs from
+/// the full draw (#999): the pixels it paints darker and lighter by size,
+/// and each painted pixel further than one pixel from the other image's
+/// ink, with both values. With `FIGGY_TEST_MONO_DUMP` set to a folder, also
+/// writes both images there as PNG. For runs on GPUs the cloud container
+/// does not have; it changes no result.
+fn report_stroke_against_full(full: &RasterImage, stroke: &RasterImage, what: &str) {
+    if std::env::var_os("FIGGY_TEST_MONO_REPORT").is_none() {
+        return;
+    }
+    let bucket = |e: i32| match e {
+        2..=4 => 0,
+        5..=16 => 1,
+        17..=32 => 2,
+        33..=64 => 3,
+        _ => 4,
+    };
+    let (mut darker, mut lighter, mut inked) = ([0usize; 5], [0usize; 5], 0usize);
+    for (f, m) in full.rgba.chunks_exact(4).zip(stroke.rgba.chunks_exact(4)) {
+        inked += usize::from(f[3] > 0);
+        let e = i32::from(m[3]) - i32::from(f[3]);
+        if e > 1 {
+            darker[bucket(e)] += 1;
+        } else if e < -1 {
+            lighter[bucket(-e)] += 1;
+        }
+    }
+    eprintln!(
+        "MONO_REPORT {what}: painted {inked}; darker by 2-4/5-16/17-32/33-64/65+ levels \
+         {darker:?}; lighter {lighter:?}"
+    );
+    let alpha =
+        |img: &RasterImage, x: u32, y: u32| img.rgba[((y * img.width + x) * 4 + 3) as usize];
+    let near = |img: &RasterImage, x: u32, y: u32| {
+        (x.saturating_sub(1)..=(x + 1).min(img.width - 1)).any(|xx| {
+            (y.saturating_sub(1)..=(y + 1).min(img.height - 1)).any(|yy| painted(img, xx, yy))
+        })
+    };
+    let mut shown = 0;
+    for y in 0..full.height {
+        for x in 0..full.width {
+            for (name, a, b) in [("full", full, stroke), ("stroke", stroke, full)] {
+                if painted(a, x, y) && !near(b, x, y) && shown < 40 {
+                    shown += 1;
+                    eprintln!(
+                        "MONO_REPORT {what}: only the {name} paints near ({x}, {y}): full {} stroke {}",
+                        alpha(full, x, y),
+                        alpha(stroke, x, y)
+                    );
+                }
+            }
+        }
+    }
+    if let Some(dir) = std::env::var_os("FIGGY_TEST_MONO_DUMP") {
+        let dir = std::path::PathBuf::from(dir);
+        let tag: String = what
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        full.save_png(dir.join(format!("{tag}_full.png")))
+            .expect("dump full");
+        stroke
+            .save_png(dir.join(format!("{tag}_stroke.png")))
+            .expect("dump stroke");
+    }
+}
+
+fn assert_stroke_within_full(full: &RasterImage, stroke: &RasterImage, what: &str) {
+    report_stroke_against_full(full, stroke, what);
+    assert_within_one_pixel(full, stroke, what);
+    let mut painted = 0usize;
+    let mut darker = 0usize;
+    let mut most = 0i32;
+    for (f, m) in full.rgba.chunks_exact(4).zip(stroke.rgba.chunks_exact(4)) {
+        painted += usize::from(f[3] > 0);
+        let excess = i32::from(m[3]) - i32::from(f[3]);
+        if excess > 1 {
+            darker += 1;
+            most = most.max(excess);
+        }
+    }
+    assert!(
+        most <= 64,
+        "{what}: a pixel {most} levels darker than the full draw"
+    );
+    assert!(
+        darker * 1_000 <= painted,
+        "{what}: {darker} of {painted} painted pixels darker than the full draw"
+    );
+}
+
 /// A renderer with two charts on one config: the monotonic series `m` of
 /// group `g` (channel 0), and the same samples as a line through host
 /// columns `x` / `y`.
@@ -335,15 +434,171 @@ impl Pair {
 // ---------------------------------------------------------------------------
 
 /// A view of at most 4 samples per pixel column keeps every sample: the
-/// image is the full draw's, byte for byte, at 1x and 2x.
+/// image is the full draw's at 1x and 2x, except where pieces overlap,
+/// which the stroke blends once (`assert_stroke_within_full`).
 #[test]
-fn a_sparse_view_draws_exactly_the_full_line() {
+fn a_sparse_view_draws_the_full_line() {
     let values = signal_values(0..1_500);
     let config = bare_config(600, 300, (0.0, 1_499.0), (-1.6, 1.6));
     let mut p = pair(config, &values, 0.0, 1.0, 1.0);
     for scale in [1.0, 2.0] {
         let (full, monotonic) = p.images(scale, &values, 0.0, 1.0);
-        assert_identical(&full, &monotonic, &format!("sparse at {scale}x"));
+        assert_stroke_within_full(&full, &monotonic, &format!("sparse at {scale}x"));
+    }
+}
+
+/// Away from its joints a stroke's piece is the full draw's (#999): the
+/// same coverage, the same derivative and the same samples. A fragment
+/// writes one value to the samples it covers where the full draw writes
+/// each sample's own, so the resolve may round one level apart, and a
+/// sample on a quad's edge may fall either way (`assert_stroke_within_full`)
+/// in a few pixels. Long pieces at 1x and 2x, a hairline and a wide
+/// stroke, differ by more only near the points where two pieces meet.
+#[test]
+fn pieces_away_from_their_joints_draw_the_full_line() {
+    let values: Vec<f64> = (0..13)
+        .map(|i| [0.9, -1.1, 0.4, -0.3, 1.2, 1.0, -1.4][i % 7])
+        .collect();
+    let config = bare_config(600, 300, (0.0, 1_200.0), (-1.6, 1.6));
+    let area = config.data_area().expect("area").0;
+    for width in [1.0f32, 4.0] {
+        let mut p = pair(config.clone(), &values, 0.0, 100.0, width);
+        for scale in [1.0f32, 2.0] {
+            let (full, monotonic) = p.images(scale, &values, 0.0, 100.0);
+            let what = format!("w{width} at {scale}x");
+            assert_stroke_within_full(&full, &monotonic, &what);
+            let joints: Vec<(f32, f32)> = values
+                .iter()
+                .enumerate()
+                .map(|(i, &v)| {
+                    let x = area.x as f32 + i as f32 / 12.0 * area.width as f32;
+                    let y = area.y as f32 + (1.6 - v as f32) / 3.2 * area.height as f32;
+                    (x * scale, y * scale)
+                })
+                .collect();
+            let near = (width * 1.5 + 4.0) * scale;
+            let mut differing = 0;
+            let mut away = 0;
+            for y in 0..full.height {
+                for x in 0..full.width {
+                    let at = ((y * full.width + x) * 4) as usize;
+                    let apart = full.rgba[at..at + 4]
+                        .iter()
+                        .zip(&monotonic.rgba[at..at + 4])
+                        .map(|(f, m)| f.abs_diff(*m))
+                        .max()
+                        .unwrap_or(0);
+                    if apart <= 1 {
+                        continue;
+                    }
+                    differing += 1;
+                    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                    if !joints
+                        .iter()
+                        .any(|&(jx, jy)| (px - jx).hypot(py - jy) <= near)
+                    {
+                        away += 1;
+                    }
+                }
+            }
+            assert!(differing > 0, "{what}: the joints blend once");
+            assert!(
+                away <= 8 * scale as usize,
+                "{what}: {away} pixels differ away from every joint"
+            );
+        }
+    }
+}
+
+/// A steep flank is drawn as wide as the style says (#999). Envelope
+/// columns hold short pieces next to each other, and the full draw blended
+/// their overlapping edges once per piece: a 1.5 px line read 2.1 px wide
+/// at 1x and 1.9 at 2x, with a knot at every column. Each row across a
+/// flank now holds the stroke's width of ink, within the antialiasing's
+/// sub-pixel phase.
+#[test]
+fn steep_flanks_draw_the_stroke_width() {
+    let n = 1_000_000;
+    let width = 1.5f32;
+    let values: Vec<f64> = (0..n)
+        .map(|i| 0.155 * (i as f64 / n as f64 * 6.0 * std::f64::consts::TAU).sin())
+        .collect();
+    let config = bare_config(800, 500, (0.0, (n - 1) as f64), (-0.2, 0.2));
+    let area = config.data_area().expect("area").0;
+    // An opaque and a translucent stroke: the translucent one's ink is
+    // its opacity times the width.
+    for opacity in [1.0f32, 0.5] {
+        let mut r = renderer();
+        let id = r
+            .register_monotonic_chart(
+                config.clone(),
+                vec![
+                    SeriesConfig::monotonic_line("m", "g", 0)
+                        .color(Color { a: opacity, ..BLUE })
+                        .width(width),
+                ],
+            )
+            .expect("chart");
+        set(&mut r, id, &values, 0.0, 1.0);
+        for scale in [1.0f32, 2.0] {
+            let monotonic = if scale == 1.0 {
+                export(&mut r, id, scale).expect("export")
+            } else {
+                lent(&values, |groups| export_with(&mut r, id, scale, groups))
+            };
+            let s = scale as u32;
+            // The first falling zero crossing, at a twelfth of the plot:
+            // the flank's middle third of the plot height, 12 px each side.
+            let centre = (area.x as f32 + area.width as f32 / 12.0) * scale;
+            let (x0, x1) = (
+                (centre - 12.0 * scale) as u32,
+                (centre + 12.0 * scale) as u32,
+            );
+            let (y0, y1) = (
+                (area.y + area.height / 3) * s,
+                (area.y + area.height * 2 / 3) * s,
+            );
+            let rows: Vec<f32> = (y0..y1)
+                .map(|y| {
+                    (x0..x1)
+                        .map(|x| {
+                            f32::from(monotonic.rgba[((y * monotonic.width + x) * 4 + 3) as usize])
+                        })
+                        .sum::<f32>()
+                        / 255.0
+                        / scale
+                        / opacity
+                })
+                .collect();
+            if std::env::var_os("FIGGY_TEST_MONO_REPORT").is_some() {
+                for (i, ink) in rows.iter().enumerate() {
+                    if *ink > width + 0.2 || *ink < width - 0.2 {
+                        eprintln!(
+                            "MONO_REPORT flank opacity {opacity} at {scale}x: row {} holds {ink:.3} px",
+                            y0 + i as u32
+                        );
+                    }
+                }
+                if let Some(dir) = std::env::var_os("FIGGY_TEST_MONO_DUMP") {
+                    monotonic
+                        .save_png(std::path::PathBuf::from(dir).join(format!(
+                            "flank_{}_{}x.png",
+                            (opacity * 100.0) as u32,
+                            s
+                        )))
+                        .expect("dump flank");
+                }
+            }
+            let mean = rows.iter().sum::<f32>() / rows.len() as f32;
+            let (least, most) = rows
+                .iter()
+                .fold((f32::MAX, 0.0f32), |(l, m), &r| (l.min(r), m.max(r)));
+            assert!(
+                (mean - width).abs() <= 0.1 && least >= width - 0.25 && most <= width + 0.3,
+                "opacity {opacity} at {scale}x: the flank's rows hold {least:.2}..{most:.2} px \
+                 of ink (mean {mean:.2}), the stroke is {width} px"
+            );
+        }
     }
 }
 
@@ -380,7 +635,7 @@ fn a_mixed_view_paints_within_one_pixel_of_the_full_line() {
 
 /// Zooming in turns a dense view sparse and zooming out turns it dense
 /// again; each range change is a full call, and each image is the full
-/// draw's (identical when sparse).
+/// draw's (the full draw's but for overlaps when sparse).
 #[test]
 fn zooming_switches_between_dense_and_sparse() {
     let values = signal_values(0..100_000);
@@ -403,7 +658,7 @@ fn zooming_switches_between_dense_and_sparse() {
         p.set_x_range(min, max, &values);
         let (full, monotonic) = p.images(1.0, &values, 0.0, 1.0);
         if sparse {
-            assert_identical(&full, &monotonic, &format!("zoom {min}..{max}"));
+            assert_stroke_within_full(&full, &monotonic, &format!("zoom {min}..{max}"));
         } else {
             assert_within_one_pixel(&full, &monotonic, &format!("zoom {min}..{max}"));
         }
@@ -413,12 +668,13 @@ fn zooming_switches_between_dense_and_sparse() {
 /// A stroke paints into the plot from samples outside it, so the envelope
 /// keeps a fixed 64 pixel columns beyond each edge at the scale it is drawn
 /// at, whatever the stroke width (a width is a style edit). The documented
-/// limit: strokes up to about 120 device pixels wide draw their edges
-/// exactly as the full line does; a wider one may miss ink at the plot's
-/// edges. Zoomed into sparse windows, 40 and 60 px strokes at 1x and at 2x
-/// (80 and 120 device pixels) are the full line's byte for byte.
+/// limit: strokes up to about 120 device pixels wide draw their edges as
+/// the full line does; a wider one may miss ink at the plot's edges.
+/// Zoomed into sparse windows, 40 and 60 px strokes at 1x and at 2x (80
+/// and 120 device pixels) are the full line's but for its overlaps
+/// (`assert_stroke_within_full`).
 #[test]
-fn strokes_up_to_the_margin_limit_draw_their_edges_exactly() {
+fn strokes_up_to_the_margin_limit_draw_their_edges() {
     let values = signal_values(0..100_000);
     let config = bare_config(600, 300, (0.0, 99_999.0), (-1.6, 1.6));
     for width in [40.0, 60.0] {
@@ -427,7 +683,7 @@ fn strokes_up_to_the_margin_limit_draw_their_edges_exactly() {
             p.set_x_range(min, max, &values);
             for scale in [1.0, 2.0] {
                 let (full, monotonic) = p.images(scale, &values, 0.0, 1.0);
-                assert_identical(
+                assert_stroke_within_full(
                     &full,
                     &monotonic,
                     &format!("{width} px stroke, zoom {min}..{max} at {scale}x"),
@@ -2242,7 +2498,7 @@ fn overlays_and_subplots_draw_their_envelopes() {
         .register_monotonic_chart(overlaid(config.clone(), "m"), vec![monotonic_series(1.0)])
         .expect("monotonic");
     set(&mut r, monotonic, &values, 0.0, 1.0);
-    assert_identical(
+    assert_stroke_within_full(
         &export(&mut r, full, 1.0).expect("full"),
         &export(&mut r, monotonic, 1.0).expect("monotonic"),
         "overlay",
@@ -2284,7 +2540,7 @@ fn overlays_and_subplots_draw_their_envelopes() {
             .expect("document")
     }
     upload_full(&mut r, &values[..901], 0.0, 1.0);
-    assert_identical(
+    assert_stroke_within_full(
         &document(&mut r, full),
         &document(&mut r, monotonic),
         "subplot",
@@ -3422,7 +3678,8 @@ fn a_filled_dense_view_paints_within_one_pixel_of_the_full_fill() {
 
 /// A sparse view keeps every sample, and the mixed view of 4.5 samples per
 /// column turns columns dense and sparse in turn: both fills stay within
-/// one pixel of the full fill, and the sparse one is byte-identical.
+/// one pixel of the full fill, and the sparse one is the full fill's but
+/// for its stroke's overlaps.
 #[test]
 fn filled_sparse_and_mixed_views_match_the_full_fill() {
     let values = signal_values(0..1_500);
@@ -3431,7 +3688,7 @@ fn filled_sparse_and_mixed_views_match_the_full_fill() {
     for scale in [1.0, 2.0] {
         let (full, monotonic) = p.images(scale, &values, 0.0, 1.0);
         assert_fill_within_one_pixel(&full, &monotonic, &format!("sparse at {scale}x"));
-        assert_identical(&full, &monotonic, &format!("sparse fill at {scale}x"));
+        assert_stroke_within_full(&full, &monotonic, &format!("sparse fill at {scale}x"));
     }
     let config = bare_config(600, 300, (0.0, 1.0), (-1.6, 1.6));
     let data_width = config.data_area().expect("area").0.width as usize;
@@ -5250,4 +5507,52 @@ fn every_highlighted_row_draws() {
         line_columns.len()
     );
     assert_eq!(missing, 0, "every column of the line is highlighted");
+}
+
+/// What the screen shows of registered chart `id` through a view made now.
+fn shown_full(r: &mut Renderer, id: ChartId) -> RasterImage {
+    let config = r.chart(id).expect("chart").config().clone();
+    let area = config.chart_area.0;
+    let mut view = r
+        .create_chart_view(
+            &renderer::Chart::new(config),
+            area,
+            renderer::ViewOptions::new(),
+        )
+        .expect("view");
+    let prepared = r
+        .prepare_registered(&mut [renderer::RegisteredChartDrawItem {
+            chart_id: id,
+            view: &mut view,
+        }])
+        .expect("prepare");
+    harness::capture_prepared(r, &prepared, (area.x + area.width, area.y + area.height))
+}
+
+/// The screen draws a monotonic stroke against the full line as the
+/// export does (#999), through each panel's cached display: on an Apple
+/// GPU (and with `FIGGY_TEST_FOUR_PASS=on` anywhere) four 1-sample passes
+/// averaged, where each fragment stands for its pass's one sample, and a
+/// 4x composite elsewhere. Dense and sparse views, a hairline and a 3 px
+/// stroke.
+#[test]
+fn the_screen_draws_the_stroke_as_the_export_does() {
+    for (n, width) in [
+        (200_000usize, 1.0f32),
+        (200_000, 3.0),
+        (1_500, 1.0),
+        (1_500, 3.0),
+    ] {
+        let values = signal_values(0..n);
+        let config = bare_config(600, 300, (0.0, (n - 1) as f64), (-1.6, 1.6));
+        let mut p = pair(config, &values, 0.0, 1.0, width);
+        let full = shown_full(&mut p.r, p.full);
+        let monotonic = shown_fresh(&mut p.r, p.monotonic);
+        let what = format!("screen, {n} samples, w{width}");
+        if n > 100_000 {
+            assert_within_one_pixel(&full, &monotonic, &what);
+        } else {
+            assert_stroke_within_full(&full, &monotonic, &what);
+        }
+    }
 }

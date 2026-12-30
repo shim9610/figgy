@@ -140,7 +140,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files the table lists.
-pub const FRAGMENT_COUNT: usize = 159;
+pub const FRAGMENT_COUNT: usize = 161;
 
 // Every fragment file a module can splice. Each text is a `static` of its
 // own ([`fragment_ref`]), so the binary holds it once, however many modules
@@ -226,6 +226,7 @@ fragment_table!(
     "data_render/common/sample_validity.wgsl",
     "data_render/common/selection_rows.wgsl",
     "data_render/common/sketch_noise.wgsl",
+    "data_render/common/solid_clip.wgsl",
     "data_render/common/style.wgsl",
     "data_render/common/transform.wgsl",
     "data_render/common/value_label.wgsl",
@@ -254,6 +255,7 @@ fragment_table!(
     "data_render/molecule/molecule_input.wgsl",
     "data_render/molecule/molecule_shared.wgsl",
     "data_render/monotonic_highlight_entry.wgsl",
+    "data_render/monotonic_stroke_entry.wgsl",
     "data_render/parallel_columnar.wgsl",
     "data_render/polygon.wgsl",
     "data_render/scatter_columnar.wgsl",

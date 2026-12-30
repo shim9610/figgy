@@ -77,33 +77,8 @@ impl PrepareContext<'_> {
             .ok_or(FiggyError::internal(
                 "prepare ensured the monotonic highlight pipeline",
             ))?;
-        let base = |h: &ColumnHandle| -> Result<u32> {
-            if h.first() != 0 {
-                return Err(FiggyError::internal(
-                    "a resident column starts at its first value",
-                ));
-            }
-            u32::try_from(h.column_offset() / 4).map_err(|_| FiggyError::GpuResourceLimit {
-                resource: "figgy highlighted rows pool word",
-                requested: h.column_offset() / 4,
-                limit: u64::from(u32::MAX),
-            })
-        };
-        // An f64 as the `(hi, lo)` pair's bits.
-        let pair = |v: f64| {
-            let hi = v as f32;
-            [hi.to_bits(), ((v - f64::from(hi)) as f32).to_bits()]
-        };
         let lane = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
-        let mut bases = [base(&s.x_h)?; 12];
-        bases[data_render::HIGHLIGHT_BASE_ROWS] = base(&rows)?;
-        bases[data_render::HIGHLIGHT_BASE_Y] = base(&s.y_h)?;
-        [bases[3], bases[4]] = pair(scalars.a);
-        [bases[5], bases[6]] = pair(scalars.b);
-        [bases[7], bases[8]] = pair(scalars.x0);
-        bases[9] = (scalars.x_per_pixel as f32).to_bits();
-        bases[10] = lane(scalars.margin);
-        bases[11] = lane(scalars.width);
+        let bases = scalars.bases(&s.x_h, &s.y_h, Some(&rows))?;
         let params = data_render::HighlightRowsGpu {
             bases,
             counts: [count, lane(scalars.len), 0, 0],

@@ -3122,3 +3122,136 @@ fn host_chart_memory() {
         usage.live_bytes_of(GpuResourceKind::PanelTexture) as f64 / 1e6,
     );
 }
+
+// A measurement, not a check (#999): a monotonic line's cost from a fresh
+// renderer. `FIGGY_MONO_MEASURE=plain|four|one` (a 4x host, the forced
+// Apple four-pass device, a 1-sample host); `FIGGY_MONO_WIDTH` the stroke
+// width (1.5). One 800 x 500 chart of 1,000,000 samples (two sines and
+// noise): the first frame (the full call, prepare and paint to the GPU's
+// completion), then 24 pan and zoom frames (a full call each, dense and
+// sparse windows), their median and largest, the shader modules and render
+// pipelines created with their compile time, and the peak resident memory.
+// Run each path in its own process, three times, with --ignored --nocapture.
+#[cfg(feature = "monotonic")]
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn monotonic_stroke_cost() {
+    let (mode, four, samples) = match std::env::var("FIGGY_MONO_MEASURE").as_deref() {
+        Ok("four") => ("four", true, 4),
+        Ok("plain") => ("plain", false, 4),
+        Ok("one") => ("one", false, 1),
+        _ => return,
+    };
+    let width: f32 = std::env::var("FIGGY_MONO_WIDTH")
+        .ok()
+        .and_then(|w| w.parse().ok())
+        .unwrap_or(1.5);
+    let _fonts = font_lock();
+    let n = 1_000_000usize;
+    let values: Vec<f64> = (0..n)
+        .map(|i| {
+            let t = i as f64 / n as f64;
+            (t * 6.0 * std::f64::consts::TAU).sin()
+                + 0.3 * (t * 97.0 * std::f64::consts::TAU).sin()
+                + 0.05 * ((i.wrapping_mul(2_654_435_761)) % 1000) as f64 / 1000.0
+        })
+        .collect();
+    let session = crate::gpu_compile::capture::Session::begin();
+    let mut r = if four {
+        four_pass_renderer(samples)
+    } else {
+        plain_renderer(samples)
+    };
+    let mut config = crate::default::default_config();
+    config.chart_area = ChartArea(crate::layout::Rect {
+        x: 0,
+        y: 0,
+        width: 800,
+        height: 500,
+    });
+    config.legend.visible = false;
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = (n - 1) as f64;
+    config.left_y.min = -1.5;
+    config.left_y.max = 1.5;
+    let wait = |r: &Renderer| {
+        r.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    };
+    let started = std::time::Instant::now();
+    let id = r
+        .register_monotonic_chart(
+            config.clone(),
+            vec![
+                crate::SeriesConfig::monotonic_line("m", "g", 0)
+                    .color(crate::Color::BLACK)
+                    .width(width),
+            ],
+        )
+        .unwrap();
+    let channels = [values.as_slice()];
+    let source = crate::MonotonicSlices::new(0.0, 1.0, &channels);
+    let frame_at = |r: &mut Renderer, min: f64, max: f64| {
+        r.monotonic_chart(id)
+            .unwrap()
+            .set_monotonic("g", &source, crate::MonotonicRange::X { min, max })
+            .unwrap();
+        let mut view = r
+            .create_chart_view(
+                &Chart::new(config.clone()),
+                config.chart_area.0,
+                crate::ViewOptions::new(),
+            )
+            .unwrap();
+        let frame = r
+            .prepare_monotonic(&mut [crate::MonotonicChartDrawItem {
+                chart: id,
+                view: &mut view,
+            }])
+            .unwrap();
+        let _ = try_paint(r, &frame, samples, (800, 500)).unwrap();
+        wait(r);
+    };
+    frame_at(&mut r, 0.0, (n - 1) as f64);
+    let first = started.elapsed();
+    let mut later = Vec::new();
+    for k in 0..24 {
+        // Zoom from the whole signal into 2,000 samples and back, panning.
+        let span = ((n - 1) as f64 / 2f64.powi(k % 10)).max(2_000.0);
+        let min = ((k as f64) * 13_331.0) % (n as f64 - span).max(1.0);
+        let started = std::time::Instant::now();
+        frame_at(&mut r, min, min + span);
+        later.push(started.elapsed().as_secs_f64() * 1e3);
+    }
+    later.sort_by(f64::total_cmp);
+    let capture = session.finish();
+    let sum = |kind: &str| {
+        capture
+            .timings
+            .iter()
+            .filter(|t| t["kind"] == kind)
+            .map(|t| t["ms"].as_f64().unwrap_or(0.0))
+            .fold((0usize, 0.0f64), |(n, ms), t| (n + 1, ms + t))
+    };
+    let (modules, module_ms) = sum("module");
+    let (pipelines, pipeline_ms) = sum("render");
+    let peak = std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+            status
+                .lines()
+                .find(|line| line.starts_with("VmHWM:"))
+                .map(|line| line.split_whitespace().nth(1).unwrap_or("0").to_owned())
+        })
+        .unwrap_or_default();
+    let source_bytes: usize = capture
+        .sources
+        .iter()
+        .map(|s| s["code"].as_str().map_or(0, str::len))
+        .sum();
+    println!(
+        "MONO_MEASURE {mode} w{width}: modules {modules} ({source_bytes} B WGSL) {module_ms:.1} ms; render pipelines {pipelines} {pipeline_ms:.1} ms; first frame {:.1} ms; pan/zoom median {:.1} ms max {:.1} ms; peak RSS {peak} kB",
+        first.as_secs_f64() * 1e3,
+        later[later.len() / 2],
+        later[later.len() - 1],
+    );
+}

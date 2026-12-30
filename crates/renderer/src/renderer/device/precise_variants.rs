@@ -177,7 +177,15 @@ impl PreciseNeeds {
                 // A genomic series' stroke draws through its genomic entry
                 // (#645).
                 let genomic_series = series_on_genomic_axis(series.config);
-                needs.add(K::Line, primitives.line && planar_series && !genomic_series);
+                // A solid monotonic line strokes through the monotonic
+                // column stroke (#999), not the precise line.
+                let column_stroke = monotonic_column_stroke(item.chart_config, series.config);
+                needs.highlight[HighlightPipeline::MonotonicStroke as usize] |=
+                    primitives.line && column_stroke;
+                needs.add(
+                    K::Line,
+                    primitives.line && planar_series && !genomic_series && !column_stroke,
+                );
                 // Streamline arrowheads draw through the path vector pipeline.
                 needs.add(
                     K::VectorPath,
@@ -485,6 +493,25 @@ pub(in crate::renderer) fn highlight_kind(
         view3d,
         !view3d && series_on_genomic_axis(series.config),
     ))
+}
+
+/// Whether `series` strokes through the monotonic column stroke (#999,
+/// `monotonic_stroke_entry.wgsl`): a monotonic line, solid, on a chart
+/// drawn in the precise style. A dashed monotonic line keeps the precise
+/// stroke's segments, whose dash phase runs along each of them, and a
+/// styled chart its style's own stroke.
+pub(in crate::renderer) fn monotonic_column_stroke(
+    config: &Config,
+    series: &crate::data_config::SeriesConfig,
+) -> bool {
+    cfg!(feature = "monotonic")
+        && config.draw_style.is_precise()
+        && series.monotonic().is_some_and(|monotonic| {
+            matches!(
+                monotonic.line.line_style,
+                crate::line::LineStylePreset::Solid
+            )
+        })
 }
 
 /// The highlight entry a histogram's highlighted bins take (#651), as

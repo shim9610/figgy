@@ -247,6 +247,8 @@ pub(in crate::renderer) struct PreparedLineLayer {
     pub(in crate::renderer) third: Option<ColumnHandle>,
     pub(in crate::renderer) view3d: Option<data_render::surface_mesh::View3dBinding>,
     pub(in crate::renderer) genomic: bool,
+    /// A monotonic stroke's group 1, unit quad and slot count (#999).
+    pub(in crate::renderer) monotonic: Option<data_render::MonotonicStroke>,
 }
 
 impl PreparedLineLayer {
@@ -268,6 +270,7 @@ impl PreparedLineLayer {
             third: layer.third,
             view3d: layer.view3d,
             genomic: layer.genomic,
+            monotonic: layer.monotonic,
         }
     }
 
@@ -304,6 +307,7 @@ impl PreparedLineLayer {
             third: self.third,
             view3d: self.view3d.clone(),
             genomic: self.genomic,
+            monotonic: self.monotonic.clone(),
         }
     }
 }
