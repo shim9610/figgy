@@ -1263,9 +1263,9 @@ dependencies = [
 
 [[package]]
 name = "flatgeobuf"
-version = "7.1.1"
+version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95a5ebb9672757a8901f1cd75f12e60ee306cbbc5a865daf0a2461dba51a92ba"
+checksum = "6f398e3e8f93b57bc25053d8ebef6b20c35e63f219aeb7d81d918b84254dfbac"
 dependencies = [
  "byteorder",
  "fallible-streaming-iterator",
