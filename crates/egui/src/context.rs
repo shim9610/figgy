@@ -64,6 +64,11 @@ pub(crate) struct FiggyState {
     pub(crate) widgets: HashMap<egui::Id, WidgetSlot>,
     /// The pie charts, by id: each its radial chart and last frame.
     pub(crate) pies: HashMap<egui::Id, crate::pie::PieSlot>,
+    /// The maps, by id: each its map chart and last frame. A map holds no
+    /// pool column (its tiles live in the renderer's tile arena), so it is
+    /// never evicted to make room.
+    #[cfg(feature = "map")]
+    pub(crate) maps: HashMap<egui::Id, crate::map::MapSlot>,
     /// Moves whenever plots' GPU memory is freed (a forget, an eviction):
     /// a refused upload is tried again after it moved.
     pub(crate) freed: u64,
@@ -437,6 +442,8 @@ impl FiggyContext {
                 renderer,
                 widgets: HashMap::new(),
                 pies: HashMap::new(),
+                #[cfg(feature = "map")]
+                maps: HashMap::new(),
                 freed: 0,
                 evicted: HashMap::new(),
                 evictions: 0,
@@ -538,6 +545,16 @@ impl FiggyContext {
     #[doc(hidden)]
     pub fn plot_stats(&self, id: egui::Id) -> Result<Option<PlotStats>, Error> {
         self.with_state(|state| {
+            #[cfg(feature = "map")]
+            if let Some(map) = state.maps.get(&id) {
+                return Some(PlotStats {
+                    fits: 0,
+                    grid_rasters: 0,
+                    decoration_rasters: 0,
+                    full_reductions: 0,
+                    picks: map.picks,
+                });
+            }
             if let Some(pie) = state.pies.get(&id) {
                 return Some(PlotStats {
                     fits: 0,
@@ -626,10 +643,53 @@ impl FiggyContext {
                 .widgets
                 .remove(&id)
                 .map(|slot| slot.release(&mut state.renderer));
+            #[cfg(feature = "map")]
+            let map = state
+                .maps
+                .remove(&id)
+                .map(|map| map.release(&mut state.renderer));
+            #[cfg(not(feature = "map"))]
+            let map: Option<Result<(), Error>> = None;
             state.freed += 1;
             state.evicted.remove(&id);
-            pie.unwrap_or(Ok(())).and(slot.unwrap_or(Ok(())))
+            pie.unwrap_or(Ok(()))
+                .and(slot.unwrap_or(Ok(())))
+                .and(map.unwrap_or(Ok(())))
         })?
+    }
+
+    /// The camera the map `id` shows; `None` for an id no map was shown
+    /// with.
+    #[cfg(feature = "map")]
+    pub fn map_camera(&self, id: egui::Id) -> Result<Option<renderer::MapCamera>, Error> {
+        self.with_state(|state| match state.maps.get(&id) {
+            Some(map) => map.camera(&mut state.renderer).map(Some),
+            None => Ok(None),
+        })?
+    }
+
+    /// Moves the map `id`'s camera (the user's navigation moves it on from
+    /// there); `false` for an id no map was shown with. The next frame
+    /// draws it.
+    #[cfg(feature = "map")]
+    pub fn set_map_camera(&self, id: egui::Id, camera: renderer::MapCamera) -> Result<bool, Error> {
+        self.with_state(|state| match state.maps.get(&id) {
+            Some(map) => map.set_camera(&mut state.renderer, camera).map(|()| true),
+            None => Ok(false),
+        })?
+    }
+
+    /// Lends the tiles the map `id`'s last frame asked its source for and
+    /// did not get (`TileReply::Pending`), each once: a host that fetches
+    /// tiles (byte ranges of a remote archive) fetches these. Nothing is
+    /// copied; `None` for an id no map was shown with.
+    #[cfg(feature = "map")]
+    pub fn map_pending<R>(
+        &self,
+        id: egui::Id,
+        f: impl FnOnce(&[renderer::TileId]) -> R,
+    ) -> Result<Option<R>, Error> {
+        self.with_state(|state| state.maps.get(&id).map(|map| f(map.pending())))
     }
 
     /// Waits for the GPU and removes the renderer and every plot from the

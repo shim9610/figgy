@@ -1068,13 +1068,56 @@ Figure::new("volcano").show(ui, |fig| {
   `egui_figure = { version = "…", features = ["bio"] }`. `Figure` itself,
   with a host's own builder, needs none.
 
+## Maps
+
+`MapPlot` (feature `map`, off by default) draws a map chart from the
+tiles of one archive the host owns: `figgy-geo`'s `PmTilesSource` (an
+archive in memory), `PmTilesRanges` (one fetched by byte ranges) or the
+host's own `MapSource`.
+
+```rust,ignore
+use egui_figure::MapPlot;
+use egui_figure::renderer::{Color, MapCamera, MapLayerStyle};
+
+let source = figgy_geo::PmTilesSource::open("world.pmtiles")?;
+MapPlot::new("world")
+    .default_camera(MapCamera::new(127.0, 37.5, 4.0))
+    .show(ui, &source, |map| {
+        map.configure(style_revision, |doc| {
+            doc.layers = vec![MapLayerStyle::new(0).with_fill(Color::from_rgb8(200, 210, 190))];
+        });
+        map.text(Text::new("seoul", [126.98, 37.57], "Seoul")); // [longitude, latitude]
+    });
+```
+
+- **Tiles** are lent to `show` every frame and never kept: each tile in
+  view is copied once into the renderer's GPU tile arena. Tiles the source
+  answers `Pending` for draw their nearest ancestor;
+  `FiggyContext::map_pending(id, |ids| ..)` lends their ids so the host
+  fetches them, and the widget looks again shortly.
+- **The document** (layer styles, title, legend, scale bar, highlight,
+  background) is the renderer's `MapConfig`, set through `configure`. A
+  title or scale bar left at the model's default colour takes the `Ui`'s
+  text colour.
+- **The camera** is the widget's: a drag pans, the wheel or a pinch zooms
+  about the pointer, a double click returns to `default_camera`.
+  `FiggyContext::map_camera` reads it and `set_map_camera` moves it.
+- **Interaction**: hover (`DataIndex::MapFeature { layer, feature }`, the
+  pointer's longitude and latitude in `PlotResponse::pointer`), click
+  selection with the document's highlight, the arrow keys (features
+  left and right, layers up and down), Escape. With `edit_decorations`
+  the title, legend, scale bar, the map's area (from its edges), labels
+  and the host's annotations move.
+- **Export**: `MapPlot::export_png(ctx, id, scale, &source)` at 1x or 2x,
+  with the source lent to the export. Maps have no SVG or PDF export.
+
 ## Widgets
 
 Each chart kind gets its own widget in egui_plot's style; the crate does
 not hand out the renderer, and lends the chart document only to
 `configure` (#566, #971). The planned
 widgets are all here: `Plot`, `MonotonicPlot`, `PolarPlot`, `RadarChart`,
-`PieChart` and `Plot3D`, with `Figure` for the renderer's chart builders. Follow-ups are tracked on #566.
+`PieChart` and `Plot3D`, with `Figure` for the renderer's chart builders and `MapPlot` for maps. Follow-ups are tracked on #566.
 
 ## Examples
 
