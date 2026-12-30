@@ -319,11 +319,11 @@ impl Built<'_> {
             });
             result?;
         }
+        let prefix = self.figure.id("");
         let lent = |column: &str| {
-            self.figure
-                .columns
-                .iter()
-                .any(|lent| self.figure.id(&lent.name) == column)
+            column
+                .strip_prefix(prefix.as_str())
+                .is_some_and(|name| self.figure.columns.iter().any(|lent| lent.name == name))
         };
         let mut freed = Ok(());
         slot.columns.retain(|column, generation| {
@@ -386,10 +386,10 @@ impl Built<'_> {
         let mut config = None;
         if wrote || slot.annotations != Some(marks) {
             let mut edited = renderer.chart(id)?.config().clone();
-            let mut host = edited.clone();
-            annotations::write_layer(&mut host, &self.figure.marks, frame.pixels_per_point, false);
+            let host =
+                annotations::layer_for(&edited, &self.figure.marks, frame.pixels_per_point, false);
             edited.annotations.items.truncate(slot.figure_notes);
-            edited.annotations.items.append(&mut host.annotations.items);
+            edited.annotations.items.extend(host);
             edited.annotations.visible = true;
             slot.annotations = Some(marks);
             slot.pointer.selected_annotation = None;
@@ -456,7 +456,8 @@ impl PlotKind for Built<'_> {
         let rewritten = slot.spec != Some(spec);
         if rewritten {
             // A new size alone keeps the view the user panned or zoomed to;
-            // new input shows the builder's ranges.
+            // new input writes the builder's ranges, over which the shell
+            // puts back the bounds the user chose, as for a plot.
             let kept = (slot.figure_content == Some(content))
                 .then(|| renderer.chart(id).map(|chart| chart.view_state()))
                 .transpose()?;
@@ -545,11 +546,13 @@ impl PlotKind for Built<'_> {
         };
         let chart = renderer.chart(id).ok()?;
         let series = chart.series().iter().find(|s| &s.series_id == series_id)?;
+        let prefix = self.figure.id("");
         let value = |column: &str| {
+            let name = column.strip_prefix(prefix.as_str())?;
             self.figure
                 .columns
                 .iter()
-                .find(|lent| self.figure.id(&lent.name) == column)
+                .find(|lent| lent.name == name)
                 .and_then(|lent| match &lent.data {
                     Data::Column(data) => data.value(*index),
                     _ => None,
