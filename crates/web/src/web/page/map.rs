@@ -668,14 +668,9 @@ impl MapCtx<'_> {
             return Err(web_error("invalid_argument", "pan must be finite"));
         }
         let [dx, dy] = self.document_delta(dx, dy);
-        self.edit_camera(|camera| {
-            let world = world_px(camera.zoom);
-            let [x, y] = camera.center_world();
-            [
-                x - f64::from(dx) / world,
-                (y - f64::from(dy) / world).clamp(0.0, 1.0),
-            ]
-        })
+        let mut config = self.config()?.clone();
+        config.camera = config.camera.panned(f64::from(dx), f64::from(dy));
+        self.adopt(config)
     }
 
     /// Zoom by `factor` about a physical canvas point, which stays over the
@@ -694,31 +689,7 @@ impl MapCtx<'_> {
             f64::from(point[1] - (plot.y + plot.height / 2.0)),
         ];
         let mut config = self.config()?.clone();
-        let before = world_px(config.camera.zoom);
-        let [cx, cy] = config.camera.center_world();
-        let at = [cx + off[0] / before, cy + off[1] / before];
-        let zoom =
-            (config.camera.zoom + factor.log2()).clamp(0.0, f64::from(model::map::tile::MAX_LEVEL));
-        let after = world_px(zoom);
-        let center = [
-            at[0] - off[0] / after,
-            (at[1] - off[1] / after).clamp(0.0, 1.0),
-        ];
-        let [lon, lat] =
-            model::map::mercator::world_to_lon_lat(center[0].rem_euclid(1.0), center[1]);
-        config.camera = renderer::MapCamera::new(lon, lat, zoom);
-        self.adopt(config)
-    }
-
-    /// Set the camera's centre to the world point `center` computes.
-    fn edit_camera(
-        &mut self,
-        center: impl FnOnce(&renderer::MapCamera) -> [f64; 2],
-    ) -> Result<(), JsValue> {
-        let mut config = self.config()?.clone();
-        let [x, y] = center(&config.camera);
-        let [lon, lat] = model::map::mercator::world_to_lon_lat(x.rem_euclid(1.0), y);
-        config.camera = renderer::MapCamera::new(lon, lat, config.camera.zoom);
+        config.camera = config.camera.zoomed_at(off, factor);
         self.adopt(config)
     }
 }
@@ -732,11 +703,6 @@ fn on_edge_band(area: renderer::layout::RectF, p: [f32; 2]) -> bool {
     let (x1, y1) = (area.x + area.width, area.y + area.height);
     let inside = p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1;
     inside && (p[0] - x0 < band || x1 - p[0] < band || p[1] - y0 < band || y1 - p[1] < band)
-}
-
-/// The world's width in logical pixels at `zoom` (512-pixel tiles).
-fn world_px(zoom: f64) -> f64 {
-    512.0 * zoom.exp2()
 }
 
 impl MapCtx<'_> {

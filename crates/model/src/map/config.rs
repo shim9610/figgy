@@ -30,6 +30,48 @@ impl MapCamera {
     pub fn center_world(&self) -> [f64; 2] {
         mercator::lon_lat_to_world(self.lon, self.lat)
     }
+
+    /// The world's width in logical pixels at this zoom.
+    pub fn world_px(&self) -> f64 {
+        world_px(self.zoom)
+    }
+
+    /// The camera after the map moved by `dx`, `dy` logical pixels: the
+    /// map follows the pointer, so the centre moves the other way. The
+    /// longitude wraps; the latitude stops at the Mercator limit.
+    pub fn panned(&self, dx: f64, dy: f64) -> Self {
+        let world = self.world_px();
+        let [x, y] = self.center_world();
+        Self::at_world(x - dx / world, (y - dy / world).clamp(0.0, 1.0), self.zoom)
+    }
+
+    /// The camera after zooming by `factor` (2 is one level in) about the
+    /// point `offset` logical pixels from the centre of the map's area,
+    /// which keeps showing the same place. The zoom stays within
+    /// `0..=tile::MAX_LEVEL`.
+    pub fn zoomed_at(&self, offset: [f64; 2], factor: f64) -> Self {
+        let before = self.world_px();
+        let [cx, cy] = self.center_world();
+        let at = [cx + offset[0] / before, cy + offset[1] / before];
+        let zoom = (self.zoom + factor.log2()).clamp(0.0, f64::from(super::tile::MAX_LEVEL));
+        let after = world_px(zoom);
+        Self::at_world(
+            at[0] - offset[0] / after,
+            (at[1] - offset[1] / after).clamp(0.0, 1.0),
+            zoom,
+        )
+    }
+
+    /// The camera whose centre is world point (`x`, `y`), `x` wrapped.
+    fn at_world(x: f64, y: f64, zoom: f64) -> Self {
+        let [lon, lat] = mercator::world_to_lon_lat(x.rem_euclid(1.0), y);
+        Self::new(lon, lat, zoom)
+    }
+}
+
+/// The world's width in logical pixels at `zoom` (512-pixel tiles).
+fn world_px(zoom: f64) -> f64 {
+    512.0 * zoom.exp2()
 }
 
 /// How one layer of the archive is drawn. Each kind of geometry in the
@@ -343,7 +385,7 @@ impl MapScaleBar {
     pub fn length(camera: &MapCamera, max_px: f32) -> (f32, f64) {
         let metres_per_px =
             2.0 * std::f64::consts::PI * mercator::EARTH_RADIUS_M * camera.lat.to_radians().cos()
-                / (512.0 * camera.zoom.exp2());
+                / camera.world_px();
         let most = metres_per_px * f64::from(max_px);
         let power = 10f64.powf(most.log10().floor());
         let step = [5.0, 2.0, 1.0]
@@ -660,6 +702,39 @@ impl std::error::Error for MapConfigError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pan_follows_the_pointer_and_a_zoom_keeps_its_point() {
+        let camera = MapCamera::new(127.0, 37.5, 4.0);
+        // A pan right by a quarter of the world moves the centre 90° west.
+        let quarter = camera.world_px() / 4.0;
+        let panned = camera.panned(quarter, 0.0);
+        assert!((panned.lon - 37.0).abs() < 1e-9, "{panned:?}");
+        assert!((panned.lat - camera.lat).abs() < 1e-9);
+        assert_eq!(panned.zoom, camera.zoom);
+        // Past the antimeridian the longitude wraps.
+        let wrapped = camera.panned(-quarter, 0.0);
+        assert!((wrapped.lon - -143.0).abs() < 1e-9, "{wrapped:?}");
+        // Dragging down shows the north, up to the Mercator limit.
+        let north = camera.panned(0.0, 1e9);
+        assert!(north.lat > mercator::MAX_LATITUDE - 1e-9, "{north:?}");
+        // A zoom about a point keeps that point's world position.
+        let offset = [100.0, -40.0];
+        let world_at = |c: &MapCamera| {
+            let [x, y] = c.center_world();
+            [x + offset[0] / c.world_px(), y + offset[1] / c.world_px()]
+        };
+        let zoomed = camera.zoomed_at(offset, 2.0);
+        assert!((zoomed.zoom - 5.0).abs() < 1e-12);
+        let (a, b) = (world_at(&camera), world_at(&zoomed));
+        assert!((a[0] - b[0]).abs() < 1e-12 && (a[1] - b[1]).abs() < 1e-12);
+        // The zoom stays within the levels.
+        assert_eq!(camera.zoomed_at([0.0, 0.0], 1e-30).zoom, 0.0);
+        assert_eq!(
+            camera.zoomed_at([0.0, 0.0], 1e30).zoom,
+            f64::from(super::super::tile::MAX_LEVEL)
+        );
+    }
 
     #[test]
     fn validates() {
