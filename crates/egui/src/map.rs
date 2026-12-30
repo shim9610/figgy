@@ -431,9 +431,12 @@ impl egui_wgpu::CallbackTrait for MapPaint {
             return Vec::new();
         };
         let crate::context::FiggyState { renderer, maps, .. } = state;
+        // Only linked items draw: unlinked ones (a refused write) would
+        // not follow the map.
         if let Some(overlay) = maps
             .get_mut(&self.key)
             .and_then(|slot| slot.overlay.as_mut())
+            .filter(|overlay| overlay.link.is_some())
         {
             let result = crate::paint::prepare_slot(renderer, &mut overlay.slot);
             overlay.slot.prepare_error = result.err();
@@ -469,6 +472,7 @@ impl egui_wgpu::CallbackTrait for MapPaint {
         if let Some(prepared) = slot
             .overlay
             .as_ref()
+            .filter(|overlay| overlay.link.is_some())
             .and_then(|overlay| overlay.slot.prepared.as_ref())
         {
             let target = crate::paint::paint_target(&info).with_offset([left, top]);
@@ -961,6 +965,8 @@ fn update(
     match plot {
         Some(plot) => match sync_overlay(renderer, slot, plot, map, id, &look) {
             Ok(synced) => kind = Some(synced),
+            // Items that could not be written stay unlinked, and an
+            // unlinked chart is not drawn (`MapPaint`).
             Err(error) => over_error = Some(error),
         },
         None => {

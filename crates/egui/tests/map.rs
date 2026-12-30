@@ -109,6 +109,8 @@ struct App {
     /// Plot items over the map: points at these longitudes and latitudes.
     points: Option<(Vec<f64>, Vec<f64>)>,
     legend: bool,
+    /// The items' document edit is refused.
+    bad_plot: bool,
     id: Option<egui::Id>,
     plot: Option<egui::Rect>,
     pointer: Option<[f64; 2]>,
@@ -130,6 +132,7 @@ fn app(archive: Archive) -> App {
         twice: false,
         points: None,
         legend: false,
+        bad_plot: false,
         id: None,
         plot: None,
         pointer: None,
@@ -178,8 +181,12 @@ fn show(ui: &mut egui::Ui, a: &mut App) {
             if note {
                 map.text(Text::new("place", [-20.0, 0.0], "Here"));
             }
+            let bad_plot = a.bad_plot;
             if let Some((lon, lat)) = &a.points {
                 map.plot(|plot| {
+                    if bad_plot {
+                        plot.configure(1, |config| config.bottom_x.max = f64::NAN);
+                    }
                     plot.points(
                         Points::new("cities", lon.as_slice(), lat.as_slice())
                             .color(egui::Color32::from_rgb(255, 0, 255))
@@ -764,4 +771,31 @@ fn the_plot_legend_moves_while_editing_and_the_items_go_with_the_frame() {
     let image = h.render().expect("render");
     assert_eq!(image.pixels().filter(|p| magenta(p)).count(), 0);
     assert!(image.pixels().filter(|p| red(p)).count() > 10_000);
+}
+
+#[test]
+fn refused_plot_items_are_not_drawn_and_return_once_fixed() {
+    let rs = render_state();
+    let mut state = app(world());
+    state.points = cities();
+    state.bad_plot = true;
+    let mut h = harness(&rs, 1.0, state);
+    h.run_steps(3);
+    assert!(!h.state().errors.is_empty(), "the refusal is reported");
+    let image = h.render().expect("render");
+    assert_eq!(image.pixels().filter(|p| magenta(p)).count(), 0);
+    assert!(
+        image.pixels().filter(|p| red(p)).count() > 10_000,
+        "the map draws"
+    );
+    h.state_mut().bad_plot = false;
+    h.state_mut().errors.clear();
+    h.run_steps(3);
+    no_errors(h.state());
+    let image = h.render().expect("render");
+    let city = at(&h, 1.0 / 2.4, 0.5);
+    assert!(
+        ink_centre(&image, city, 1.0).is_some(),
+        "the items draw again"
+    );
 }
