@@ -209,9 +209,9 @@ class RepositoryShards(unittest.TestCase):
         runs (libraries, binaries, examples, every test binary, doctests),
         each in one shard, with the unsharded run's workspace and features."""
         [unsharded] = verify.repository_runs("all", targets, bins)
+        features = "figgy-renderer/serde,figgy-geo/geoparquet,egui_figure/bio"
         self.assertEqual(unsharded, ["cargo", "test", "--locked", "--workspace", "--features",
-                                     "figgy-renderer/serde,figgy-geo/geoparquet", "--no-fail-fast", "--",
-                                     "--test-threads=1"])
+                                     features, "--no-fail-fast", "--", "--test-threads=1"])
         cover, scopes = repository_cover(targets, bins)
         self.assertEqual(scopes, {tuple(unsharded[2:6])})
         expected = ["--lib", "--doc", "examples", *targets, *(["--bins"] if bins else [])]
