@@ -5,7 +5,7 @@ version: 2
 updates:
   - package-ecosystem: cargo
     directory: /
-    target-branch: integration/0.19
+    target-branch: integration/0.20
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
@@ -17,7 +17,7 @@ updates:
       - /tools/playground
       - /tools/loom-poller
       - /examples/egui
-    target-branch: integration/0.19
+    target-branch: integration/0.20
     ignore:
       - dependency-name: wgpu
         update-types: ["version-update:semver-major"]
@@ -26,7 +26,7 @@ updates:
     open-pull-requests-limit: 5
   - package-ecosystem: github-actions
     directory: /
-    target-branch: integration/0.19
+    target-branch: integration/0.20
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
