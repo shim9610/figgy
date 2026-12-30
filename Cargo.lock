@@ -959,6 +959,7 @@ dependencies = [
  "egui_figure",
  "egui_kittest",
  "egui_plot",
+ "figgy-model",
  "figgy-renderer",
  "image",
  "wgpu",

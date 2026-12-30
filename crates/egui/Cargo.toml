@@ -41,6 +41,8 @@ egui_plot = "0.39"
 # The crate's own tests and examples read its `test-internals` counters
 # (`FiggyContext::plot_stats`), as the renderer's tests enable its hooks.
 egui_figure = { path = ".", features = ["test-internals"] }
+# The map tests write their tiles in the model's FGM format.
+model = { package = "figgy-model", path = "../model", features = ["map"] }
 
 [features]
 # The renderer's series kinds and optional parts (#620), forwarded and on
@@ -72,6 +74,8 @@ ribbon = ["renderer/ribbon"]
 network = ["renderer/network"]
 sequence = ["renderer/sequence"]
 vector-text = ["renderer/vector-text"]
+# The map chart (#699) for `MapPlot`: off by default, as the renderer's.
+map = ["renderer/map"]
 # The renderer's bio chart builders (`renderer::bio`) for `Figure`. Off
 # by default so an app without bio charts stays light; `Figure` itself
 # needs no feature.

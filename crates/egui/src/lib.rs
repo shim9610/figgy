@@ -63,6 +63,8 @@ mod input;
 mod interaction;
 mod items;
 mod limits;
+#[cfg(feature = "map")]
+mod map;
 mod monotonic;
 mod options;
 mod paint;
@@ -91,6 +93,8 @@ pub use items::{
     MarkerShape, PlotColumn, PlotData, Points, RadarPolygon, Violin, ViolinCurve,
 };
 pub use limits::{Capacity, raise_data_limits};
+#[cfg(feature = "map")]
+pub use map::{MapPlot, MapUi};
 pub use monotonic::{MonotonicGroup, MonotonicLine, MonotonicPlot, MonotonicPlotUi};
 pub use options::{AutoFit, Corner, Legend};
 pub use pie::{PieChart, PieLabelFormat, PieLabels, PieUi, Slice};

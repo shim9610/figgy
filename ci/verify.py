@@ -394,6 +394,8 @@ def static():
          "wasm32-unknown-unknown", "--no-default-features"])
     # egui_figure forwards the kinds too (#620): it builds without them.
     run(["cargo", "check", "--locked", "-p", "egui_figure", "--lib", "--no-default-features"])
+    run(["cargo", "check", "--locked", "-p", "egui_figure", "--lib", "--no-default-features",
+         "--features", "map"])
     run(["cargo", "test", "--locked", "-p", PACKAGES[0], "--lib", "--no-default-features",
          "--features", "helpers", "--", "refused_without_the_feature"])
     # A build without any kind leaves their modules' WGSL out, so a path
@@ -615,9 +617,10 @@ def repository_runs(shard, targets, bins=False):
     (`--examples` on `cargo test` would build them as test harnesses
     instead), and tests the workspace's binaries when it has any (`bins`)."""
     # figgy-geo's GeoParquet reader is off by default; its tests run here.
-    # egui_figure's `bio` is off by default; its Figure tests need it.
+    # egui_figure's `bio` and `map` are off by default; the Figure and
+    # MapPlot tests need them.
     scope = ["--locked", "--workspace", "--features",
-             f"{PACKAGES[1]}/serde,figgy-geo/geoparquet,egui_figure/bio"]
+             f"{PACKAGES[1]}/serde,figgy-geo/geoparquet,egui_figure/bio,egui_figure/map"]
     base = ["cargo", "test", *scope, "--no-fail-fast"]
     threads = ["--", "--test-threads=1"]
     owned = owned_targets(targets)
