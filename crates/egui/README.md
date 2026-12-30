@@ -1063,8 +1063,10 @@ Figure::new("volcano").show(ui, |fig| {
 - **The host's own layer**: `text`, `note`, `hline`, `vline`, `span` and
   `arrows` draw over the builder's annotations, and `configure` edits the
   builder's document on the frames it is written, as on a plot.
-- **Feature**: the builders need the crate's `bio` feature (on by default);
-  a host's own builder needs none.
+- **Feature**: the renderer's builders need the crate's `bio` feature, off
+  by default so an app without bio charts stays light:
+  `egui_figure = { version = "…", features = ["bio"] }`. `Figure` itself,
+  with a host's own builder, needs none.
 
 ## Widgets
 

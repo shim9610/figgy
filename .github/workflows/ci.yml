@@ -278,7 +278,7 @@ jobs:
           shared-key: egui-${{ matrix.backend }}
       - name: egui_figure tests
         if: steps.scope.outputs.checks == 'true'
-        run: cargo test --locked -p egui_figure -- --test-threads=1
+        run: cargo test --locked -p egui_figure --features bio -- --test-threads=1
 
   browser:
     # The WASM browser tests (`*_browser` targets) in Chromium on SwiftShader
