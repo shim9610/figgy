@@ -175,9 +175,6 @@ pub(crate) struct WidgetSlot {
     /// runs every callback's `prepare` before any `paint`: one shared
     /// token would be overwritten by the other widgets' prepares.
     pub(crate) prepared: Option<PreparedFrame>,
-    /// Where the widget's chart is prepared, in the target's physical
-    /// pixels.
-    pub(crate) panel_px: renderer::layout::Rect,
     /// The offset the paint moves the chart by: the widget's true corner
     /// less the prepared one, negative when the widget starts left of or
     /// above the target.
@@ -284,6 +281,10 @@ pub(crate) struct WidgetSlot {
     pub(crate) annotations: Option<u64>,
     /// A 3D plot's builder camera last written (the user orbits from it).
     pub(crate) camera: Option<[f64; 3]>,
+    /// A figure's annotations its builder wrote: the host's follow them.
+    pub(crate) figure_notes: usize,
+    /// The fingerprint of a figure's builder input last built.
+    pub(crate) figure_content: Option<u64>,
 }
 
 /// What a column was last uploaded from.
@@ -312,6 +313,8 @@ pub(crate) enum Stored {
     Record,
     /// A ragged column (a violin's curve): groups of values with offsets.
     Ragged,
+    /// A tree column (a builder's hierarchy): a parent per node.
+    Tree,
 }
 
 impl Stored {
@@ -325,6 +328,7 @@ impl Stored {
             Self::Column => renderer.remove_column(id),
             Self::Record => renderer.remove_record(id),
             Self::Ragged => renderer.remove_ragged(id),
+            Self::Tree => renderer.remove_tree(id),
         }
     }
 }
@@ -335,12 +339,6 @@ impl WidgetSlot {
             target,
             view: None,
             prepared: None,
-            panel_px: renderer::layout::Rect {
-                x: 0,
-                y: 0,
-                width: 1,
-                height: 1,
-            },
             offset_px: [0, 0],
             pointer: Pointer::new(),
             fits: 0,
@@ -379,6 +377,8 @@ impl WidgetSlot {
             fitted: None,
             groups: HashMap::new(),
             annotations: None,
+            figure_notes: 0,
+            figure_content: None,
             camera: None,
         }
     }
@@ -459,8 +459,9 @@ pub(crate) enum Gesture {
     ValueLabel,
     /// A part of the size legend (#798), which reads its series.
     SizeLegend(renderer::size_legend::SizeLegendRef),
-    /// A drag on the plot that pans the view.
-    Pan,
+    /// A drag on the plot that pans the view; `from` is the press, which
+    /// picks the panel that pans (a figure's docked panel or the parent).
+    Pan { from: [f32; 2] },
     /// A press on the plot: a drag moves the plot area (`data_area`), a
     /// click selects `picked` (or the plot area on a miss).
     Plot {

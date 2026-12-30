@@ -358,8 +358,8 @@ fn drag(
     let pointer = &mut slot.pointer;
     match std::mem::replace(&mut pointer.gesture, Gesture::Idle) {
         Gesture::Idle => {}
-        Gesture::Pan => {
-            pointer.gesture = Gesture::Pan;
+        Gesture::Pan { from } => {
+            pointer.gesture = Gesture::Pan { from };
             return Ok([dx, dy]);
         }
         Gesture::Annotation { index, handle } => {
@@ -481,7 +481,7 @@ fn drag(
             // The press turned into a drag: it pans the view, or moves the
             // plot area where the plot allows that instead.
             if plot_drag_pans {
-                pointer.gesture = Gesture::Pan;
+                pointer.gesture = Gesture::Pan { from: at };
                 return Ok([dx, dy]);
             }
             if let Some(id) = data_area {

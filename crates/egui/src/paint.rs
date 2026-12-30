@@ -84,8 +84,10 @@ fn prepare_slot(
     slot: &mut WidgetSlot,
 ) -> Result<(), renderer::FiggyError> {
     slot.prepared = None;
-    let panel = slot.panel_px;
     let target = slot.target;
+    // The chart's own area: the widget's panel for a plot, the main
+    // panel's part of it for a figure whose docked panels take the rest.
+    let panel = target.config(renderer)?.chart_area.0;
     let view = match slot.view.as_mut() {
         Some(view) => view,
         None => {
