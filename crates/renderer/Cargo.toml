@@ -85,7 +85,11 @@ log = { version = "0.4", features = ["std"] }
 # documents they test with it, as they did when this dev-dependency enabled
 # every default feature. `map` (#699) is off by default; its tests run.
 figgy-renderer = { path = ".", default-features = false, features = ["test-internals", "helpers", "map"] }
-winit = "0.30.13"
+# winit's defaults without `wayland-csd-adwaita`: that feature draws the
+# Wayland title-bar text with ab_glyph, which pulls in the unmaintained
+# ttf-parser (RUSTSEC-2026-0192). `-notitle` keeps the client-side frame and
+# buttons and leaves out only the title text.
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita-notitle"] }
 serde_json = "1"
 # The cache-key mutation tests walk serialized documents through a recording
 # deserializer (`src/renderer/config_mutation.rs`).
