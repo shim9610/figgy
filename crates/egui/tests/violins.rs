@@ -428,6 +428,34 @@ fn removing_the_violin_and_points_frees_their_columns() {
 }
 
 #[test]
+fn new_densities_at_a_new_revision_keep_the_violin_in_its_slot() {
+    let rs = render_state();
+    let mut state = groups();
+    state.points = false;
+    let mut h = harness(&rs, show, state);
+    h.run_steps(4);
+    let width = |h: &mut Harness<'_, Groups>| {
+        let image = h.render().expect("render");
+        let row = at(h.state(), 1, 0.0, 3.6).y as u32;
+        let slot = h.state().plot.expect("plot").width() / 3.0;
+        let centre = at(h.state(), 1, 0.0, 3.6).x;
+        ((centre - slot / 2.0) as u32..(centre + slot / 2.0) as u32)
+            .filter(|&x| close(*image.get_pixel(x, row), GREEN, 40))
+            .count()
+    };
+    let before = width(&mut h);
+    // The host's densities ten times larger: the scale follows them.
+    for density in &mut h.state_mut().density {
+        *density *= 10.0;
+    }
+    h.state_mut().revision += 1;
+    h.run_steps(4);
+    no_errors(h.state());
+    let after = width(&mut h);
+    assert!(before.abs_diff(after) <= 2, "{before} px, then {after} px");
+}
+
+#[test]
 fn many_boxes_with_violins_and_points_draw() {
     // No count is capped (rule 10): 400 boxes, 400 curves of 41 positions,
     // 40,000 raw points.

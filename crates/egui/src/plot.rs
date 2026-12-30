@@ -922,6 +922,9 @@ impl PlotKind for General<'_> {
                 // The host's edit of its series: added, removed or at
                 // another revision.
                 item.edit().map(|edit| edit.revision).hash(hasher);
+                // A violin's scale is its density's maximum: new data
+                // writes it again.
+                item.scale_revision().hash(hasher);
             }
             self.edit.as_ref().map(|edit| edit.revision).hash(hasher);
             if let Some(polar) = &self.polar {

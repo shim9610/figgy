@@ -1672,6 +1672,16 @@ impl<'a> Item<'a> {
         }
     }
 
+    /// The data revision the item's series reads a scale from (a violin's
+    /// density maximum), so a new revision writes the series again; `None`
+    /// for an item whose series reads none.
+    pub(crate) fn scale_revision(&self) -> Option<u64> {
+        match self {
+            Self::BoxPlot(boxes) if boxes.violin.is_some() => Some(boxes.revision),
+            _ => None,
+        }
+    }
+
     /// Visits each upload of the item with its role.
     pub(crate) fn for_each_upload(&self, mut visit: impl FnMut(Role, Upload<'_>)) {
         let mut column = |role, source: &dyn ColumnSource| visit(role, Upload::Column(source));
