@@ -192,7 +192,75 @@ fn assert_within_one_pixel(a: &RasterImage, b: &RasterImage, what: &str) {
 /// allowance is a sample on the edge of a piece's quad, which the
 /// rasteriser's fixed point may count for one draw and not the other (a
 /// quarter of the piece's coverage), in a few pixels at most.
+/// With `FIGGY_TEST_MONO_REPORT` set, prints how the stroke differs from
+/// the full draw (#999): the pixels it paints darker and lighter by size,
+/// and each painted pixel further than one pixel from the other image's
+/// ink, with both values. With `FIGGY_TEST_MONO_DUMP` set to a folder, also
+/// writes both images there as PNG. For runs on GPUs the cloud container
+/// does not have; it changes no result.
+fn report_stroke_against_full(full: &RasterImage, stroke: &RasterImage, what: &str) {
+    if std::env::var_os("FIGGY_TEST_MONO_REPORT").is_none() {
+        return;
+    }
+    let bucket = |e: i32| match e {
+        2..=4 => 0,
+        5..=16 => 1,
+        17..=32 => 2,
+        33..=64 => 3,
+        _ => 4,
+    };
+    let (mut darker, mut lighter, mut inked) = ([0usize; 5], [0usize; 5], 0usize);
+    for (f, m) in full.rgba.chunks_exact(4).zip(stroke.rgba.chunks_exact(4)) {
+        inked += usize::from(f[3] > 0);
+        let e = i32::from(m[3]) - i32::from(f[3]);
+        if e > 1 {
+            darker[bucket(e)] += 1;
+        } else if e < -1 {
+            lighter[bucket(-e)] += 1;
+        }
+    }
+    eprintln!(
+        "MONO_REPORT {what}: painted {inked}; darker by 2-4/5-16/17-32/33-64/65+ levels \
+         {darker:?}; lighter {lighter:?}"
+    );
+    let alpha =
+        |img: &RasterImage, x: u32, y: u32| img.rgba[((y * img.width + x) * 4 + 3) as usize];
+    let near = |img: &RasterImage, x: u32, y: u32| {
+        (x.saturating_sub(1)..=(x + 1).min(img.width - 1)).any(|xx| {
+            (y.saturating_sub(1)..=(y + 1).min(img.height - 1)).any(|yy| painted(img, xx, yy))
+        })
+    };
+    let mut shown = 0;
+    for y in 0..full.height {
+        for x in 0..full.width {
+            for (name, a, b) in [("full", full, stroke), ("stroke", stroke, full)] {
+                if painted(a, x, y) && !near(b, x, y) && shown < 40 {
+                    shown += 1;
+                    eprintln!(
+                        "MONO_REPORT {what}: only the {name} paints near ({x}, {y}): full {} stroke {}",
+                        alpha(full, x, y),
+                        alpha(stroke, x, y)
+                    );
+                }
+            }
+        }
+    }
+    if let Some(dir) = std::env::var_os("FIGGY_TEST_MONO_DUMP") {
+        let dir = std::path::PathBuf::from(dir);
+        let tag: String = what
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        full.save_png(dir.join(format!("{tag}_full.png")))
+            .expect("dump full");
+        stroke
+            .save_png(dir.join(format!("{tag}_stroke.png")))
+            .expect("dump stroke");
+    }
+}
+
 fn assert_stroke_within_full(full: &RasterImage, stroke: &RasterImage, what: &str) {
+    report_stroke_against_full(full, stroke, what);
     assert_within_one_pixel(full, stroke, what);
     let mut painted = 0usize;
     let mut darker = 0usize;
@@ -502,6 +570,25 @@ fn steep_flanks_draw_the_stroke_width() {
                         / opacity
                 })
                 .collect();
+            if std::env::var_os("FIGGY_TEST_MONO_REPORT").is_some() {
+                for (i, ink) in rows.iter().enumerate() {
+                    if *ink > width + 0.2 || *ink < width - 0.2 {
+                        eprintln!(
+                            "MONO_REPORT flank opacity {opacity} at {scale}x: row {} holds {ink:.3} px",
+                            y0 + i as u32
+                        );
+                    }
+                }
+                if let Some(dir) = std::env::var_os("FIGGY_TEST_MONO_DUMP") {
+                    monotonic
+                        .save_png(std::path::PathBuf::from(dir).join(format!(
+                            "flank_{}_{}x.png",
+                            (opacity * 100.0) as u32,
+                            s
+                        )))
+                        .expect("dump flank");
+                }
+            }
             let mean = rows.iter().sum::<f32>() / rows.len() as f32;
             let (least, most) = rows
                 .iter()
