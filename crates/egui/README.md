@@ -122,6 +122,25 @@ if let Some(hovered) = &response.hovered_data {
   `BoxSpread` order), `Candles` (OHLC) and `Band` (the area between two
   lines, egui_plot's `FilledArea`), styled as in egui_plot (`color`,
   `width`, `style`, `radius`, `shape`, `fill`, …).
+- **Violins and raw points**: `BoxPlot::violin` draws a body behind each box
+  from the host's density curves (`Violin::symmetric`, or `Violin::split`
+  for one curve per side; the host computes the density, the plot draws
+  it), and `BoxPlot::points` the raw points beside the boxes, jittered by
+  the renderer (the same on every draw, pick and export). A curve is a
+  ragged column: box `i`'s positions are `values[offsets[i]..offsets[i+1]]`,
+  with `density` at each, and its widest point fills the half slot. Their
+  look is the item's `configure` (`BoxSeries::violin`, `BoxSeries::points`).
+  A split violin's half reports `DataIndex::ViolinHalf`, a raw point
+  `DataIndex::Point` (with raw points, a pick takes the nearest one); the
+  readout names the box and the value. ([#971](https://github.com/shim9610/figgy/issues/971))
+
+  ```rust,ignore
+  plot_ui.box_plot(
+      BoxPlot::new("dose", &lo, &q1, &med, &q3, &hi)
+          .violin(Violin::symmetric(ViolinCurve::new(&grid, &offsets, &density)))
+          .points(&point_box, &point_value),
+  );
+  ```
 - **Candle summaries**: `Candles` takes the host's `&[f64]` slices (x
   ascending, open, high, low, close). When candles would draw narrower
   than about 3 physical pixels, the widget resamples them into periods of
