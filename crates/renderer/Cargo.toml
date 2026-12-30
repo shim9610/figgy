@@ -62,7 +62,7 @@ serde = { version = "1", features = ["derive"], optional = true }
 # copies. Both are already in the graph through wgpu; the exact versions
 # keep a build with the feature on that release.
 naga = { version = "=30.0.1", default-features = false, features = ["wgsl-in", "hlsl-out"], optional = true }
-wgpu-hal = { version = "=30.0.1", default-features = false, optional = true }
+wgpu-hal = { version = "=30.0.2", default-features = false, optional = true }
 # Says why a loaded pack is not used (#975); in the graph through wgpu.
 log = { version = "0.4", optional = true }
 
