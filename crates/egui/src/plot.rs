@@ -758,6 +758,7 @@ impl General<'_> {
                     Upload::Column(source) => renderer.upsert_column(id.as_str(), source).map(drop),
                     Upload::Record(record) => renderer.upsert_record(id.as_str(), record).map(drop),
                     Upload::Ragged(ragged) => renderer.upsert_ragged(id.as_str(), ragged).map(drop),
+                    Upload::Tree(tree) => renderer.upsert_tree(id.as_str(), tree).map(drop),
                 };
                 attempts += 1;
                 match result {
@@ -1284,7 +1285,12 @@ impl PlotKind for General<'_> {
         Ok(())
     }
 
-    fn readout(&self, hovered: &crate::DataIndex) -> Option<String> {
+    fn readout(
+        &self,
+        _renderer: &Renderer,
+        _target: Target,
+        hovered: &crate::DataIndex,
+    ) -> Option<String> {
         // Series ids are `item{index}`, with a suffix for an item's other
         // series (`item0.lower`).
         let index: usize = hovered

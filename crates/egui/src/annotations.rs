@@ -547,19 +547,28 @@ pub(crate) fn write_layer(
     pixels_per_point: f32,
     ratio: bool,
 ) {
+    config.annotations.visible = true;
+    config.annotations.items = layer_for(config, marks, pixels_per_point, ratio);
+}
+
+/// The annotations `marks` write in `config`'s ink.
+pub(crate) fn layer_for(
+    config: &Config,
+    marks: &[Mark<'_>],
+    pixels_per_point: f32,
+    ratio: bool,
+) -> Vec<Annotation> {
     let labels = &config.left_y.label_style;
-    let font = labels.label_font.clone();
     let ink = Ink {
         color: labels.color,
         font_size: labels.font_size,
-        font: &font,
+        font: &labels.label_font,
         fill: config.legend.bg_color,
         border: config.legend.border_color,
         pixels_per_point,
         ratio,
     };
-    config.annotations.visible = true;
-    config.annotations.items = layer_items(marks, &ink);
+    layer_items(marks, &ink)
 }
 
 /// The annotations `marks` write in `ink`.

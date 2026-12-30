@@ -217,8 +217,19 @@ impl WidgetId {
     }
 }
 
-/// The builder methods of a plot type, generated for both plots.
+/// The builder methods of a plot type, generated for every plot: what
+/// the plot writes into its document, then how it takes input.
 macro_rules! plot_builders {
+    ($plot:ty) => {
+        $crate::options::document_builders!($plot);
+        $crate::options::interaction_builders!($plot);
+    };
+}
+
+/// The builders of what a plot writes into its own document (text,
+/// legend, grid, style, bounds and their fit): not on a [`Figure`](crate::Figure),
+/// whose builder writes its document.
+macro_rules! document_builders {
     ($plot:ty) => {
         impl $plot {
             /// A title above the plot.
@@ -226,53 +237,73 @@ macro_rules! plot_builders {
                 self.options.title = Some(title.into());
                 self
             }
-
             /// The x axis' label.
             pub fn x_axis_label(mut self, label: impl Into<String>) -> Self {
                 self.options.x_label = Some(label.into());
                 self
             }
-
             /// The y axis' label.
             pub fn y_axis_label(mut self, label: impl Into<String>) -> Self {
                 self.options.y_label = Some(label.into());
                 self
             }
-
             /// Shows a legend.
             pub fn legend(mut self, legend: $crate::Legend) -> Self {
                 self.options.legend = Some(legend);
                 self
             }
-
             /// Keeps `x` in the automatic bounds.
             pub fn include_x(mut self, x: impl Into<f64>) -> Self {
                 self.options.include_x =
                     $crate::options::Options::include(self.options.include_x, x.into());
                 self
             }
-
             /// Keeps `y` in the automatic bounds.
             pub fn include_y(mut self, y: impl Into<f64>) -> Self {
                 self.options.include_y =
                     $crate::options::Options::include(self.options.include_y, y.into());
                 self
             }
-
             /// The x bounds the plot starts at and resets to, instead of
             /// fitting the data.
             pub fn default_x_bounds(mut self, min: f64, max: f64) -> Self {
                 self.options.default_x = Some([min, max]);
                 self
             }
-
             /// The y bounds the plot starts at and resets to, instead of
             /// fitting the data.
             pub fn default_y_bounds(mut self, min: f64, max: f64) -> Self {
                 self.options.default_y = Some([min, max]);
                 self
             }
+            /// When the automatic bounds are fitted again after the data
+            /// changed (default: [`AutoFit::Grow`](crate::AutoFit::Grow),
+            /// only when the data leaves the bounds shown).
+            pub fn auto_fit(mut self, policy: $crate::AutoFit) -> Self {
+                self.options.auto_fit = policy;
+                self
+            }
+            /// Shows the grid (default: on).
+            pub fn show_grid(mut self, on: bool) -> Self {
+                self.options.show_grid = on;
+                self
+            }
+            /// The style: egui's visuals
+            /// ([`FiggyStyle::from_visuals`](crate::FiggyStyle::from_visuals))
+            /// or a figgy theme family.
+            pub fn style(mut self, style: $crate::FiggyStyle) -> Self {
+                self.options.style = Some(style);
+                self
+            }
+        }
+    };
+}
 
+/// The builders of how a widget takes input, its size and its errors:
+/// on every plot and on a [`Figure`](crate::Figure).
+macro_rules! interaction_builders {
+    ($plot:ty) => {
+        impl $plot {
             /// Zoom with Ctrl + scroll or a pinch (default: on), per axis:
             /// a `bool` sets both, `[x, y]` each. Over an axis's tick
             /// labels the zoom moves only that axis; inside the plot,
@@ -282,84 +313,72 @@ macro_rules! plot_builders {
                 self.options.allow_zoom = on.into();
                 self
             }
-
             /// Pan by dragging the plot (default: on), per axis as
             /// [`Self::allow_zoom`].
             pub fn allow_drag(mut self, on: impl Into<egui::Vec2b>) -> Self {
                 self.options.allow_drag = on.into();
                 self
             }
-
             /// Pan by scrolling (default: on), per axis as
             /// [`Self::allow_zoom`].
             pub fn allow_scroll(mut self, on: impl Into<egui::Vec2b>) -> Self {
                 self.options.allow_scroll = on.into();
                 self
             }
-
             /// The modifiers this widget zooms with, in place of egui's
             /// `InputOptions` ([`ZoomModifiers`](crate::ZoomModifiers)).
             pub fn zoom_modifiers(mut self, modifiers: $crate::ZoomModifiers) -> Self {
                 self.options.zoom_modifiers = Some(modifiers);
                 self
             }
-
             /// Which inputs the widget consumes and which it leaves to its
             /// parent ([`InputPolicy`](crate::InputPolicy)).
             pub fn input_policy(mut self, policy: $crate::InputPolicy) -> Self {
                 self.options.input = policy;
                 self
             }
-
             /// Whether the widget takes the scroll that pans
             /// ([`InputPolicy::scroll`](crate::InputPolicy::scroll)).
             pub fn scroll_propagation(mut self, propagation: $crate::Propagation) -> Self {
                 self.options.input.scroll = propagation;
                 self
             }
-
             /// Whether the widget takes a zoom
             /// ([`InputPolicy::zoom`](crate::InputPolicy::zoom)).
             pub fn zoom_propagation(mut self, propagation: $crate::Propagation) -> Self {
                 self.options.input.zoom = propagation;
                 self
             }
-
             /// Whether the widget takes a primary drag
             /// ([`InputPolicy::primary_drag`](crate::InputPolicy::primary_drag)).
             pub fn primary_drag_propagation(mut self, propagation: $crate::Propagation) -> Self {
                 self.options.input.primary_drag = propagation;
                 self
             }
-
             /// Whether the widget takes a secondary drag
             /// ([`InputPolicy::secondary_drag`](crate::InputPolicy::secondary_drag)).
             pub fn secondary_drag_propagation(mut self, propagation: $crate::Propagation) -> Self {
                 self.options.input.secondary_drag = propagation;
                 self
             }
-
             /// Whether the widget takes a click
             /// ([`InputPolicy::click`](crate::InputPolicy::click)).
             pub fn click_propagation(mut self, propagation: $crate::Propagation) -> Self {
                 self.options.input.click = propagation;
                 self
             }
-
             /// Whether the widget takes a double click
             /// ([`InputPolicy::double_click`](crate::InputPolicy::double_click)).
             pub fn double_click_propagation(mut self, propagation: $crate::Propagation) -> Self {
                 self.options.input.double_click = propagation;
                 self
             }
-
             /// Whether the widget takes the arrow keys and Escape
             /// ([`InputPolicy::keys`](crate::InputPolicy::keys)).
             pub fn key_propagation(mut self, propagation: $crate::Propagation) -> Self {
                 self.options.input.keys = propagation;
                 self
             }
-
             /// Let the user select, move and resize the plot's typesetting
             /// with the pointer: the title, the legend, the axes with their
             /// tick labels and titles, the colour bar, the plot area and the
@@ -375,40 +394,22 @@ macro_rules! plot_builders {
                 self.options.edit_decorations = on;
                 self
             }
-
-            /// When the automatic bounds are fitted again after the data
-            /// changed (default: [`AutoFit::Grow`](crate::AutoFit::Grow),
-            /// only when the data leaves the bounds shown).
-            pub fn auto_fit(mut self, policy: $crate::AutoFit) -> Self {
-                self.options.auto_fit = policy;
-                self
-            }
-
             /// Return to the automatic bounds on a double click (default: on).
             pub fn allow_double_click_reset(mut self, on: bool) -> Self {
                 self.options.allow_double_click_reset = on;
                 self
             }
-
             /// Let a drag on the plot move the plot area, and its edges
             /// resize it, instead of panning (default: off).
             pub fn allow_plot_area_edit(mut self, on: bool) -> Self {
                 self.options.allow_plot_area_edit = on;
                 self
             }
-
-            /// Shows the grid (default: on).
-            pub fn show_grid(mut self, on: bool) -> Self {
-                self.options.show_grid = on;
-                self
-            }
-
             /// Shows the hover tooltip (default: on).
             pub fn show_tooltip(mut self, on: bool) -> Self {
                 self.options.show_tooltip = on;
                 self
             }
-
             /// Pick the datum under the pointer (default: on): the tooltip
             /// and [`PlotResponse::hovered_data`](crate::PlotResponse::hovered_data).
             /// Off, the pointer asks the renderer for nothing.
@@ -421,7 +422,6 @@ macro_rules! plot_builders {
                 self.options.hover = on;
                 self
             }
-
             /// Select data with a click, and step and clear the selection
             /// with the arrow keys and Escape (default: on). Off, a press
             /// asks no pick: a click selects nothing and, with the
@@ -430,7 +430,6 @@ macro_rules! plot_builders {
                 self.options.select = on;
                 self
             }
-
             /// Keep the plot's GPU data while it is not shown (default:
             /// off). A plot not shown stays resident either way, so a tab
             /// switch is fast; when another plot's upload would not fit,
@@ -442,7 +441,6 @@ macro_rules! plot_builders {
                 self.options.keep_alive = on;
                 self
             }
-
             /// Draw a frame's error in the plot's rectangle, in egui's
             /// error colour (default: on). While an upload is refused, or
             /// the plot has no chart, the rectangle shows only the message.
@@ -453,41 +451,26 @@ macro_rules! plot_builders {
                 self.options.show_errors = on;
                 self
             }
-
             /// The plot's width, in points (default: the space left).
             pub fn width(mut self, width: f32) -> Self {
                 self.options.width = Some(width);
                 self
             }
-
             /// The plot's height, in points (default: the space left).
             pub fn height(mut self, height: f32) -> Self {
                 self.options.height = Some(height);
                 self
             }
-
             /// The plot's width over its height, for a height that follows
             /// the width.
             pub fn view_aspect(mut self, aspect: f32) -> Self {
                 self.options.view_aspect = Some(aspect);
                 self
             }
-
-            /// The style: egui's visuals
-            /// ([`FiggyStyle::from_visuals`](crate::FiggyStyle::from_visuals))
-            /// or a figgy theme family.
-            pub fn style(mut self, style: $crate::FiggyStyle) -> Self {
-                self.options.style = Some(style);
-                self
-            }
         }
     };
 }
 
-/// The builder methods of a rectangular plot ([`Plot`](crate::Plot) and
-/// [`MonotonicPlot`](crate::MonotonicPlot)): the drag tools, the toolbox,
-/// the tick-label drag and linked axes and cursors, which a polar plot, a
-/// radar chart and a 3D plot do not have.
 macro_rules! rectangular_builders {
     ($plot:ty) => {
         impl $plot {
@@ -609,6 +592,8 @@ macro_rules! rectangular_builders {
     };
 }
 
+pub(crate) use document_builders;
+pub(crate) use interaction_builders;
 pub(crate) use plot_builders;
 pub(crate) use rectangular_builders;
 

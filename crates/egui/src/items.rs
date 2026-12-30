@@ -1352,6 +1352,8 @@ pub(crate) enum Upload<'s> {
     Record(&'s renderer::RecordSource<'s>),
     /// A ragged column: a violin's curve, one group per category.
     Ragged(&'s renderer::RaggedSource<'s>),
+    /// A tree column: a parent per node (a figure's hierarchy).
+    Tree(&'s renderer::TreeSource<'s>),
 }
 
 impl Upload<'_> {
@@ -1361,6 +1363,7 @@ impl Upload<'_> {
             Self::Column(source) => source.len(),
             Self::Record(record) => record.fields.first().map_or(0, |(_, field)| field.len()),
             Self::Ragged(ragged) => ragged.values.len(),
+            Self::Tree(tree) => tree.parent.len(),
         }
     }
 
@@ -1370,6 +1373,7 @@ impl Upload<'_> {
             Self::Column(_) => crate::slot::Stored::Column,
             Self::Record(_) => crate::slot::Stored::Record,
             Self::Ragged(_) => crate::slot::Stored::Ragged,
+            Self::Tree(_) => crate::slot::Stored::Tree,
         }
     }
 }
