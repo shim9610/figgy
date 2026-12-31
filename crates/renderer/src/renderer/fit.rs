@@ -1444,7 +1444,7 @@ impl Renderer {
                 // statistics at commit.
                 if (x || y)
                     && let Some((value, lower, upper, _)) =
-                        bar_error_fit_columns(&state.config, item)
+                        crate::chart::bar_error_fit_columns(&state.config, item)
                 {
                     if let Err(FiggyError::ColumnNotResident { id }) =
                         self.require_resident_series(item)
@@ -1632,7 +1632,7 @@ impl Renderer {
                         .series
                         .iter()
                         .find(|item| item.series_id == stamp.series_id)
-                        .and_then(|item| bar_error_fit_columns(&state.config, item))
+                        .and_then(|item| crate::chart::bar_error_fit_columns(&state.config, item))
                     else {
                         continue;
                     };
@@ -1969,11 +1969,16 @@ impl Renderer {
     /// energy-level series moves no axis (its host chose the energy
     /// range; [`Self::fit_config`] and
     /// [`ChartRef::begin_auto_fit_all`] fit it to the levels it draws, #500).
-    /// Error bar ends,
-    /// heatmap cell half-widths and arrow tips are not in the column
-    /// statistics; [`ChartRef::begin_auto_fit_all`] measures a registered
-    /// chart's drawn extents instead. For another padding, or one layer,
-    /// call `auto_fit_layer_union` with [`Self::pool`].
+    /// Error bars reach their ends (#1039): XY error bars along x and y, and
+    /// a category or range bar series' error bars along its value axis. On
+    /// native the fit measures the ends with the reductions
+    /// [`ChartRef::begin_auto_fit_all`] runs and waits for them; a browser,
+    /// which cannot wait, fits their statistics bound, the values' span
+    /// widened by the largest error on each side. Heatmap cell half-widths
+    /// and arrow tips are not in the column statistics;
+    /// [`ChartRef::begin_auto_fit_all`] measures a registered chart's drawn
+    /// extents. For another padding, or one layer, call
+    /// `auto_fit_layer_union` with [`Self::pool`].
     ///
     /// A layer without series, and an axis whose columns have no finite
     /// span, keep their ranges; a chart nothing moves is not marked
@@ -2010,12 +2015,16 @@ impl Renderer {
         // (and derived its break from), so the level slots fitted below
         // are kept on a second fit; the candidate fits and the whole-chart
         // auto-fit move it (#500).
+        // An extent engine this fit makes, when the renderer has none, is
+        // made once for all of its series (#1039).
+        let made_engine = std::cell::OnceCell::new();
         chart.auto_fit_every_layer(
             &self.pool,
             series,
             &|item| item.render_type.energy_levels().is_none(),
             FIT_RANGES_PADDING,
             &|config, layer, series| self.fit_category_stacks(config, layer, series),
+            &|config, item| self.fit_error_ends(config, item, &made_engine),
         )?;
         self.fit_vector_scales_unreported(chart.config(), series)?;
         fit_level_slots(chart.config(), series);
@@ -2063,8 +2072,8 @@ impl Renderer {
     /// levels it draws, read from its SSOT (#500). No chart, view or
     /// column changes; the fit reads the columns' cached
     /// statistics only, apart from a stacked category-bar group's actual
-    /// stacks, which a GPU reduction measures on native (#466) as
-    /// [`Self::fit_ranges`] does.
+    /// stacks (#466) and the error-bar ends (#1039), which GPU reductions
+    /// measure on native as [`Self::fit_ranges`] does.
     ///
     /// `padding` is the fraction of the data span left on each side and
     /// must be finite and at least 0 (`InvalidConfig { field: "padding",
@@ -2133,9 +2142,9 @@ impl Renderer {
     /// since a link group has one range.
     ///
     /// Statistics only, as in [`Self::fit_config`] (a stacked category-bar
-    /// group's stacks measured on native, #466): error bar ends, heatmap
-    /// cell half-widths and arrow tips are not in the column statistics and
-    /// are not included;
+    /// group's stacks, #466, and the error-bar ends, #1039, measured on
+    /// native): heatmap cell half-widths and arrow tips are not in the
+    /// column statistics and are not included;
     /// [`Self::begin_series_fit_extent`] measures drawn extents. An axis
     /// whose series have no finite span keeps its range.
     ///
@@ -2206,6 +2215,7 @@ impl Renderer {
                 fit_cell(config.layer_of_series(&item.series_id)) == panel
             }
         };
+        let made_engine = std::cell::OnceCell::new();
         let mut fitted = crate::chart::Chart::fitted_layer_where(
             config,
             &self.pool,
@@ -2215,6 +2225,7 @@ impl Renderer {
             axes,
             padding,
             &|config, layer, series| self.fit_category_stacks(config, layer, series),
+            &|config, item| self.fit_error_ends(config, item, &made_engine),
         )?;
         // A fit also keeps link groups in step and gives a 3D chart's z axis
         // the y range before fitting it; put back every axis outside the
@@ -2232,6 +2243,7 @@ impl Renderer {
         padding: f64,
     ) -> Result<crate::Config> {
         self.require_fit_candidate(config, series, padding)?;
+        let made_engine = std::cell::OnceCell::new();
         crate::chart::Chart::fitted_every_layer(
             config,
             &self.pool,
@@ -2239,6 +2251,7 @@ impl Renderer {
             &|_| true,
             padding,
             &|config, layer, series| self.fit_category_stacks(config, layer, series),
+            &|config, item| self.fit_error_ends(config, item, &made_engine),
         )
     }
 
@@ -3815,16 +3828,33 @@ fn draws_any_stacked_bars(config: &Config, series: &[SeriesConfig]) -> bool {
 /// A stacked category-bar fit's GPU failure as the renderer's error (#466).
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 fn category_stack_error(error: crate::gpu_extent::GpuExtentError) -> FiggyError {
+    fit_readback_error("stacked category bar fit", error)
+}
+
+/// A synchronous fit's readback failure as the fit's error: a missing or
+/// streamed column as the statistics fit reports it, anything else as a
+/// GPU failure of `resource`.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+fn fit_readback_error(
+    resource: &'static str,
+    error: crate::gpu_extent::GpuExtentError,
+) -> FiggyError {
     use crate::gpu_extent::GpuExtentError as E;
     match error {
         E::ColumnNotResident { id } => FiggyError::ColumnNotResident { id },
         E::UnknownColumn { id, .. } => FiggyError::UnknownColumn { id },
         E::Internal { invariant } => FiggyError::Internal { invariant },
         other => FiggyError::GpuValidation {
-            resource: "stacked category bar fit",
+            resource,
             reason: other.to_string(),
         },
     }
+}
+
+/// An error-bar fit's GPU failure as the renderer's error (#1039).
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+fn error_ends_error(error: crate::gpu_extent::GpuExtentError) -> FiggyError {
+    fit_readback_error("error bar fit", error)
 }
 
 impl Renderer {
@@ -3957,6 +3987,85 @@ impl Renderer {
         }
     }
 
+    /// The error-bar ends of `item`, a series of `config` that draws error
+    /// bars, for a synchronous fit (#1039), `(x, y)`: on native the fit
+    /// measures them with the reductions [`Self::begin_auto_fit_all`] runs
+    /// (a bar series' ends along its value axis, an XY series' extent with
+    /// its error bars) and waits for the readback on this thread; in a
+    /// browser, which cannot wait, `None` (the statistics bound of
+    /// `chart::error_ends_bound`; a browser measures the ends with
+    /// `begin_auto_fit_all`). A fit that finds the extent engine missing
+    /// creates it in `made`, once for the whole fit and for this fit only,
+    /// as the stacked-bar fit does its reduction. Nothing is kept: the ends
+    /// serve this fit.
+    pub(super) fn fit_error_ends(
+        &self,
+        config: &Config,
+        item: &SeriesConfig,
+        made: &std::cell::OnceCell<crate::gpu_extent::GpuErrorbarExtentEngine>,
+    ) -> Result<Option<(crate::chart::FitExtent, crate::chart::FitExtent)>> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (config, item, made);
+            Ok(None)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use crate::chart::FitExtent;
+            let engine = match self.errorbar_extent_engine.as_ref() {
+                Some(engine) => engine,
+                None => made.get_or_init(|| {
+                    crate::gpu_extent::GpuErrorbarExtentEngine::new_tracked(
+                        &self.device,
+                        self.pipeline_cache.as_ref(),
+                        Arc::clone(&self.gpu_ledger),
+                    )
+                    .with_health(self.health.clone())
+                }),
+            };
+            if let Some((value, lower, upper, direction)) =
+                crate::chart::bar_error_fit_columns(config, item)
+            {
+                let own = begin_errorbar_extent_from_pool(
+                    engine,
+                    &self.device,
+                    &self.queue,
+                    &self.pool,
+                    value,
+                    lower,
+                    upper,
+                )
+                .and_then(|ticket| ticket.resolve_blocking())
+                .map_err(error_ends_error)?
+                .map_or(FitExtent::EMPTY, fit_extent_of);
+                return Ok(Some(match direction {
+                    crate::data_config::CategoryBarDirection::Horizontal => (own, FitExtent::EMPTY),
+                    _ => (FitExtent::EMPTY, own),
+                }));
+            }
+            if crate::chart::xy_error_fit_columns(item).is_none() {
+                return Ok(None);
+            }
+            let Some(ticket) = begin_series_fit_extent_from_pool(
+                engine,
+                &self.device,
+                &self.queue,
+                &self.pool,
+                item,
+            )
+            .map_err(error_ends_error)?
+            else {
+                return Ok(None);
+            };
+            Ok(Some(
+                match ticket.resolve_blocking().map_err(error_ends_error)? {
+                    Some(extent) => (fit_extent_of(extent.x), fit_extent_of(extent.y)),
+                    None => (FitExtent::EMPTY, FitExtent::EMPTY),
+                },
+            ))
+        }
+    }
+
     /// Create the stacked category-bar fit's reduction when a fit of
     /// `config` over `series` needs it and it is missing (#466): a fit's
     /// lazy creation, never a draw's.
@@ -3972,6 +4081,25 @@ impl Renderer {
         }
     }
 
+    /// Create the error-bar extent engine when a fit of `config` over
+    /// `series` measures error-bar ends and it is missing (#1039): a fit's
+    /// lazy creation, kept for later fits, as the stacked-bar reduction is.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(in crate::renderer) fn ensure_errorbar_extent_engine_for(
+        &mut self,
+        config: &Config,
+        series: &[SeriesConfig],
+    ) -> Result<()> {
+        let draws_errors = series.iter().any(|item| {
+            crate::chart::bar_error_fit_columns(config, item).is_some()
+                || crate::chart::xy_error_fit_columns(item).is_some()
+        });
+        if self.errorbar_extent_engine.is_none() && draws_errors {
+            self.finish_errorbar_extent_engine_preparation(Ok(()))?;
+        }
+        Ok(())
+    }
+
     /// Whether a registered chart draws a stacked category-bar group, whose
     /// fit needs the reduction (#466).
     fn any_chart_draws_stacked_bars(&self) -> bool {
@@ -3984,40 +4112,6 @@ impl Renderer {
 /// The layer of the category-bar group `item` is the first member of, in
 /// `series` (#466): a group's value-axis extent is one for all its
 /// members, read at its first. `None` for any other series.
-/// The value column, the lower and upper error columns and the direction of
-/// a category or range bar series with error bars (#902): the whole-chart
-/// fit measures its error ends along its value axis. `None` for any other
-/// series.
-fn bar_error_fit_columns<'a>(
-    config: &Config,
-    item: &'a SeriesConfig,
-) -> Option<(
-    &'a str,
-    &'a str,
-    &'a str,
-    crate::data_config::CategoryBarDirection,
-)> {
-    if !cfg!(feature = "bar") {
-        return None;
-    }
-    let direction = config
-        .bar_groups_of(config.layer_of_series(&item.series_id))
-        .direction;
-    let (value, errors) = match (
-        item.render_type.category_bars(),
-        item.render_type.range_bars(),
-    ) {
-        (Some(bars), _) => (
-            item.category_bar_columns(direction).1,
-            bars.errors.as_ref()?,
-        ),
-        (None, Some(bars)) => (item.y_column.as_str(), bars.errors.as_ref()?),
-        (None, None) => return None,
-    };
-    let (lower, upper) = errors.columns();
-    Some((value, lower, upper, direction))
-}
-
 fn leads_category_bar_group(
     config: &Config,
     series: &[SeriesConfig],
