@@ -2138,11 +2138,12 @@ pub(super) fn draw_panel_composite(
                 // The coverage pass of the shape line before this window:
                 // its pieces into the cleared target, each sample keeping
                 // its largest coverage, split at the budget like the panel.
-                if let Some(&(piece, line)) = window.checked_sub(1).and_then(|i| shapes.get(i)) {
-                    let stroke = line
-                        .coverage
-                        .as_ref()
-                        .expect("a shape line carries its coverage pipelines");
+                // (`for_each_shape_line` gives only lines with coverage.)
+                if let Some((piece, line, stroke)) = window
+                    .checked_sub(1)
+                    .and_then(|i| shapes.get(i))
+                    .and_then(|&(piece, line)| Some((piece, line, line.coverage.as_ref()?)))
+                {
                     let n = u64::from(data_render::line_segment_count(line));
                     let chunk = budget.unwrap_or(u64::MAX).max(1);
                     let parts = n.div_ceil(chunk).max(1);

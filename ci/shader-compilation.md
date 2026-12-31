@@ -6257,3 +6257,54 @@ Within the spread of the runs (pipelines 33.4 to 50.4 ms, largest frame
 85.0 to 106.5 ms over all six). The basic preparation group now also
 creates the stroke's pipeline, so a host that prepares or records that
 group covers a monotonic chart's first frame as before this PR.
+
+## Lines drawn as one shape (#1028)
+
+A precise line that is translucent, or dense (segments at least a quarter
+of the plot's width and height in logical pixels), draws its pieces'
+coverage into an `R16Float` target with blend max and blends its colour
+once (`fs_coverage`, `fs_coverage_composite_ms`, `fs_coverage_composite_one`
+in the line module). Three pipelines are added on demand, by the first
+frame that draws such a line: the coverage stroke (plain or ternary) and
+the composite, per target sample count. A chart without such a line
+creates none of them.
+
+| Module | Before | After | Change |
+|---|---:|---:|---:|
+| line | 125,465 B | 128,010 B | +2.0 % |
+| line (Apple, wrapped) | 135,143 B | 138,299 B | +2.3 % |
+
+The cost on lavapipe (`resident_display_tests::dense_line_cost`: a fresh
+renderer, one 800 x 500 chart, the first frame and 24 pan and zoom frames,
+each an x range edit, prepare and paint to the GPU's completion; median of
+3 processes). "4x" is a 4x host, "four" the forced Apple path, "one" a
+1-sample host (drawn offscreen at 4x, #986). Each line is 1.5 px:
+
+| Case | Render pipelines (compile) | First frame | Pan/zoom median | Pan/zoom largest | Peak memory |
+|---|---:|---:|---:|---:|---:|
+| 4x, 100 points (sparse, unchanged path) | 2 → 2 (30.6 → 41.2 ms) | 167.3 → 187.5 ms | 24.9 → 25.3 ms | 107.9 → 107.8 ms | 145.3 → 149.3 MB |
+| 4x, 300 points (just dense) | 2 → 4 (29.0 → 62.1 ms) | 74.4 → 122.4 ms | 22.2 → 25.8 ms | 141.1 → 147.0 ms | 147.4 → 158.1 MB |
+| 4x, 1,000,000 points, opaque | 2 → 4 (28.8 → 64.6 ms) | 1,510.2 → 1,038.7 ms | 467.2 → 454.5 ms | 1,821.3 → 1,554.7 ms | 448.5 → 453.3 MB |
+| 4x, 1,000,000 points, 50 % | 2 → 4 (30.1 → 61.4 ms) | 1,478.7 → 1,045.1 ms | 471.1 → 448.1 ms | 1,783.0 → 1,518.6 ms | 445.8 → 453.4 MB |
+| 4x, 20 lines of 1,000 points, 50 % | 2 → 4 (29.4 → 60.9 ms) | 99.9 → 191.0 ms | 33.6 → 79.0 ms | 136.6 → 172.0 ms | 166.9 → 169.4 MB |
+| four, 1,000,000 points, opaque | 5 → 9 (73.0 → 154.2 ms) | 2,435.4 → 2,561.3 ms | 1,329.6 → 1,334.2 ms | 2,325.6 → 2,365.7 ms | 207.8 → 220.8 MB |
+| four, 1,000,000 points, 50 % | 5 → 9 (82.3 → 151.7 ms) | 2,571.5 → 2,581.4 ms | 1,442.9 → 1,346.5 ms | 2,422.3 → 2,410.9 ms | 215.4 → 225.5 MB |
+| one, 1,000,000 points, opaque | 3 → 5 (1,852.3 → 967.1 ms) | 1,919.4 → 1,021.5 ms | 555.8 → 455.7 ms | 2,383.6 → 1,603.5 ms | 446.6 → 454.3 MB |
+| one, 1,000,000 points, 50 % | 3 → 5 (1,733.7 → 989.9 ms) | 1,895.1 → 1,040.4 ms | 527.7 → 443.0 ms | 2,387.9 → 1,607.5 ms | 446.9 → 453.6 MB |
+
+- A dense line costs about what it did: the coverage pass writes one
+  channel with blend max where the stroke blended four, and the composite
+  is one triangle. The lower "before" first frames and largest frames of
+  the 1,000,000-point rows were measured in a separate worktree build and
+  vary from process to process (1,430 to 1,791 ms for the same row); read
+  them as "not slower", not as a speed-up.
+- Each line drawn as one shape ends the panel's pass and starts it again,
+  so a 4x target is stored and loaded once per such line: 20 translucent
+  lines in one panel take 79 ms per frame against 34 ms on lavapipe. The
+  cost follows the number of such lines in a panel, not their points.
+- The memory is the coverage target, one per panel composite while it is
+  drawn (2 bytes a sample: 3.2 MB for 800 x 500 at 4x, 0.8 MB per moved
+  pass), released once the commands are submitted, and the new pipelines.
+- Not measured here: Chromium with SwiftShader, and real GPUs (RTX, Apple
+  M4). The coordinator's rule for feature PRs leaves SwiftShader to the
+  0.20 run; a real-GPU run waits for the maintainer's go-ahead.
