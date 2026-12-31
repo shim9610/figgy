@@ -11,8 +11,11 @@
 //!   range bar's without its progress fade).
 //! - Bars past one chunk of records are written whole, every bar a path
 //!   (rule 10).
-//! - A bar material other than flat, and value labels, are refused, never
-//!   rasterized or dropped.
+//! - Category and range bars in Matte, Ceramic and Enamel are written as
+//!   their mean lit colour: the same picture, the colour within a pinned
+//!   difference of the PNG's textured body.
+//! - A bar material whose texture shows on a flat body, and value labels,
+//!   are refused, never rasterized or dropped.
 #![cfg(not(target_arch = "wasm32"))]
 
 use test_gpu::BlockOn as _;
@@ -691,24 +694,145 @@ fn bars_past_one_chunk_are_written_whole() {
     assert_eq!(bins, n, "one path per bin");
 }
 
+/// Category and range bars in Matte, Ceramic and Enamel are written as
+/// their mean lit colour: the same picture as the PNG at 1x and 2x, SVG and
+/// PDF, picked bars too. The texture the file leaves out moves no edge; the
+/// colour difference inside the bodies is pinned (mean and 99.9th
+/// percentile).
 #[test]
-fn a_bar_material_other_than_flat_and_value_labels_are_refused() {
+fn lit_bars_are_written_in_their_mean_colour() {
+    let mut r = renderer_with(POOL_BYTES);
+    upload(&mut r, "pos", vec![0.0, 1.0, 2.0]);
+    upload(&mut r, "one", vec![10.0, 20.0, 5.0]);
+    upload(&mut r, "two", vec![20.0, -10.0, 15.0]);
+    upload(&mut r, "start", vec![20.0, 70.0, 30.0]);
+    upload(&mut r, "end", vec![60.0, 40.0, 80.0]);
+    for material in [Material::Matte, Material::Ceramic, Material::Enamel] {
+        for direction in [
+            CategoryBarDirection::Vertical,
+            CategoryBarDirection::Horizontal,
+        ] {
+            let style = flat_style().with_material(material);
+            let series = vec![
+                category_bars(
+                    "one",
+                    direction,
+                    Color::from_rgb8(220, 60, 50),
+                    style.clone().with_corner_radius(6.0).with_outline(true),
+                ),
+                category_bars(
+                    "two",
+                    direction,
+                    Color::new(0.15, 0.35, 0.9, 0.6),
+                    style.clone(),
+                ),
+            ];
+            let mut chart = category_chart(CategoryBarMode::Grouped, direction, (-15.0, 40.0));
+            let name = format!("lit_category_{material:?}_{direction:?}");
+            assert_written_as_drawn(&mut r, &chart, &series, &name);
+            assert_mean_colour(&mut r, &chart, &series, &name);
+            chart.config_mut().picked_data = Some(picked("one", &[1]));
+            assert_written_as_drawn(&mut r, &chart, &series, &format!("{name}_picked"));
+
+            let ranges = vec![SeriesConfig::new(
+                "ranges",
+                "pos",
+                "end",
+                DataRenderType::RangeBars(
+                    RangeBarSeries::new(Color::from_rgb8(200, 40, 40), "start")
+                        .with_style(style.with_corner_radius(5.0))
+                        .with_color_by(RangeColor::Direction {
+                            up: Color::from_rgb8(30, 160, 70),
+                            down: Color::from_rgb8(40, 80, 210),
+                            total: None,
+                        })
+                        .with_labels(CategoryBarSeriesLabels::default()),
+                ),
+            )];
+            let mut chart = category_chart(CategoryBarMode::Grouped, direction, (0.0, 100.0));
+            let name = format!("lit_range_{material:?}_{direction:?}");
+            assert_written_as_drawn(&mut r, &chart, &ranges, &name);
+            assert_mean_colour(&mut r, &chart, &ranges, &name);
+            chart.config_mut().picked_data = Some(picked("ranges", &[0, 2]));
+            assert_written_as_drawn(&mut r, &chart, &ranges, &format!("{name}_picked"));
+        }
+    }
+}
+
+/// The marks export's solid colours lie within the pinned difference of
+/// the PNG's: a mean of at most 1.5 and a 99.9th percentile of at most 3
+/// steps of 255, SVG and PDF, at 1x and 2x.
+fn assert_mean_colour(r: &mut Renderer, chart: &Chart, series: &[SeriesConfig], name: &str) {
+    for scale in SCALES {
+        let text = svg(r, chart, series, marks(scale)).expect("SVG export");
+        let drawn = png(r, chart, series, scale);
+        let size = (drawn.width, drawn.height);
+        for (file, which) in [
+            (svg_raster::rasterize(&text), "SVG"),
+            (
+                pdf_raster::marks_picture(r, chart, series, scale, &text, size),
+                "PDF",
+            ),
+        ] {
+            let (mean, p999, max, n) = svg_raster::solid_colour_difference(&drawn, &file);
+            eprintln!(
+                "{name} at {scale}x, {which}: mean {mean:.3}, p99.9 {p999}, max {max} over {n} px"
+            );
+            assert!(
+                n > 0 && mean <= 1.5 && p999 <= 3,
+                "{name} at {scale}x, {which}: mean {mean:.3}, p99.9 {p999}, max {max} over {n} px"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_bar_material_whose_texture_shows_and_value_labels_are_refused() {
     let mut r = renderer_with(POOL_BYTES);
     upload(&mut r, "pos", vec![0.0, 1.0, 2.0]);
     upload(&mut r, "one", vec![10.0, 20.0, 5.0]);
     let direction = CategoryBarDirection::Vertical;
     let chart = category_chart(CategoryBarMode::Grouped, direction, (0.0, 30.0));
+    for material in [
+        Material::Paper,
+        Material::Wood,
+        Material::BrushedMetal,
+        Material::SatinMetal,
+        Material::Hatch,
+    ] {
+        let series = vec![category_bars(
+            "one",
+            direction,
+            Color::from_rgb8(220, 60, 50),
+            flat_style().with_material(material),
+        )];
+        let refused = svg(&mut r, &chart, &series, marks(1.0));
+        assert!(
+            matches!(&refused, Err(FiggyError::VectorDataUnsupported { series_id, .. }) if series_id == "one"),
+            "a {material:?} bar is not written as marks: {refused:?}"
+        );
+        let ranges = vec![SeriesConfig::new(
+            "one",
+            "pos",
+            "one",
+            DataRenderType::RangeBars(
+                RangeBarSeries::new(Color::from_rgb8(200, 40, 40), "pos")
+                    .with_style(flat_style().with_material(material))
+                    .with_labels(CategoryBarSeriesLabels::default()),
+            ),
+        )];
+        let refused = svg(&mut r, &chart, &ranges, marks(1.0));
+        assert!(
+            matches!(&refused, Err(FiggyError::VectorDataUnsupported { series_id, .. }) if series_id == "one"),
+            "a {material:?} range bar is not written as marks: {refused:?}"
+        );
+    }
     let series = vec![category_bars(
         "one",
         direction,
         Color::from_rgb8(220, 60, 50),
-        flat_style().with_material(Material::Ceramic),
+        flat_style().with_material(Material::Wood),
     )];
-    let refused = svg(&mut r, &chart, &series, marks(1.0));
-    assert!(
-        matches!(&refused, Err(FiggyError::VectorDataUnsupported { series_id, .. }) if series_id == "one"),
-        "a ceramic bar is not written as marks: {refused:?}"
-    );
     // The image export of the same document still works.
     svg(&mut r, &chart, &series, ExportOptions::document(1.0)).expect("image SVG export");
     // Value labels are glyphs the draw paints into the data image: refused,
