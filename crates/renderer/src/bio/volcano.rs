@@ -1,6 +1,6 @@
 //! Volcano and MA plots of a differential expression study (#652).
 
-use super::{BioChart, Class, NamedPoint, facts, leader_names, padded, reference, titled};
+use super::{BioChart, Class, NamedPoint, facts, name_points, padded, reference, titled};
 use crate::config::LegendCorner;
 use crate::data_config::{DataScatterPointStyleConfig, DataScatterStyleConfig, XySeries};
 use crate::{
@@ -179,7 +179,6 @@ impl Volcano {
         if let Some(p) = self.p_threshold {
             notes.push(reference(AnnotationAxis::Y, -p.log10(), true));
         }
-        notes.extend(leader_names(&self.names, 0.0, 0.06 * x_max, 0.045 * y_max));
         chart.config_mut().annotations.items = notes;
         let series = vec![classed_scatter(
             "genes",
@@ -190,14 +189,16 @@ impl Volcano {
             Color::from_rgba8(120, 120, 120, 200),
             4.0,
         )];
-        // The named genes sit in the upper corners.
+        // The legend takes the top-right corner, clear of the threshold
+        // lines; the names line the plot's edges below it.
         let mut chart = class_legend(
             chart,
             self.class.as_deref(),
             &self.classes,
-            LegendCorner::BottomRight,
+            LegendCorner::TopRight,
         );
         super::finish(&mut chart);
+        name_points(&mut chart, &self.names, 0.0);
         Ok((chart, series))
     }
 }
@@ -291,12 +292,6 @@ impl MaPlot {
             notes.push(reference(AnnotationAxis::Y, fold, true));
         }
         let centre = 0.5 * (x_min + x_max);
-        notes.extend(leader_names(
-            &self.names,
-            centre,
-            0.03 * (x_max - x_min),
-            0.04 * y_max,
-        ));
         chart.config_mut().annotations.items = notes;
         let series = vec![classed_scatter(
             "genes",
@@ -314,6 +309,7 @@ impl MaPlot {
             LegendCorner::TopRight,
         );
         super::finish(&mut chart);
+        name_points(&mut chart, &self.names, centre);
         Ok((chart, series))
     }
 }
