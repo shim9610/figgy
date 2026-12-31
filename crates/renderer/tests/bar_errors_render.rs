@@ -679,3 +679,156 @@ fn stacks_and_unknown_error_columns_are_refused() {
         .is_err()
     );
 }
+
+/// Points at `pos` × `one` with symmetric `e` errors along x and the
+/// one-sided `lo`/`hi` errors along y: their ends reach x -23..27 and
+/// y 16..34, past the points' 0..2 and 20..30.
+fn xy_with_errors() -> SeriesConfig {
+    let mut points = harness::markers("points", "pos", "one", RED);
+    let DataRenderType::Xy(xy) = &mut points.render_type else {
+        unreachable!()
+    };
+    xy.errors = Some(ErrorBars::new(
+        Some(ErrorRef::Symmetric { column: "e".into() }),
+        Some(ErrorRef::Asymmetric {
+            lower: "lo".into(),
+            upper: "hi".into(),
+        }),
+        style(),
+    ));
+    points
+}
+
+/// A chart for `xy_with_errors`: numeric axes, no categories.
+fn xy_chart() -> Chart {
+    let mut chart = chart(
+        CategoryBarMode::Grouped,
+        CategoryBarDirection::Vertical,
+        (0.0, 1.0),
+        None,
+    );
+    chart.config_mut().bottom_x.categories = None;
+    chart.set_x_range(0.0, 1.0);
+    chart
+}
+
+/// Every fit, not only the whole-chart one, reaches the error ends (#1039):
+/// `fit_config` and `fit_ranges` measure them on native as
+/// `begin_auto_fit_all` does, on category bars in both directions, on range
+/// bars and on XY error bars along x and y.
+#[test]
+fn every_fit_reaches_the_error_ends() {
+    let mut r = renderer();
+    let mut cases = Vec::new();
+    for direction in DIRECTIONS {
+        cases.push((
+            chart(CategoryBarMode::Grouped, direction, (0.0, 1.0), None),
+            vec![
+                bars("one", "one", RED, direction, Some(symmetric())),
+                bars("two", "two", BLUE, direction, None),
+            ],
+            match direction {
+                CategoryBarDirection::Vertical => (None, Some((-5.0, 45.0))),
+                CategoryBarDirection::Horizontal => (Some((-5.0, 45.0)), None),
+            },
+        ));
+    }
+    cases.push((
+        chart(
+            CategoryBarMode::Grouped,
+            CategoryBarDirection::Vertical,
+            (0.0, 1.0),
+            None,
+        ),
+        vec![ranges("ranges", RED, Some(symmetric()))],
+        (None, Some((10.0, 65.0))),
+    ));
+    cases.push((
+        xy_chart(),
+        vec![xy_with_errors()],
+        (Some((-23.0, 27.0)), Some((16.0, 34.0))),
+    ));
+    for (chart, series, (want_x, want_y)) in cases {
+        let case = series[0].series_id.clone();
+        // The candidate fit, without padding, lands on the ends.
+        let fitted = r.fit_config(chart.config(), &series, 0.0).unwrap();
+        if let Some(want) = want_x {
+            assert_eq!((fitted.bottom_x.min, fitted.bottom_x.max), want, "{case} x");
+        }
+        if let Some(want) = want_y {
+            assert_eq!((fitted.left_y.min, fitted.left_y.max), want, "{case} y");
+        }
+        // `fit_ranges` pads past them.
+        let mut owned = Chart::new(chart.config().clone());
+        let mut fit_series = series.clone();
+        r.fit_ranges(&mut owned, &mut fit_series).unwrap();
+        let config = owned.config();
+        if let Some((lo, hi)) = want_x {
+            assert!(
+                config.bottom_x.min < lo && config.bottom_x.max > hi,
+                "{case} fit_ranges x {:?}",
+                (config.bottom_x.min, config.bottom_x.max)
+            );
+        }
+        if let Some((lo, hi)) = want_y {
+            assert!(
+                config.left_y.min < lo && config.left_y.max > hi,
+                "{case} fit_ranges y {:?}",
+                (config.left_y.min, config.left_y.max)
+            );
+        }
+        // So does a registered chart's first fit.
+        let mut config = chart.config().clone();
+        config.layout_state = renderer::LayoutState::Fitted;
+        let id = r.register_chart(config, series).unwrap();
+        let config = r.chart(id).unwrap().config().clone();
+        if let Some((lo, hi)) = want_x {
+            assert!(
+                config.bottom_x.min < lo && config.bottom_x.max > hi,
+                "{case} register x"
+            );
+        }
+        if let Some((lo, hi)) = want_y {
+            assert!(
+                config.left_y.min < lo && config.left_y.max > hi,
+                "{case} register y"
+            );
+        }
+        r.chart_mut(id).unwrap().remove().unwrap();
+    }
+}
+
+/// A fit without a device (`Chart::auto_fit_layer_union`, and a browser's
+/// synchronous fits, which cannot wait for a readback) reaches the
+/// statistics bound of the error ends (#1039): the values' span widened by
+/// the largest error on each side.
+#[test]
+fn a_fit_without_a_device_reaches_the_error_bound() {
+    let r = renderer();
+    let direction = CategoryBarDirection::Vertical;
+    // Bars: `one` 20..30 (from the baseline 0) widened by `e` up to 25.
+    let mut owned = chart(CategoryBarMode::Grouped, direction, (0.0, 1.0), None);
+    let series = [bars("one", "one", RED, direction, Some(symmetric()))];
+    owned
+        .auto_fit_layer_union(r.pool(), renderer::LayerRef::Base, &series, 0.0)
+        .unwrap();
+    let y = &owned.config().left_y;
+    assert_eq!((y.min, y.max), (-5.0, 55.0));
+    // Range bars: ends `two` 20..40 widened by 25, starts from 10.
+    let mut owned = chart(CategoryBarMode::Grouped, direction, (0.0, 1.0), None);
+    let series = [ranges("ranges", RED, Some(symmetric()))];
+    owned
+        .auto_fit_layer_union(r.pool(), renderer::LayerRef::Base, &series, 0.0)
+        .unwrap();
+    let y = &owned.config().left_y;
+    assert_eq!((y.min, y.max), (-5.0, 65.0));
+    // XY: x 0..2 widened by 25, y 20..30 by `lo` up to 4 and `hi` up to 6.
+    let mut owned = xy_chart();
+    let series = [xy_with_errors()];
+    owned
+        .auto_fit_layer_union(r.pool(), renderer::LayerRef::Base, &series, 0.0)
+        .unwrap();
+    let config = owned.config();
+    assert_eq!((config.bottom_x.min, config.bottom_x.max), (-25.0, 27.0));
+    assert_eq!((config.left_y.min, config.left_y.max), (16.0, 36.0));
+}
