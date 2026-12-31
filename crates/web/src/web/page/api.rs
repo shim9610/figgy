@@ -950,7 +950,8 @@ impl FiggyPage {
     /// browser cannot wait for a readback here, so a stacked category-bar
     /// group keeps the bound of its columns' statistics (the sum of each
     /// series' extremes); `autoFitAll` fits it to the actual stacks
-    /// (#466).
+    /// (#466). Error bars take their statistics bound the same way (the
+    /// values' span widened by the largest error on each side, #1039).
     /// `autoFitAll(padding)` instead measures the active layer's drawn
     /// extents (error bar ends included) on the GPU.
     /// JS: `chart.fitRanges()`
@@ -1023,8 +1024,9 @@ impl FiggyPage {
     /// parent chart or one subplot, its overlays included; the group still
     /// shares the range). `keep` (default none) names axes that hold their
     /// range, and every axis linked to one holds too. Statistics only:
-    /// error bar ends, heatmap cell half-widths and arrow tips are not
-    /// included (`autoFitAll` measures drawn extents). The installed
+    /// error bars take their statistics bound, as in `fitRanges` (#1039);
+    /// heatmap cell half-widths and arrow tips are not included
+    /// (`autoFitAll` measures drawn extents). The installed
     /// chart is untouched.
     ///
     /// Refused (an exception, nothing changes): the refusals of

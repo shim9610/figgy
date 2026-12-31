@@ -10,8 +10,11 @@
 //!   violin half and raw point.
 //! - Violin segments and raw points past one chunk of records, and one box
 //!   with more outliers than a chunk holds, are written whole (rule 10).
-//! - A box material other than flat, and value labels, are refused, never
-//!   rasterized or dropped.
+//! - Box bodies in Matte (the default), Ceramic and Enamel are written as
+//!   their mean lit colour: the same picture, the colour within a pinned
+//!   difference of the PNG's textured body.
+//! - A box material whose texture shows on a flat body, and value labels,
+//!   are refused, never rasterized or dropped.
 #![cfg(not(target_arch = "wasm32"))]
 
 use test_gpu::BlockOn as _;
@@ -708,20 +711,106 @@ fn a_box_with_outliers_past_one_chunk_is_written_whole() {
     );
 }
 
+/// Box bodies in Matte (the default box material), Ceramic and Enamel are
+/// written as their mean lit colour: the same picture as the PNG at 1x and
+/// 2x, SVG and PDF, a picked box too, and a violin's box in the default
+/// style. The texture the file leaves out moves no edge; the colour
+/// difference inside the bodies is pinned (mean and 99.9th percentile).
 #[test]
-fn a_box_material_other_than_flat_and_value_labels_are_refused() {
+fn lit_boxes_are_written_in_their_mean_colour() {
+    assert_eq!(BoxPlotStyle::new().material, Material::Matte);
+    let mut r = renderer();
+    for material in [Material::Matte, Material::Ceramic, Material::Enamel] {
+        for direction in [
+            CategoryBarDirection::Vertical,
+            CategoryBarDirection::Horizontal,
+        ] {
+            let style = box_style().with_material(material);
+            let series = vec![
+                boxes("one", Color::from_rgb8(220, 60, 50), style.clone()),
+                boxes(
+                    "two",
+                    Color::new(0.24, 0.43, 0.86, 0.7),
+                    style.with_outline(false),
+                ),
+            ];
+            let mut chart = chart(direction);
+            let name = format!("lit_{material:?}_{direction:?}");
+            assert_written_as_drawn(&mut r, &chart, &series, &name);
+            assert_mean_colour(&mut r, &chart, &series, &name);
+            chart.config_mut().picked_data =
+                Some(picked(vec![bin("one", 1, None), bin("two", 2, None)]));
+            assert_written_as_drawn(&mut r, &chart, &series, &format!("{name}_picked"));
+        }
+    }
+    // A violin series in the default box style (Matte).
+    let mut r = violin_renderer();
+    let body = ViolinBody::Symmetric(half("sym", Color::from_rgb8(120, 170, 230), true));
+    let mut series = violin_series(body, false);
+    if let DataRenderType::BoxPlot(b) = &mut series.render_type {
+        b.style = BoxPlotStyle::new()
+            .with_show_outliers(false)
+            .with_show_mean(false);
+    }
+    let chart = chart(CategoryBarDirection::Vertical);
+    assert_written_as_drawn(&mut r, &chart, &[series.clone()], "lit_violin");
+    assert_mean_colour(&mut r, &chart, &[series], "lit_violin");
+}
+
+/// The marks export's solid colours lie within the pinned difference of
+/// the PNG's: a mean of at most 1.5 and a 99.9th percentile of at most 3
+/// steps of 255, SVG and PDF, at 1x and 2x.
+fn assert_mean_colour(r: &mut Renderer, chart: &Chart, series: &[SeriesConfig], name: &str) {
+    for scale in SCALES {
+        let text = svg(r, chart, series, marks(scale)).expect("SVG export");
+        let drawn = png(r, chart, series, scale);
+        let size = (drawn.width, drawn.height);
+        for (file, which) in [
+            (svg_raster::rasterize(&text), "SVG"),
+            (
+                pdf_raster::marks_picture(r, chart, series, scale, &text, size),
+                "PDF",
+            ),
+        ] {
+            let (mean, p999, max, n) = svg_raster::solid_colour_difference(&drawn, &file);
+            eprintln!(
+                "{name} at {scale}x, {which}: mean {mean:.3}, p99.9 {p999}, max {max} over {n} px"
+            );
+            assert!(
+                n > 0 && mean <= 1.5 && p999 <= 3,
+                "{name} at {scale}x, {which}: mean {mean:.3}, p99.9 {p999}, max {max} over {n} px"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_box_material_whose_texture_shows_and_value_labels_are_refused() {
     let mut r = renderer();
     let chart = chart(CategoryBarDirection::Vertical);
+    for material in [
+        Material::Paper,
+        Material::Wood,
+        Material::BrushedMetal,
+        Material::SatinMetal,
+        Material::Hatch,
+    ] {
+        let series = vec![boxes(
+            "one",
+            Color::from_rgb8(220, 60, 50),
+            box_style().with_material(material),
+        )];
+        let refused = svg(&mut r, &chart, &series, marks(1.0));
+        assert!(
+            matches!(&refused, Err(FiggyError::VectorDataUnsupported { series_id, .. }) if series_id == "one"),
+            "a {material:?} box is not written as marks: {refused:?}"
+        );
+    }
     let series = vec![boxes(
         "one",
         Color::from_rgb8(220, 60, 50),
-        box_style().with_material(Material::Ceramic),
+        box_style().with_material(Material::Wood),
     )];
-    let refused = svg(&mut r, &chart, &series, marks(1.0));
-    assert!(
-        matches!(&refused, Err(FiggyError::VectorDataUnsupported { series_id, .. }) if series_id == "one"),
-        "a ceramic box is not written as marks: {refused:?}"
-    );
     // The image export of the same document still works.
     svg(&mut r, &chart, &series, ExportOptions::document(1.0)).expect("image SVG export");
     let mut labelled = boxes("one", Color::from_rgb8(220, 60, 50), box_style());

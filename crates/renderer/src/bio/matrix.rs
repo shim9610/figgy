@@ -1053,6 +1053,14 @@ impl ClusteredHeatmap {
                 .row_tree
                 .as_ref()
                 .map(|t| Arc::from(t.leaves.as_slice()));
+            // The row names stand right of their rows, on the side the row
+            // tree leaves free (the tree is docked left, between the plot
+            // and the left axis' labels): the right axis names the same
+            // rows in the same order.
+            config.right_y.categories = config.left_y.categories.clone();
+            config.right_y.category_order = config.left_y.category_order.clone();
+            config.right_y.label_style.label_visible = true;
+            config.left_y.label_style.label_visible = false;
             for axis in [
                 &mut config.bottom_x,
                 &mut config.top_x,
@@ -1062,7 +1070,7 @@ impl ClusteredHeatmap {
                 axis.line_visible = false;
                 axis.tick = TickVisibility::None;
             }
-            config.left_y.label_style.font_size = 12.0;
+            config.right_y.label_style.font_size = 12.0;
             config.bottom_x.label_style.font_size = 12.0;
             let mut bar = crate::default::default_colorbar_options();
             // Blue for low, red for high (ColorBrewer RdBu, from its blue

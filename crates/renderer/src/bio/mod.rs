@@ -259,52 +259,142 @@ pub(crate) fn segment(from: (f64, f64), to: (f64, f64), color: Color, width: f32
 /// The ink of names and table text.
 pub(crate) const INK: Color = Color::new(40.0 / 255.0, 40.0 / 255.0, 40.0 / 255.0, 1.0);
 
-/// Names for `points`, each beside its point with a leader, on the side its
-/// x lies on relative to `centre`; a name moves up until it clears the
-/// names already placed on its side. `gap` is the vertical room one name
-/// takes, `dx` how far a name sits from its point, in data units.
-pub(crate) fn leader_names(
-    points: &[NamedPoint],
-    centre: f64,
-    dx: f64,
-    gap: f64,
-) -> Vec<Annotation> {
-    // Lowest first, so a name moves up past the ones below it. The order
-    // is over indices: the host's points are not copied.
-    let mut order: Vec<usize> = (0..points.len()).collect();
-    order.sort_by(|&a, &b| points[a].y.total_cmp(&points[b].y));
-    let mut placed: [Vec<f64>; 2] = Default::default();
-    let mut out = Vec::with_capacity(points.len() * 2);
-    for i in order {
-        let point = &points[i];
-        let side = usize::from(point.x >= centre);
-        let mut y = point.y + gap;
-        while placed[side].iter().any(|&other| (other - y).abs() < gap) {
-            y += gap * 0.5;
-        }
-        placed[side].push(y);
-        let at = Anchor::Data {
-            x: point.x + if side == 1 { dx } else { -dx },
-            y,
-        };
-        let align = if side == 1 {
-            NoteAlign::Left
-        } else {
-            NoteAlign::Right
-        };
-        out.push(Annotation::text(at.clone(), &point.name, INK, 13.0).with_align(align));
-        out.push(Annotation::new(AnnotationKind::Arrow {
-            from: at,
-            to: Anchor::Data {
-                x: point.x,
-                y: point.y,
-            },
-            style: ArrowStyle::new()
-                .with_line(AnnotationLineStyle::new().with_color(INK).with_width(0.8))
-                .with_head_length(0.0)
-                .with_head_width(0.0),
-            text: None,
-        }));
+/// The font size of a named point's name.
+const NAME_SIZE: f32 = 13.0;
+
+/// Name `points` of the fitted `chart` in two columns along the plot's
+/// left and right edges, each name joined to its point by a leader: a point
+/// left of `centre` (in x) is named in the left column, the others in the
+/// right one. The columns start at the plot's top, the right one below a
+/// legend in the top-right corner, one name per line from the highest
+/// point down, and two names whose leaders would cross trade lines, so no
+/// two leaders on a side cross. The names are anchored to the plot (ratio
+/// anchors), so they stay at its edges, and the leaders end on the points
+/// (data anchors). Their places are read from the chart's plot and ranges,
+/// so this runs after the chart's layout is fitted.
+///
+/// Appearance only (rule 1): the host chose the points and their
+/// positions; this chooses where their names are drawn.
+pub(crate) fn name_points(chart: &mut Chart, points: &[NamedPoint], centre: f64) {
+    if points.is_empty() {
+        return;
     }
-    out
+    let config = chart.config();
+    let Ok(plot) = config.data_area() else {
+        return;
+    };
+    let measure = crate::CpuTextMeasure::for_style(&config.draw_style);
+    let (w, h) = (plot.width as f32, plot.height as f32);
+    if w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    let (x_axis, y_axis) = (&config.bottom_x, &config.left_y);
+    // The point's place in the plot, as ratios from its top-left corner.
+    let ratio = |p: &NamedPoint| -> (f32, f32) {
+        let fx = (p.x - x_axis.min) / (x_axis.max - x_axis.min);
+        let fy = (p.y - y_axis.min) / (y_axis.max - y_axis.min);
+        (fx as f32, 1.0 - fy as f32)
+    };
+    const PAD: f32 = 6.0;
+    const LEADER_GAP: f32 = 3.0;
+    let line = (NAME_SIZE * 1.45).ceil();
+    let legend_bottom = (config.legend.visible
+        && config.legend.corner == crate::config::LegendCorner::TopRight)
+        .then(|| {
+            use crate::SelectionGeometry as _;
+            crate::LegendElement.bounds(config, &measure)
+        })
+        .flatten()
+        .map_or(0.0, |b| (b.y + b.height - plot.y as f32).max(0.0));
+    let widths: Vec<f32> = points
+        .iter()
+        .map(|p| {
+            use crate::text::MeasureText as _;
+            measure
+                .measure_rich(&crate::text::RichText::plain(&p.name, INK, NAME_SIZE, ""))
+                .width
+        })
+        .collect();
+    let mut notes = Vec::with_capacity(points.len() * 2);
+    for right in [false, true] {
+        // This side's points, highest first; the order is over indices, so
+        // the host's points are not copied.
+        let mut side: Vec<usize> = (0..points.len())
+            .filter(|&i| (points[i].x >= centre) == right)
+            .collect();
+        side.sort_by(|&a, &b| ratio(&points[a]).1.total_cmp(&ratio(&points[b]).1));
+        let top = PAD + if right { legend_bottom } else { 0.0 };
+        // Line k of this side, in pixels from the plot's top.
+        let line_y = |k: usize| top + line * (k as f32 + 0.5);
+        // Where name `i` on line `k` starts its leader, in plot pixels.
+        let leader_start = |i: usize, k: usize| -> (f32, f32) {
+            let reach = PAD + widths[i] + LEADER_GAP;
+            (if right { w - reach } else { reach }, line_y(k))
+        };
+        let point_px = |i: usize| {
+            let (fx, fy) = ratio(&points[i]);
+            (fx * w, fy * h)
+        };
+        // Line of each name, by position in `side`; trade crossing pairs.
+        let mut lines: Vec<usize> = (0..side.len()).collect();
+        let pairs = side.len() * side.len();
+        for _ in 0..=pairs {
+            let mut traded = false;
+            for a in 0..side.len() {
+                for b in a + 1..side.len() {
+                    let (ia, ib) = (side[a], side[b]);
+                    if segments_cross(
+                        leader_start(ia, lines[a]),
+                        point_px(ia),
+                        leader_start(ib, lines[b]),
+                        point_px(ib),
+                    ) {
+                        lines.swap(a, b);
+                        traded = true;
+                    }
+                }
+            }
+            if !traded {
+                break;
+            }
+        }
+        for (slot, &i) in side.iter().enumerate() {
+            let k = lines[slot];
+            let y = line_y(k) / h;
+            let (x, align) = if right {
+                (1.0 - PAD / w, NoteAlign::Right)
+            } else {
+                (PAD / w, NoteAlign::Left)
+            };
+            notes.push(
+                Annotation::text(Anchor::Ratio { x, y }, &points[i].name, INK, NAME_SIZE)
+                    .with_align(align),
+            );
+            let (sx, _) = leader_start(i, k);
+            notes.push(Annotation::new(AnnotationKind::Arrow {
+                from: Anchor::Ratio { x: sx / w, y },
+                to: Anchor::Data {
+                    x: points[i].x,
+                    y: points[i].y,
+                },
+                style: ArrowStyle::new()
+                    .with_line(AnnotationLineStyle::new().with_color(INK).with_width(0.8))
+                    .with_head_length(0.0)
+                    .with_head_width(0.0),
+                text: None,
+            }));
+        }
+    }
+    chart.config_mut().annotations.items.extend(notes);
+}
+
+/// Whether the segments `a0`–`a1` and `b0`–`b1` cross at a point inside
+/// both.
+fn segments_cross(a0: (f32, f32), a1: (f32, f32), b0: (f32, f32), b1: (f32, f32)) -> bool {
+    let side = |p: (f32, f32), q: (f32, f32), r: (f32, f32)| {
+        (q.0 - p.0) * (r.1 - p.1) - (q.1 - p.1) * (r.0 - p.0)
+    };
+    let (d1, d2) = (side(b0, b1, a0), side(b0, b1, a1));
+    let (d3, d4) = (side(a0, a1, b0), side(a0, a1, b1));
+    d1 * d2 < 0.0 && d3 * d4 < 0.0
 }

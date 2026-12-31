@@ -3237,9 +3237,16 @@ layout leaves to the fragment stage, since a compute stage there would
 pass WebGPU's eight storage buffers per stage. Interpolated shading, a
 hexagonal lattice, contour lines and polar coordinates are refused too.
 
-A flat bar is written; a bar material other than `Flat` is refused
-(`FiggyError::VectorDataUnsupported`), since its texture and lighting are
-per-pixel shading the file cannot hold.
+A flat bar is written as its fill. A bar, range bar or box body in Matte,
+Ceramic or Enamel is written as the material's mean lit colour
+(`bar_emit_lit`: `material_light` of the base times
+`material_texture_mean`, at the constant normal, view and light
+`bar_surface` gives a flat body), since on a flat body their lighting is one
+colour and their texture varies it by about 1 % at the default strength.
+The other materials (Paper, Wood, BrushedMetal, SatinMetal, Hatch) show
+their texture on a flat body and are refused
+(`FiggyError::VectorDataUnsupported`): per-pixel shading the file cannot
+hold. Violin bodies have no material.
 
 The export (`renderer/vector_marks.rs`) dispatches each layer in the order
 the data slot draws it and binds the draw's own bind groups; the writer
