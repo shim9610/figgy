@@ -163,6 +163,11 @@ if let DataRenderType::CategoryBars(bars) = &mut q1.render_type {
   bar style (`BarErrorsStyle`).
 - A pick on an error bar reports its bar's row. SVG and PDF data marks
   write the error bars.
+- `Renderer::fit_ranges` (and `register_chart`'s first fit) fits from
+  column statistics and leaves the error ends out, so error bars can run
+  past the top of the plot. `ChartRef::begin_auto_fit_all` measures the
+  drawn error ends of a registered chart; otherwise set the value axis
+  with `set_y_range` (`set_x_range` for horizontal bars).
 - Range bars take the same `errors` field, drawn at each bar's end value;
   see [RANGEBARS.md](RANGEBARS.md).
 
@@ -388,6 +393,9 @@ if let DataRenderType::CategoryBars(bars) = &mut q1.render_type {
 - 이름이 빈 오차 컬럼은 `BarErrorsColumns`로, 오차 막대 스타일의 점별 스타일 표·스타일 인덱스
   컬럼·개별 설정은 `BarErrorsStyle`로 거부한다.
 - 오차 막대를 피킹하면 그 막대의 행을 돌려준다. SVG와 PDF의 데이터 마크에도 오차 막대를 쓴다.
+- `Renderer::fit_ranges`(와 `register_chart`의 첫 맞춤)는 컬럼 통계로 맞추므로 오차 끝을 넣지 않아
+  오차 막대가 플롯 위로 넘칠 수 있다. 등록 차트는 `ChartRef::begin_auto_fit_all`이 그려진 오차 끝을
+  잰다. 아니면 값 축을 `set_y_range`(가로 막대는 `set_x_range`)로 정한다.
 - 범위 막대도 같은 `errors` 필드를 가지며 막대의 끝 값에서 그린다([RANGEBARS.md](RANGEBARS.md) 참고).
 
 ### 표기와 글꼴
