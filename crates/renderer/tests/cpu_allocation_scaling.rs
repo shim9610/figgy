@@ -305,7 +305,15 @@ const MAX_PREPARE_ALLOCATIONS_PER_PANEL: u64 = 12;
 /// Metal, where draws themselves cost more (21 past the floor). The texture,
 /// its view, the scratch's view and the blit's bind group are kept, so a
 /// warm frame makes none of them.
-const MAX_OFFSCREEN_DRAW_ALLOCATIONS: u64 = 12;
+///
+/// On dx12 (WARP 1.0.20) the count past the window follows the runner, not
+/// the code: running this whole test binary on 4d3c4eba's renderer gave 98
+/// for one panel against the window's 53 on one windows-2025 runner and 107
+/// against 57 on another (10 and 15 past the host's pass and the blit's),
+/// three runs alike on each; 06a33dd0 and dcb67457 gave 98 on the first.
+/// The difference is likely WARP's own allocations following the machine;
+/// the bound leaves room for the larger.
+const MAX_OFFSCREEN_DRAW_ALLOCATIONS: u64 = 18;
 
 /// What each panel past the first may add to that, on a backend that counts
 /// the chart's draws dearer in a command buffer the renderer submits than in
