@@ -877,6 +877,15 @@ fn every_wgsl_function_is_defined_once_outside_the_allowlist() {
 /// Part of the layered design (rule 9); these stay. Also the per-module
 /// bodies of one contract, where each module needs its own.
 const ASSEMBLED_ALTERNATIVES: &[(&[&str], &[&str])] = &[
+    // A map feature's colour and radius (#1041): the value modules splice
+    // the mapping, the plain ones the style's fixed values.
+    (
+        &[
+            "data_render/common/map_values.wgsl",
+            "data_render/common/map_values_off.wgsl",
+        ],
+        &["map_mapped_color", "map_point_radius"],
+    ),
     // The nearest-datum pick's placement per projection (#381): the flat
     // and the 3D module of `gpu_pick/nearest.rs` each splice one before the
     // shared kernel (`nearest_entry.wgsl`), as does the molecule bond

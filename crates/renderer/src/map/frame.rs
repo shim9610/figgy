@@ -22,6 +22,47 @@ pub(crate) struct GlobalsGpu {
     /// the stretch of y against x (1 unless a link stretches the map, #699
     /// phase 4).
     pub(crate) widen: [f32; 4],
+    /// The colour bar's z range as hi/lo pairs (lower, then upper), log10
+    /// on a log bar (#1041).
+    pub(crate) ramp_range: [f32; 4],
+    /// x: the colour bar's stop count; y: `RAMP_LOG` | `TARGET_SRGB`.
+    pub(crate) ramp_info: [u32; 4],
+    /// The colour bar's `nan_color`, premultiplied, in the target's
+    /// encoding.
+    pub(crate) nan_color: [f32; 4],
+}
+
+/// `MapGlobals::ramp_info.y`: the colour bar's scale is logarithmic.
+pub(crate) const RAMP_LOG: u32 = 1;
+/// `MapGlobals::ramp_info.y`: the target is sRGB-encoded, so mapped colours
+/// convert to linear before blending.
+pub(crate) const TARGET_SRGB: u32 = 2;
+
+/// How a style colours one kind of geometry (`MAP_BY_*` in `map.wgsl`).
+pub(crate) const BY_SINGLE: u32 = 0;
+pub(crate) const BY_VALUE: u32 = 1;
+pub(crate) const BY_CATEGORY: u32 = 2;
+
+/// One style's value mappings (`MapValueStyle` in `map.wgsl`, #1041).
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct ValueStyleGpu {
+    /// Lane bases of the fill, line and point colour columns and the size
+    /// column.
+    pub(crate) bases: [u32; 4],
+    /// The rows each of those columns holds.
+    pub(crate) rows: [u32; 4],
+    /// The fill, line and point colourings (`BY_*`) and the size map's
+    /// scale (`PointSizeScale` as the scatter's `SIZE_MAP_*`).
+    pub(crate) modes: [u32; 4],
+    /// Where each colouring's category colours start in the stops.
+    pub(crate) tables: [u32; 4],
+    /// How many category colours each colouring has.
+    pub(crate) counts: [u32; 4],
+    /// The size map's domain as hi/lo pairs.
+    pub(crate) size_domain: [f32; 4],
+    /// The radii at the domain's ends, physical pixels.
+    pub(crate) size_px: [f32; 4],
 }
 
 /// One draw record (`MapDraw` in `map_tile.wgsl`).
@@ -60,9 +101,10 @@ pub(crate) struct StyleGpu {
 }
 
 const _: () = assert!(
-    std::mem::size_of::<GlobalsGpu>() == 64
+    std::mem::size_of::<GlobalsGpu>() == 112
         && std::mem::size_of::<DrawGpu>() == 64
         && std::mem::size_of::<StyleGpu>() == 64
+        && std::mem::size_of::<ValueStyleGpu>() == 112
 );
 
 /// The pipeline a draw uses.
@@ -131,6 +173,9 @@ pub struct MapFrame {
     pub(crate) _globals: TrackedBuffer,
     pub(crate) _draws: TrackedBuffer,
     pub(crate) _styles: TrackedBuffer,
+    /// The value mappings and their colours (#1041).
+    pub(crate) _values: TrackedBuffer,
+    pub(crate) _stops: TrackedBuffer,
     pub(crate) _arena: Arc<TrackedBuffer>,
     /// The tile arena keeps a `Weak` of this: while the frame lives, the
     /// tiles it draws are not evicted.

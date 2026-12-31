@@ -48,11 +48,18 @@ fn map_label_vertex(vi: u32, ii: u32, widen: f32) -> MapLabelOut {
             out.position = MAP_SKIPPED;
             return out;
         }
-        let radius = style.sizes.z + widen;
+        // The point's own radius and colour, mapped by its feature's
+        // value where the style maps them (#1041).
+        let base = map_point_radius(d.style, feature, style.sizes.z);
+        if base < 0.0 {
+            out.position = MAP_SKIPPED;
+            return out;
+        }
+        let radius = base + widen;
         let q = p.anchor + (corner * 2.0 - vec2<f32>(1.0, 1.0)) * (radius + MAP_LABEL_MARKER_MARGIN_PX);
         out.position = map_clip(q);
         out.local = q;
-        out.fill = map_styles[d.style].point;
+        out.fill = map_mapped_color(MAP_KIND_POINT, d.style, feature, map_styles[d.style].point);
         out.shape = vec4<f32>(p.anchor, radius, 0.0);
         out.kind = 0u;
         return out;

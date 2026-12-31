@@ -119,6 +119,15 @@ impl PmTilesSource {
     ) -> Option<AttributeValue<'_>> {
         self.table.attribute(feature, name)
     }
+
+    /// Attribute `name` of layer `layer` as a column for the renderer's
+    /// `add_column`, value `i` feature `i`'s (#1041): what a map layer
+    /// style colours or sizes features by. `None` when the layer or the
+    /// attribute is missing.
+    #[cfg(feature = "columns")]
+    pub fn attribute_column(&self, layer: u32, name: &str) -> Option<crate::AttributeColumn<'_>> {
+        self.table.column(layer, name)
+    }
 }
 
 impl MapSource for PmTilesSource {
@@ -212,6 +221,17 @@ impl LayerTable {
     /// or `None` when the layer, the attribute or the feature's value is
     /// missing. Attributes live in the archive's layer table, never in
     /// tiles (`crates/model/MAP.md`).
+    /// Attribute `name` of layer `layer` as a column, one value per
+    /// feature id (#1041).
+    #[cfg(feature = "columns")]
+    pub(crate) fn column(&self, layer: u32, name: &str) -> Option<crate::AttributeColumn<'_>> {
+        let attribute = self.layer(layer)?["attributes"]
+            .as_array()?
+            .iter()
+            .find(|a| a["name"].as_str() == Some(name))?;
+        crate::AttributeColumn::of(attribute)
+    }
+
     pub(crate) fn attribute(
         &self,
         feature: model::map::MapFeature,

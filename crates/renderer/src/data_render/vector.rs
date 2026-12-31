@@ -227,6 +227,7 @@ pub const VECTOR_EDGES_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = c
     "data_render/common/ramp.wgsl",
     "data_render/common/sketch_noise.wgsl",
     "data_render/common/marker.wgsl",
+    "data_render/common/size_map.wgsl",
     "data_render/common/grid_pair.wgsl",
     "data_render/common/arrow.wgsl",
     "data_render/common/data_pick.wgsl",
@@ -885,6 +886,7 @@ mod tests {
             [
                 &"data_render/common/sketch_noise.wgsl",
                 &"data_render/common/marker.wgsl",
+                &"data_render/common/size_map.wgsl",
                 &"data_render/common/data_pick.wgsl",
                 &"data_render/vector/vector_input_edges.wgsl",
                 &"data_render/vector/edge_entry.wgsl",

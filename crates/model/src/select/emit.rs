@@ -346,6 +346,16 @@ fn emit_colorbar_strip(cfg: &Config, measure: &dyn MeasureText, sink: &mut dyn S
     let Some((bar, rect)) = visible_colorbar_rect(cfg, measure) else {
         return;
     };
+    colorbar_strip_at(bar, rect, sink);
+}
+
+/// A colour bar's strip at `rect`: the ramp and its border. The general
+/// chart's strip and the map chart's (#1041) are this one placement.
+pub(crate) fn colorbar_strip_at(
+    bar: &crate::config::ColorBarOptions,
+    rect: RectF,
+    sink: &mut dyn Sink,
+) {
     sink.ramp(Slot::Above, rect, bar);
     if bar.border_width > 0.0 {
         sink.rect(
@@ -367,6 +377,18 @@ fn emit_colorbar_title(cfg: &Config, measure: &dyn MeasureText, sink: &mut dyn S
     let Some((bar, rect)) = visible_colorbar_rect(cfg, measure) else {
         return;
     };
+    colorbar_title_at(bar, rect, measure, sink);
+}
+
+/// A colour bar's title beside its strip at `rect`, past its tick labels,
+/// moved by the title's own offsets: the general chart's and the map
+/// chart's (#1041) placement.
+pub(crate) fn colorbar_title_at(
+    bar: &crate::config::ColorBarOptions,
+    rect: RectF,
+    measure: &dyn MeasureText,
+    sink: &mut dyn Sink,
+) {
     let to = &bar.axis.title_option;
     if !to.visible || to.text.segments.is_empty() {
         return;
