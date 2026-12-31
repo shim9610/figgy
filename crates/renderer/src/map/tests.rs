@@ -787,3 +787,33 @@ fn an_offscreen_map_frame_is_cut_where_the_target_cuts_it_and_picks_alike() {
         assert_eq!(picks(&frame), want, "{samples}x: picks");
     }
 }
+
+/// Every map pipeline, plain and with value mappings (#1041), and the label
+/// pipelines beside each, fit WebGPU's default limits: a browser that
+/// grants only those (eight storage buffers per shader stage) still draws
+/// maps and their labels. The other map tests open the adapter's limits,
+/// which hid a ninth storage buffer in the label draw's vertex stage.
+#[test]
+fn every_map_pipeline_fits_the_default_limits() {
+    let instance = crate::test_gpu::instance();
+    let adapter = crate::test_gpu::adapter(&instance);
+    let (device, _queue) = crate::test_gpu::request_device(
+        &adapter,
+        &wgpu::DeviceDescriptor {
+            label: Some("map default limits"),
+            required_limits: wgpu::Limits::default(),
+            ..Default::default()
+        },
+    );
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    for samples in [1, 4] {
+        let plain =
+            MapPipelines::create(&device, None, wgpu::TextureFormat::Rgba8Unorm, samples).unwrap();
+        let values = plain.with_values(&device, None);
+        for set in [&plain, &values] {
+            LabelPipelines::create(&device, None, set);
+        }
+    }
+    let error = crate::test_gpu::block_on(scope.pop());
+    assert!(error.is_none(), "{error:?}");
+}
