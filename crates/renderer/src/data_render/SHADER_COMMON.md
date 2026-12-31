@@ -4066,14 +4066,20 @@ opacity and its highlighted rows again over it, in its own style.
   `selection_rows_hold`), range bars (genomic, polar) and links, ribbons,
   tile matrix entries (`tile_selection_row`; background cells carry
   `TILE_BACKGROUND` and are never faded or redrawn) and bar error bars.
-- **Lit rows, histogram.** The highlight style sets `SELECTION_LIT` in
-  `primitive_flags`; `bar_highlight_vertex` then returns the body's own
-  bar vertex for the bin instead of its outline.
+- **Lit rows, histogram.** Their own entries, `vs_bar_highlight_lit`
+  and `vs_bar_highlight_lit_mapped` (`HighlightPipeline::BarLit`,
+  `BarLitMapped`), return the body's own bar vertex for each bin; the
+  outline entries `vs_bar_highlight*` do not reach it. Only a chart with
+  the dimmed look creates them.
 - **Lit rows, fields.** `DATA_SELECTION_KIND_CELL_ROWS_LIT` (heat map
-  cells) and `DATA_SELECTION_KIND_TRIANGLE_ROWS_LIT` (mesh triangles)
-  colour the selected cell or triangle with the body's own colour mapping
-  (`field_body_color`, `field_value_color`), the missing colour in
-  `color_premul`. Mesh contour strokes stay faded.
+  cells) draws through its own entry, `fs_data_selection_lit`
+  (`PrecisePipeline::FieldSelectionLit`, created only for a dimmed
+  chart), which colours each selected cell with the body's colour and
+  cell style (`field_body_color`), the missing colour in `color_premul`;
+  the outline entries `fs_data_selection*` do not reach the cell style.
+  `DATA_SELECTION_KIND_TRIANGLE_ROWS_LIT` (mesh triangles) colours the
+  selected triangle with the body's colour mapping (`field_value_color`).
+  Mesh contour strokes stay faded.
 - **Other families** keep their highlight entry over the faded body.
 
 ### 5.43 Row set markers and draw order (`scatter_highlight_entry.wgsl`, #1040)
@@ -4089,8 +4095,9 @@ paints `i`-th; no sorted copy of the columns exists.
 
 The pick reads the same order (`gpu_pick/core.wgsl`, `PICK_FLAG_ROW_ORDER`,
 `PickQueryParams.order = (order lane base, series rows, 0, 0)`): scan
-position `k` tests row `order[k]` (`pick_order_row`) in the gates, the
-exact pass and the nearest pass, skips a row past the series
+position `k` tests row `order[k]` (`pick_order_row`) in the gates and the
+nearest pass (the exact pass serves streamed screens only, which refuse a
+draw order, so it reads none), skips a row past the series
 (`pick_order_row_drawn`), reports the row, and breaks an exact tie by `k`
 (`pick_order_tie`), so the marker drawn last wins. A region selection
 refuses the series. An empty order scans one position and tests nothing.

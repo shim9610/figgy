@@ -516,3 +516,25 @@ fn a_styled_cell_highlight_keeps_its_width_at_2x() {
         None,
     );
 }
+
+/// A dimmed heat map with a cell style (#1040) repaints its highlighted
+/// cells with their borders, gaps and outlines (`fs_data_selection_lit`,
+/// `field_body_color`): every cell highlighted over a body at opacity 0
+/// draws the plain chart, at 1x and 2x.
+#[test]
+fn a_dimmed_cell_style_redraws_its_highlighted_cells() {
+    let Some(mut r) = try_renderer() else {
+        return;
+    };
+    fixture(&mut r);
+    let chart = chart();
+    let series = [heatmap(styled())];
+    harness::assert_dim_redraws_rows(
+        &mut r,
+        &chart,
+        &series,
+        "field",
+        &[0, 1, 2, 3, 4, 5],
+        &[5, 0],
+    );
+}

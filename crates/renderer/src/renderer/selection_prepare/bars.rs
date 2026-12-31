@@ -117,7 +117,6 @@ impl PrepareContext<'_> {
         let mut outline_style = PrimitiveStyle::from_bar(bar_cfg, series.style.display_scale);
         if lit {
             outline_style.series_salt = crate::sketch::fnv1a(&s.cfg.series_id);
-            outline_style.primitive_flags |= data_render::SELECTION_LIT;
         } else {
             outline_style.color_premul =
                 PrimitiveStyle::from_color(selection_cfg.highlight_color).color_premul;
@@ -127,6 +126,7 @@ impl PrepareContext<'_> {
         let kind = device::bar_highlight_kind(chart_config, series).ok_or(FiggyError::internal(
             "a histogram highlight has a bar primitive",
         ))?;
+        let kind = if lit { kind.lit() } else { kind };
         let pipeline = pipelines.highlight[kind as usize]
             .as_ref()
             .ok_or(FiggyError::internal(

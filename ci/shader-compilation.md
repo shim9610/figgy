@@ -6539,3 +6539,41 @@ column that colours fills, lines and points and sizes the points:
   column pool resident, as for the other pool-bound draws; a GPU
   allocates nothing more. Chromium with SwiftShader is left to the final
   0.20 run, as agreed for feature PRs.
+
+## Dimmed highlights in their own entries (#1040, follow-up)
+
+The full 0.20 measurement (06a33dd0 against aed858b2, Chromium with
+SwiftShader) found PR 1046 made every heat map selection compile the
+body's cell style: `data_selection_color` reached `field_body_color` for
+the dimmed cells, so the "selected field" pipelines took 8 to 9 s longer
+each (+39.6 s in all), and the histogram highlight entries reached the
+body's `bar_vertex` (+5.9 s for "highlighted rows (mapped) histogram
+bin"). The dimmed cells and bins now draw through their own entries,
+`fs_data_selection_lit` (`PrecisePipeline::FieldSelectionLit`) and
+`vs_bar_highlight_lit*` (`HighlightPipeline::BarLit`, `BarLitMapped`),
+created only for a chart with the dimmed look; the outline entries are
+again what they were before PR 1046. The exact pick pass no longer reads
+a draw order: it serves streamed screens only, which refuse one, so its
+scan loop is again the one before PR 1046.
+
+Native SwiftShader (Subzero, Playwright's Chromium build), release, the
+time of the export that first draws the selection after one export
+without it (so it compiles the selection pipelines alone), median of 3
+processes, before and after in turn. Before is integration/0.20 at
+c26ca997:
+
+| Chart | Before | After |
+|---|---:|---:|
+| Heat map, highlighted cells, outlined | 5.856 s (5.711–5.921) | 1.066 s (1.022–1.090) |
+| Heat map, highlighted cells, dimmed | 5.578 s (5.470–5.739) | 4.486 s (4.449–4.638) |
+| Histogram, highlighted bins, outlined | 0.306 s (0.287–0.314) | 0.196 s (0.193–0.199) |
+| Histogram, highlighted bins, dimmed | 0.302 s (0.295–0.307) | 0.162 s (0.159–0.165) |
+| Mapped histogram, outlined | 0.325 s (0.325–0.353) | 0.219 s (0.208–0.223) |
+| Mapped histogram, dimmed | 0.343 s (0.322–0.343) | 0.193 s (0.181–0.194) |
+
+A dimmed heat map still compiles the body's cell style once, in its lit
+pipeline (about 3.4 s here), and the outline pipelines beside it. Three
+render pipeline kinds are new (`FieldSelectionLit`, `BarLit`,
+`BarLitMapped`), each created only when a dimmed chart draws it. Compiling every pipeline at once on
+native SwiftShader needs more than the container's 14 GB, so the whole
+table is left to the final 0.20 run.
