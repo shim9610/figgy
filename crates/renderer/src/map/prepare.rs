@@ -412,7 +412,7 @@ impl MapCache {
         // The value mappings first: a column the document names that the
         // pool lacks refuses the frame before any tile work (#1041).
         let srgb = self.pipelines.format.is_srgb();
-        let (values, stops) = value_styles(config, pool, scale)?;
+        let (values, stop_base) = value_styles(config, pool, scale)?;
         let reads_columns = PoolStamp::of(config, pool).is_some();
         // A document that maps a value draws with the value pipelines,
         // created here the first time; every other one with the plain set.
@@ -552,7 +552,7 @@ impl MapCache {
                 0.0,
             ],
             ramp_range: [0.0; 4],
-            ramp_info: [0, u32::from(srgb) * super::frame::TARGET_SRGB, 0, 0],
+            ramp_info: [0, u32::from(srgb) * super::frame::TARGET_SRGB, stop_base, 0],
             nan_color: [0.0; 4],
         };
         if let Some(bar) = &config.colorbar {
@@ -588,13 +588,8 @@ impl MapCache {
             wgpu::BufferUsages::STORAGE,
         )?;
         let values = self.upload(
-            "map value styles",
+            "map values",
             bytemuck::cast_slice(&values),
-            wgpu::BufferUsages::STORAGE,
-        )?;
-        let stops = self.upload(
-            "map value colours",
-            bytemuck::cast_slice(&stops),
             wgpu::BufferUsages::STORAGE,
         )?;
         let arena_buffer = arena.buffer();
@@ -640,24 +635,20 @@ impl MapCache {
                         resource: styles.as_entire_binding(),
                     },
                     // The pool is read in place, never copied (rule 2). A
-                    // document that reads no column binds the colours in
-                    // its place: nothing reads it, and binding the pool
+                    // document that reads no column binds the value buffer
+                    // in its place: nothing reads it, and binding the pool
                     // would make the device clear its unwritten bytes.
                     wgpu::BindGroupEntry {
                         binding: 4,
                         resource: if reads_columns {
                             pool.buffer().as_entire_binding()
                         } else {
-                            stops.as_entire_binding()
+                            values.as_entire_binding()
                         },
                     },
                     wgpu::BindGroupEntry {
                         binding: 5,
                         resource: values.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 6,
-                        resource: stops.as_entire_binding(),
                     },
                 ],
             })
@@ -681,7 +672,6 @@ impl MapCache {
             _draws: records,
             _styles: styles,
             _values: values,
-            _stops: stops,
             _arena: arena_buffer,
             _live: live,
             offscreen: None,
@@ -898,18 +888,23 @@ fn styles(config: &MapConfig, scale: f32, srgb: bool) -> Vec<StyleGpu> {
     styles
 }
 
-/// Each layer style's value mappings (#1041), in document order like
-/// [`styles`], and the colours they read: the colour bar's ramp stops,
-/// then each style's category colours. Both are sized by the document
-/// (its styles, its ramp and its category tables), never by the data, and
-/// neither is empty: a storage binding holds at least one element. The
-/// values themselves stay in the pool; only their lane bases are written.
+/// Each layer style's value mappings (#1041) and the colours they read, as
+/// the one value buffer `map_values.wgsl` binds: each style's record
+/// (`ValueStyleGpu`, seven words) in document order like [`styles`], then
+/// the colour bar's ramp stops, then each style's category colours. One
+/// buffer keeps the label draw's vertex stage within WebGPU's eight storage
+/// buffers. Sized by the document (its styles, its ramp and its category
+/// tables), never by the data, and never empty: a storage binding holds at
+/// least one element. The values themselves stay in the pool; only their
+/// lane bases are written. Also returns the word where the ramp's stops
+/// start.
 fn value_styles(
     config: &MapConfig,
     pool: &ColumnPool,
     scale: f32,
-) -> crate::Result<(Vec<ValueStyleGpu>, Vec<[f32; 4]>)> {
+) -> crate::Result<(Vec<[u32; 4]>, u32)> {
     use super::frame::{BY_CATEGORY, BY_SINGLE, BY_VALUE};
+    const WORDS: usize = std::mem::size_of::<ValueStyleGpu>() / 16;
     let column = |id: &model::ColumnId| -> crate::Result<(u32, u32)> {
         let handle =
             pool.handle_for(id.as_str())
@@ -922,12 +917,18 @@ fn value_styles(
         let rows = u32::try_from(handle.len_values).unwrap_or(u32::MAX);
         Ok((base, rows))
     };
-    let mut stops: Vec<[f32; 4]> = Vec::new();
+    let word = |len: usize| {
+        u32::try_from(len).map_err(|_| crate::FiggyError::internal("map value buffer"))
+    };
+    let colour = |c: &crate::Color| [c.r.to_bits(), c.g.to_bits(), c.b.to_bits(), c.a.to_bits()];
+    // The records first, zeroed (every colouring single, no size map) and
+    // filled in below; one at least.
+    let mut words: Vec<[u32; 4]> = vec![[0; 4]; config.layers.len().max(1) * WORDS];
+    let stop_base = word(words.len())?;
     if let Some(bar) = &config.colorbar {
-        stops.extend(bar.colormap.stops().iter().map(|c| [c.r, c.g, c.b, c.a]));
+        words.extend(bar.colormap.stops().iter().map(colour));
     }
-    let mut values: Vec<ValueStyleGpu> = Vec::new();
-    for style in &config.layers {
+    for (index, style) in config.layers.iter().enumerate() {
         let mut record: ValueStyleGpu = bytemuck::Zeroable::zeroed();
         for (kind, by) in [&style.fill_by, &style.line_by, &style.point_by]
             .into_iter()
@@ -944,15 +945,9 @@ fn value_styles(
                 } => {
                     (record.bases[kind], record.rows[kind]) = column(id)?;
                     record.modes[kind] = BY_CATEGORY;
-                    record.tables[kind] = u32::try_from(stops.len())
-                        .map_err(|_| crate::FiggyError::internal("map category table"))?;
-                    record.counts[kind] = u32::try_from(categories.len())
-                        .map_err(|_| crate::FiggyError::internal("map category table"))?;
-                    stops.extend(
-                        categories
-                            .iter()
-                            .map(|c| [c.color.r, c.color.g, c.color.b, c.color.a]),
-                    );
+                    record.tables[kind] = word(words.len())?;
+                    record.counts[kind] = word(categories.len())?;
+                    words.extend(categories.iter().map(|c| colour(&c.color)));
                 }
                 // A single colour (or one this release does not map) keeps
                 // the style's fixed colour.
@@ -970,15 +965,10 @@ fn value_styles(
             record.size_domain = [min_hi, min_lo, max_hi, max_lo];
             record.size_px = [map.min_px * scale, map.max_px * scale, 0.0, 0.0];
         }
-        values.push(record);
+        let cells: [[u32; 4]; WORDS] = bytemuck::cast(record);
+        words[index * WORDS..(index + 1) * WORDS].copy_from_slice(&cells);
     }
-    if values.is_empty() {
-        values.push(bytemuck::Zeroable::zeroed());
-    }
-    if stops.is_empty() {
-        stops.push([0.0; 4]);
-    }
-    Ok((values, stops))
+    Ok((words, stop_base))
 }
 
 /// `MapValueStyle::modes.w` (`MAP_SIZE_*` in `map.wgsl`): no size map, or

@@ -354,8 +354,9 @@ feature; categories as their index, 4 bytes per feature). A host's own
   placed past the size map's largest radius.
 - **The shader** reads the value where the vertex finds its feature id
   (the highlight's path): the pool is bound in place (binding 4), with one
-  112-byte record per style (binding 5) and the ramp and category colours
-  (binding 6). Nothing per feature is copied or stored (rule 2, G3). That
+  112-byte record per style followed by the ramp and category colours in
+  one buffer (binding 5, so the label draw's vertex stage stays within
+  WebGPU's eight storage buffers). Nothing per feature is copied or stored (rule 2, G3). That
   code compiles only into the value pipelines, a variant created by a
   chart's first frame that maps a value; maps without value mappings keep
   the plain pipelines and their compile time.
