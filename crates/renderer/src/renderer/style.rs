@@ -1223,6 +1223,10 @@ pub struct ChartStyle {
     /// the series' line declares a fill.
     pub(super) area_bg: Option<wgpu::BindGroup>,
     pub(super) scatter_bg: wgpu::BindGroup,
+    /// The buffer `scatter_bg` binds: a handle, which the markers of a row
+    /// set (#1040, a dimmed series' highlighted rows and a draw order) bind
+    /// again in the highlight group beside the pool and the rows.
+    pub(super) scatter_buf: wgpu::Buffer,
     pub(super) errorbar_bg: wgpu::BindGroup,
     /// A stem series' `Style` (stem colour, width, dash, direction and
     /// baseline, #206), only when the series declares stems.
@@ -1943,6 +1947,7 @@ impl Renderer {
                 .as_ref()
                 .map(|buf| data_render::create_style_bind_group(dev, &self.style_bgl, buf)),
             scatter_bg: data_render::create_style_bind_group(dev, &self.style_bgl, &sc_buf),
+            scatter_buf: sc_buf,
             errorbar_bg: data_render::create_style_bind_group(dev, &self.style_bgl, &eb_buf),
             stem_bg: stem_buf
                 .as_ref()

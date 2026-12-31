@@ -1187,6 +1187,7 @@ mod tests {
                                     third: None,
                                     view3d: None,
                                     segments: None,
+                                    order: None,
                                 }),
                                 selected_bars: vec![],
                                 selected_fields: vec![],

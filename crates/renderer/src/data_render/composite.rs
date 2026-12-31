@@ -721,6 +721,25 @@ fn issue_series_over_line(
 /// (the 3D one into a pass with the depth attachment, its camera as
 /// group 3).
 pub(crate) fn draw_scatter_layer(pass: &mut wgpu::RenderPass<'_>, s: &ColumnScatterLayer<'_>) {
+    // A draw order (#1040): one instance per entry of the order, every
+    // column read from the pool through group 1.
+    if let Some((rows_bg, rows)) = &s.order {
+        if *rows == 0 {
+            return;
+        }
+        pass.set_pipeline(s.pipeline);
+        pass.set_bind_group(0, s.transform_bg, &[]);
+        pass.set_bind_group(1, rows_bg, &[]);
+        if let Some(map) = s.style_map_bg {
+            pass.set_bind_group(2, map, &[]);
+            if let Some(value_map) = s.value_map_bg {
+                pass.set_bind_group(3, value_map, &[]);
+            }
+        }
+        pass.set_vertex_buffer(0, s.quad_vb.slice(..));
+        pass.draw(0..4, 0..*rows);
+        return;
+    }
     let count =
         s.x.len_values
             .min(s.y.len_values)

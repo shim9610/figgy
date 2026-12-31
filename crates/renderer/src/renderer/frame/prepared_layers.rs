@@ -330,6 +330,7 @@ pub(in crate::renderer) struct PreparedScatterLayer {
     pub(in crate::renderer) third: Option<ColumnHandle>,
     pub(in crate::renderer) view3d: Option<data_render::surface_mesh::View3dBinding>,
     pub(in crate::renderer) segments: Option<[ColumnHandle; 2]>,
+    pub(in crate::renderer) order: Option<(wgpu::BindGroup, u32)>,
 }
 
 impl PreparedScatterLayer {
@@ -352,6 +353,7 @@ impl PreparedScatterLayer {
             third: layer.third,
             view3d: layer.view3d,
             segments: layer.segments,
+            order: layer.order,
         }
     }
 
@@ -385,6 +387,7 @@ impl PreparedScatterLayer {
             third: self.third,
             view3d: self.view3d.clone(),
             segments: self.segments,
+            order: self.order.clone(),
         }
     }
 }

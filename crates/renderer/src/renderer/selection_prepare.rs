@@ -4,6 +4,7 @@
 mod bars;
 mod fields;
 mod rings;
+pub(in crate::renderer) use rings::row_set_params;
 
 use super::*;
 #[cfg(feature = "bar")]
