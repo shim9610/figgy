@@ -1576,7 +1576,7 @@ mod error_tests {
     #[test]
     #[cfg(all(feature = "helpers", feature = "energy_levels", feature = "feynman"))]
     fn cpu_drawn_series_refuse_highlighted_rows() {
-        let config = crate::Config::default();
+        let config = crate::Config::new();
         for series in [
             crate::SeriesConfig::energy_levels("e", crate::defaults::energy_level_series()),
             crate::SeriesConfig::feynman("d", crate::defaults::feynman_series()),
@@ -1596,7 +1596,7 @@ mod error_tests {
     fn the_dimmed_look_checks_its_opacity_and_draw_style() {
         use crate::config::{DataSelectionsConfig, RowsLook};
         let with = |opacity: f32| {
-            let mut config = crate::Config::default();
+            let mut config = crate::Config::new();
             config.picked_data =
                 Some(DataSelectionsConfig::new().with_rows_look(RowsLook::Dim { opacity }));
             config
@@ -1612,12 +1612,12 @@ mod error_tests {
             assert_eq!(error.kind(), &RuleKind::RowsLookOpacity);
         }
         let mut sketch = with(0.3);
-        sketch.draw_style = crate::config::DrawStyle::Sketch(Default::default());
+        sketch.draw_style = crate::config::DrawStyle::Sketch(crate::config::SketchOptions::new());
         let error = sketch.validate_chart().expect_err("a stylized draw");
         assert_eq!(error.kind(), &RuleKind::RowsLookDrawStyle);
         // The ring is every draw style's.
-        let mut ring = crate::Config::default();
-        ring.draw_style = crate::config::DrawStyle::Sketch(Default::default());
+        let mut ring = crate::Config::new();
+        ring.draw_style = crate::config::DrawStyle::Sketch(crate::config::SketchOptions::new());
         ring.picked_data = Some(DataSelectionsConfig::new());
         ring.validate_chart().expect("the ring look");
     }
@@ -1634,7 +1634,7 @@ mod error_tests {
             crate::SeriesConfig::new("s", "x", "y", DataRenderType::Xy(xy))
                 .with_draw_order(Some("order".into()))
         };
-        let config = crate::Config::default();
+        let config = crate::Config::new();
         config
             .validate_series(&[series(XySeries::scatter(DataScatterStyleConfig::default()))])
             .expect("markers only");
@@ -1651,13 +1651,13 @@ mod error_tests {
             assert_eq!(error.field(), "draw_order");
             assert_eq!(error.kind(), &RuleKind::DrawOrderNotDrawn);
         }
-        let mut sketch = crate::Config::default();
-        sketch.draw_style = crate::config::DrawStyle::Sketch(Default::default());
+        let mut sketch = crate::Config::new();
+        sketch.draw_style = crate::config::DrawStyle::Sketch(crate::config::SketchOptions::new());
         let error = sketch
             .validate_series(&[series(XySeries::scatter(DataScatterStyleConfig::default()))])
             .expect_err("a stylized draw");
         assert_eq!(error.kind(), &RuleKind::DrawOrderDrawStyle);
-        let mut view = crate::Config::default();
+        let mut view = crate::Config::new();
         view.set_view_3d(Some(crate::view3d::View3d::new()));
         let error = view
             .validate_series(&[series(XySeries::scatter(DataScatterStyleConfig::default()))])

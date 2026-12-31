@@ -87,7 +87,7 @@ pub struct ScatterTransform {
     /// The dimmed selection look (#1040, `RowsLook::Dim`): `(fade, 0, 0,
     /// 0)`, where a body fragment entry multiplies its premultiplied colour
     /// by `1 - fade`. Zero, an exact multiply by one, on every transform
-    /// but a dimmed series' own ([`Self::faded`]); highlight, picked and
+    /// but a dimmed series' own (`ScatterTransform::faded`); highlight, picked and
     /// pick entries never read it.
     pub fade: [f32; 4], // offset 320 → 336 byte
 }
