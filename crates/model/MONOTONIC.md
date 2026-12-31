@@ -213,6 +213,21 @@ call that sets the x range. `range` is one of:
   following reopens following; the series of one group follow alike
   (`MonotonicFollowMixed`).
 
+**Fitting y to the view.** `X` and `Trailing` leave the y range alone. Set
+`MonotonicLineSeries::fit_y` (`{"fit_y": true}` in JSON, absent while off)
+on a group's series and the y range follows the view instead: after every
+call that moves the group's x-to-pixel mapping (`set_monotonic` with any
+range, `append_monotonic`, `resize`, `fit_layout`), each y axis the group
+draws on is fitted as `Autoscale` fits it, padded by 5 %, to every
+monotonic series on that axis. The envelope keeps each pixel column's true
+lowest and highest sample, so the range is the exact extent of the samples
+in view, not an estimate, and the fit reads only the envelope (plot width
+× channels), whatever the data's length. Turning it on with `set_series`
+fits at once from the envelope the chart holds, with no source; turning it
+off leaves the range where it is. A y range you set while it is on lasts
+until the next such call. The series of one group fit alike
+(`MonotonicFitYMixed`).
+
 The call reads only the samples in view, 64 pixel columns' worth beyond
 each edge of the plot, and one sample on each side of that, so zooming into
 a small part of a long recording costs only what is in view. The sample
@@ -803,6 +818,16 @@ x 축 스케일·끊기·방향이 여기에 속한다. 차트는 엔벌로프�
   따라가기는 문서에 묶음의 모든 시리즈마다 저장된다(`MonotonicLineSeries::follow`, JSON에서는
   `{"follow": {"span": ..}}`, 따라가지 않으면 키가 없다). 그래서 따라가는 중에 저장한 문서는 다시
   열어도 따라간다. 한 묶음의 시리즈는 모두 같게 따라가야 한다(`MonotonicFollowMixed`).
+
+**y를 보이는 구간에 맞추기.** `X`와 `Trailing`은 y 범위를 건드리지 않는다. 묶음의 시리즈에
+`MonotonicLineSeries::fit_y`를 켜면(JSON에서는 `{"fit_y": true}`, 꺼져 있으면 키가 없다) y 범위가
+화면을 따라간다. 묶음의 x-픽셀 매핑을 움직이는 호출(`set_monotonic`의 모든 범위,
+`append_monotonic`, `resize`, `fit_layout`)이 끝날 때마다, 묶음이 그리는 y 축마다 그 축의 모든
+단조 시리즈를 `Autoscale`과 같은 방식으로 5 % 여유를 두고 맞춘다. 엔벨로프는 픽셀 열마다 실제
+최저·최고 샘플을 가지고 있으므로 맞춘 범위는 화면 안 샘플의 정확한 범위이고, 데이터 길이와
+상관없이 엔벨로프(플롯 폭 × 채널 수)만 읽는다. `set_series`로 켜면 차트가 가진 엔벨로프로 바로
+맞추므로 소스가 필요 없고, 끄면 범위는 그 자리에 남는다. 켜 둔 동안 직접 정한 y 범위는 다음
+호출까지 유지된다. 한 묶음의 시리즈는 모두 같게 맞춰야 한다(`MonotonicFitYMixed`).
 
 이 호출은 화면에 보이는 샘플, 플롯 양쪽 바깥 64픽셀 열에 해당하는 샘플, 그리고 그 양 끝의
 샘플 하나씩만 읽는다. 그래서 긴 기록의 작은 부분을 확대해도 보이는 만큼만 비용이 든다. 차트가

@@ -6312,3 +6312,32 @@ the range; 3 runs, points and violins 8):
   first SVG 0.356 → 0.355 s, bars 0.262 → 0.282 s, violins 1.012 → 1.038 s,
   heat map 0.222 → 0.217 s; the files are byte-identical in size.
 - SwiftShader and WARP are left to the final 0.20 run.
+
+## Lit bar bodies written as vector marks (Matte, Ceramic, Enamel)
+
+`bar_emit.wgsl` gains `bar_emit_lit`: a flat body's fill in Matte, Ceramic or
+Enamel is written as `material_light` of the base times
+`material_texture_mean` (Flat returns the fill unchanged). The bar emit
+module grows by 1,379 bytes (Basic 264,495 → 265,874, Full 275,587 →
+276,966, Mercator 281,372 → 282,751); no other module changes. No binding,
+bind group layout, entry point or pipeline is added; the prewarm contract is
+regenerated (source keys only).
+
+Scenes `box-plots` and `bars-flat` of
+`crates/renderer/tests/value_label_measure.rs` with `FIGGY_MEASURE_MARKS=1`.
+Before is integration/0.20 at 92383845; after is this change. Measured on
+2026-12-31: lavapipe (Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`,
+release, a fresh process per run, sides interleaved), 3 runs a side.
+Medians (min–max).
+
+| Scene | First frame | Later frame | First pick | First SVG with marks | Peak after first frame |
+|---|---:|---:|---:|---:|---:|
+| Boxes, before | 0.762 s (0.753–0.836) | 0.023 s (0.022–0.023) | 0.505 s (0.485–0.514) | 0.501 s (0.494–0.517) | 151 MiB |
+| Boxes, after | 0.835 s (0.777–0.851) | 0.023 s (0.022–0.024) | 0.471 s (0.456–0.472) | 0.446 s (0.434–0.511) | 151 MiB |
+| Bars, before | 0.619 s (0.554–0.635) | 0.018 s (0.018–0.019) | 0.382 s (0.344–0.390) | 0.234 s (0.210–0.234) | 143 MiB |
+| Bars, after | 0.558 s (0.535–0.606) | 0.018 s (0.017–0.018) | 0.381 s (0.375–0.386) | 0.239 s (0.230–0.246) | 143 MiB |
+
+The first frame and the first pick do not compile the emit module; their
+differences, and the first SVG's, lie within the runs' spread (the sides'
+ranges overlap). Chromium with SwiftShader was not run for this change: the
+final 0.20 run covers it.

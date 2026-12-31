@@ -115,6 +115,19 @@ const MARKER_OUTLINE_COLOR: u32 = crate::data_render::MARKER_OUTLINE_COLOR;
 /// The most vertices an outline slot holds.
 const SLOT_VERTICES: usize = SLOT_VEC4S - 1;
 
+/// Whether a flat body in `material` is written as one colour by the bar
+/// emit (`bar_emit.wgsl`'s `bar_emit_lit`): Flat as it is, and Matte,
+/// Ceramic and Enamel as their mean lit colour.
+fn writes_as_one_colour(material: crate::Material) -> bool {
+    matches!(
+        material,
+        crate::Material::Flat
+            | crate::Material::Matte
+            | crate::Material::Ceramic
+            | crate::Material::Enamel
+    )
+}
+
 /// Whether `series` of `panel`, in a document exported with data marks,
 /// can be written as vector marks: [`FiggyError::VectorDataUnsupported`]
 /// names what it draws when it cannot.
@@ -161,11 +174,13 @@ pub(crate) fn check_marks_series(panel: &Config, series: &SeriesConfig) -> Resul
     if panel.view_3d().is_some() {
         return refuse("a 3D chart");
     }
-    // A bar's material other than flat is a texture and lighting over its
-    // fill, which has no vector form.
-    let flat = |style: &crate::data_config::CategoryBarStyle| {
-        matches!(style.material, crate::Material::Flat)
-    };
+    // A bar's material is a texture and lighting over its fill. On a flat
+    // body the lighting is one colour, and Matte, Ceramic and Enamel vary
+    // it by a fine texture of about 1 % at their default strength: the emit
+    // writes their mean lit colour (`bar_emit_lit`). The kinds whose
+    // texture shows (grain, fibres, brushed streaks, hatching) have no
+    // vector form.
+    let flat = |style: &crate::data_config::CategoryBarStyle| writes_as_one_colour(style.material);
     // Value labels are glyph quads the bar module draws into the data
     // image; the emit writes no text. A series labels its bars where a
     // placement is set and it has label text (the host's strings, one per
@@ -192,7 +207,9 @@ pub(crate) fn check_marks_series(panel: &Config, series: &SeriesConfig) -> Resul
                     .filter_map(|o| o.style.as_ref())
                     .any(|s| !flat(s))
             {
-                return refuse("a bar material other than Flat");
+                return refuse(
+                    "a bar material whose texture shows (not Flat, Matte, Ceramic or Enamel)",
+                );
             }
             let placed = !none(&bars.labels.placement)
                 || overrides.any(|o| o.labels.as_ref().is_some_and(|l| !none(l)));
@@ -203,7 +220,9 @@ pub(crate) fn check_marks_series(panel: &Config, series: &SeriesConfig) -> Resul
         }
         DataRenderType::RangeBars(bars) => {
             if !flat(&bars.style) {
-                return refuse("a bar material other than Flat");
+                return refuse(
+                    "a bar material whose texture shows (not Flat, Matte, Ceramic or Enamel)",
+                );
             }
             if !none(&bars.labels.placement) && !bars.labels.text.is_empty() {
                 return refuse("value labels");
@@ -214,13 +233,15 @@ pub(crate) fn check_marks_series(panel: &Config, series: &SeriesConfig) -> Resul
         // violins and raw points.
         DataRenderType::BoxPlot(boxes) => {
             let overrides = boxes.overrides.iter().flatten();
-            if !matches!(boxes.style.material, crate::Material::Flat)
+            if !writes_as_one_colour(boxes.style.material)
                 || overrides
                     .clone()
                     .filter_map(|o| o.style.as_ref())
-                    .any(|s| !matches!(s.material, crate::Material::Flat))
+                    .any(|s| !writes_as_one_colour(s.material))
             {
-                return refuse("a bar material other than Flat");
+                return refuse(
+                    "a bar material whose texture shows (not Flat, Matte, Ceramic or Enamel)",
+                );
             }
             let none = |placement: &crate::data_config::BoxPlotLabels| {
                 matches!(placement, crate::data_config::BoxPlotLabels::None)

@@ -672,16 +672,7 @@ const SIDES: [Side; 4] = [Side::Top, Side::Bottom, Side::Left, Side::Right];
 /// panel, and then set: a change on one side moves the labels of the
 /// others, which the next pass measures again.
 fn auto_layout_pass(cfg: &mut Config, measure: &dyn MeasureText) -> bool {
-    let doc: &Config = cfg;
-    let (long, bands) = crate::select::on_drawn_panel(doc, |panel| {
-        let labels = SIDES.map(|side| Probe::of(panel, &Element::AxisLabel(side), measure));
-        let long = long_labels(panel, &labels, measure);
-        let held = held_labels(panel, &labels, measure);
-        let bands = SIDES
-            .each_ref()
-            .map(|side| axis_band_measure(Some(doc), panel, side, &held, measure));
-        (long, bands)
-    });
+    let (long, bands) = measure_axis_bands(cfg, measure);
     if switch_long_labels(cfg, long, measure) {
         // The labels change: the next pass measures them again.
         return true;
@@ -712,6 +703,23 @@ fn auto_layout_pass(cfg: &mut Config, measure: &dyn MeasureText) -> bool {
     changed |= fit_title_band(cfg, measure);
     changed |= clear_legend(cfg, measure);
     changed
+}
+
+/// The four axis bands of `doc` ([`axis_band_measure`], in [`SIDES`]
+/// order), measured from one drawing of its panel, and which of its labels
+/// are too long ([`long_labels`]).
+type AxisBands = [Option<(BandMeasure, f32)>; 4];
+
+fn measure_axis_bands(doc: &Config, measure: &dyn MeasureText) -> (([bool; 4], bool), AxisBands) {
+    crate::select::on_drawn_panel(doc, |panel| {
+        let labels = SIDES.map(|side| Probe::of(panel, &Element::AxisLabel(side), measure));
+        let long = long_labels(panel, &labels, measure);
+        let held = held_labels(panel, &labels, measure);
+        let bands = SIDES
+            .each_ref()
+            .map(|side| axis_band_measure(Some(doc), panel, side, &held, measure));
+        (long, bands)
+    })
 }
 
 /// Whether `axis`, whose drawn labels are `labels`, prints labels too long
@@ -1323,13 +1331,18 @@ fn size_alignment(doc: &Config, i: usize) -> CellBands {
 /// grew ([`place_widened_titles`]).
 fn align_cells(doc: &mut Config, measure: &dyn MeasureText) {
     let cells = doc.subplots.len() + 1;
-    for i in 0..cells {
-        let to = edge_alignment(doc, i, measure);
-        raise_bands(cell_mut(doc, i), to);
-    }
-    for i in 0..cells {
-        let to = size_alignment(doc, i);
-        raise_bands(cell_mut(doc, i), to);
+    for _ in 0..AUTO_LAYOUT_PASSES {
+        for i in 0..cells {
+            let to = edge_alignment(doc, i, measure);
+            raise_bands(cell_mut(doc, i), to);
+        }
+        for i in 0..cells {
+            let to = size_alignment(doc, i);
+            raise_bands(cell_mut(doc, i), to);
+        }
+        if !hold_aligned_labels(doc, measure) {
+            break;
+        }
     }
     align_titles(doc, measure);
     for i in 0..cells {
@@ -1350,6 +1363,74 @@ fn align_cells(doc: &mut Config, measure: &dyn MeasureText) {
             }
         }
     }
+}
+
+/// Grow the axis bands of every cell of `doc` that shares a grid row or
+/// column to hold the labels it draws at its lined-up plot size. Each cell
+/// is laid out at its own plot size first, and lining the cells up can
+/// only shrink a plot, which can stagger or turn its category labels into
+/// more rows than its band was measured with (the blind test of 0.20): the
+/// band then holds what is drawn, never less. Returns whether a band grew,
+/// so the cells are lined up again.
+fn hold_aligned_labels(doc: &mut Config, measure: &dyn MeasureText) -> bool {
+    let mut grew = false;
+    for i in 0..=doc.subplots.len() {
+        if !in_grid(doc, i) {
+            continue;
+        }
+        match i.checked_sub(1) {
+            None => grew |= grow_to_drawn_labels(doc, measure),
+            Some(index) => {
+                let Some(mut chart) = doc.subplot_config(index) else {
+                    continue;
+                };
+                if grow_to_drawn_labels(&mut chart, measure) {
+                    adopt_chart_layout(&mut doc.subplots[index].config, &chart);
+                    grew = true;
+                }
+            }
+        }
+    }
+    grew
+}
+
+/// Fit each band of `chart` that is narrower than what it holds as drawn
+/// now ([`fit_band`]): the four axes', the overlay axes' and the
+/// colourbar's, measured as [`auto_layout_pass`] measures them; a band wide
+/// enough keeps its width.
+/// Returns whether a band changed.
+fn grow_to_drawn_labels(chart: &mut Config, measure: &dyn MeasureText) -> bool {
+    let (_, bands) = measure_axis_bands(chart, measure);
+    let mut grew = false;
+    for (side, measured) in SIDES.iter().zip(bands) {
+        if let Some((band, drawn)) = measured
+            && band.required().ceil() > drawn
+        {
+            grew |= fit_band(chart, &band, drawn, side, BandOwner::Axis(side));
+        }
+    }
+    for (layer, side) in overlay_axes(chart) {
+        if !overlay_draws(chart, layer, side) {
+            continue;
+        }
+        let measured = chart.overlay_panel(layer).and_then(|panel| {
+            let labels = Probe::of(&panel, &Element::AxisLabel(side.clone()), measure);
+            axis_band_measure(None, &panel, side, &labels, measure)
+        });
+        if let Some((band, drawn)) = measured
+            && band.required().ceil() > drawn
+        {
+            grew |= fit_band(chart, &band, drawn, side, BandOwner::Overlay(layer, side));
+        }
+    }
+    let measured =
+        crate::select::on_drawn_panel(chart, |panel| colorbar_band_measure(panel, measure));
+    if let Some((side, band, drawn)) = measured
+        && band.required().ceil() > drawn
+    {
+        grew |= fit_band(chart, &band, drawn, &side, BandOwner::ColorBar);
+    }
+    grew
 }
 
 /// Raise the bands of one cell to `to`, never lower them: the chart title
@@ -1401,14 +1482,7 @@ fn raise_bands(chart: &mut Config, to: CellBands) {
 /// the parent's right axis and the overlay axes the band is the group's.
 /// Returns whether an offset changed.
 fn place_widened_titles(chart: &mut Config, measure: &dyn MeasureText) -> bool {
-    let doc: &Config = chart;
-    let bands = crate::select::on_drawn_panel(doc, |panel| {
-        let labels = SIDES.map(|side| Probe::of(panel, &Element::AxisLabel(side), measure));
-        let held = held_labels(panel, &labels, measure);
-        SIDES
-            .each_ref()
-            .map(|side| axis_band_measure(Some(doc), panel, side, &held, measure))
-    });
+    let (_, bands) = measure_axis_bands(chart, measure);
     let mut changed = false;
     for (side, measured) in SIDES.iter().zip(bands) {
         if let Some((band, _)) = measured {
@@ -2948,5 +3022,94 @@ pub(super) mod tests {
         }
         assert!(out.ternary_geometry().unwrap().side > cfg.ternary_geometry().unwrap().side);
         assert_eq!(auto_layout(&out, &measure), out);
+    }
+
+    /// Whether the bottom labels of the drawn panel of `cfg` reach into its
+    /// bottom axis title, or past the chart area's bottom edge.
+    fn bottom_labels_collide(cfg: &Config, measure: &dyn MeasureText) -> bool {
+        crate::select::on_drawn_panel(cfg, |panel| {
+            let labels = Probe::of(panel, &Element::AxisLabel(Side::Bottom), measure).bounds;
+            let title = Probe::of(panel, &Element::AxisTitle(Side::Bottom), measure).bounds;
+            let area = panel.chart_area.0;
+            labels.is_some_and(|l| {
+                title.is_some_and(|t| rects_overlap(l, t))
+                    || l.y + l.height > (area.y + area.height) as f32
+            })
+        })
+    }
+
+    // Lining up the cells of a grid can only shrink a plot, and a narrower
+    // plot can stagger its category names over more rows than the cell was
+    // measured with (the 0.20 blind test: "South" over "Region"). The band
+    // holds the rows drawn at the lined-up size: the names stay clear of
+    // the axis title in every cell, at 1x and 2x, and the fit is a fixed
+    // point. Each cell alone would not stagger.
+    #[test]
+    fn lined_up_cells_hold_the_category_rows_they_draw() {
+        let measure = Ems;
+        let names = ["North", "South", "East", "West", "Online"];
+        let mut cfg = with_titles("Revenue");
+        cfg.bottom_x.title_option.text.segments = crate::text::rich_segments_from_text("Region");
+        cfg.bottom_x.categories = Some(
+            names
+                .iter()
+                .map(|c| crate::config::Category::new(*c, *c))
+                .collect::<Vec<_>>()
+                .into(),
+        );
+        cfg.chart_area = ChartArea(Rect {
+            x: 0,
+            y: 0,
+            width: 400,
+            height: 360,
+        });
+        let mut sub = crate::defaults::subplot();
+        sub.config = with_titles("Variable");
+        let mut bar = crate::defaults::color_bar_options();
+        five_digit_labels(&mut bar.axis);
+        bar.axis.title_option.visible = true;
+        bar.axis.title_option.text.segments = crate::text::rich_segments_from_text("r");
+        sub.config.colorbar = Some(bar);
+        sub.config.chart_area = ChartArea(Rect {
+            x: 400,
+            y: 0,
+            width: 400,
+            height: 360,
+        });
+        let mut alone = cfg.clone();
+        cfg.subplots.push(sub);
+        alone.subplots.clear();
+        let single = auto_layout(&alone, &measure);
+        let rows = |c: &Config| {
+            crate::select::on_drawn_panel(c, |panel| {
+                Probe::of(panel, &Element::AxisLabel(Side::Bottom), &measure)
+                    .bounds
+                    .map_or(0.0, |r| r.height)
+            })
+        };
+        for export in [1.0, 2.0] {
+            let input = cfg.scaled(export);
+            let out = auto_layout(&input, &measure);
+            let cell = out.data_area().unwrap();
+            let own = single.scaled(export);
+            assert!(
+                cell.width < auto_layout(&own, &measure).data_area().unwrap().width,
+                "{export}x: lining up narrows the plot"
+            );
+            assert!(
+                rows(&out) > rows(&auto_layout(&own, &measure)) * 1.5,
+                "{export}x: the narrower plot staggers its names"
+            );
+            assert!(
+                !bottom_labels_collide(&out, &measure),
+                "{export}x: the names reach into the axis title"
+            );
+            let sub = out.subplot_config(0).unwrap();
+            assert!(
+                !bottom_labels_collide(&sub, &measure),
+                "{export}x: the subplot"
+            );
+            assert_eq!(auto_layout(&out, &measure), out, "{export}x: a fixed point");
+        }
     }
 }

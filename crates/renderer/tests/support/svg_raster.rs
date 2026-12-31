@@ -866,3 +866,55 @@ pub fn assert_same_translucent(
         first.unwrap_or_default()
     );
 }
+
+/// How far `file`'s colours lie from `png`'s inside solid ink: over every
+/// pixel whose eight neighbours are opaque in both pictures and within 12
+/// steps of it in the PNG (an inside, not an edge between paints), the largest
+/// channel difference per pixel, as `(mean, 99.9th percentile, maximum)`
+/// in 1/255 steps, with the count of pixels compared. Unlike
+/// `assert_same_picture` it compares textured insides too, so a material
+/// written as one colour shows how far its texture was from it.
+#[allow(dead_code)]
+pub fn solid_colour_difference(
+    png: &renderer::RasterImage,
+    file: &renderer::RasterImage,
+) -> (f64, u8, u8, usize) {
+    assert_eq!((png.width, png.height), (file.width, file.height));
+    let (w, h) = (png.width, png.height);
+    let at = |x: u32, y: u32| ((y * w + x) * 4) as usize;
+    let mut counts = [0usize; 256];
+    for y in 1..h.saturating_sub(1) {
+        for x in 1..w.saturating_sub(1) {
+            let centre = at(x, y);
+            let solid = (y - 1..=y + 1).all(|py| {
+                (x - 1..=x + 1).all(|px| {
+                    let i = at(px, py);
+                    png.rgba[i + 3] == 255
+                        && file.rgba[i + 3] == 255
+                        && (0..3).all(|k| png.rgba[i + k].abs_diff(png.rgba[centre + k]) <= 12)
+                })
+            });
+            if solid {
+                let i = at(x, y);
+                let d = (0..3)
+                    .map(|k| png.rgba[i + k].abs_diff(file.rgba[i + k]))
+                    .max()
+                    .unwrap_or(0);
+                counts[usize::from(d)] += 1;
+            }
+        }
+    }
+    let n: usize = counts.iter().sum();
+    let sum: usize = counts.iter().enumerate().map(|(d, c)| d * c).sum();
+    let mut seen = 0usize;
+    let mut p999 = 0u8;
+    for (d, c) in counts.iter().enumerate() {
+        seen += c;
+        if seen * 1000 >= n * 999 {
+            p999 = d as u8;
+            break;
+        }
+    }
+    let max = counts.iter().rposition(|&c| c > 0).unwrap_or(0) as u8;
+    (sum as f64 / n.max(1) as f64, p999, max, n)
+}

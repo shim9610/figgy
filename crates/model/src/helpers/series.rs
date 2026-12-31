@@ -670,6 +670,7 @@ impl SeriesConfig {
                 channel,
                 line: DataLineStyleConfig::default(),
                 follow: None,
+                fit_y: false,
             }),
         )
         .color(SERIES_INK)

@@ -1825,6 +1825,14 @@ export interface FiggyMonotonicLineSeries {
     group: string;
     channel: number;
     line: FiggyDataLineStyleConfig;
+    /** Set while the group follows its newest samples (#587). */
+    follow?: { span: number } | null;
+    /**
+     * Fits the y range to the samples in view after every call that moves
+     * the x mapping (zoom, pan, append, resize, layout fit). Every series of
+     * a group fits alike.
+     */
+    fit_y?: boolean;
 }
 
 export interface FiggyParallelSeries {
