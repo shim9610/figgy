@@ -419,6 +419,26 @@ and size, colour, halo colour and width, `hide_unplaced_points`, dragged
   through the common contract. The map draws inside the data area and is
   cut by it. Without a title, legend or scale bar nothing is rasterized
   and the map fills the canvas, as before.
+- **Placing a point.** The camera's longitude and latitude sit at the
+  centre of the data area, not of the canvas: the data area is the canvas
+  below the title band (the whole canvas without a title) unless it was
+  moved or resized. The legend and the scale bar lie over the map and take
+  no room. At zoom `z`
+  the world is `512 × 2^z` logical pixels wide, so a host that places its
+  own marks or turns a pointer into a place reads the data area from the
+  frame and maps world units around its centre:
+
+  ```rust,ignore
+  let id = frame.decoration(&DecorationId::DataArea).unwrap();
+  let area = frame.decorations().get(id).unwrap().bounds(&config, &measure).unwrap();
+  let (cx, cy) = (area.x + area.width / 2.0, area.y + area.height / 2.0);
+  let [ex, ey] = camera.center_world();
+  let [wx, wy] = model::map::mercator::lon_lat_to_world(lon, lat);
+  let px = [cx as f64 + (wx - ex) * camera.world_px(), cy as f64 + (wy - ey) * camera.world_px()];
+  ```
+
+  A map linked to a chart (below) may stretch the y axis by the link's
+  ratio; there the linked chart's own axes place the point.
 - **Annotation layer.** `MapConfig::annotations` is the shared annotation
   layer, prepared with `MapChartMut::prepare_annotations(&frame)` and
   drawn after the frame. An item anchored by data (`Anchor::Data`) takes

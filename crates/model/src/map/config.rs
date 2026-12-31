@@ -7,7 +7,9 @@ use crate::color::Color;
 use super::mercator;
 
 /// Where the map looks: the longitude and latitude at the centre of the
-/// chart and the fractional zoom level. At zoom `z` the world is
+/// chart's data area (the canvas below the title band, the whole canvas
+/// without a title, or wherever the data area was moved or resized) and
+/// the fractional zoom level. At zoom `z` the world is
 /// `512 × 2^z` logical pixels wide (512-pixel tiles).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
