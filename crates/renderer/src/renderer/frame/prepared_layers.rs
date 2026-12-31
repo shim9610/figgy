@@ -251,7 +251,7 @@ pub(in crate::renderer) struct PreparedLineLayer {
     pub(in crate::renderer) monotonic: Option<data_render::MonotonicStroke>,
     /// The coverage stroke and composite of a line drawn as one shape
     /// (#1028).
-    pub(in crate::renderer) coverage: Option<(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
+    pub(in crate::renderer) coverage: Option<([wgpu::RenderPipeline; 4], wgpu::RenderPipeline)>,
 }
 
 impl PreparedLineLayer {
@@ -276,7 +276,7 @@ impl PreparedLineLayer {
             monotonic: layer.monotonic,
             coverage: layer
                 .coverage
-                .map(|c| (c.stroke.clone(), c.composite.clone())),
+                .map(|c| (c.strokes.map(Clone::clone), c.composite.clone())),
         }
     }
 
@@ -314,10 +314,12 @@ impl PreparedLineLayer {
             view3d: self.view3d.clone(),
             genomic: self.genomic,
             monotonic: self.monotonic.clone(),
-            coverage: self
-                .coverage
-                .as_ref()
-                .map(|(stroke, composite)| data_render::LineCoverage { stroke, composite }),
+            coverage: self.coverage.as_ref().map(|(strokes, composite)| {
+                data_render::LineCoverage {
+                    strokes: strokes.each_ref(),
+                    composite,
+                }
+            }),
         }
     }
 }

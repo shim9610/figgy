@@ -1758,7 +1758,19 @@ fn split_scene(r: &mut Renderer, glass: bool) -> ChartId {
         angle_degrees: None,
     })];
     let config_series = if glass {
-        vec![filled, dashed, glass_line, plain]
+        // More translucent lines than one coverage pass holds (four), so
+        // the scene crosses a group boundary, with strokes drawn as pieces
+        // between them.
+        let more = (0..4).map(|k| {
+            let mut extra = declaration(&format!("glass{k}"), "x", ["a", "c"][k % 2]);
+            line(&mut extra).line_width = 3.0 + k as f32;
+            line(&mut extra).line_color = Color::new(0.2 * k as f32, 0.6, 0.3, 0.4);
+            extra
+        });
+        let mut all = vec![filled, glass_line, dashed];
+        all.extend(more);
+        all.push(plain);
+        all
     } else {
         vec![filled, dashed, plain]
     };

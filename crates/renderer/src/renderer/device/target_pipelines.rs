@@ -149,6 +149,21 @@ pub(in crate::renderer) struct TargetPipelines {
     pub(in crate::renderer) line_shapes_off: bool,
 }
 
+/// The coverage strokes of a line drawn as one shape (#1028), by channel of
+/// the coverage target: four lines share one coverage pass.
+const PRECISE_COVERAGE: [PrecisePipeline; 4] = [
+    PrecisePipeline::LineCoverage,
+    PrecisePipeline::LineCoverageG,
+    PrecisePipeline::LineCoverageB,
+    PrecisePipeline::LineCoverageA,
+];
+const TERNARY_COVERAGE: [TernaryPipeline; 4] = [
+    TernaryPipeline::LineCoverage,
+    TernaryPipeline::LineCoverageG,
+    TernaryPipeline::LineCoverageB,
+    TernaryPipeline::LineCoverageA,
+];
+
 /// A pipeline kind with its lane variants (#630): what a layer builder
 /// resolves once it knows the columns its slots bind.
 #[derive(Clone, Copy)]
@@ -488,23 +503,27 @@ impl TargetPipelines {
                 != 0
     }
 
-    /// The coverage stroke (the ternary one for a ternary stroke) and the
-    /// composite of a line drawn as one shape (#1028), or `None` with the
-    /// miss recorded when they are not created yet.
+    /// The coverage strokes, one per channel of the coverage target (the
+    /// ternary ones for a ternary stroke), and the composite of a line
+    /// drawn as one shape (#1028), or `None` with the miss recorded when
+    /// they are not created yet.
     pub(in crate::renderer) fn line_coverage(
         &self,
         ternary: bool,
-    ) -> Option<(LaneRef<'_>, &wgpu::RenderPipeline)> {
+    ) -> Option<([LaneRef<'_>; 4], &wgpu::RenderPipeline)> {
         #[cfg(test)]
         if self.line_shapes_off {
             return None;
         }
-        let stroke = if ternary {
-            self.ternary_lanes(TernaryPipeline::LineCoverage)
-        } else {
-            self.precise_lanes(PrecisePipeline::LineCoverage)
+        let stroke = |channel: usize| {
+            if ternary {
+                self.ternary_lanes(TERNARY_COVERAGE[channel])
+            } else {
+                self.precise_lanes(PRECISE_COVERAGE[channel])
+            }
         };
-        let found = stroke.zip(self.precise(PrecisePipeline::LineCoverageComposite));
+        let strokes = (|| Some([stroke(0)?, stroke(1)?, stroke(2)?, stroke(3)?]))();
+        let found = strokes.zip(self.precise(PrecisePipeline::LineCoverageComposite));
         if found.is_none() {
             self.coverage_missed.fetch_or(
                 if ternary { 2 } else { 1 },
@@ -622,18 +641,23 @@ impl TargetPipelines {
         let coverage = std::mem::take(self.coverage_missed.get_mut());
         if coverage != 0 {
             let plain = coverage & 1 != 0;
-            for (kind, wanted) in [
-                (PrecisePipeline::LineCoverage, plain),
-                (PrecisePipeline::LineCoverageComposite, true),
-            ] {
+            let wanted = PRECISE_COVERAGE
+                .iter()
+                .map(|&kind| (kind, plain))
+                .chain([(PrecisePipeline::LineCoverageComposite, true)]);
+            for (kind, wanted) in wanted {
                 if wanted && self.precise[kind as usize].is_none() {
                     self.ensure_precise(kind, layouts);
                     created |= self.precise[kind as usize].is_some();
                 }
             }
-            if coverage & 2 != 0 && self.ternary[TernaryPipeline::LineCoverage as usize].is_none() {
-                self.ensure_ternary(TernaryPipeline::LineCoverage, layouts);
-                created = true;
+            if coverage & 2 != 0 {
+                for kind in TERNARY_COVERAGE {
+                    if self.ternary[kind as usize].is_none() {
+                        self.ensure_ternary(kind, layouts);
+                        created = true;
+                    }
+                }
             }
         }
         let sample_count = self.sample_count;

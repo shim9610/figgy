@@ -6363,12 +6363,15 @@ final 0.20 run covers it.
 
 A precise line that is translucent, or dense (segments at least a quarter
 of the plot's width and height in logical pixels), draws its pieces'
-coverage into an `R16Float` target with blend max and blends its colour
-once (`fs_coverage`, `fs_coverage_composite_ms`, `fs_coverage_composite_one`
-in the line module). Three pipelines are added on demand, by the first
-frame that draws such a line: the coverage stroke (plain or ternary) and
-the composite, per target sample count. A chart without such a line
-creates none of them.
+coverage into one channel of an `Rgba16Float` target with blend max and
+blends its colour once (`fs_coverage_r` .. `_a`, `fs_coverage_composite_ms`,
+`fs_coverage_composite_one` in the line module). Four such lines share a
+coverage pass, one channel each. The pipelines are added on demand, by
+the first frame that draws such a line: the four coverage strokes and the
+composite, per target sample count, and the four ternary strokes for a
+ternary chart. A chart without such a line creates none of them. The
+tables below were measured before the grouping; the grouping's own
+numbers follow them.
 
 | Module | Before | After | Change |
 |---|---:|---:|---:|
@@ -6406,6 +6409,51 @@ each an x range edit, prepare and paint to the GPU's completion; median of
 - The memory is the coverage target, one per panel composite while it is
   drawn (2 bytes a sample: 3.2 MB for 800 x 500 at 4x, 0.8 MB per moved
   pass), released once the commands are submitted, and the new pipelines.
+
+### Four lines per coverage pass
+
+On real GPUs the cost of many translucent lines in a panel came from the
+pass breaks (Apple M4, 20 lines of 1,000 points: 5.9 → 16.3 ms; RTX 4070
+Ti 6.3 → 7.9 ms). The coverage target now has four channels and four shape
+lines share one coverage pass, so a panel's pass breaks once per four such
+lines instead of once per line. Each line still has its own composite in
+its place among the draws, and the image is byte for byte the one a pass
+per line draws (screen, export at 1x and 2x, the four 1-sample passes and
+a split stroke pass, compared on lavapipe against the previous head).
+
+| Module | Before | After | Change |
+|---|---:|---:|---:|
+| line (basic) | 127,493 B | 128,721 B | +1.0 % |
+| line (Apple, wrapped, basic) | 135,566 B | 138,643 B | +2.3 % |
+
+Lavapipe, the same measure (4x host, 50 % lines of 1,000 points, median of
+3 processes), the previous head against this one:
+
+| Lines | Render pipelines (compile) | First frame | Pan/zoom median | Pan/zoom largest | Peak memory |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 4 → 7 (44.1 → 108.9 ms) | 107.0 → 188.0 ms | 17.7 → 21.2 ms | 39.9 → 44.1 ms | 156.4 → 199.2 MB |
+| 5 | 4 → 7 (45.0 → 114.0 ms) | 126.8 → 203.2 ms | 35.5 → 36.2 ms | 56.5 → 56.0 ms | 158.2 → 203.1 MB |
+| 10 | 4 → 7 (45.9 → 108.0 ms) | 147.4 → 213.9 ms | 49.4 → 52.7 ms | 67.7 → 69.2 ms | 162.0 → 202.9 MB |
+| 20 | 4 → 7 (43.6 → 110.8 ms) | 184.9 → 254.5 ms | 83.8 → 80.3 ms | 105.2 → 112.0 ms | 167.9 → 206.1 MB |
+
+- Lavapipe does not gain: a CPU rasteriser stores and loads a pass for
+  little, and its time goes to shading each composite over the plot
+  (about 2.3 ms a line at 800 x 500, 4x). The grouping is aimed at tiled
+  GPUs (Apple), where a pass break writes and reads back the whole 4x
+  target; the real-GPU numbers are in the PR.
+- The three extra coverage strokes cost lavapipe about 65 ms of compile in
+  the first frame and about 40 MB of peak process memory (measured; most
+  likely lavapipe's compiled code for three more pipelines over the line
+  module, since the one-line row grows as much as the twenty-line row);
+  they are created once per
+  renderer, only when a chart draws a line as one shape.
+- The coverage target is 8 bytes a sample: 12.8 MB for 800 x 500 at 4x
+  (3.2 MB per moved pass), one per coverage pass while it is drawn,
+  released once the commands are submitted.
+- Not built: scissoring each composite to its line's bounding box. The
+  lines measured here span the plot, so it would save nothing there, and
+  an exact pixel bound needs its own path for log, polar, broken and
+  ternary axes, caps and offsets (rule 7).
 - Not measured here: Chromium with SwiftShader, and real GPUs (RTX, Apple
   M4). The coordinator's rule for feature PRs leaves SwiftShader to the
   0.20 run; a real-GPU run waits for the maintainer's go-ahead.

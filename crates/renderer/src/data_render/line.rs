@@ -392,10 +392,11 @@ pub(crate) fn create_line_pipeline_with(
 }
 
 /// The coverage target a dense or translucent line writes its stroke's
-/// coverage into (#1028): one channel, blended with `max`. A float format,
+/// coverage into (#1028): one channel per line, four lines per coverage
+/// pass, blended with `max`. A float format,
 /// so the composite multiplies the colour by the coverage `fs_main` would
 /// have, not by an 8-bit rounding of it.
-pub(crate) const LINE_COVERAGE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
+pub(crate) const LINE_COVERAGE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// The coverage pass's blend (#1028): a sample keeps the largest coverage
 /// any piece gives it, the coverage of the union of the pieces.
@@ -556,13 +557,18 @@ pub struct ColumnLineLayer<'a> {
 }
 
 /// The pipelines a line drawn as one shape takes (#1028): its pieces into
-/// the coverage target (`fs_coverage`, the lane variant of its stroke's
-/// vertex entry) and the composite of its colour by the coverage.
+/// one channel of the coverage target (`fs_coverage_r` .. `_a`, the lane
+/// variant of its stroke's vertex entry), by channel, and the composite of
+/// its colour by that channel's coverage.
 #[derive(Clone, Copy)]
 pub struct LineCoverage<'a> {
-    pub stroke: &'a wgpu::RenderPipeline,
+    pub strokes: [&'a wgpu::RenderPipeline; LINE_COVERAGE_CHANNELS],
     pub composite: &'a wgpu::RenderPipeline,
 }
+
+/// The channels of the coverage target (#1028): the shape lines one
+/// coverage pass gathers, one each.
+pub(crate) const LINE_COVERAGE_CHANNELS: usize = 4;
 
 /// What a monotonic line's column stroke binds (#999): its group 1 (the
 /// line's style, the pool and the envelope's parameters, the highlight
@@ -722,31 +728,36 @@ pub(crate) fn draw_line_layer_range(
 }
 
 /// The coverage pass of a line drawn as one shape (#1028): its segment
-/// instances `segments` through the coverage stroke, into the coverage
-/// target, which keeps each sample's largest coverage.
+/// instances `segments` through the coverage stroke of `channel`, into that
+/// channel of the coverage target, which keeps each sample's largest
+/// coverage.
 pub(crate) fn draw_line_coverage_range(
     pass: &mut wgpu::RenderPass<'_>,
     l: &ColumnLineLayer<'_>,
     coverage: &LineCoverage<'_>,
+    channel: usize,
     segments: std::ops::Range<u32>,
 ) {
-    draw_line_pieces(pass, l, coverage.stroke, segments);
+    let stroke = coverage.strokes[channel % LINE_COVERAGE_CHANNELS];
+    draw_line_pieces(pass, l, stroke, segments);
 }
 
 /// The composite of a line drawn as one shape (#1028): the series' colour
-/// blended by the coverage its coverage pass wrote (`coverage_bg`, the
-/// target as group 2), over the viewport within the pass's scissor.
+/// blended by the coverage its coverage pass wrote into `channel`
+/// (`coverage_bg`, the target as group 2, the channel as the draw's
+/// instance), over the viewport within the pass's scissor.
 pub(crate) fn draw_line_coverage_composite(
     pass: &mut wgpu::RenderPass<'_>,
     l: &ColumnLineLayer<'_>,
     coverage: &LineCoverage<'_>,
     coverage_bg: &wgpu::BindGroup,
+    channel: u32,
 ) {
     pass.set_pipeline(coverage.composite);
     pass.set_bind_group(0, l.transform_bg, &[]);
     pass.set_bind_group(1, l.style_bg, &[]);
     pass.set_bind_group(2, coverage_bg, &[]);
-    pass.draw(0..3, 0..1);
+    pass.draw(0..3, channel..channel + 1);
 }
 
 /// A line layer's segment instances `segments`, each a strip of its

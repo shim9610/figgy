@@ -1823,7 +1823,8 @@ pub(super) struct LineCoverageTargets<'t> {
 }
 
 impl LineCoverageTargets<'_> {
-    /// The coverage target of a `(w, h)` colour target: one channel at
+    /// The coverage target of a `(w, h)` colour target: four channels (one
+    /// per shape line of a coverage pass) at
     /// [`data_render::LINE_COVERAGE_FORMAT`], read back by the composite,
     /// with its view and the composite's bind group. Transient, like the
     /// ink mask's layer: dropped once the composite is recorded, held by the
@@ -2169,52 +2170,89 @@ pub(super) fn draw_panel_composite(
                 split.queue.submit([full.finish()]);
             };
             let budget = split.filter(|_| bodies).map(|split| split.budget);
-            let windows = shapes.len();
-            for window in 0..=windows {
-                // The coverage pass of the shape line before this window:
-                // its pieces into the cleared target, each sample keeping
-                // its largest coverage, split at the budget like the panel.
+            let channels = data_render::LINE_COVERAGE_CHANNELS;
+            let windows = shapes.len().div_ceil(channels);
+            fn begin_coverage<'e>(
+                encoder: &'e mut wgpu::CommandEncoder,
+                view: &wgpu::TextureView,
+                load: wgpu::LoadOp<wgpu::Color>,
+            ) -> wgpu::RenderPass<'e> {
+                encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("panel line coverage"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                })
+            }
+            let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
+            for window in 0..windows {
+                // The coverage pass of this window's group: up to four
+                // shape lines, each into its channel of the cleared target,
+                // each sample keeping its largest coverage. The composites
+                // of the group before are drawn, so the target is free.
                 // (`for_each_shape_line` gives only lines with coverage.)
-                if let Some((piece, line, stroke)) = window
-                    .checked_sub(1)
-                    .and_then(|i| shapes.get(i))
-                    .and_then(|&(piece, line)| Some((piece, line, line.coverage.as_ref()?)))
-                {
-                    let n = u64::from(data_render::line_segment_count(line));
-                    let chunk = budget.unwrap_or(u64::MAX).max(1);
-                    let parts = n.div_ceil(chunk).max(1);
-                    for part in 0..parts {
-                        if part > 0
-                            && let Some(split) = split.as_ref()
-                        {
-                            submit(encoder, split);
+                let group = || {
+                    shapes
+                        .iter()
+                        .enumerate()
+                        .skip(window * channels)
+                        .take(channels)
+                        .filter_map(|(i, &(piece, line))| {
+                            Some((i % channels, piece, line, line.coverage.as_ref()?))
+                        })
+                };
+                match budget {
+                    // One pass for the group.
+                    None => {
+                        let mut pass = begin_coverage(encoder, &coverage_view, clear);
+                        for (channel, piece, line, stroke) in group() {
+                            scissor(&mut pass, &piece);
+                            let n = data_render::line_segment_count(line);
+                            data_render::draw_line_coverage_range(
+                                &mut pass,
+                                line,
+                                stroke,
+                                channel,
+                                0..n,
+                            );
                         }
-                        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                            label: Some("panel line coverage"),
-                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                                view: &coverage_view,
-                                depth_slice: None,
-                                resolve_target: None,
-                                ops: wgpu::Operations {
-                                    load: if part == 0 {
-                                        wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
-                                    } else {
-                                        wgpu::LoadOp::Load
-                                    },
-                                    store: wgpu::StoreOp::Store,
-                                },
-                            })],
-                            ..Default::default()
-                        });
-                        scissor(&mut pass, &piece);
-                        let lo = part.saturating_mul(chunk);
-                        let hi = lo.saturating_add(chunk).min(n);
-                        data_render::draw_line_coverage_range(
-                            &mut pass,
-                            line,
-                            stroke,
-                            lo as u32..hi as u32,
-                        );
+                    }
+                    // Split at the budget like the panel (#978): a pass
+                    // and a submit per part of each line.
+                    Some(chunk) => {
+                        let chunk = chunk.max(1);
+                        let mut first = true;
+                        for (channel, piece, line, stroke) in group() {
+                            let n = u64::from(data_render::line_segment_count(line));
+                            for part in 0..n.div_ceil(chunk).max(1) {
+                                if !first && let Some(split) = split.as_ref() {
+                                    submit(encoder, split);
+                                }
+                                let mut pass = begin_coverage(
+                                    encoder,
+                                    &coverage_view,
+                                    if first { clear } else { wgpu::LoadOp::Load },
+                                );
+                                first = false;
+                                scissor(&mut pass, &piece);
+                                let lo = part.saturating_mul(chunk);
+                                let hi = lo.saturating_add(chunk).min(n);
+                                data_render::draw_line_coverage_range(
+                                    &mut pass,
+                                    line,
+                                    stroke,
+                                    channel,
+                                    lo as u32..hi as u32,
+                                );
+                            }
+                        }
                     }
                 }
                 // The window's draws, split at the budget as below.
@@ -2228,7 +2266,7 @@ pub(super) fn draw_panel_composite(
                 };
                 for k in 0..passes {
                     let last_here = k + 1 == passes;
-                    let last = last_here && window == windows;
+                    let last = last_here && window + 1 == windows;
                     let mut cursor = if passes == 1 {
                         data_render::DrawCursor::all()
                     } else {

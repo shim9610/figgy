@@ -419,12 +419,16 @@ pub(crate) fn clamp_rect_to_target(r: Rect, target: (u32, u32)) -> Option<Rect> 
 /// same order, so the image does not depend on the window size. `all`
 /// issues everything, as an unsplit pass does.
 ///
-/// A panel composite that draws lines as one shape (#1028) also cuts the
-/// sequence at each such line: [`ShapeWindow`] `k` holds the draws after
-/// the `k`-th shape line's stroke and before the next one's, the `k`-th
-/// one's composite first, so the coverage pass of that line runs between
-/// window `k - 1` and window `k`. Within a window the stroke segments are
-/// counted and split as above, counting only that window's strokes.
+/// A panel composite that draws lines as one shape (#1028) gathers the
+/// coverage of [`LINE_COVERAGE_CHANNELS`] such lines in one coverage pass,
+/// one channel each, and cuts the sequence where a group starts:
+/// [`ShapeWindow`] `k` holds the draws from the first line of group `k`
+/// (the composite of shape line `4k`) to the first line of group `k + 1`,
+/// window 0 also everything before. The coverage pass of group `k` runs
+/// before window `k`, once the composites of group `k - 1` are drawn. A
+/// composite only reads the target, so every draw keeps its place in the
+/// sequence. Within a window the stroke segments are counted and split as
+/// above, counting only that window's strokes.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DrawCursor<'c> {
     /// Line segment positions `[start, end)` this pass issues.
@@ -485,7 +489,8 @@ impl<'c> DrawCursor<'c> {
 
     /// Whether the pass is in its shape window (always, without shapes).
     fn in_window(&self) -> bool {
-        self.shapes.is_none_or(|s| s.passed == s.window)
+        self.shapes
+            .is_none_or(|s| shape_window_of(s.passed) == s.window)
     }
 
     /// Whether a draw that is not a line stroke, at the current position,
@@ -508,16 +513,24 @@ impl<'c> DrawCursor<'c> {
         (lo < hi).then(|| (lo - first) as u32..(hi - first) as u32)
     }
 
-    /// Pass a shape line's stroke (#1028): its window starts here. The
-    /// coverage target to composite it from when this pass issues its
-    /// composite, the window's first draw; `None` when it does not, or when
-    /// the pass draws no shapes (the caller then draws its pieces).
-    fn shape(&mut self) -> Option<Option<&'c wgpu::BindGroup>> {
+    /// Pass a shape line's stroke (#1028), where its composite is drawn
+    /// (a group's first line starts its window). The coverage target and
+    /// the line's channel when this pass issues its composite; `None` when
+    /// it does not, or when the pass draws no shapes (the caller then draws
+    /// its pieces).
+    fn shape(&mut self) -> Option<Option<(&'c wgpu::BindGroup, u32)>> {
         let shapes = self.shapes.as_mut()?;
+        let channel = shapes.passed % LINE_COVERAGE_CHANNELS as u32;
         shapes.passed += 1;
         let coverage = shapes.coverage;
-        Some(self.here().then_some(coverage))
+        Some(self.here().then_some((coverage, channel)))
     }
+}
+
+/// The shape window (#1028) the draws after `passed` shape lines belong to:
+/// the group of the last of them, window 0 before the first.
+fn shape_window_of(passed: u32) -> u32 {
+    passed.saturating_sub(1) / LINE_COVERAGE_CHANNELS as u32
 }
 
 /// The shape lines (#1028) of a panel composite's series lists, in draw
@@ -539,9 +552,9 @@ pub(crate) fn for_each_shape_line<'l, 'a>(
 }
 
 /// The stroke segments shape window `window` (#1028) of the series lists
-/// issues: the strokes after the `window`-th shape line and before the
-/// next, every other line's segments counted as [`series_line_segments`]
-/// counts them.
+/// issues: the strokes of lines not drawn as shapes from the first line of
+/// group `window` to the first of the next, counted as
+/// [`series_line_segments`] counts them.
 pub(crate) fn shape_window_segments<'l, 'a: 'l>(
     lists: impl IntoIterator<Item = &'l [SeriesLayers<'a>]>,
     window: u32,
@@ -552,7 +565,7 @@ pub(crate) fn shape_window_segments<'l, 'a: 'l>(
         for line in list.iter().filter_map(|s| s.line.as_ref()) {
             if line.coverage.is_some() {
                 passed += 1;
-            } else if passed == window {
+            } else if shape_window_of(passed) == window {
                 total += u64::from(super::line::line_segment_count(line));
             }
         }
@@ -668,8 +681,8 @@ fn issue_series_data_in(
             .map(|coverage| (coverage, cursor.shape()))
         {
             Some((coverage, Some(composite))) => {
-                if let Some(target) = composite {
-                    super::line::draw_line_coverage_composite(pass, l, coverage, target);
+                if let Some((target, channel)) = composite {
+                    super::line::draw_line_coverage_composite(pass, l, coverage, target, channel);
                 }
             }
             _ => {
