@@ -4148,7 +4148,10 @@ the union of its pieces instead, in two steps inside the panel composite.
   target at the panel's sample count and zero to the others, blended with
   `max` (`LINE_COVERAGE_BLEND`): each sample keeps the largest coverage
   any piece gives it, and the other channels keep theirs. Four shape lines
-  share one coverage pass, one channel each (`LINE_COVERAGE_CHANNELS`).
+  share one coverage pass, one channel each (`LINE_COVERAGE_CHANNELS`);
+  a renderer creates a channel's stroke only once a panel has that many
+  such lines, and a panel groups as many lines as its lines all have
+  strokes for (the image is the same for any group size).
   The pipelines are the stroke's own (same vertex stage, lanes and clip),
   so the samples they cover are the stroke's.
 - **Composite.** `vs_coverage_composite` draws one triangle over the

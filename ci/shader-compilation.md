@@ -6367,8 +6367,9 @@ coverage into one channel of an `Rgba16Float` target with blend max and
 blends its colour once (`fs_coverage_r` .. `_a`, `fs_coverage_composite_ms`,
 `fs_coverage_composite_one` in the line module). Four such lines share a
 coverage pass, one channel each. The pipelines are added on demand, by
-the first frame that draws such a line: the four coverage strokes and the
-composite, per target sample count, and the four ternary strokes for a
+the first frame that draws such a line: the composite and as many coverage
+strokes as a panel draws such lines (one for one line, all four from four
+on), per target sample count, and the ternary strokes likewise for a
 ternary chart. A chart without such a line creates none of them. The
 tables below were measured before the grouping; the grouping's own
 numbers follow them.
@@ -6444,9 +6445,12 @@ Lavapipe, the same measure (4x host, 50 % lines of 1,000 points, median of
 - The three extra coverage strokes cost lavapipe about 65 ms of compile in
   the first frame and about 40 MB of peak process memory (measured; most
   likely lavapipe's compiled code for three more pipelines over the line
-  module, since the one-line row grows as much as the twenty-line row);
-  they are created once per
-  renderer, only when a chart draws a line as one shape.
+  module, since the one-line row grows as much as the twenty-line row).
+  They are created once per renderer, and only for the channels a panel
+  fills: after the measurement above, a chart with one such line creates
+  only the first channel's stroke (two lines two strokes, four or more all
+  four; `want_line_coverage`, test
+  `coverage_strokes_are_created_for_the_channels_a_panel_fills`).
 - The coverage target is 8 bytes a sample: 12.8 MB for 800 x 500 at 4x
   (3.2 MB per moved pass), one per coverage pass while it is drawn,
   released once the commands are submitted.

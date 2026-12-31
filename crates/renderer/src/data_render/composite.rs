@@ -447,6 +447,8 @@ pub(crate) struct DrawCursor<'c> {
 pub(crate) struct ShapeWindow<'c> {
     /// The window this pass issues.
     window: u32,
+    /// The shape lines one coverage pass gathers, 1 to 4.
+    channels: u32,
     /// Shape lines passed so far in the sequence.
     passed: u32,
     /// The coverage target, as the composite's group 2.
@@ -475,11 +477,18 @@ impl<'c> DrawCursor<'c> {
     }
 
     /// The same window of segment positions within shape window `window`
-    /// (#1028), each shape line composited from `coverage`.
-    pub(crate) const fn in_shape_window(self, window: u32, coverage: &'c wgpu::BindGroup) -> Self {
+    /// (#1028) of groups of `channels` shape lines, each shape line
+    /// composited from `coverage`.
+    pub(crate) const fn in_shape_window(
+        self,
+        window: u32,
+        channels: u32,
+        coverage: &'c wgpu::BindGroup,
+    ) -> Self {
         Self {
             shapes: Some(ShapeWindow {
                 window,
+                channels,
                 passed: 0,
                 coverage,
             }),
@@ -490,7 +499,7 @@ impl<'c> DrawCursor<'c> {
     /// Whether the pass is in its shape window (always, without shapes).
     fn in_window(&self) -> bool {
         self.shapes
-            .is_none_or(|s| shape_window_of(s.passed) == s.window)
+            .is_none_or(|s| shape_window_of(s.passed, s.channels) == s.window)
     }
 
     /// Whether a draw that is not a line stroke, at the current position,
@@ -520,17 +529,18 @@ impl<'c> DrawCursor<'c> {
     /// its pieces).
     fn shape(&mut self) -> Option<Option<(&'c wgpu::BindGroup, u32)>> {
         let shapes = self.shapes.as_mut()?;
-        let channel = shapes.passed % LINE_COVERAGE_CHANNELS as u32;
+        let channel = shapes.passed % shapes.channels.max(1);
         shapes.passed += 1;
         let coverage = shapes.coverage;
         Some(self.here().then_some((coverage, channel)))
     }
 }
 
-/// The shape window (#1028) the draws after `passed` shape lines belong to:
-/// the group of the last of them, window 0 before the first.
-fn shape_window_of(passed: u32) -> u32 {
-    passed.saturating_sub(1) / LINE_COVERAGE_CHANNELS as u32
+/// The shape window (#1028) the draws after `passed` shape lines belong to,
+/// in groups of `channels`: the group of the last of them, window 0 before
+/// the first.
+fn shape_window_of(passed: u32, channels: u32) -> u32 {
+    passed.saturating_sub(1) / channels.clamp(1, LINE_COVERAGE_CHANNELS as u32)
 }
 
 /// The shape lines (#1028) of a panel composite's series lists, in draw
@@ -558,6 +568,7 @@ pub(crate) fn for_each_shape_line<'l, 'a>(
 pub(crate) fn shape_window_segments<'l, 'a: 'l>(
     lists: impl IntoIterator<Item = &'l [SeriesLayers<'a>]>,
     window: u32,
+    channels: u32,
 ) -> u64 {
     let mut passed = 0u32;
     let mut total = 0u64;
@@ -565,7 +576,7 @@ pub(crate) fn shape_window_segments<'l, 'a: 'l>(
         for line in list.iter().filter_map(|s| s.line.as_ref()) {
             if line.coverage.is_some() {
                 passed += 1;
-            } else if shape_window_of(passed) == window {
+            } else if shape_window_of(passed, channels) == window {
                 total += u64::from(super::line::line_segment_count(line));
             }
         }

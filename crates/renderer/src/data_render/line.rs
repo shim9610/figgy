@@ -559,11 +559,23 @@ pub struct ColumnLineLayer<'a> {
 /// The pipelines a line drawn as one shape takes (#1028): its pieces into
 /// one channel of the coverage target (`fs_coverage_r` .. `_a`, the lane
 /// variant of its stroke's vertex entry), by channel, and the composite of
-/// its colour by that channel's coverage.
+/// its colour by that channel's coverage. The first channel's stroke is
+/// always there; the others only once a chart has had as many shape lines
+/// in a panel (`TargetPipelines::want_line_coverage`), and a panel groups
+/// as many lines per coverage pass as its lines all have strokes for.
 #[derive(Clone, Copy)]
 pub struct LineCoverage<'a> {
-    pub strokes: [&'a wgpu::RenderPipeline; LINE_COVERAGE_CHANNELS],
+    pub strokes: [Option<&'a wgpu::RenderPipeline>; LINE_COVERAGE_CHANNELS],
     pub composite: &'a wgpu::RenderPipeline,
+    /// Whether the strokes are the ternary ones.
+    pub ternary: bool,
+}
+
+impl LineCoverage<'_> {
+    /// The channels this line has a coverage stroke for, from the first.
+    pub(crate) fn channels(&self) -> usize {
+        self.strokes.iter().take_while(|s| s.is_some()).count()
+    }
 }
 
 /// The channels of the coverage target (#1028): the shape lines one
@@ -738,8 +750,11 @@ pub(crate) fn draw_line_coverage_range(
     channel: usize,
     segments: std::ops::Range<u32>,
 ) {
-    let stroke = coverage.strokes[channel % LINE_COVERAGE_CHANNELS];
-    draw_line_pieces(pass, l, stroke, segments);
+    // The panel groups only as many lines as every line has strokes for,
+    // so the channel's stroke is there.
+    if let Some(stroke) = coverage.strokes[channel % LINE_COVERAGE_CHANNELS] {
+        draw_line_pieces(pass, l, stroke, segments);
+    }
 }
 
 /// The composite of a line drawn as one shape (#1028): the series' colour

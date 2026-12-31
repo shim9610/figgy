@@ -3422,3 +3422,74 @@ fn dense_line_cost() {
         later[later.len() - 1],
     );
 }
+
+// A chart draws a line as one shape through as many coverage strokes as a
+// panel can fill (#1028): one translucent line creates the first channel's
+// stroke only, two the first two, and a chart with five all four. A chart
+// draws the same bytes whichever strokes the renderer already holds.
+#[test]
+fn coverage_strokes_are_created_for_the_channels_a_panel_fills() {
+    use crate::renderer::device::PrecisePipeline as K;
+    let _fonts = font_lock();
+    let mut r = plain_renderer(4);
+    let n = 400;
+    let xs: Vec<f64> = (0..n).map(|i| i as f64).collect();
+    r.upsert_column("cx", &xs).unwrap();
+    let chart = |r: &mut Renderer, lines: usize| {
+        let mut series = Vec::new();
+        for k in 0..lines {
+            let ys: Vec<f64> = (0..n).map(|i| (i as f64 * 0.05 + k as f64).sin()).collect();
+            let name = format!("cy{lines}_{k}");
+            r.upsert_column(&name, &ys).unwrap();
+            series.push(
+                crate::SeriesConfig::line(format!("s{k}"), "cx", name)
+                    .color(crate::Color::new(0.1 * k as f32, 0.3, 0.8, 0.5))
+                    .width(2.0 + k as f32 * 0.5),
+            );
+        }
+        let mut config = crate::default::default_config();
+        config.chart_area = ChartArea(crate::layout::Rect {
+            x: 0,
+            y: 0,
+            width: 320,
+            height: 200,
+        });
+        config.bottom_x.min = 0.0;
+        config.bottom_x.max = (n - 1) as f64;
+        config.left_y.min = -1.2;
+        config.left_y.max = 1.2;
+        let id = r.register_chart(config.clone(), series).unwrap();
+        let mut view = r
+            .create_chart_view(
+                &Chart::new(config.clone()),
+                config.chart_area.0,
+                crate::ViewOptions::new(),
+            )
+            .unwrap();
+        let frame = prepare(r, id, &mut view);
+        try_paint(r, &frame, 4, (320, 200)).unwrap()
+    };
+    let created = |r: &Renderer| {
+        [
+            K::LineCoverage,
+            K::LineCoverageG,
+            K::LineCoverageB,
+            K::LineCoverageA,
+        ]
+        .map(|kind| r.pipelines.precise(kind).is_some())
+    };
+    let one = chart(&mut r, 1);
+    assert_eq!(created(&r), [true, false, false, false]);
+    assert!(r.pipelines.precise(K::LineCoverageComposite).is_some());
+    let two = chart(&mut r, 2);
+    assert_eq!(created(&r), [true, true, false, false]);
+    let _ = chart(&mut r, 5);
+    assert_eq!(created(&r), [true, true, true, true]);
+    // The same charts drawn by a renderer that already holds every
+    // channel's stroke draw the same bytes.
+    let mut all = plain_renderer(4);
+    all.upsert_column("cx", &xs).unwrap();
+    let _ = chart(&mut all, 5);
+    assert_eq!(chart(&mut all, 1), one);
+    assert_eq!(chart(&mut all, 2), two);
+}

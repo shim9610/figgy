@@ -250,9 +250,17 @@ pub(in crate::renderer) struct PreparedLineLayer {
     /// A monotonic stroke's group 1, unit quad and slot count (#999).
     pub(in crate::renderer) monotonic: Option<data_render::MonotonicStroke>,
     /// The coverage stroke and composite of a line drawn as one shape
-    /// (#1028).
-    pub(in crate::renderer) coverage: Option<([wgpu::RenderPipeline; 4], wgpu::RenderPipeline)>,
+    /// (#1028): the strokes by channel, the composite, and whether the
+    /// strokes are the ternary ones.
+    pub(in crate::renderer) coverage: Option<CoverageOwned>,
 }
+
+/// [`data_render::LineCoverage`], owned.
+pub(in crate::renderer) type CoverageOwned = (
+    [Option<wgpu::RenderPipeline>; 4],
+    wgpu::RenderPipeline,
+    bool,
+);
 
 impl PreparedLineLayer {
     pub(super) fn own(layer: ColumnLineLayer<'_>) -> Self {
@@ -274,9 +282,13 @@ impl PreparedLineLayer {
             view3d: layer.view3d,
             genomic: layer.genomic,
             monotonic: layer.monotonic,
-            coverage: layer
-                .coverage
-                .map(|c| (c.strokes.map(Clone::clone), c.composite.clone())),
+            coverage: layer.coverage.map(|c| {
+                (
+                    c.strokes.map(|s| s.cloned()),
+                    c.composite.clone(),
+                    c.ternary,
+                )
+            }),
         }
     }
 
@@ -314,10 +326,11 @@ impl PreparedLineLayer {
             view3d: self.view3d.clone(),
             genomic: self.genomic,
             monotonic: self.monotonic.clone(),
-            coverage: self.coverage.as_ref().map(|(strokes, composite)| {
+            coverage: self.coverage.as_ref().map(|(strokes, composite, ternary)| {
                 data_render::LineCoverage {
-                    strokes: strokes.each_ref(),
+                    strokes: strokes.each_ref().map(Option::as_ref),
                     composite,
+                    ternary: *ternary,
                 }
             }),
         }

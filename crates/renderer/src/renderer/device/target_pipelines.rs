@@ -136,9 +136,10 @@ pub(in crate::renderer) struct TargetPipelines {
     pub(in crate::renderer) sample_count: u32,
     pub(in crate::renderer) styled: HashMap<StyleKey, StyleSet>,
     /// The coverage pipelines of a line drawn as one shape (#1028) a layer
-    /// asked for before they were created: bit 0 the plain stroke's, bit 1
-    /// the ternary stroke's (each with the composite). They are created on
-    /// the first frame that draws such a line, by
+    /// asked for before they were created: bits 0-3 the plain strokes' by
+    /// channel, bits 4-7 the ternary strokes' (any of them with the
+    /// composite). They are created on the first frame that draws such a
+    /// line, by
     /// [`Self::ensure_missed_lanes`], and its layers built again, as a
     /// missed lane variant is.
     pub(in crate::renderer) coverage_missed: std::sync::atomic::AtomicU8,
@@ -510,27 +511,48 @@ impl TargetPipelines {
     pub(in crate::renderer) fn line_coverage(
         &self,
         ternary: bool,
-    ) -> Option<([LaneRef<'_>; 4], &wgpu::RenderPipeline)> {
+    ) -> Option<([Option<LaneRef<'_>>; 4], &wgpu::RenderPipeline)> {
         #[cfg(test)]
         if self.line_shapes_off {
             return None;
         }
-        let stroke = |channel: usize| {
-            if ternary {
-                self.ternary_lanes(TERNARY_COVERAGE[channel])
-            } else {
-                self.precise_lanes(PRECISE_COVERAGE[channel])
-            }
-        };
-        let strokes = (|| Some([stroke(0)?, stroke(1)?, stroke(2)?, stroke(3)?]))();
-        let found = strokes.zip(self.precise(PrecisePipeline::LineCoverageComposite));
+        let strokes = [0, 1, 2, 3].map(|channel| self.coverage_stroke(ternary, channel));
+        let found = strokes[0]
+            .is_some()
+            .then_some(strokes)
+            .zip(self.precise(PrecisePipeline::LineCoverageComposite));
         if found.is_none() {
-            self.coverage_missed.fetch_or(
-                if ternary { 2 } else { 1 },
-                std::sync::atomic::Ordering::Relaxed,
-            );
+            self.want_line_coverage(1, ternary);
         }
         found
+    }
+
+    /// The coverage stroke of `channel` (#1028), when created.
+    fn coverage_stroke(&self, ternary: bool, channel: usize) -> Option<LaneRef<'_>> {
+        if ternary {
+            self.ternary_lanes(TERNARY_COVERAGE[channel])
+        } else {
+            self.precise_lanes(PRECISE_COVERAGE[channel])
+        }
+    }
+
+    /// Record that a panel draws `lines` lines as shapes (#1028): the
+    /// coverage strokes of its first `min(lines, 4)` channels not created
+    /// yet are missed, so a chart with one such line creates one stroke,
+    /// and the composite. The miss bits are the plain channels (bits 0-3)
+    /// and the ternary ones (bits 4-7).
+    pub(in crate::renderer) fn want_line_coverage(&self, lines: usize, ternary: bool) {
+        let mut bits = 0u8;
+        // The composite comes with the first channel's stroke.
+        for channel in 0..lines.min(4) {
+            if self.coverage_stroke(ternary, channel).is_none() {
+                bits |= 1 << (channel + if ternary { 4 } else { 0 });
+            }
+        }
+        if bits != 0 {
+            self.coverage_missed
+                .fetch_or(bits, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     /// The lane variants created, every kind and style set together.
@@ -640,10 +662,11 @@ impl TargetPipelines {
         }
         let coverage = std::mem::take(self.coverage_missed.get_mut());
         if coverage != 0 {
-            let plain = coverage & 1 != 0;
+            // Only the channels a panel asked for (#1028).
             let wanted = PRECISE_COVERAGE
                 .iter()
-                .map(|&kind| (kind, plain))
+                .enumerate()
+                .map(|(channel, &kind)| (kind, coverage & (1 << channel) != 0))
                 .chain([(PrecisePipeline::LineCoverageComposite, true)]);
             for (kind, wanted) in wanted {
                 if wanted && self.precise[kind as usize].is_none() {
@@ -651,12 +674,10 @@ impl TargetPipelines {
                     created |= self.precise[kind as usize].is_some();
                 }
             }
-            if coverage & 2 != 0 {
-                for kind in TERNARY_COVERAGE {
-                    if self.ternary[kind as usize].is_none() {
-                        self.ensure_ternary(kind, layouts);
-                        created = true;
-                    }
+            for (channel, kind) in TERNARY_COVERAGE.into_iter().enumerate() {
+                if coverage & (1 << (channel + 4)) != 0 && self.ternary[kind as usize].is_none() {
+                    self.ensure_ternary(kind, layouts);
+                    created = true;
                 }
             }
         }

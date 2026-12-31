@@ -199,12 +199,13 @@ impl PrepareContext<'_> {
             };
             if shape
                 && let Some((strokes, composite)) = pipelines.line_coverage(ternary_c.is_some())
-                && let [Some(r), Some(g), Some(b), Some(a)] =
-                    strokes.map(|stroke| stroke.get(lanes))
+                && let strokes = strokes.map(|stroke| stroke.and_then(|s| s.get(lanes)))
+                && strokes[0].is_some()
             {
                 layer.coverage = Some(data_render::LineCoverage {
-                    strokes: [r, g, b, a],
+                    strokes,
                     composite,
+                    ternary: ternary_c.is_some(),
                 });
             }
             Some(layer)

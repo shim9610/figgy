@@ -1405,6 +1405,23 @@ impl PrepareContext<'_> {
                 styled,
                 &series_transforms,
             )?;
+            // The lines this panel draws as shapes (#1028), once per piece
+            // of a broken axis: ask for a coverage stroke per channel the
+            // panel can fill, so a chart with one such line creates one.
+            for ternary in [false, true] {
+                let lines = layers
+                    .iter()
+                    .filter_map(|s| s.line.as_ref()?.coverage.as_ref())
+                    .filter(|c| c.ternary == ternary)
+                    .take(data_render::LINE_COVERAGE_CHANNELS)
+                    .count();
+                if lines > 0 {
+                    pipelines.want_line_coverage(
+                        lines.saturating_mul(data_pieces.rects().len().max(1)),
+                        ternary,
+                    );
+                }
+            }
 
             let column_fingerprint =
                 column_fingerprint(sources.iter().map(|(id, epoch)| (id.as_str(), *epoch)));
@@ -2170,7 +2187,16 @@ pub(super) fn draw_panel_composite(
                 split.queue.submit([full.finish()]);
             };
             let budget = split.filter(|_| bodies).map(|split| split.budget);
-            let channels = data_render::LINE_COVERAGE_CHANNELS;
+            // Four lines per coverage pass, or as many as every shape line
+            // of the panel has strokes for (a chart that had fewer such
+            // lines created fewer); the image is the same either way.
+            let channels = shapes
+                .iter()
+                .filter_map(|(_, line)| line.coverage.as_ref())
+                .map(data_render::LineCoverage::channels)
+                .min()
+                .unwrap_or(1)
+                .clamp(1, data_render::LINE_COVERAGE_CHANNELS);
             let windows = shapes.len().div_ceil(channels);
             fn begin_coverage<'e>(
                 encoder: &'e mut wgpu::CommandEncoder,
@@ -2259,6 +2285,7 @@ pub(super) fn draw_panel_composite(
                 let total = data_render::shape_window_segments(
                     pieces().map(|(_, list)| list),
                     window as u32,
+                    channels as u32,
                 );
                 let passes = match budget {
                     Some(budget) if total > budget => total.div_ceil(budget),
@@ -2280,7 +2307,11 @@ pub(super) fn draw_panel_composite(
                             },
                         )
                     }
-                    .in_shape_window(window as u32, &coverage_bg);
+                    .in_shape_window(
+                        window as u32,
+                        channels as u32,
+                        &coverage_bg,
+                    );
                     {
                         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                             label: Some("panel composite shapes"),
