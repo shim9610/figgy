@@ -78,6 +78,29 @@ fn bar_emit_px_rect(rect: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(min(a, b), max(a, b));
 }
 
+/// A flat body's fill as the vector marks write it: `fill` (premultiplied)
+/// under `material` (`ResolvedBarStyle::material`: kind, texture strength,
+/// texture scale, gloss). Flat is written as it is. Matte, Ceramic and
+/// Enamel are written as the material's mean lit colour, `material_light`
+/// of the base times `material_texture_mean` at the constant normal, view
+/// and light `bar_surface` gives a flat body: their texture varies that
+/// colour by about 1 %, which one colour leaves out. The kinds whose
+/// texture shows on a flat body are refused before the emit
+/// (`check_marks_series`).
+fn bar_emit_lit(fill: vec4<f32>, material: vec4<f32>) -> vec4<f32> {
+    if (u32(material.x) == MATERIAL_FLAT) {
+        return fill;
+    }
+    let m = Material(
+        vec4<f32>(material.x, CATEGORY_BAR_ROUGHNESS, material.y, material.z),
+        vec4<f32>(material.w, 0.0, 0.0, 0.0),
+    );
+    let up = vec3<f32>(0.0, 0.0, 1.0);
+    let base = fill.rgb / max(fill.a, 1e-6) * material_texture_mean(m);
+    let lit = material_light(m, base, up, up, normalize(BAR_LIGHT), vec3<f32>(0.0, 1.0, 0.0));
+    return vec4<f32>(lit * fill.a, fill.a);
+}
+
 /// A rounded body's two records from record `r`: its rect and corner radii
 /// in chart-area render pixels and its premultiplied `paint`, then `extra`,
 /// its outline or ring width, whether it draws, the pixel-to-NDC scale and
@@ -163,7 +186,7 @@ fn vector_emit_category_bars(@builtin(global_invocation_id) id: vec3<u32>) {
     let resolved = resolve_bar_style(category_base_style(), row);
     let bar = category_bar(row, resolved);
     bar_emit_body(
-        id.x, bar.valid, bar.rect, bar.radii, resolved.fill_color_premul,
+        id.x, bar.valid, bar.rect, bar.radii, bar_emit_lit(resolved.fill_color_premul, resolved.material),
         resolved.border_color_premul, resolved.border_width_px, vec4<f32>(0.0),
     );
     bar_emit_shape(id.x + 2u, vec4<f32>(0.0), true, resolved.pattern, resolved.pattern_color);
@@ -198,8 +221,8 @@ fn vector_emit_category_bar_selection(@builtin(global_invocation_id) id: vec3<u3
     let resolved = resolve_bar_style(category_base_style(), row);
     let bar = category_bar(row, resolved);
     bar_emit_highlight(
-        id.x, bar.valid, bar.rect, bar.radii, resolved.finish.y, resolved.fill_color_premul,
-        vec4<f32>(0.0),
+        id.x, bar.valid, bar.rect, bar.radii, resolved.finish.y,
+        bar_emit_lit(resolved.fill_color_premul, resolved.material), vec4<f32>(0.0),
     );
 }
 
@@ -236,7 +259,7 @@ fn vector_emit_range_bars(@builtin(global_invocation_id) id: vec3<u32>) {
     let fill = range_fill(row, bar, resolved.fill_color_premul);
     if (k == 1u) {
         bar_emit_body(
-            id.x, true, bar.rect, bar.radii, fill,
+            id.x, true, bar.rect, bar.radii, bar_emit_lit(fill, resolved.material),
             resolved.border_color_premul, resolved.border_width_px, range_body_progress(row, bar),
         );
         return;
@@ -271,7 +294,8 @@ fn vector_emit_range_bar_selection(@builtin(global_invocation_id) id: vec3<u32>)
     }
     bar_emit_highlight(
         id.x, true, bar.rect, bar.radii, resolved.finish.y,
-        range_fill(row, bar, resolved.fill_color_premul), range_body_progress(row, bar),
+        bar_emit_lit(range_fill(row, bar, resolved.fill_color_premul), resolved.material),
+        range_body_progress(row, bar),
     );
 }
 
@@ -381,7 +405,8 @@ fn vector_emit_box_plots(@builtin(global_invocation_id) id: vec3<u32>) {
     let body = box_body(s, place, resolved);
     if (j == 4u) {
         bar_emit_body(
-            id.x, body.valid, body.rect, body.radii, resolved.fill_color_premul,
+            id.x, body.valid, body.rect, body.radii,
+            bar_emit_lit(resolved.fill_color_premul, resolved.material),
             resolved.border_color_premul, resolved.border_width_px, z,
         );
         bar_emit_shape(id.x + 2u, body.notch, true, resolved.pattern, resolved.pattern_color);
@@ -449,7 +474,8 @@ fn vector_emit_box_plot_selection(@builtin(global_invocation_id) id: vec3<u32>) 
     }
     let body = box_body(s, place, resolved);
     bar_emit_highlight(
-        id.x, body.valid, body.rect, body.radii, resolved.finish.y, resolved.fill_color_premul, z,
+        id.x, body.valid, body.rect, body.radii, resolved.finish.y,
+        bar_emit_lit(resolved.fill_color_premul, resolved.material), z,
     );
     bar_emit_shape(id.x + 3u, body.notch, true, vec4<f32>(0.0), vec4<f32>(0.0));
 }
