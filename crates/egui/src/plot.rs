@@ -106,6 +106,29 @@ pub struct PlotUi<'a> {
 crate::options::ui_configure!(PlotUi, renderer::Config, "document");
 
 impl<'a> PlotUi<'a> {
+    /// No items yet (a map's plot items).
+    #[cfg(feature = "map")]
+    pub(crate) fn empty() -> Self {
+        Self {
+            items: Vec::new(),
+            marks: Vec::new(),
+            edit: None,
+        }
+    }
+
+    /// The items, the annotations and the host's edit of the document.
+    #[cfg(feature = "map")]
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        Vec<Item<'a>>,
+        Vec<Mark<'a>>,
+        Option<crate::options::Edit<'a, renderer::Config>>,
+    ) {
+        (self.items, self.marks, self.edit)
+    }
+
     /// Adds a line.
     pub fn line(&mut self, line: Line<'a>) {
         self.items.push(Item::Line(line));

@@ -9,7 +9,7 @@ use egui_figure::renderer::{
     Color, MapCamera, MapConfig, MapLayerStyle, MapSource, TileId, TileReply,
 };
 use egui_figure::{
-    DataIndex, ExportScale, FiggyContext, FiggyOptions, MapPlot, PlotResponse, Text,
+    DataIndex, ExportScale, FiggyContext, FiggyOptions, Legend, MapPlot, PlotResponse, Points, Text,
 };
 use egui_kittest::Harness;
 use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_setup};
@@ -106,6 +106,11 @@ struct App {
     note: bool,
     edit: bool,
     twice: bool,
+    /// Plot items over the map: points at these longitudes and latitudes.
+    points: Option<(Vec<f64>, Vec<f64>)>,
+    legend: bool,
+    /// The items' document edit is refused.
+    bad_plot: bool,
     id: Option<egui::Id>,
     plot: Option<egui::Rect>,
     pointer: Option<[f64; 2]>,
@@ -125,6 +130,9 @@ fn app(archive: Archive) -> App {
         note: false,
         edit: false,
         twice: false,
+        points: None,
+        legend: false,
+        bad_plot: false,
         id: None,
         plot: None,
         pointer: None,
@@ -164,14 +172,29 @@ fn show(ui: &mut egui::Ui, a: &mut App) {
     let revision = a.revision;
     let (title, bad, note) = (a.title, a.bad_style, a.note);
     let draw = |ui: &mut egui::Ui, a: &App| {
-        MapPlot::new("world")
-            .edit_decorations(a.edit)
-            .show(ui, &a.archive, |map| {
-                map.configure(revision, move |doc| styles(doc, title, bad));
-                if note {
-                    map.text(Text::new("place", [-20.0, 0.0], "Here"));
-                }
-            })
+        let mut plot = MapPlot::new("world").edit_decorations(a.edit);
+        if a.legend {
+            plot = plot.plot_legend(Legend::default());
+        }
+        plot.show(ui, &a.archive, |map| {
+            map.configure(revision, move |doc| styles(doc, title, bad));
+            if note {
+                map.text(Text::new("place", [-20.0, 0.0], "Here"));
+            }
+            let bad_plot = a.bad_plot;
+            if let Some((lon, lat)) = &a.points {
+                map.plot(|plot| {
+                    if bad_plot {
+                        plot.configure(1, |config| config.bottom_x.max = f64::NAN);
+                    }
+                    plot.points(
+                        Points::new("cities", lon.as_slice(), lat.as_slice())
+                            .color(egui::Color32::from_rgb(255, 0, 255))
+                            .radius(6.0),
+                    );
+                });
+            }
+        })
     };
     let response = draw(ui, a);
     record(a, &response);
@@ -566,4 +589,213 @@ fn the_map_draws_at_2x_and_in_a_small_widget() {
         );
     small.run_steps(3);
     no_errors(small.state());
+}
+
+fn magenta(p: &image::Rgba<u8>) -> bool {
+    p[0] > 200 && p[1] < 80 && p[2] > 200
+}
+
+/// Two cities: one over the first red square (tile x 0.4167), one over
+/// empty map (tile x 0.8333), both on the equator.
+fn cities() -> Option<(Vec<f64>, Vec<f64>)> {
+    Some((vec![-30.0, 120.0], vec![0.0, 0.0]))
+}
+
+/// The magenta ink's centre near `around`, in image pixels.
+fn ink_centre(image: &image::RgbaImage, around: egui::Pos2, scale: f32) -> Option<egui::Pos2> {
+    let (cx, cy) = ((around.x * scale) as i64, (around.y * scale) as i64);
+    let reach = (14.0 * scale) as i64;
+    let (mut sx, mut sy, mut n) = (0.0, 0.0, 0.0);
+    for y in (cy - reach).max(0)..(cy + reach).min(i64::from(image.height())) {
+        for x in (cx - reach).max(0)..(cx + reach).min(i64::from(image.width())) {
+            if magenta(image.get_pixel(x as u32, y as u32)) {
+                sx += x as f32 + 0.5;
+                sy += y as f32 + 0.5;
+                n += 1.0;
+            }
+        }
+    }
+    (n > 0.0).then(|| egui::pos2(sx / n / scale, sy / n / scale))
+}
+
+#[test]
+fn plot_items_draw_over_the_map_follow_its_view_and_export() {
+    for ppp in [1.0, 2.0] {
+        let rs = render_state();
+        let mut state = app(world());
+        state.points = cities();
+        let mut h = harness(&rs, ppp, state);
+        h.run_steps(3);
+        no_errors(h.state());
+        let image = h.render().expect("render");
+        if let Ok(dir) = std::env::var("FIGURE_SHOTS") {
+            image
+                .save(format!("{dir}/map_plot_{ppp}x.png"))
+                .expect("save");
+        }
+        let first = at(&h, 1.0 / 2.4 + 0.0, 0.5);
+        let second = at(&h, 120.0 / 360.0 + 0.5, 0.5);
+        for city in [first, second] {
+            let found = ink_centre(&image, city, ppp).expect("the city draws");
+            assert!(found.distance(city) < 1.0, "{ppp}x: {found:?} vs {city:?}");
+        }
+        // A pan moves the points with the map.
+        let from = at(&h, 0.2, 0.8);
+        drag(&mut h, from, egui::vec2(100.0, 0.0));
+        no_errors(h.state());
+        let moved = h.render().expect("render");
+        let there = first + egui::vec2(100.0, 0.0);
+        let found = ink_centre(&moved, there, ppp).expect("the city moved");
+        assert!(
+            found.distance(there) < 1.0,
+            "{ppp}x: {found:?} vs {there:?}"
+        );
+        assert!(ink_centre(&moved, first, ppp).is_none() || first.distance(there) < 28.0);
+    }
+    // The export holds the points over the map, at 1x and 2x.
+    let rs = render_state();
+    let mut state = app(world());
+    state.points = cities();
+    let mut h = harness(&rs, 1.0, state);
+    h.run_steps(3);
+    let id = h.state().id.expect("id");
+    let png = |scale| {
+        let bytes = MapPlot::export_png(&h.ctx, id, scale, &h.state().archive)
+            .expect("a map")
+            .expect("png");
+        image::load_from_memory(&bytes).expect("png").to_rgba8()
+    };
+    let (one, two) = (png(ExportScale::X1), png(ExportScale::X2));
+    if let Ok(dir) = std::env::var("FIGURE_SHOTS") {
+        one.save(format!("{dir}/map_plot_export.png"))
+            .expect("save");
+    }
+    let ink = |i: &image::RgbaImage| i.pixels().filter(|p| magenta(p)).count();
+    assert!(ink(&one) > 150, "{}", ink(&one));
+    let ratio = ink(&two) as f64 / ink(&one) as f64;
+    assert!((3.4..4.6).contains(&ratio), "{ratio}");
+    assert!(one.pixels().filter(|p| red(p)).count() > 10_000);
+}
+
+#[test]
+fn plot_items_are_picked_before_the_map_and_hold_one_selection() {
+    let rs = render_state();
+    let mut state = app(world());
+    state.points = cities();
+    let mut h = harness(&rs, 1.0, state);
+    h.run_steps(3);
+    let city = at(&h, 1.0 / 2.4, 0.5);
+    let point = |index| DataIndex::Point {
+        series_id: "item0".to_owned(),
+        index,
+    };
+    let square = DataIndex::MapFeature {
+        layer: 0,
+        feature: 0,
+    };
+    // The hover finds the city over the square, the square beside it.
+    h.hover_at(city);
+    h.run_steps(4);
+    assert_eq!(h.state().hovered, Some(point(0)));
+    h.hover_at(at(&h, 0.35, 0.62));
+    h.run_steps(4);
+    assert_eq!(h.state().hovered, Some(square.clone()));
+    // A click selects the city; the arrow keys step through the cities.
+    click(&mut h, city);
+    assert_eq!(h.state().selected, Some(point(0)));
+    key(&mut h, egui::Key::ArrowRight);
+    assert_eq!(h.state().selected, Some(point(1)));
+    // A click on the map selects the feature and ends the city's.
+    let beside = at(&h, 0.35, 0.62);
+    click(&mut h, beside);
+    assert_eq!(h.state().selected, Some(square));
+    // A drag that starts on a city pans the map and selects nothing.
+    let empty = at(&h, 0.95, 0.95);
+    click(&mut h, empty);
+    assert_eq!(h.state().selected, None);
+    let before = camera(&h);
+    drag(&mut h, city, egui::vec2(-80.0, 0.0));
+    assert!(camera(&h).lon > before.lon + 10.0, "{:?}", camera(&h));
+    assert_eq!(h.state().selected, None);
+    no_errors(h.state());
+}
+
+#[test]
+fn the_plot_legend_moves_while_editing_and_the_items_go_with_the_frame() {
+    let rs = render_state();
+    let mut state = app(world());
+    state.points = cities();
+    state.legend = true;
+    state.edit = true;
+    let mut h = harness(&rs, 1.0, state);
+    h.run_steps(3);
+    no_errors(h.state());
+    let image = h.render().expect("render");
+    // The legend's swatch is the only magenta near the top right corner.
+    let rect = h.state().plot.expect("plot rect");
+    let swatch = |image: &image::RgbaImage| {
+        let mut found = None;
+        for y in rect.top() as u32..(rect.top() + 80.0) as u32 {
+            for x in (rect.right() - 200.0) as u32..rect.right() as u32 {
+                if magenta(image.get_pixel(x, y)) {
+                    found.get_or_insert(egui::pos2(x as f32, y as f32));
+                }
+            }
+        }
+        found
+    };
+    let before = swatch(&image).expect("the legend draws its swatch");
+    let camera_before = camera(&h);
+    drag(
+        &mut h,
+        before + egui::vec2(20.0, 0.0),
+        egui::vec2(-60.0, 40.0),
+    );
+    no_errors(h.state());
+    assert_eq!(camera(&h), camera_before, "the legend's drag is not a pan");
+    let after = h.render().expect("render");
+    if let Ok(dir) = std::env::var("FIGURE_SHOTS") {
+        image
+            .save(format!("{dir}/map_plot_legend.png"))
+            .expect("save");
+        after
+            .save(format!("{dir}/map_plot_legend_moved.png"))
+            .expect("save");
+    }
+    let moved = swatch(&after);
+    assert_ne!(moved, Some(before), "the legend moved");
+    // A frame without the items removes them; the map stays.
+    h.state_mut().points = None;
+    h.run_steps(3);
+    no_errors(h.state());
+    let image = h.render().expect("render");
+    assert_eq!(image.pixels().filter(|p| magenta(p)).count(), 0);
+    assert!(image.pixels().filter(|p| red(p)).count() > 10_000);
+}
+
+#[test]
+fn refused_plot_items_are_not_drawn_and_return_once_fixed() {
+    let rs = render_state();
+    let mut state = app(world());
+    state.points = cities();
+    state.bad_plot = true;
+    let mut h = harness(&rs, 1.0, state);
+    h.run_steps(3);
+    assert!(!h.state().errors.is_empty(), "the refusal is reported");
+    let image = h.render().expect("render");
+    assert_eq!(image.pixels().filter(|p| magenta(p)).count(), 0);
+    assert!(
+        image.pixels().filter(|p| red(p)).count() > 10_000,
+        "the map draws"
+    );
+    h.state_mut().bad_plot = false;
+    h.state_mut().errors.clear();
+    h.run_steps(3);
+    no_errors(h.state());
+    let image = h.render().expect("render");
+    let city = at(&h, 1.0 / 2.4, 0.5);
+    assert!(
+        ink_centre(&image, city, 1.0).is_some(),
+        "the items draw again"
+    );
 }

@@ -592,7 +592,7 @@ fn release(
 }
 
 /// Writes the data selection (`Config::picked_data`): `picked`, or none.
-fn select_data(
+pub(crate) fn select_data(
     renderer: &mut Renderer,
     target: Target,
     picked: Option<&PickedData>,

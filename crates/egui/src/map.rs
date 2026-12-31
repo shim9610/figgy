@@ -12,7 +12,11 @@ use renderer::{
 };
 
 use crate::annotations::{self, Arrows, Mark, Note, Text};
+use crate::items::Item;
+use crate::plot::{General, PlotUi};
 use crate::response::{DataIndex, PlotResponse};
+use crate::shell::{Frame, PlotKind};
+use crate::slot::{Target, WidgetSlot};
 use crate::{Error, ExportScale, FiggyContext};
 
 /// A map chart: the tiles of one archive (a [`MapSource`] the host owns,
@@ -57,6 +61,7 @@ pub struct MapPlot {
     edit_decorations: bool,
     input: crate::InputPolicy,
     show_errors: bool,
+    plot_legend: Option<crate::Legend>,
 }
 
 impl MapPlot {
@@ -77,7 +82,16 @@ impl MapPlot {
             edit_decorations: false,
             input: crate::InputPolicy::default(),
             show_errors: true,
+            plot_legend: None,
         }
+    }
+
+    /// A legend of the plot items drawn over the map ([`MapUi::plot`]),
+    /// one entry per item. The map's own legend is its document's
+    /// ([`MapConfig::legend`]).
+    pub fn plot_legend(mut self, legend: crate::Legend) -> Self {
+        self.plot_legend = Some(legend);
+        self
     }
 
     /// Sets the widget's id, used as given ([`Plot::id`](crate::Plot::id)).
@@ -173,6 +187,7 @@ impl MapPlot {
         let mut map = MapUi {
             marks: Vec::new(),
             edit: None,
+            plot: None,
         };
         let inner = build(&mut map);
         show(ui, &self, source, &mut map, inner)
@@ -195,9 +210,25 @@ impl MapPlot {
                 _ => 2.0,
             };
             let options = crate::shell::export_options(factor, slot.backdrop);
+            let linked = slot
+                .overlay
+                .as_ref()
+                .is_some_and(|overlay| overlay.link.is_some());
             let mut export = || -> Result<Vec<u8>, Error> {
                 let mut chart = state.renderer.map_chart(slot.chart)?;
-                Ok(chart.export_png_blocking(source, slot.logical, options)?)
+                if !linked {
+                    return Ok(chart.export_png_blocking(source, slot.logical, options)?);
+                }
+                // The plot items over the map, composed by the renderer.
+                match chart.begin_export_rgba_linked(source, slot.logical, options)? {
+                    renderer::ExportStep::Submitted(ticket) => {
+                        let image = block_on(ticket.resolve())?;
+                        Ok(renderer::encode_png(&image)?)
+                    }
+                    // A native renderer compiles before it draws, so the
+                    // charts never wait; were one to, the map alone.
+                    _ => Ok(chart.export_png_blocking(source, slot.logical, options)?),
+                }
             };
             Some(export())
         });
@@ -213,6 +244,14 @@ pub struct MapUi<'a> {
     marks: Vec<Mark<'a>>,
     /// The host's edit of the document (`configure`).
     edit: Option<crate::options::Edit<'a, MapConfig>>,
+    /// The plot items over the map and the host's edit of their document.
+    plot: Option<OverPlot<'a>>,
+}
+
+/// The plot items of one frame drawn over the map ([`MapUi::plot`]).
+struct OverPlot<'a> {
+    items: Vec<Item<'a>>,
+    edit: Option<crate::options::Edit<'a, renderer::Config>>,
 }
 
 crate::options::ui_configure!(MapUi, MapConfig, "map document");
@@ -231,6 +270,24 @@ impl<'a> MapUi<'a> {
     /// Adds arrows between `[longitude, latitude]` points.
     pub fn arrows(&mut self, arrows: Arrows<'a>) {
         self.marks.push(Mark::Arrows(arrows));
+    }
+
+    /// Draws plot items over the map: points, lines and the other items
+    /// of a [`Plot`](crate::Plot), with x the longitude and y the latitude
+    /// in degrees. They follow the map's view (the renderer's map link,
+    /// the map owning the view: a drag still pans the map) and are picked
+    /// before the map's features. Their document is a chart of the
+    /// renderer with a Web Mercator y axis, axes and grid hidden and no
+    /// background; `PlotUi::configure` edits it after the widget's writes
+    /// (show the axes, for example). Text, notes, lines, spans and arrows
+    /// added through the `PlotUi` join the map's annotations. A frame
+    /// without `plot` removes the items.
+    pub fn plot(&mut self, build: impl FnOnce(&mut PlotUi<'a>)) {
+        let mut plot = PlotUi::empty();
+        build(&mut plot);
+        let (items, marks, edit) = plot.into_parts();
+        self.marks.extend(marks);
+        self.plot = Some(OverPlot { items, edit });
     }
 
     fn marks_hash(&self) -> u64 {
@@ -284,14 +341,50 @@ pub(crate) struct MapSlot {
     pub(crate) shown: crate::context::ShownAt,
     /// The last hover pick: where, on which frame, and what it found.
     last_hover: Option<(([u32; 2], usize), Option<MapFeature>)>,
+    /// The plot items over the map (`MapUi::plot`).
+    overlay: Option<Overlay>,
+    /// The upload of the plot items the renderer refused (the upload key,
+    /// the item and the reason): not asked again while the items hold.
+    refused: Option<(u64, String, String)>,
+}
+
+/// The plot items over a map: a chart of the renderer whose x is the
+/// longitude and y the latitude on a Web Mercator axis, linked to the map
+/// (`Renderer::link_map`) with the map owning the view. Its document is in
+/// points, the map's logical pixels, as the link reads it, and it is drawn
+/// on a display of the map's physical size (`ChartMut::set_display`).
+pub(crate) struct Overlay {
+    slot: WidgetSlot,
+    /// The link, made after the frame's writes (`relink`).
+    link: Option<renderer::MapLinkId>,
+    /// The physical size the chart is displayed at.
+    display: Option<(u32, u32)>,
+    /// What the press of the gesture in progress went to.
+    press: Press,
+}
+
+/// Where a press over a map with plot items went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Press {
+    /// No press, or one the map took.
+    Map,
+    /// On a datum of the items: a drag pans the map; a click selects the
+    /// datum.
+    Datum,
+    /// On the items' legend: the plot's gesture.
+    Plot,
 }
 
 impl MapSlot {
     /// Removes the chart from the renderer; its tiles leave the arena as
     /// the arena needs the space.
     pub(crate) fn release(self, renderer: &mut Renderer) -> Result<(), Error> {
+        // The plot items' chart and columns first: its link goes with it.
+        let items = self
+            .overlay
+            .map_or(Ok(()), |overlay| overlay.slot.release(renderer));
         renderer.map_chart(self.chart)?.remove()?;
-        Ok(())
+        items
     }
 
     /// The camera the map shows.
@@ -325,16 +418,42 @@ struct MapPaint {
 }
 
 impl egui_wgpu::CallbackTrait for MapPaint {
+    fn prepare(
+        &self,
+        _device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+        _screen_descriptor: &egui_wgpu::ScreenDescriptor,
+        _egui_encoder: &mut wgpu::CommandEncoder,
+        callback_resources: &mut egui_wgpu::CallbackResources,
+    ) -> Vec<wgpu::CommandBuffer> {
+        // The plot items over the map are a chart: prepared as a plot's.
+        let Some(state) = callback_resources.get_mut::<crate::context::FiggyState>() else {
+            return Vec::new();
+        };
+        let crate::context::FiggyState { renderer, maps, .. } = state;
+        // Only linked items draw: unlinked ones (a refused write) would
+        // not follow the map.
+        if let Some(overlay) = maps
+            .get_mut(&self.key)
+            .and_then(|slot| slot.overlay.as_mut())
+            .filter(|overlay| overlay.link.is_some())
+        {
+            let result = crate::paint::prepare_slot(renderer, &mut overlay.slot);
+            overlay.slot.prepare_error = result.err();
+        }
+        Vec::new()
+    }
+
     fn paint(
         &self,
         info: egui::PaintCallbackInfo,
         render_pass: &mut wgpu::RenderPass<'static>,
         callback_resources: &egui_wgpu::CallbackResources,
     ) {
-        let Some(slot) = callback_resources
-            .get::<crate::context::FiggyState>()
-            .and_then(|state| state.maps.get(&self.key))
-        else {
+        let Some(state) = callback_resources.get::<crate::context::FiggyState>() else {
+            return;
+        };
+        let Some(slot) = state.maps.get(&self.key) else {
             return;
         };
         let Some(frame) = &slot.frame else {
@@ -348,6 +467,20 @@ impl egui_wgpu::CallbackTrait for MapPaint {
         if frame.draw_to(render_pass, target, area).is_err() {
             return;
         }
+        // The plot items, at the map's corner, under the annotations. A
+        // stale token skips this frame, as a plot's does.
+        if let Some(prepared) = slot
+            .overlay
+            .as_ref()
+            .filter(|overlay| overlay.link.is_some())
+            .and_then(|overlay| overlay.slot.prepared.as_ref())
+        {
+            let target = crate::paint::paint_target(&info).with_offset([left, top]);
+            let _skipped_when_stale =
+                state
+                    .renderer
+                    .paint_prepared_to(render_pass, target, prepared);
+        }
         if let Some(annotations) = &slot.annotations
             && annotations.draws_overlay()
         {
@@ -357,6 +490,7 @@ impl egui_wgpu::CallbackTrait for MapPaint {
 }
 
 /// The input of one frame, read before the figgy state is taken.
+#[derive(Clone)]
 struct Input {
     /// The pointer over the map, in map-local points.
     hover: Option<[f32; 2]>,
@@ -370,6 +504,8 @@ struct Input {
     /// Arrow keys: features (x) and layers (y).
     step: Option<[i32; 2]>,
     escape: bool,
+    /// The snap modifier (Alt) is held.
+    alt: bool,
 }
 
 fn input(
@@ -478,6 +614,7 @@ fn input(
         zoom,
         step,
         escape,
+        alt: ui.input(|input| input.modifiers.alt),
     };
     (input, consumed)
 }
@@ -589,10 +726,26 @@ fn show<R>(
         fill: ui.visuals().extreme_bg_color,
         border: ui.visuals().widgets.noninteractive.bg_stroke.color,
     };
+    let visuals = crate::style::VisualsStyle::of(ui.visuals());
+    let pass = ui.ctx().cumulative_pass_nr();
     let shown = figgy.with_state(|state| {
         let mut shown = Shown::default();
         if let Err(error) = update(
-            state, id, shown_at, map, source, items, &input, logical, ppp, backdrop, ink,
+            state,
+            id,
+            shown_at,
+            map,
+            source,
+            items,
+            &input,
+            Look {
+                logical,
+                ppp,
+                backdrop,
+                ink,
+                visuals: &visuals,
+                pass,
+            },
             &mut shown,
         ) {
             shown.error = Some(error);
@@ -659,6 +812,19 @@ struct Ink {
     border: egui::Color32,
 }
 
+/// Where and how one frame of a map is shown.
+struct Look<'v> {
+    /// The map's size in points, its logical pixels.
+    logical: (u32, u32),
+    ppp: f32,
+    backdrop: egui::Color32,
+    ink: Ink,
+    /// The `Ui`'s visuals, which the plot items' chrome follows.
+    visuals: &'v crate::style::VisualsStyle,
+    /// The egui pass being shown.
+    pass: u64,
+}
+
 /// The locked part of `show`: the document, the input and the frame the
 /// paint callback draws.
 #[allow(clippy::too_many_arguments)]
@@ -670,15 +836,20 @@ fn update(
     source: &dyn MapSource,
     items: &mut MapUi<'_>,
     input: &Input,
-    logical: (u32, u32),
-    ppp: f32,
-    backdrop: egui::Color32,
-    ink: Ink,
+    look: Look<'_>,
     shown: &mut Shown,
 ) -> Result<(), Error> {
+    let Look {
+        logical,
+        ppp,
+        backdrop,
+        ink,
+        ..
+    } = look;
     let shown_at = state.note_shown(shown_at);
     let renderer = &mut state.renderer;
     let edit = items.edit.take();
+    let plot = items.plot.take();
     let items = &*items;
     let spec = {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -714,6 +885,8 @@ fn update(
                 picks: 0,
                 shown: shown_at,
                 last_hover: None,
+                overlay: None,
+                refused: None,
             })
         }
     };
@@ -776,9 +949,64 @@ fn update(
     }
     slot.logical = logical;
 
-    // The input, on the last frame's layout.
+    // The plot items over the map. Their chart is written and takes its
+    // input unlinked, so no write of its document (a rewrite, the ink, a
+    // selection) moves the map; the link is made again, the map setting
+    // the view, once the frame's input is applied (`relink`).
+    if let Some(link) = slot
+        .overlay
+        .as_mut()
+        .and_then(|overlay| overlay.link.take())
+    {
+        renderer.unlink_map(link)?;
+    }
+    let mut kind = None;
+    let mut over_error = None;
+    match plot {
+        Some(plot) => match sync_overlay(renderer, slot, plot, map, id, &look) {
+            Ok(synced) => kind = Some(synced),
+            // Items that could not be written stay unlinked, and an
+            // unlinked chart is not drawn (`MapPaint`).
+            Err(error) => over_error = Some(error),
+        },
+        None => {
+            slot.refused = None;
+            if let Some(overlay) = slot.overlay.take() {
+                overlay.slot.release(renderer)?;
+            }
+        }
+    }
+
+    // The input, on the last frame's layout: the plot items first.
+    let mut map_input = input.clone();
+    let mut over = OverShown::default();
+    if let (Some(kind), Some(overlay)) = (kind.as_ref(), slot.overlay.as_mut()) {
+        over = overlay_input(
+            renderer,
+            overlay,
+            slot.chart,
+            kind,
+            input,
+            &mut map_input,
+            map,
+        )?;
+    }
     if let Some(frame) = slot.frame.clone() {
-        pointer(renderer, slot, &frame, source, input, map, shown)?;
+        pointer(renderer, slot, &frame, source, &map_input, map, shown)?;
+    }
+    if over.hovered.is_some() {
+        shown.hovered = over.hovered;
+        shown.tooltip = over.tooltip;
+    }
+    shown.repaint |= over.repaint;
+    let mut plot_selected = None;
+    if kind.is_some() && slot.overlay.is_some() {
+        if let Err(error) = relink(renderer, slot) {
+            over_error.get_or_insert(error);
+        }
+        if let Some(overlay) = &slot.overlay {
+            plot_selected = crate::shell::selected(renderer, overlay.slot.target)?;
+        }
     }
 
     // The frame the paint callback draws.
@@ -808,7 +1036,7 @@ fn update(
     shown.pointer = input
         .hover
         .and_then(|at| lon_lat_at(&config.camera, area, at));
-    shown.selected = config.selected.map(index);
+    shown.selected = plot_selected.or(config.selected.map(index));
     shown.selected_annotation = slot
         .selected_annotation
         .and_then(|i| config.annotations.items.get(i))
@@ -817,6 +1045,16 @@ fn update(
     slot.frame = Some(frame);
     slot.annotations = annotations;
     shown.drawn = true;
+    // The plot items' refusal, shown over a map that still draws.
+    if let Some(error) = over_error {
+        shown.error = Some(error);
+    } else if let Some(error) = slot
+        .overlay
+        .as_mut()
+        .and_then(|overlay| overlay.slot.prepare_error.take())
+    {
+        shown.error = Some(error.into());
+    }
     Ok(())
 }
 
@@ -1049,4 +1287,317 @@ fn pointer(
         .filter(|_| map.show_tooltip)
         .map(|feature| format!("layer {}\nfeature {}", feature.layer, feature.feature));
     Ok(())
+}
+
+/// What the plot items over a map report for one frame.
+#[derive(Default)]
+struct OverShown {
+    hovered: Option<DataIndex>,
+    tooltip: Option<String>,
+    /// A pick is pending.
+    repaint: bool,
+}
+
+/// The document of the plot items over a map, written before the host's
+/// edit: longitude on a linear x, latitude on a Web Mercator y, no axes,
+/// grid or background, so only the items draw over the map. The link
+/// writes the ranges and the data area.
+fn over_map(config: &mut renderer::Config) {
+    use renderer::config::{AxisScale, TickVisibility};
+    config.bottom_x.scale = AxisScale::Linear;
+    config.left_y.scale = AxisScale::WebMercator;
+    // A range the Mercator axis holds until the link writes the map's.
+    let y = &mut config.left_y;
+    if !(y.min > -80.0 && y.max < 80.0 && y.min < y.max) {
+        y.min = -60.0;
+        y.max = 60.0;
+    }
+    for axis in [
+        &mut config.bottom_x,
+        &mut config.left_y,
+        &mut config.top_x,
+        &mut config.right_y,
+    ] {
+        axis.tick = TickVisibility::None;
+        // A tick's length is kept beside the plot even when hidden: none,
+        // so the map's area may reach the widget's edge.
+        axis.major_tick_length = 0.0;
+        axis.minor_tick_length = 0.0;
+        axis.line_visible = false;
+        axis.label_style.visible = false;
+        axis.title_option.visible = false;
+    }
+    config.plot_background = None;
+    config.background = None;
+}
+
+/// Creates or writes the chart of the plot items over the map, in points,
+/// displayed at the map's physical size. Returns the frame's items for
+/// the input and the readout.
+fn sync_overlay<'a>(
+    renderer: &mut Renderer,
+    slot: &mut MapSlot,
+    plot: OverPlot<'a>,
+    map: &MapPlot,
+    id: egui::Id,
+    look: &Look<'_>,
+) -> Result<General<'a>, Error> {
+    let OverPlot { items, edit } = plot;
+    // The widget's document first, then the host's edit; the host's
+    // revision (or none) keys the write.
+    let revision = edit
+        .as_ref()
+        .map_or(0, |edit| edit.revision.wrapping_add(1));
+    let combined = crate::options::Edit::new(revision, move |config: &mut renderer::Config| {
+        over_map(config);
+        if let Some(edit) = edit {
+            edit.apply(config);
+        }
+    });
+    let options = crate::options::Options {
+        legend: map.plot_legend,
+        show_grid: false,
+        ..crate::options::Options::default()
+    };
+    let panel = renderer::layout::Rect {
+        x: 0,
+        y: 0,
+        width: look.logical.0,
+        height: look.logical.1,
+    };
+    let frame = Frame {
+        id: id.with("egui_figure::map_plot"),
+        options: &options,
+        ink: look.visuals,
+        panel,
+        pixels_per_point: 1.0,
+        hidden: &[],
+        manual: None,
+        following: false,
+        pass: look.pass,
+    };
+    let mut kind = General::new(items, Vec::new(), None).with_edit(Some(combined));
+    // Data the renderer refused is not uploaded again while it holds.
+    let key = kind.upload_key();
+    if let Some((refused, item, reason)) = &slot.refused {
+        if Some(*refused) == key {
+            return Err(Error::UploadRefused {
+                item: item.clone(),
+                reason: reason.clone(),
+            });
+        }
+        slot.refused = None;
+    }
+    let refused = &mut slot.refused;
+    let mut refuse = |error: Error| {
+        if let (Some(key), Error::UploadRefused { item, reason }) = (key, &error) {
+            *refused = Some((key, item.clone(), reason.clone()));
+        }
+        error
+    };
+    if slot.overlay.is_none() {
+        let target = kind.create(renderer, &frame).map_err(&mut refuse)?;
+        slot.overlay = Some(Overlay {
+            slot: WidgetSlot::new(target),
+            link: None,
+            display: None,
+            press: Press::Map,
+        });
+    }
+    let Some(overlay) = slot.overlay.as_mut() else {
+        return Err(Error::UnknownWidget);
+    };
+    kind.sync(renderer, &mut overlay.slot, &frame)
+        .map_err(&mut refuse)?;
+    let Target::Chart(chart) = overlay.slot.target else {
+        return Err(Error::UnknownWidget);
+    };
+    // Drawn at the map's physical size: the document in points scaled by
+    // the display (rule 11: the host asks for it here).
+    let surface = (
+        ((look.logical.0 as f32) * look.ppp).round().max(1.0) as u32,
+        ((look.logical.1 as f32) * look.ppp).round().max(1.0) as u32,
+    );
+    if overlay.display != Some(surface) {
+        renderer.chart_mut(chart)?.set_display(Some(surface))?;
+        overlay.display = Some(surface);
+    }
+    Ok(kind)
+}
+
+/// Links the plot items' chart to the map again, the map setting the
+/// view: its ranges and data area follow the camera the frame left.
+fn relink(renderer: &mut Renderer, slot: &mut MapSlot) -> Result<(), Error> {
+    let Some(overlay) = slot.overlay.as_mut() else {
+        return Ok(());
+    };
+    let Target::Chart(chart) = overlay.slot.target else {
+        return Err(Error::UnknownWidget);
+    };
+    overlay.link = Some(renderer.link_map(
+        slot.chart,
+        chart,
+        renderer::LayerRef::Base,
+        renderer::LinkOwner::Map,
+        true,
+    )?);
+    Ok(())
+}
+
+/// The input over the plot items, before the map's: a press on their
+/// legend is theirs, a press on a datum selects it on the click (a drag
+/// from it pans the map), the hover picks them first, and the arrow keys
+/// step their selection while they hold one. What the items take is
+/// removed from `map_input`. Positions are map-local points, the items'
+/// document pixels.
+fn overlay_input(
+    renderer: &mut Renderer,
+    overlay: &mut Overlay,
+    map_chart: MapChartId,
+    kind: &General<'_>,
+    input: &Input,
+    map_input: &mut Input,
+    map: &MapPlot,
+) -> Result<OverShown, Error> {
+    use crate::slot::Gesture as PlotGesture;
+    let target = overlay.slot.target;
+    let mut events = crate::input::Events {
+        press: input.press,
+        drag: None,
+        release: false,
+        down: !input.release,
+        // The hover in both calls: a call without it drops the pick in
+        // flight.
+        hover: input.hover,
+        step: None,
+        escape: input.escape,
+        snap_modifier: input.alt,
+        reach_px: crate::shell::PICK_REACH_POINTS,
+        plot_drag_pans: true,
+        edit: map.edit_decorations,
+        plot_area_edit: false,
+        select: map.select && map.input.click.acts(),
+        press_pick: map.select,
+        hover_pick: map.hover,
+    };
+    // The press, which decides who takes the gesture.
+    if input.press.is_some() || input.escape {
+        crate::input::handle(renderer, &mut overlay.slot, &events)?;
+    }
+    if input.press.is_some() {
+        overlay.press = match &overlay.slot.pointer.gesture {
+            PlotGesture::Plot {
+                picked: Some(_), ..
+            } => Press::Datum,
+            PlotGesture::Plot { .. } | PlotGesture::Idle => Press::Map,
+            _ => Press::Plot,
+        };
+        match overlay.press {
+            // The map's press: the items' plot area is not selected on
+            // the release.
+            Press::Map => overlay.slot.pointer.gesture = PlotGesture::Idle,
+            Press::Plot => map_input.press = None,
+            Press::Datum => {}
+        }
+    }
+    let plot_drags = overlay.press == Press::Plot;
+    if plot_drags {
+        map_input.drag = None;
+    } else if input.drag.is_some() && overlay.press == Press::Datum {
+        // A drag from a datum pans the map: the release selects nothing.
+        overlay.slot.pointer.gesture = PlotGesture::Idle;
+        overlay.press = Press::Map;
+    }
+    let was = overlay.press;
+    let holds = crate::shell::selected(renderer, target)?.is_some();
+    events.press = None;
+    events.escape = false;
+    events.drag = if plot_drags { input.drag } else { None };
+    events.release = input.release;
+    events.step = if holds {
+        input.step.map(|[dx, dy]| (dx, dy))
+    } else {
+        None
+    };
+    let outcome = crate::input::handle(renderer, &mut overlay.slot, &events)?;
+    if holds {
+        map_input.step = None;
+    }
+    if input.release {
+        overlay.press = Press::Map;
+    }
+    // A click on a datum selects it and ends the map's selection; a click
+    // the map takes ends the items'. One pick, read back now, decides.
+    if was == Press::Plot {
+        map_input.click = None;
+    } else if let Some(at) = map_input.click.filter(|_| map.select) {
+        let picked = if overlay.slot.view.is_some() {
+            let document = target.config(renderer)?.document_area();
+            overlay.slot.picks += 1;
+            target
+                .pick_data(
+                    renderer,
+                    renderer::GpuPickRequest::new(
+                        at,
+                        document,
+                        1.0,
+                        crate::shell::PICK_REACH_POINTS,
+                    ),
+                )?
+                .resolve_blocking()
+                .map_err(|error| Error::from(renderer::FiggyError::from(error)))?
+        } else {
+            None
+        };
+        crate::input::select_data(renderer, target, picked.as_ref())?;
+        if picked.is_some() {
+            map_input.click = None;
+            let mut chart = renderer.map_chart(map_chart)?;
+            if chart.config()?.selected.is_some() {
+                chart.edit_config(|config| config.selected = None)?;
+            }
+        }
+    }
+    let hovered = overlay
+        .slot
+        .pointer
+        .hovered
+        .as_ref()
+        .map(DataIndex::from_picked);
+    if hovered.is_some() {
+        map_input.hover = None;
+    }
+    let tooltip = hovered
+        .as_ref()
+        .filter(|_| map.show_tooltip)
+        .and_then(|hovered| {
+            let values = kind.readout(renderer, target, hovered);
+            crate::shell::tooltip_text(renderer, target, Some(hovered), None, values)
+        });
+    Ok(OverShown {
+        hovered,
+        tooltip,
+        repaint: outcome.repaint,
+    })
+}
+
+/// Runs `future` on this thread to its end: a native export ticket's
+/// readback completes on the renderer's own poll thread, so parking until
+/// woken is enough.
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    struct Unpark(std::thread::Thread);
+    impl std::task::Wake for Unpark {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let waker = std::task::Waker::from(Arc::new(Unpark(std::thread::current())));
+    let mut context = std::task::Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    loop {
+        if let std::task::Poll::Ready(output) = future.as_mut().poll(&mut context) {
+            return output;
+        }
+        std::thread::park();
+    }
 }
