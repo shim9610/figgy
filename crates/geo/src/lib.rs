@@ -37,6 +37,8 @@
 )]
 
 mod clip;
+#[cfg(feature = "columns")]
+mod columns;
 #[cfg(feature = "geoparquet")]
 mod geoparquet;
 mod label;
@@ -47,6 +49,8 @@ mod source;
 mod store;
 mod tiler;
 
+#[cfg(feature = "columns")]
+pub use columns::AttributeColumn;
 #[cfg(feature = "source")]
 pub use ranges::{ByteRange, Fetch, PmTilesRanges};
 #[cfg(feature = "source")]

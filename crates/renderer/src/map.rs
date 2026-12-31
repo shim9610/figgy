@@ -11,16 +11,46 @@ pub use model::map::{
     MapLayerStyle, MapLegend, MapScaleBar, MapSource, TileId, TileReply,
 };
 
-/// The assembled map module: fills, lines and points over the tile arena.
+/// The assembled map module: fills, lines and points over the tile arena,
+/// in each style's fixed colours and radii.
 #[cfg(any(test, feature = "test-internals", feature = "map"))]
-pub(crate) const MAP_SHADER: crate::shader_assembly::Assembled =
-    crate::shader_assembly::assembled!("data_render/common/map_tile.wgsl", "map.wgsl",);
+pub(crate) const MAP_SHADER: crate::shader_assembly::Assembled = crate::shader_assembly::assembled!(
+    "data_render/common/map_tile.wgsl",
+    "data_render/common/map_values_off.wgsl",
+    "map.wgsl",
+);
+
+/// The map module of the value pipelines (#1041): the same draws, coloured
+/// and sized by feature values read from the column pool.
+#[cfg(any(test, feature = "test-internals", feature = "map"))]
+pub(crate) const MAP_VALUES_SHADER: crate::shader_assembly::Assembled = crate::shader_assembly::assembled!(
+    "data_render/common/map_tile.wgsl",
+    "data_render/common/column_lanes.wgsl",
+    "data_render/common/ramp.wgsl",
+    "data_render/common/size_map.wgsl",
+    "data_render/common/map_values.wgsl",
+    "map.wgsl",
+);
 
 #[cfg(any(test, feature = "test-internals", feature = "map"))]
 /// The map label draws (#699 phase 5): the tile reads, the label records
 /// and the draw of the kept labels.
 pub(crate) const MAP_LABEL_SHADER: crate::shader_assembly::Assembled = crate::shader_assembly::assembled!(
     "data_render/common/map_tile.wgsl",
+    "data_render/common/map_values_off.wgsl",
+    "data_render/common/map_label_types.wgsl",
+    "map_label.wgsl",
+);
+
+#[cfg(any(test, feature = "test-internals", feature = "map"))]
+/// The map label draws of the value pipelines (#1041): the label marker
+/// coloured and sized by its feature's values.
+pub(crate) const MAP_LABEL_VALUES_SHADER: crate::shader_assembly::Assembled = crate::shader_assembly::assembled!(
+    "data_render/common/map_tile.wgsl",
+    "data_render/common/column_lanes.wgsl",
+    "data_render/common/ramp.wgsl",
+    "data_render/common/size_map.wgsl",
+    "data_render/common/map_values.wgsl",
     "data_render/common/map_label_types.wgsl",
     "map_label.wgsl",
 );

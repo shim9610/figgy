@@ -22,6 +22,7 @@ pub(crate) const TILE_MATRIX_SHADER_BY_SET: crate::shader_assembly::AssembledByS
     "data_render/common/ramp.wgsl",
     "data_render/common/sketch_noise.wgsl",
     "data_render/common/marker.wgsl",
+    "data_render/common/size_map.wgsl",
     "data_render/common/area_coverage.wgsl",
     "data_render/tile_matrix/tile_input.wgsl",
     "data_render/tile_matrix/tile_entry.wgsl",

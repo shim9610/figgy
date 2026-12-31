@@ -13,9 +13,12 @@ use crate::gpu_memory::{GpuResourceKind, TrackedBuffer};
 use crate::layout::Rect;
 use crate::renderer::ChartId;
 
-use super::frame::{DrawCall, DrawGpu, DrawKind, GlobalsGpu, MapFrame, Overlay, StyleGpu};
+use super::frame::{
+    DrawCall, DrawGpu, DrawKind, GlobalsGpu, MapFrame, Overlay, StyleGpu, ValueStyleGpu,
+};
 use super::{MapArena, MapConfig, MapError, MapPipelines, MapSource, TileId, TileReply};
 use crate::annotation::AnnotationPipeline;
+use crate::data_render::column_pool::ColumnPool;
 use crate::layout::SnapGuides;
 
 /// A tile's edge in logical pixels at its own level.
@@ -221,6 +224,10 @@ fn join_rows(tiles: &mut Vec<Placed>) {
 pub(crate) struct MapCache {
     gpu: RendererDevice,
     pipelines: MapPipelines,
+    /// The value pipelines (#1041), created by the chart's first frame
+    /// whose styles map a value; a chart without value mappings never
+    /// compiles them.
+    values: Option<MapPipelines>,
     cached: Option<(FrameKey, Arc<MapFrame>)>,
     /// The fullscreen textured pipeline the decoration raster is drawn
     /// with, created by the first frame that has a decoration to draw.
@@ -248,6 +255,31 @@ struct FrameKey {
     stretch: u64,
     guides: SnapGuides,
     fonts: u64,
+    /// The column pool's generations when the document reads columns
+    /// (#1041): any upload, removal or move of a column draws again.
+    pool: Option<PoolStamp>,
+}
+
+/// The column pool's state a frame that reads columns was built against:
+/// its public, layout and allocation generations (`ARCHITECTURE.md`,
+/// "Identity and staleness checks": generation).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PoolStamp(u32, u64, u64);
+
+impl PoolStamp {
+    fn of(config: &MapConfig, pool: &ColumnPool) -> Option<Self> {
+        config
+            .layers
+            .iter()
+            .any(|style| style.columns().iter().any(Option::is_some))
+            .then(|| {
+                Self(
+                    pool.generation(),
+                    pool.layout_generation(),
+                    pool.allocation_epoch_counter(),
+                )
+            })
+    }
 }
 
 impl MapCache {
@@ -255,6 +287,7 @@ impl MapCache {
         Self {
             gpu,
             pipelines: pipelines.clone(),
+            values: None,
             cached: None,
             overlay: None,
             annotations: crate::annotation::RadialAnnotationCache::new(
@@ -272,6 +305,7 @@ impl MapCache {
             || self.pipelines.sample_count != pipelines.sample_count
         {
             self.pipelines = pipelines.clone();
+            self.values = None;
             self.cached = None;
             self.overlay = None;
             self.annotations = crate::annotation::RadialAnnotationCache::new(
@@ -289,6 +323,12 @@ impl MapCache {
         &self.pipelines
     }
 
+    /// Whether the chart has compiled the value pipelines (#1041).
+    #[cfg(test)]
+    pub(crate) fn has_value_pipelines(&self) -> bool {
+        self.values.is_some()
+    }
+
     /// The frame of `config` at logical `size` and `scale`, the tiles read
     /// from `source`, with the snap guides `guides` drawn with the selected
     /// decoration's selection box. The last frame is returned again while
@@ -301,6 +341,7 @@ impl MapCache {
         chart: ChartId,
         config: &MapConfig,
         source: &dyn MapSource,
+        pool: &ColumnPool,
         size: (u32, u32),
         scale: f32,
         stretch: f64,
@@ -312,6 +353,7 @@ impl MapCache {
             SnapGuides::NONE
         };
         let fonts = crate::text_render::font_generation();
+        let stamp = PoolStamp::of(config, pool);
         if let Some((key, frame)) = &self.cached
             && key.config == *config
             && key.size == size
@@ -319,6 +361,7 @@ impl MapCache {
             && key.stretch == stretch.to_bits()
             && key.guides == guides
             && key.fonts == fonts
+            && key.pool == stamp
             && frame.pending.is_empty()
             // A frame drawn directly before the renderer began to draw
             // offscreen is drawn again (#987).
@@ -326,7 +369,9 @@ impl MapCache {
         {
             return Ok(Arc::clone(frame));
         }
-        let mut frame = self.build(arena, chart, config, source, size, scale, stretch, guides)?;
+        let mut frame = self.build(
+            arena, chart, config, source, pool, size, scale, stretch, guides,
+        )?;
         // On a browser that refuses viewports past the attachment, the
         // frame is drawn once here, as a draw at the target's corner draws
         // it, and a draw pastes the part on the host's target (#987).
@@ -343,6 +388,7 @@ impl MapCache {
                 stretch: stretch.to_bits(),
                 guides,
                 fonts,
+                pool: stamp,
             },
             Arc::clone(&frame),
         ));
@@ -357,11 +403,28 @@ impl MapCache {
         chart: ChartId,
         config: &MapConfig,
         source: &dyn MapSource,
+        pool: &ColumnPool,
         size: (u32, u32),
         scale: f32,
         stretch: f64,
         guides: SnapGuides,
     ) -> crate::Result<MapFrame> {
+        // The value mappings first: a column the document names that the
+        // pool lacks refuses the frame before any tile work (#1041).
+        let srgb = self.pipelines.format.is_srgb();
+        let (values, stops) = value_styles(config, pool, scale)?;
+        let reads_columns = PoolStamp::of(config, pool).is_some();
+        // A document that maps a value draws with the value pipelines,
+        // created here the first time; every other one with the plain set.
+        let set = if reads_columns {
+            let gpu = &self.gpu;
+            let plain = &self.pipelines;
+            self.values
+                .get_or_insert_with(|| plain.with_values(&gpu.device(), gpu.pipeline_cache()))
+                .clone()
+        } else {
+            self.pipelines.clone()
+        };
         let physical = physical_size(size, scale)?;
         // The decorations first: they place the data area the tiles draw in.
         let (decorations, layout, raster) =
@@ -475,7 +538,7 @@ impl MapCache {
         let (first_record, label_records, candidates) =
             label_records(config, &tiles, area, &mut records)?;
         let styles = styles(config, scale, self.pipelines.format.is_srgb());
-        let globals = GlobalsGpu {
+        let mut globals = GlobalsGpu {
             size: [physical.0 as f32, physical.1 as f32],
             selected: config
                 .selected
@@ -488,7 +551,27 @@ impl MapCache {
                 stretch as f32,
                 0.0,
             ],
+            ramp_range: [0.0; 4],
+            ramp_info: [0, u32::from(srgb) * super::frame::TARGET_SRGB, 0, 0],
+            nan_color: [0.0; 4],
         };
+        if let Some(bar) = &config.colorbar {
+            let log = matches!(bar.axis.scale, model::config::AxisScale::Logarithmic);
+            let bound = |value: f64| {
+                let (hi, lo) =
+                    crate::data::split_f64_to_f32_pair(if log { value.log10() } else { value });
+                [hi, lo]
+            };
+            let [min_hi, min_lo] = bound(bar.axis.min);
+            let [max_hi, max_lo] = bound(bar.axis.max);
+            globals.ramp_range = [min_hi, min_lo, max_hi, max_lo];
+            globals.ramp_info[0] = u32::try_from(bar.colormap.stops().len())
+                .map_err(|_| crate::FiggyError::internal("colour bar stop count"))?;
+            if log {
+                globals.ramp_info[1] |= super::frame::RAMP_LOG;
+            }
+            globals.nan_color = color(bar.nan_color, srgb);
+        }
         let globals = self.upload(
             "map globals",
             bytemuck::bytes_of(&globals),
@@ -504,10 +587,20 @@ impl MapCache {
             bytemuck::cast_slice(&styles),
             wgpu::BufferUsages::STORAGE,
         )?;
+        let values = self.upload(
+            "map value styles",
+            bytemuck::cast_slice(&values),
+            wgpu::BufferUsages::STORAGE,
+        )?;
+        let stops = self.upload(
+            "map value colours",
+            bytemuck::cast_slice(&stops),
+            wgpu::BufferUsages::STORAGE,
+        )?;
         let arena_buffer = arena.buffer();
         let labels = if candidates > 0 {
             Some(arena.labels.place(
-                &self.pipelines,
+                &set,
                 super::labels::LabelInput {
                     config,
                     scale,
@@ -528,7 +621,7 @@ impl MapCache {
         let bind_group = crate::renderer::gpu_checked(device, "map bind group", || {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("map chart"),
-                layout: &self.pipelines.layout,
+                layout: &set.layout,
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
@@ -546,6 +639,26 @@ impl MapCache {
                         binding: 3,
                         resource: styles.as_entire_binding(),
                     },
+                    // The pool is read in place, never copied (rule 2). A
+                    // document that reads no column binds the colours in
+                    // its place: nothing reads it, and binding the pool
+                    // would make the device clear its unwritten bytes.
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: if reads_columns {
+                            pool.buffer().as_entire_binding()
+                        } else {
+                            stops.as_entire_binding()
+                        },
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: values.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: stops.as_entire_binding(),
+                    },
                 ],
             })
         })?;
@@ -557,9 +670,9 @@ impl MapCache {
             decorations,
             space: annotation_space(config, layout.canvas, layout.area, stretch),
             overlay,
-            target: self.pipelines.target.clone(),
-            export: self.pipelines.export_set().clone(),
-            pick: self.pipelines.pick.clone(),
+            target: set.target.clone(),
+            export: set.export_set().clone(),
+            pick: set.pick.clone(),
             bind_group,
             calls,
             labels,
@@ -567,6 +680,8 @@ impl MapCache {
             _globals: globals,
             _draws: records,
             _styles: styles,
+            _values: values,
+            _stops: stops,
             _arena: arena_buffer,
             _live: live,
             offscreen: None,
@@ -783,6 +898,94 @@ fn styles(config: &MapConfig, scale: f32, srgb: bool) -> Vec<StyleGpu> {
     styles
 }
 
+/// Each layer style's value mappings (#1041), in document order like
+/// [`styles`], and the colours they read: the colour bar's ramp stops,
+/// then each style's category colours. Both are sized by the document
+/// (its styles, its ramp and its category tables), never by the data, and
+/// neither is empty: a storage binding holds at least one element. The
+/// values themselves stay in the pool; only their lane bases are written.
+fn value_styles(
+    config: &MapConfig,
+    pool: &ColumnPool,
+    scale: f32,
+) -> crate::Result<(Vec<ValueStyleGpu>, Vec<[f32; 4]>)> {
+    use super::frame::{BY_CATEGORY, BY_SINGLE, BY_VALUE};
+    let column = |id: &model::ColumnId| -> crate::Result<(u32, u32)> {
+        let handle =
+            pool.handle_for(id.as_str())
+                .ok_or_else(|| crate::FiggyError::UnknownColumn {
+                    id: id.as_str().to_owned(),
+                })?;
+        let base = u32::try_from(handle.offset / 4)
+            .map_err(|_| crate::FiggyError::internal("map value column lane base"))?;
+        // A feature id is a u32: rows past it are never read.
+        let rows = u32::try_from(handle.len_values).unwrap_or(u32::MAX);
+        Ok((base, rows))
+    };
+    let mut stops: Vec<[f32; 4]> = Vec::new();
+    if let Some(bar) = &config.colorbar {
+        stops.extend(bar.colormap.stops().iter().map(|c| [c.r, c.g, c.b, c.a]));
+    }
+    let mut values: Vec<ValueStyleGpu> = Vec::new();
+    for style in &config.layers {
+        let mut record: ValueStyleGpu = bytemuck::Zeroable::zeroed();
+        for (kind, by) in [&style.fill_by, &style.line_by, &style.point_by]
+            .into_iter()
+            .enumerate()
+        {
+            match by {
+                crate::PolygonColor::Value { column: id } => {
+                    (record.bases[kind], record.rows[kind]) = column(id)?;
+                    record.modes[kind] = BY_VALUE;
+                }
+                crate::PolygonColor::Category {
+                    column: id,
+                    categories,
+                } => {
+                    (record.bases[kind], record.rows[kind]) = column(id)?;
+                    record.modes[kind] = BY_CATEGORY;
+                    record.tables[kind] = u32::try_from(stops.len())
+                        .map_err(|_| crate::FiggyError::internal("map category table"))?;
+                    record.counts[kind] = u32::try_from(categories.len())
+                        .map_err(|_| crate::FiggyError::internal("map category table"))?;
+                    stops.extend(
+                        categories
+                            .iter()
+                            .map(|c| [c.color.r, c.color.g, c.color.b, c.color.a]),
+                    );
+                }
+                // A single colour (or one this release does not map) keeps
+                // the style's fixed colour.
+                _ => record.modes[kind] = BY_SINGLE,
+            }
+        }
+        if let Some(map) = &style.point_size_map {
+            (record.bases[3], record.rows[3]) = column(&map.column)?;
+            record.modes[3] = match map.scale {
+                model::SizeScale::Area => SIZE_AREA,
+                _ => SIZE_RADIUS,
+            };
+            let (min_hi, min_lo) = crate::data::split_f64_to_f32_pair(map.domain_min);
+            let (max_hi, max_lo) = crate::data::split_f64_to_f32_pair(map.domain_max);
+            record.size_domain = [min_hi, min_lo, max_hi, max_lo];
+            record.size_px = [map.min_px * scale, map.max_px * scale, 0.0, 0.0];
+        }
+        values.push(record);
+    }
+    if values.is_empty() {
+        values.push(bytemuck::Zeroable::zeroed());
+    }
+    if stops.is_empty() {
+        stops.push([0.0; 4]);
+    }
+    Ok((values, stops))
+}
+
+/// `MapValueStyle::modes.w` (`MAP_SIZE_*` in `map.wgsl`): no size map, or
+/// one by radius or by area.
+const SIZE_RADIUS: u32 = 1;
+const SIZE_AREA: u32 = 2;
+
 /// The frame's draw records and calls: the background, then each visible
 /// layer style in document order, its fills, lines and points, each over
 /// every tile in view.
@@ -840,23 +1043,24 @@ fn draws(
             ]
         } else {
             [
-                (DrawKind::Fill, style.fill.is_some()),
+                (DrawKind::Fill, style.draws_fill()),
                 (
                     // An opaque line looks the same blended once or twice at a
-                    // join; only a translucent one pays for the join test.
-                    if style.line.is_some_and(|c| c.a < 1.0) {
+                    // join; only a translucent one pays for the join test. A
+                    // line coloured by a column (#1041) may be translucent.
+                    if style.line.is_some_and(|c| c.a < 1.0) || !style.line_by.is_single() {
                         DrawKind::LineJoined
                     } else {
                         DrawKind::Line
                     },
-                    style.line.is_some() && style.line_width > 0.0,
+                    style.draws_line() && style.line_width > 0.0,
                 ),
                 (
                     // A labelled layer's points may draw only with their
                     // placed labels, as the label pass's markers.
                     DrawKind::Point,
-                    style.point.is_some()
-                        && style.point_radius > 0.0
+                    style.draws_point()
+                        && (style.point_radius > 0.0 || style.point_size_map.is_some())
                         && !style.label.as_ref().is_some_and(|l| l.hide_unplaced_points),
                 ),
             ]

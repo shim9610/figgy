@@ -67,6 +67,15 @@ fn chart_id(sequence: u64) -> ChartId {
     ChartId::for_test(sequence)
 }
 
+/// A column pool with no column: what a map that reads none binds.
+fn empty_pool(gpu: &RendererDevice) -> crate::data_render::column_pool::ColumnPool {
+    crate::data_render::column_pool::ColumnPool::new(
+        crate::data_render::GpuAllocCtx::new(gpu.device(), gpu.queue(), gpu.ledger()),
+        64 * 1024,
+    )
+    .unwrap()
+}
+
 fn setup(samples: u32) -> (MapCache, MapArena) {
     let (device, queue) = crate::test_gpu::device();
     let pipelines =
@@ -192,6 +201,7 @@ fn buffered_geometry_draws_once_on_a_single_sample_target() {
                 chart_id(1),
                 &config,
                 &archive,
+                &empty_pool(cache.gpu()),
                 (300, 300),
                 scale,
                 1.0,
@@ -224,6 +234,7 @@ fn a_region_draw_matches_the_whole_draw_and_touches_nothing_else() {
             chart_id(1),
             &config,
             &archive,
+            &empty_pool(cache.gpu()),
             (200, 150),
             1.0,
             1.0,
@@ -347,6 +358,7 @@ fn a_small_arena_evicts_and_grows_but_never_drops_a_live_frame_tile() {
             chart_id(1),
             &style(-157.5),
             &archive,
+            &empty_pool(cache.gpu()),
             (512, 512),
             1.0,
             1.0,
@@ -354,6 +366,9 @@ fn a_small_arena_evicts_and_grows_but_never_drops_a_live_frame_tile() {
         )
         .unwrap();
     assert!(arena.stats().1 >= 2);
+    // A map without value mappings never compiles the value pipelines
+    // (#1041).
+    assert!(!cache.has_value_pipelines());
     drop(a);
     // Panning far away, with the earlier frame gone, reuses the space.
     for step in 0..6 {
@@ -364,6 +379,7 @@ fn a_small_arena_evicts_and_grows_but_never_drops_a_live_frame_tile() {
                 chart_id(1),
                 &style(lon),
                 &archive,
+                &empty_pool(cache.gpu()),
                 (256, 256),
                 1.0,
                 1.0,
@@ -381,6 +397,7 @@ fn a_small_arena_evicts_and_grows_but_never_drops_a_live_frame_tile() {
             chart_id(1),
             &style(0.0),
             &archive,
+            &empty_pool(cache.gpu()),
             (512, 512),
             1.0,
             1.0,
@@ -394,6 +411,7 @@ fn a_small_arena_evicts_and_grows_but_never_drops_a_live_frame_tile() {
             chart_id(1),
             &style(135.0),
             &archive,
+            &empty_pool(cache.gpu()),
             (512, 512),
             1.0,
             1.0,
@@ -417,6 +435,7 @@ fn selection_style_and_camera_edits_copy_no_resident_tile_again() {
                 chart_id(1),
                 config,
                 &archive,
+                &empty_pool(cache.gpu()),
                 (300, 300),
                 1.0,
                 1.0,
@@ -481,6 +500,7 @@ fn an_evicted_tile_the_host_dropped_is_asked_for_again() {
                 chart_id(1),
                 &style(lon),
                 source,
+                &empty_pool(cache.gpu()),
                 (256, 256),
                 1.0,
                 1.0,
@@ -680,6 +700,7 @@ fn an_offscreen_map_frame_is_cut_where_the_target_cuts_it_and_picks_alike() {
                     chart_id(1),
                     &config,
                     &archive,
+                    &empty_pool(cache.gpu()),
                     size,
                     1.0,
                     1.0,

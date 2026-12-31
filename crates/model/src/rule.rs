@@ -310,6 +310,8 @@ rule_kinds! {
         PolygonColorColumn => "a polygon series coloured by value or category names its column",
         PolygonVertexColumns => "a polygon series names its vertex columns (x_column: a ragged column of x, y_column: the y of every vertex)",
         PolygonNeedsColorbar => "a polygon series coloured by value needs Config.colorbar",
+        MapColorColumn => "a map layer style coloured or sized by a column names it",
+        MapColorNeedsColorbar => "a map layer style coloured by value needs MapConfig.colorbar",
         PolarPolygons => "a polygon series is not drawn on polar axes",
         PolygonTernary => "a polygon series is not drawn on a ternary chart",
         PolygonParallel => "a polygon series is not drawn on a parallel chart",
@@ -403,6 +405,7 @@ rule_kinds! {
         LineFillPattern => "a line fill's pattern has a finite spacing of 2..=64 px, a line width from 0.25 px up to the spacing, and colour channels in 0..=1",
         StreamedFillPattern => "a fill pattern under a line is not drawn on a streamed series; streamed sources are not supported",
         StreamedAxisPlace => "ticks, labels and titles on a moved axis line are not drawn on a streamed chart; streamed sources are not supported",
+        StreamedMapColumn => "a map layer style is not coloured or sized by a streamed column; streamed sources are not supported",
         StreamedTickNumbers => "log bases other than 10 and plain number separators, signs, affixes and elapsed time are not drawn on a streamed chart; streamed sources are not supported",
         TextLineSpacing => "a text's line height must be 0.8 to 4 font sizes, a swatch outline 0.01 to 1 em wide in a colour of finite components in 0..1, and a swatch pattern valid",
         RadialLegend => "a radial chart's legend has no offsets of its own (its position is in decorations) and a padding that is finite and not negative",
@@ -2231,6 +2234,14 @@ mod tests {
                 "a polygon series coloured by value needs Config.colorbar",
             ),
             (
+                RuleKind::MapColorColumn,
+                "a map layer style coloured or sized by a column names it",
+            ),
+            (
+                RuleKind::MapColorNeedsColorbar,
+                "a map layer style coloured by value needs MapConfig.colorbar",
+            ),
+            (
                 RuleKind::PolarPolygons,
                 "a polygon series is not drawn on polar axes",
             ),
@@ -2509,6 +2520,10 @@ mod tests {
             (
                 RuleKind::StreamedAxisPlace,
                 "ticks, labels and titles on a moved axis line are not drawn on a streamed chart; streamed sources are not supported",
+            ),
+            (
+                RuleKind::StreamedMapColumn,
+                "a map layer style is not coloured or sized by a streamed column; streamed sources are not supported",
             ),
             (
                 RuleKind::StreamedTickNumbers,
