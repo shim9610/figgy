@@ -3590,6 +3590,8 @@ export interface FiggyBioSampleStrip {
     row?: string;
     class?: string;
     classes?: FiggyBioClass[];
+    /** The strip's name, drawn beside it; empty or absent for none. */
+    name?: string;
 }
 
 /** `values` is row-major: entry row * columns.length + column. */

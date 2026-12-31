@@ -102,6 +102,50 @@ pub(crate) fn apply_axis_range(
     axis.major_spacing = crate::tick::axis_major_spacing(scale, shown_min, shown_max);
 }
 
+/// The most major ticks a colour bar keeps when its range is set for it
+/// (a fit or a builder): a bar is a short scale beside the plot, read for a
+/// handful of values, so it takes fewer majors than a plot axis.
+const COLORBAR_MAX_MAJORS: f64 = 7.0;
+
+/// Apply min/max to a colour bar's axis as [`apply_axis_range`] does, then
+/// coarsen a linear bar's major spacing along the 1, 2, 5 × 10^k ladder
+/// until at most [`COLORBAR_MAX_MAJORS`] majors fall in the range it prints.
+pub(crate) fn apply_colorbar_range(
+    axis: &mut crate::config::AxisOptions,
+    min: f64,
+    max: f64,
+    scale: &AxisScale,
+) {
+    apply_axis_range(axis, min, max, scale);
+    if axis.categories.is_some() || !matches!(scale, AxisScale::Linear) {
+        return;
+    }
+    let (lo, hi) = axis.shown_range();
+    let mut step = axis.major_spacing;
+    // The plot-axis rule leaves at most about 11 majors, so two steps up
+    // the ladder always suffice; the bound only guards odd input.
+    for _ in 0..8 {
+        if !(step.is_finite() && step > 0.0) {
+            return;
+        }
+        let majors = (hi / step).floor() - (lo / step).ceil() + 1.0;
+        if !majors.is_finite() || majors <= COLORBAR_MAX_MAJORS {
+            break;
+        }
+        let decade = 10f64.powf(step.log10().floor());
+        let mantissa = (step / decade).round();
+        step = decade
+            * if mantissa < 1.5 {
+                2.0
+            } else if mantissa < 3.5 {
+                5.0
+            } else {
+                10.0
+            };
+    }
+    axis.major_spacing = step;
+}
+
 /// How a range reaches one axis: [`apply_view_range`] or
 /// [`apply_axis_range`].
 type ApplyRange = fn(&mut AxisOptions, f64, f64, &AxisScale);
@@ -2117,7 +2161,7 @@ impl Chart {
         let scale = axis.scale.clone();
         self.with_axis_range_change(|config| {
             if let Some(bar) = config.colorbar.as_mut() {
-                apply_axis_range(&mut bar.axis, min, max, &scale);
+                apply_colorbar_range(&mut bar.axis, min, max, &scale);
             }
         });
     }
@@ -3521,6 +3565,40 @@ mod tests {
         let axis = &chart.config().colorbar.as_ref().unwrap().axis;
         assert!((axis.min - 1.4).abs() < 1e-9);
         assert!((axis.max - 8.6).abs() < 1e-9);
+    }
+
+    // A fitted colour bar keeps a handful of majors (blind test 0.20: a
+    // bar fitted like a plot axis drew 11 to 16 crowded labels).
+    #[test]
+    fn a_fitted_colourbar_keeps_a_handful_of_majors() {
+        for (lo, hi) in [
+            (0.0, 1.0),
+            (-3.2, 3.2),
+            (2.0, 8.0),
+            (0.0, 72.0),
+            (-1.0, 1.0),
+            (1.0e-6, 9.0e-6),
+            (-250.0, 1300.0),
+        ] {
+            let mut config = dummy_config();
+            config.colorbar = Some(crate::default::default_colorbar_options());
+            let mut chart = Chart::new(config);
+            chart.auto_fit_colorbar_extent(
+                &FitExtent {
+                    min: lo,
+                    max: hi,
+                    min_positive: None,
+                },
+                0.0,
+            );
+            let axis = &chart.config().colorbar.as_ref().unwrap().axis;
+            let majors = crate::tick::major_ticks(axis).count();
+            assert!(
+                (3..=7).contains(&majors),
+                "{lo}..{hi}: {majors} majors at spacing {}",
+                axis.major_spacing
+            );
+        }
     }
 
     #[test]

@@ -150,8 +150,12 @@ impl PathwayNetwork {
                     Color::from_rgb8(178, 24, 43),
                 ],
             };
-            bar.axis.min = -reach;
-            bar.axis.max = reach;
+            crate::chart::apply_colorbar_range(
+                &mut bar.axis,
+                -reach,
+                reach,
+                &crate::config::AxisScale::Linear,
+            );
             chart.config_mut().colorbar = Some(bar);
             chart = chart.with_colorbar_title(&self.color_title);
         }
