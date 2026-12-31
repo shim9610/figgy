@@ -283,7 +283,7 @@ impl Renderer {
         prepared: &'a [PreparedItem],
         chrome: bool,
         steps: &dyn Fn(usize) -> super::composite::DataSteps,
-        cursor: &mut data_render::DrawCursor,
+        cursor: &mut data_render::DrawCursor<'_>,
     ) -> Result<()> {
         let target_size = target.size();
         for item in prepared {

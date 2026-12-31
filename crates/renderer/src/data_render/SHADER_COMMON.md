@@ -4032,3 +4032,38 @@ by the reach.
   (`monotonic_column_stroke`).
 - **Cost.** Per fragment, one pass over the pieces of `2R + 1` slots
   (about 21 at 1.5 px on one-pixel columns); see `ci/shader-compilation.md`.
+
+### 5.42 Lines drawn as one shape (`line_entry.wgsl`, #1028)
+
+Each segment of an ordinary line is its own quad, blended on its own: where
+pieces overlap (every joint, a dense line's neighbours, a line crossing
+itself) the antialiased fringes stack, `1 - (1 - a)^k`, and the stroke
+reads wider and darker than its width and colour. A precise line that is
+translucent, or dense (its segments at least a quarter of the plot's width
+and height in logical pixels together, `line_drawn_as_shape`), is drawn as
+the union of its pieces instead, in two steps inside the panel composite.
+
+- **Coverage pass.** `fs_coverage` (on `vs_main` and `vs_ternary`) writes
+  `stroke_alpha(in) * dash_alpha(in)`, the alpha `fs_main` multiplies the
+  colour by, to channel 0 of an `R16Float` target at the panel's sample
+  count, blended with `max` (`LINE_COVERAGE_BLEND`): each sample keeps the
+  largest coverage any piece gives it. The pipeline is the stroke's own
+  (same vertex stage, lanes and clip), so the samples it covers are the
+  stroke's.
+- **Composite.** `vs_coverage_composite` draws one triangle over the
+  viewport, scissored to the piece of the data area; `fs_coverage_composite_ms`
+  reads the target per sample (`@builtin(sample_index)`, group 2 binding 8)
+  and `fs_coverage_composite_one` at the pixel (binding 9), and both return
+  `style.color_premul * coverage`, blended as the stroke is. The coverage
+  is read at the fragment's own pixel: in a moved pass of the four 1-sample
+  passes the target is that pass's (with its margin), so the composite
+  entries are not wrapped (they take `@builtin(position)` directly, which
+  the wrapper leaves alone) while `fs_coverage` is, like `fs_main`.
+- **Order.** The composite takes the line's place in the draw sequence:
+  the panel's pass ends before it, the coverage pass runs, and the pass
+  resumes (`DrawCursor::in_shape_window`). Split passes (#978) count each
+  window's strokes on their own and split the coverage pass at the same
+  budget.
+- **Fallback.** Styled charts, streamed, colour-mapped, genomic and 3D
+  lines, and a line painted outside a panel composite (a panel the screen
+  draws directly), keep the per-piece blending.

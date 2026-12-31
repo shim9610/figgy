@@ -48,7 +48,7 @@ pub(in crate::renderer) fn draws_mesh_floor(rt: &crate::data_config::DataRenderT
 }
 
 /// The ternary pipelines (`TargetPipelines::ternary`).
-pub(in crate::renderer) const TERNARY_PIPELINES: usize = 5;
+pub(in crate::renderer) const TERNARY_PIPELINES: usize = 6;
 
 /// One of a ternary chart's pipelines (`TargetPipelines::ternary`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,11 +58,14 @@ pub(in crate::renderer) enum TernaryPipeline {
     ScatterMapped = 2,
     Ring = 3,
     RingMapped = 4,
+    /// The stroke's coverage pass of a ternary line drawn as one shape
+    /// (#1028): `vs_ternary` into the coverage target.
+    LineCoverage = 5,
 }
 
 // `TargetPipelines::ternary` is indexed by `kind as usize`: the last
 // discriminant is the last slot (#152).
-const _: () = assert!(TernaryPipeline::RingMapped as usize + 1 == TERNARY_PIPELINES);
+const _: () = assert!(TernaryPipeline::LineCoverage as usize + 1 == TERNARY_PIPELINES);
 
 impl TernaryPipeline {
     pub(in crate::renderer) const ALL: [Self; TERNARY_PIPELINES] = [
@@ -71,10 +74,12 @@ impl TernaryPipeline {
         Self::ScatterMapped,
         Self::Ring,
         Self::RingMapped,
+        Self::LineCoverage,
     ];
 
     pub(super) fn stage(self) -> &'static str {
         match self {
+            Self::LineCoverage => "ternary line coverage",
             Self::Line => "ternary line",
             Self::Scatter => "ternary scatter",
             Self::ScatterMapped => "mapped ternary scatter",
@@ -93,6 +98,7 @@ impl TernaryPipeline {
             Self::ScatterMapped => "figgy scatter ternary mapped pipeline",
             Self::Ring => "figgy picked point ternary ring pipeline",
             Self::RingMapped => "figgy picked point ternary mapped ring pipeline",
+            Self::LineCoverage => "figgy line ternary coverage pipeline",
         }
     }
 }
@@ -121,6 +127,20 @@ pub(super) fn create_ternary_pipeline(
             sample_count,
             ("vs_ternary", "fs_main", label),
             wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+            wgpu::PrimitiveTopology::TriangleStrip,
+            None,
+            lanes,
+        ),
+        TernaryPipeline::LineCoverage => data_render::create_line_pipeline(
+            device,
+            cache,
+            shaders.line(),
+            &[Some(transform_bgl), Some(style_bgl)],
+            data_render::LINE_MAPPED_SLOTS,
+            data_render::LINE_COVERAGE_FORMAT,
+            sample_count,
+            ("vs_ternary", "fs_coverage", label),
+            data_render::LINE_COVERAGE_BLEND,
             wgpu::PrimitiveTopology::TriangleStrip,
             None,
             lanes,
@@ -1169,7 +1189,7 @@ thread_local! {
 }
 
 /// The precise pipelines (`TargetPipelines::precise`, #341).
-pub(in crate::renderer) const PRECISE_PIPELINES: usize = 63;
+pub(in crate::renderer) const PRECISE_PIPELINES: usize = 65;
 
 /// One of a target's precise (unstyled) pipelines (`TargetPipelines::precise`,
 /// #341): the one table that frame preparation, the prewarm and the format
@@ -1282,11 +1302,16 @@ pub(in crate::renderer) enum PrecisePipeline {
     CategoryBarErrors = 61,
     /// The error bars of a range bar series with error columns (#902).
     RangeBarErrors = 62,
+    /// The coverage pass of a line drawn as one shape (#1028): `vs_main`
+    /// into the coverage target through `fs_coverage`.
+    LineCoverage = 63,
+    /// The composite of such a line's colour by its coverage.
+    LineCoverageComposite = 64,
 }
 
 // `TargetPipelines::precise` is indexed by `kind as usize`: the last
 // discriminant is the last slot (#152).
-const _: () = assert!(PrecisePipeline::RangeBarErrors as usize + 1 == PRECISE_PIPELINES);
+const _: () = assert!(PrecisePipeline::LineCoverageComposite as usize + 1 == PRECISE_PIPELINES);
 
 impl PrecisePipeline {
     /// Every kind, in the order the prewarm creates them.
@@ -1354,6 +1379,8 @@ impl PrecisePipeline {
         Self::ValueLabelFlowSelection,
         Self::CategoryBarErrors,
         Self::RangeBarErrors,
+        Self::LineCoverage,
+        Self::LineCoverageComposite,
     ];
 
     /// The prewarm's progress stage for this kind (#299).
@@ -1422,6 +1449,8 @@ impl PrecisePipeline {
             Self::CategoryBarLetter => "letter bars",
             Self::CategoryBarErrors => "category bar error bars",
             Self::RangeBarErrors => "range bar error bars",
+            Self::LineCoverage => "line coverage",
+            Self::LineCoverageComposite => "line coverage composite",
         }
     }
 
@@ -1493,6 +1522,8 @@ impl PrecisePipeline {
             Self::CategoryBarLetter => "figgy letter bar pipeline",
             Self::CategoryBarErrors => "figgy category bar error pipeline",
             Self::RangeBarErrors => "figgy range bar error pipeline",
+            Self::LineCoverage => "figgy line coverage pipeline",
+            Self::LineCoverageComposite => "figgy line coverage composite pipeline",
         }
     }
 
@@ -1589,7 +1620,7 @@ impl PrecisePipeline {
             })
         };
         match self {
-            Self::Line | Self::Area => Some(slots(6, 0)),
+            Self::Line | Self::Area | Self::LineCoverage => Some(slots(6, 0)),
             Self::Scatter | Self::PickRing => Some(slots(2, 1)),
             Self::ScatterMapped | Self::PickRingMapped => Some(slots(5, 1)),
             Self::Errorbar | Self::ErrorbarStem => Some(slots(6, 0)),
@@ -1665,6 +1696,8 @@ impl PrecisePipeline {
             // them (#902).
             Self::CategoryBarErrors => "category_bar_errors",
             Self::RangeBarErrors => "range_bar_errors",
+            Self::LineCoverage => "line_coverage",
+            Self::LineCoverageComposite => "line_coverage_composite",
         }
     }
 
@@ -1946,6 +1979,29 @@ pub(super) fn create_precise_pipeline(
             wgpu::PrimitiveTopology::TriangleStrip,
             None,
             lanes,
+        ),
+        K::LineCoverage => data_render::create_line_pipeline(
+            device,
+            cache,
+            shaders.line(),
+            &[Some(transform_bgl), Some(style_bgl)],
+            data_render::LINE_SLOTS,
+            data_render::LINE_COVERAGE_FORMAT,
+            sample_count,
+            ("vs_main", "fs_coverage", label),
+            data_render::LINE_COVERAGE_BLEND,
+            wgpu::PrimitiveTopology::TriangleStrip,
+            None,
+            lanes,
+        ),
+        K::LineCoverageComposite => data_render::create_line_coverage_composite_pipeline(
+            device,
+            cache,
+            shaders.line(),
+            [transform_bgl, style_bgl],
+            surface_format,
+            sample_count,
+            label,
         ),
         K::LineMapped => data_render::create_line_pipeline(
             device,

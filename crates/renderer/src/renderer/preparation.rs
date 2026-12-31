@@ -83,6 +83,8 @@ impl PreparationFeature {
                     | "errorbar_mapped"
                     | "errorbar_stem"
                     | "monotonic_stroke"
+                    | "line_coverage"
+                    | "line_coverage_composite"
             ),
             Self::Bars => field.starts_with("bar"),
             Self::Fields => {
@@ -962,6 +964,9 @@ impl TargetPipelines {
             axis: source.axis.clone(),
             sample_count: source.sample_count,
             styled: HashMap::new(),
+            coverage_missed: std::sync::atomic::AtomicU8::new(0),
+            #[cfg(test)]
+            line_shapes_off: false,
             precise: std::array::from_fn(|_| None),
             precise_lanes: std::array::from_fn(|_| data_render::LaneVariants::default()),
             ternary_lanes: std::array::from_fn(|_| data_render::LaneVariants::default()),

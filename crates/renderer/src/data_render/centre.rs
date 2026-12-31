@@ -427,7 +427,12 @@ mod tests {
                     // Never drawn in a moved pass: the 3D lighting pass
                     // follows a 3D panel, which keeps the 4x target, and a
                     // radial chart paints through its own pipelines.
-                    let never_moved = name.starts_with("lighting") || name == "radial";
+                    // A line's coverage composite (#1028) reads the
+                    // coverage target at its own pixel, the one its
+                    // coverage pass wrote in the same moved pass.
+                    let never_moved = name.starts_with("lighting")
+                        || name == "radial"
+                        || entry.name.starts_with("fs_coverage_composite");
                     assert!(
                         has_inner || never_moved,
                         "{name}: fragment entry {} is not wrapped",

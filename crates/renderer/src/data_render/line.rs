@@ -391,6 +391,113 @@ pub(crate) fn create_line_pipeline_with(
     .create_with(device, cache, constants)
 }
 
+/// The coverage target a dense or translucent line writes its stroke's
+/// coverage into (#1028): one channel, blended with `max`. A float format,
+/// so the composite multiplies the colour by the coverage `fs_main` would
+/// have, not by an 8-bit rounding of it.
+pub(crate) const LINE_COVERAGE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
+
+/// The coverage pass's blend (#1028): a sample keeps the largest coverage
+/// any piece gives it, the coverage of the union of the pieces.
+pub(crate) const LINE_COVERAGE_BLEND: wgpu::BlendState = {
+    let max = wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Max,
+    };
+    wgpu::BlendState {
+        color: max,
+        alpha: max,
+    }
+};
+
+/// The group 2 the coverage composite reads (#1028): the coverage target,
+/// at binding 8 when multisampled (`line_coverage_ms`), 9 otherwise
+/// (`line_coverage_one`).
+pub(crate) fn create_line_coverage_bind_group_layout(
+    device: &wgpu::Device,
+    multisampled: bool,
+) -> wgpu::BindGroupLayout {
+    crate::gpu_compile::bind_group_layout(
+        device,
+        &wgpu::BindGroupLayoutDescriptor {
+            label: Some("figgy line coverage layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: if multisampled { 8 } else { 9 },
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled,
+                },
+                count: None,
+            }],
+        },
+    )
+}
+
+/// The bind group of [`create_line_coverage_bind_group_layout`] over the
+/// coverage target `view`.
+pub(crate) fn create_line_coverage_bind_group(
+    device: &wgpu::Device,
+    view: &wgpu::TextureView,
+    multisampled: bool,
+) -> wgpu::BindGroup {
+    let layout = create_line_coverage_bind_group_layout(device, multisampled);
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("figgy line coverage"),
+        layout: &layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: if multisampled { 8 } else { 9 },
+            resource: wgpu::BindingResource::TextureView(view),
+        }],
+    })
+}
+
+/// The coverage composite (#1028): one triangle over the viewport that
+/// blends the series' colour (group 1) by the coverage target (group 2)
+/// over the panel, per sample of a multisampled target. Group 0 is the
+/// line layout's transform, which the entries do not read.
+pub(crate) fn create_line_coverage_composite_pipeline(
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    shader: &wgpu::ShaderModule,
+    [transform_bgl, style_bgl]: [&wgpu::BindGroupLayout; 2],
+    target_format: wgpu::TextureFormat,
+    sample_count: u32,
+    label: &str,
+) -> wgpu::RenderPipeline {
+    let multisampled = sample_count > 1;
+    let coverage_bgl = create_line_coverage_bind_group_layout(device, multisampled);
+    let layout = RenderPipelineSpec::layout(
+        device,
+        "figgy line coverage composite layout",
+        &[Some(transform_bgl), Some(style_bgl), Some(&coverage_bgl)],
+    );
+    RenderPipelineSpec {
+        label,
+        layout: &layout,
+        shader,
+        entries: (
+            "vs_coverage_composite",
+            if multisampled {
+                "fs_coverage_composite_ms"
+            } else {
+                "fs_coverage_composite_one"
+            },
+        ),
+        buffers: &[],
+        topology: wgpu::PrimitiveTopology::TriangleList,
+        depth_stencil: None,
+        multisample: multisample_state(sample_count),
+        target: blended_target(
+            target_format,
+            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+        ),
+    }
+    .create_with(device, cache, &[])
+}
+
 /// Bundle of handles for drawing one columnar line series. `pool_buffer` is
 /// passed in separately so it can be shared across series.
 pub struct ColumnLineLayer<'a> {
@@ -440,6 +547,21 @@ pub struct ColumnLineLayer<'a> {
     /// stroke, drawn one instance per envelope slot with the envelope read
     /// from the pool. `None` for every other line.
     pub monotonic: Option<MonotonicStroke>,
+    /// A dense or translucent line drawn as one shape (#1028): a panel
+    /// composite draws its pieces into the coverage target with `max`, then
+    /// blends its colour by that coverage once. `None` draws the pieces
+    /// with `pipeline`, each blended on its own, as every line did before;
+    /// a draw that has no coverage target (a direct paint) does so too.
+    pub coverage: Option<LineCoverage<'a>>,
+}
+
+/// The pipelines a line drawn as one shape takes (#1028): its pieces into
+/// the coverage target (`fs_coverage`, the lane variant of its stroke's
+/// vertex entry) and the composite of its colour by the coverage.
+#[derive(Clone, Copy)]
+pub struct LineCoverage<'a> {
+    pub stroke: &'a wgpu::RenderPipeline,
+    pub composite: &'a wgpu::RenderPipeline,
 }
 
 /// What a monotonic line's column stroke binds (#999): its group 1 (the
@@ -596,12 +718,51 @@ pub(crate) fn draw_line_layer_range(
         pass.draw(0..4, slots);
         return;
     }
+    draw_line_pieces(pass, l, l.pipeline, segments);
+}
+
+/// The coverage pass of a line drawn as one shape (#1028): its segment
+/// instances `segments` through the coverage stroke, into the coverage
+/// target, which keeps each sample's largest coverage.
+pub(crate) fn draw_line_coverage_range(
+    pass: &mut wgpu::RenderPass<'_>,
+    l: &ColumnLineLayer<'_>,
+    coverage: &LineCoverage<'_>,
+    segments: std::ops::Range<u32>,
+) {
+    draw_line_pieces(pass, l, coverage.stroke, segments);
+}
+
+/// The composite of a line drawn as one shape (#1028): the series' colour
+/// blended by the coverage its coverage pass wrote (`coverage_bg`, the
+/// target as group 2), over the viewport within the pass's scissor.
+pub(crate) fn draw_line_coverage_composite(
+    pass: &mut wgpu::RenderPass<'_>,
+    l: &ColumnLineLayer<'_>,
+    coverage: &LineCoverage<'_>,
+    coverage_bg: &wgpu::BindGroup,
+) {
+    pass.set_pipeline(coverage.composite);
+    pass.set_bind_group(0, l.transform_bg, &[]);
+    pass.set_bind_group(1, l.style_bg, &[]);
+    pass.set_bind_group(2, coverage_bg, &[]);
+    pass.draw(0..3, 0..1);
+}
+
+/// A line layer's segment instances `segments`, each a strip of its
+/// pieces, through `pipeline`: its own stroke or its coverage stroke.
+fn draw_line_pieces(
+    pass: &mut wgpu::RenderPass<'_>,
+    l: &ColumnLineLayer<'_>,
+    pipeline: &wgpu::RenderPipeline,
+    segments: std::ops::Range<u32>,
+) {
     let count = line_point_count(l);
     if count < 2 || segments.start >= segments.end {
         return;
     }
     let segments = segments.start..segments.end.min(count - 1);
-    pass.set_pipeline(l.pipeline);
+    pass.set_pipeline(pipeline);
     pass.set_bind_group(0, l.transform_bg, &[]);
     pass.set_bind_group(1, l.style_bg, &[]);
     if let Some(tex) = l.texture_bg {

@@ -135,6 +135,18 @@ pub(in crate::renderer) struct TargetPipelines {
     pub(in crate::renderer) map: Option<crate::map::MapPipelines>,
     pub(in crate::renderer) sample_count: u32,
     pub(in crate::renderer) styled: HashMap<StyleKey, StyleSet>,
+    /// The coverage pipelines of a line drawn as one shape (#1028) a layer
+    /// asked for before they were created: bit 0 the plain stroke's, bit 1
+    /// the ternary stroke's (each with the composite). They are created on
+    /// the first frame that draws such a line, by
+    /// [`Self::ensure_missed_lanes`], and its layers built again, as a
+    /// missed lane variant is.
+    pub(in crate::renderer) coverage_missed: std::sync::atomic::AtomicU8,
+    /// The renderer's own tests only: every line keeps its pieces' own
+    /// blending, so a cached display compares with the direct draw, which
+    /// draws in the host's pass and so has no coverage pass (#1028).
+    #[cfg(test)]
+    pub(in crate::renderer) line_shapes_off: bool,
 }
 
 /// A pipeline kind with its lane variants (#630): what a layer builder
@@ -470,6 +482,36 @@ impl TargetPipelines {
                 .iter()
                 .any(data_render::LaneVariants::has_missed)
             || self.styled.values().any(StyleSet::has_missed_lanes)
+            || self
+                .coverage_missed
+                .load(std::sync::atomic::Ordering::Relaxed)
+                != 0
+    }
+
+    /// The coverage stroke (the ternary one for a ternary stroke) and the
+    /// composite of a line drawn as one shape (#1028), or `None` with the
+    /// miss recorded when they are not created yet.
+    pub(in crate::renderer) fn line_coverage(
+        &self,
+        ternary: bool,
+    ) -> Option<(LaneRef<'_>, &wgpu::RenderPipeline)> {
+        #[cfg(test)]
+        if self.line_shapes_off {
+            return None;
+        }
+        let stroke = if ternary {
+            self.ternary_lanes(TernaryPipeline::LineCoverage)
+        } else {
+            self.precise_lanes(PrecisePipeline::LineCoverage)
+        };
+        let found = stroke.zip(self.precise(PrecisePipeline::LineCoverageComposite));
+        if found.is_none() {
+            self.coverage_missed.fetch_or(
+                if ternary { 2 } else { 1 },
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
+        found
     }
 
     /// The lane variants created, every kind and style set together.
@@ -574,6 +616,23 @@ impl TargetPipelines {
                     lanes,
                 );
                 self.view3d_lanes[kind as usize].insert(lanes, pipeline);
+                created = true;
+            }
+        }
+        let coverage = std::mem::take(self.coverage_missed.get_mut());
+        if coverage != 0 {
+            let plain = coverage & 1 != 0;
+            for (kind, wanted) in [
+                (PrecisePipeline::LineCoverage, plain),
+                (PrecisePipeline::LineCoverageComposite, true),
+            ] {
+                if wanted && self.precise[kind as usize].is_none() {
+                    self.ensure_precise(kind, layouts);
+                    created |= self.precise[kind as usize].is_some();
+                }
+            }
+            if coverage & 2 != 0 && self.ternary[TernaryPipeline::LineCoverage as usize].is_none() {
+                self.ensure_ternary(TernaryPipeline::LineCoverage, layouts);
                 created = true;
             }
         }

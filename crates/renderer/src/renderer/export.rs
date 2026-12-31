@@ -2153,7 +2153,10 @@ impl Renderer {
     /// colour and depth-stencil targets in the export's format and sample
     /// count, the surfaces drawn into them with the depth test, blitted in
     /// the data slot as the screen blits its resident composite. Transient:
-    /// charged for the export and dropped with it. Flat panels draw
+    /// charged for the export and dropped with it. A flat panel with a
+    /// line drawn as one shape (#1028) takes the same path, without the
+    /// depth-stencil attachment unless it needs one, so its coverage passes
+    /// run between its draws as on the screen. Other flat panels draw
     /// directly, as before.
     fn attach_export_composites(
         &self,
@@ -2170,7 +2173,21 @@ impl Renderer {
             let (w, h) = (panel.width, panel.height);
             let needs_attachment = input.chart_config.view_3d().is_some()
                 || super::prepare::panel_stencil(input.chart_config, input.series);
-            if !needs_attachment || item.series.is_empty() || w == 0 || h == 0 || w > max || h > max
+            // A flat panel with a line drawn as one shape (#1028) draws its
+            // composite too, as the screen's resident display does, with
+            // no depth-stencil attachment unless it needs one.
+            let shapes = item.series.iter().any(|series| {
+                series
+                    .line
+                    .as_ref()
+                    .is_some_and(|line| line.coverage.is_some())
+            });
+            if !(needs_attachment || shapes)
+                || item.series.is_empty()
+                || w == 0
+                || h == 0
+                || w > max
+                || h > max
             {
                 continue;
             }
@@ -2219,18 +2236,22 @@ impl Renderer {
                     )
                 }),
             );
-            let depth = super::prepare::create_composite_depth(
-                &self.device,
-                &self.gpu_ledger,
-                (w, h),
-                sample_count,
-                lighting.is_some(),
-            );
+            let depth = needs_attachment.then(|| {
+                super::prepare::create_composite_depth(
+                    &self.device,
+                    &self.gpu_ledger,
+                    (w, h),
+                    sample_count,
+                    lighting.is_some(),
+                )
+            });
             let view = texture.create_view(&Default::default());
             let msaa_view = msaa
                 .as_ref()
                 .map(|texture| texture.create_view(&Default::default()));
-            let depth_view = depth.create_view(&Default::default());
+            let depth_view = depth
+                .as_ref()
+                .map(|depth| depth.create_view(&Default::default()));
             let series_list: Vec<_> = item.series.iter().map(PreparedSeries::layers).collect();
             let own = item.own_piece_layers();
             let encoder = encoder.get_or_insert_with(|| {
@@ -2244,11 +2265,16 @@ impl Renderer {
                 super::prepare::PanelCompositeTargets {
                     color: msaa_view.as_ref().unwrap_or(&view),
                     resolve: msaa_view.as_ref().map(|_| &view),
-                    depth: Some(&depth_view),
+                    depth: depth_view.as_ref(),
                     depth_carried: None,
                     post: lighting.is_some(),
                     clip: None,
                     pass: None,
+                    coverage: Some(super::prepare::LineCoverageTargets {
+                        device: &self.device,
+                        ledger: &self.gpu_ledger,
+                        sample_count,
+                    }),
                 },
                 (w, h),
                 &item
@@ -2271,14 +2297,14 @@ impl Renderer {
                     msaa_view.is_some(),
                 ),
             );
-            if let Some((pipeline, params)) = &lighting {
+            if let (Some((pipeline, params)), Some(depth)) = (&lighting, &depth) {
                 pipeline.record(
                     &self.device,
                     &self.gpu_ledger,
                     encoder,
                     msaa_view.as_ref().unwrap_or(&view),
                     msaa_view.as_ref().map(|_| &view),
-                    &depth,
+                    depth,
                     params,
                     super::prepare::lighting_scissor(
                         Rect {

@@ -77,6 +77,67 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     return line_fragment(in);
 }
 
+// ───────────── stroke coverage (#1028) ─────────────
+// A dense or translucent line is drawn as one shape: its pieces first write
+// their coverage into a coverage target with blend max (`fs_coverage`, the
+// precise stroke's own coverage, as `fs_main` multiplies its colour by), so
+// where pieces overlap a sample keeps the largest coverage instead of
+// blending each piece's fringe over the others. One composite then blends
+// the series' colour by that coverage over the panel
+// (`fs_coverage_composite_ms` per sample of a multisampled panel,
+// `fs_coverage_composite_one` on a one-sample one). Where one piece covers
+// a sample, the result is the stroke's colour times its coverage, as
+// `fs_main` draws it.
+@fragment
+fn fs_coverage(in: VsOut) -> @location(0) vec4<f32> {
+    if (!polar_fragment_visible(in.polar_px, in.polar_limits, in.polar_sector)) {
+        discard;
+    }
+    let alpha = stroke_alpha(in) * dash_alpha(in);
+    if alpha <= 0.0 {
+        discard;
+    }
+    return vec4<f32>(alpha, 0.0, 0.0, alpha);
+}
+
+@group(2) @binding(8) var line_coverage_ms: texture_multisampled_2d<f32>;
+@group(2) @binding(9) var line_coverage_one: texture_2d<f32>;
+
+/// One triangle over the whole viewport; the pass's scissor bounds it.
+@vertex
+fn vs_coverage_composite(@builtin(vertex_index) vid: u32) -> @builtin(position) vec4<f32> {
+    let x = f32((vid << 1u) & 2u) * 2.0 - 1.0;
+    let y = f32(vid & 2u) * 2.0 - 1.0;
+    return vec4<f32>(x, y, 0.0, 1.0);
+}
+
+/// The coverage target's texel under fragment position `pos`. The
+/// composite entries take the position itself, not a varying struct, so the
+/// four moved passes' wrapper (`data_render/centre.rs`) leaves them as they
+/// are: the position is the pass texture's own pixel, where the coverage
+/// pass of the same pass wrote it.
+fn line_coverage_texel(pos: vec4<f32>) -> vec2<i32> {
+    return vec2<i32>(pos.xy);
+}
+
+@fragment
+fn fs_coverage_composite_ms(@builtin(position) pos: vec4<f32>, @builtin(sample_index) sample_id: u32) -> @location(0) vec4<f32> {
+    let coverage = textureLoad(line_coverage_ms, line_coverage_texel(pos), i32(sample_id)).r;
+    if coverage <= 0.0 {
+        discard;
+    }
+    return style.color_premul * coverage;
+}
+
+@fragment
+fn fs_coverage_composite_one(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let coverage = textureLoad(line_coverage_one, line_coverage_texel(pos), 0).r;
+    if coverage <= 0.0 {
+        discard;
+    }
+    return style.color_premul * coverage;
+}
+
 /// A 3D chart's line in the panel composite (#564): `fs_main` faded by the
 /// depth cue. The live highlight keeps `fs_main`.
 @fragment
