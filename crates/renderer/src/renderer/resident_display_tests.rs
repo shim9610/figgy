@@ -3496,7 +3496,7 @@ fn coverage_strokes_are_created_for_the_channels_a_panel_fills() {
 
 /// A vector export that writes its data as marks never draws its lines, so
 /// it creates no coverage pipeline (#1028): a chart of one translucent line,
-/// exported as SVG and PDF with marks on a fresh renderer, leaves the export
+/// prepared for and exported as SVG and PDF with marks on a fresh renderer, leaves the export
 /// set without the coverage stroke and composite, and writes the same files
 /// as a renderer that draws its lines as pieces. A PNG export then creates
 /// them.
@@ -3531,6 +3531,12 @@ fn a_marks_export_creates_no_coverage_pipeline() {
                 ],
             )
             .unwrap();
+        // Preparing a marks export compiles no coverage either.
+        assert!(
+            r.begin_prepare_export(ExportSource::Registered(id), marks)
+                .unwrap()
+                .is_none()
+        );
         let svg = r
             .export_svg_blocking(ExportSource::Registered(id), marks)
             .unwrap();

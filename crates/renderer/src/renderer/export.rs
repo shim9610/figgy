@@ -898,9 +898,17 @@ impl Renderer {
                 return Ok(Some(readiness));
             }
         }
+        // Options asking for marks are a vector export's, which draws no
+        // line coverage (#1028).
         let prepare = |renderer: &mut Self| {
             renderer
-                .prepare_export_frame(chart, series, options.scale, options.scope)
+                .prepare_export_frame_with(
+                    chart,
+                    series,
+                    options.scale,
+                    options.scope,
+                    options.vector_data == VectorData::Marks,
+                )
                 .map(drop)
         };
         #[cfg(target_arch = "wasm32")]
