@@ -259,7 +259,8 @@ pub const BAR_VERTICES_PER_INSTANCE: u32 = 30;
 /// Must match `vs_bar_selection` in `bar_columnar.wgsl`.
 pub const BAR_SELECTION_VERTICES: u32 = 24;
 
-/// A histogram bar pipeline from `(vertex entry, label)` into `fs_main`.
+/// A histogram bar pipeline from `(vertex entry, label)` into `fs_main`,
+/// or for the selected bin's outline into `fs_bar_selection` (#1040).
 /// Slots (all per-instance): 0 = edge_lo, 1 = edge_hi, 2 = value. The
 /// caller binds the edge column twice, the second time shifted by one
 /// logical value, and picks which pool column is edges vs values from the
@@ -314,7 +315,16 @@ pub(crate) fn create_bar_pipeline(
         label,
         layout: &layout,
         shader,
-        entries: (vertex_entry, "fs_main"),
+        // The picked bin's outline draws at full opacity over a dimmed
+        // series' bars (#1040): `fs_bar_selection` never fades.
+        entries: (
+            vertex_entry,
+            if vertex_entry.starts_with("vs_bar_selection") {
+                "fs_bar_selection"
+            } else {
+                "fs_main"
+            },
+        ),
         buffers: &buffers,
         topology: wgpu::PrimitiveTopology::TriangleList,
         depth_stencil: None,
@@ -348,7 +358,7 @@ pub(crate) fn create_bar_highlight_pipeline(
         label,
         layout: &layout,
         shader,
-        entries: (vertex_entry, "fs_main"),
+        entries: (vertex_entry, "fs_bar_selection"),
         buffers: &[],
         topology: wgpu::PrimitiveTopology::TriangleList,
         depth_stencil: None,

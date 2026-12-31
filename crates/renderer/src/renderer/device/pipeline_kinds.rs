@@ -1995,7 +1995,17 @@ pub(super) fn create_precise_pipeline(
                 0,
                 surface_format,
                 sample_count,
-                (vs, "fs_parallel", label),
+                // The picked row draws at full opacity over a dimmed
+                // series (#1040).
+                (
+                    vs,
+                    if kind == K::LineParallel {
+                        "fs_parallel"
+                    } else {
+                        "fs_parallel_lit"
+                    },
+                    label,
+                ),
                 premultiplied,
                 wgpu::PrimitiveTopology::TriangleStrip,
                 None,
@@ -2018,7 +2028,7 @@ pub(super) fn create_precise_pipeline(
                 ),
                 K::TreeSelection => (
                     "vs_tree_selected",
-                    "fs_tree",
+                    "fs_tree_lit",
                     wgpu::PrimitiveTopology::TriangleStrip,
                 ),
                 K::TreeDot => (

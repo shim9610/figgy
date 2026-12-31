@@ -37,6 +37,14 @@ impl PrepareContext<'_> {
                 kind: crate::RuleKind::StreamedHighlightRows,
             });
         }
+        // Nor to a draw order (rule 8, #1040): it names rows anywhere in
+        // the series, which only the resident pool holds.
+        if series.draw_order.is_some() {
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: series.series_id.clone(),
+                kind: crate::RuleKind::StreamedDrawOrder,
+            });
+        }
         // Nor to series drawn beside their data (rule 8, #903).
         if series.has_pixel_offset() {
             return Err(FiggyError::InvalidSeriesConfig {

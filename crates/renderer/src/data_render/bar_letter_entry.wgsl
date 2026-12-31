@@ -40,5 +40,5 @@ fn fs_category_bar_letter(in: CategoryVsOut) -> @location(0) vec4<f32> {
     if (cover <= 0.0 || in.fill.a <= 0.0) {
         discard;
     }
-    return in.fill * cover;
+    return faded(in.fill * cover);
 }

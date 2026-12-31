@@ -903,6 +903,7 @@ impl Config {
                 x_segment_column: None,
                 y_segment_column: None,
                 highlight_rows: None,
+                draw_order: None,
                 pixel_offset: [0.0, 0.0],
                 render_type: DataRenderType::CategoryBars(CategoryBarSeries {
                     letter: None,
@@ -1387,6 +1388,7 @@ impl Config {
                 x_segment_column: None,
                 y_segment_column: None,
                 highlight_rows: None,
+                draw_order: None,
                 pixel_offset: [0.0, 0.0],
                 render_type: DataRenderType::BoxPlot(BoxSeries {
                     color: s.color,
@@ -1668,6 +1670,7 @@ impl Config {
                 x_segment_column: None,
                 y_segment_column: None,
                 highlight_rows: None,
+                draw_order: None,
                 pixel_offset: [0.0, 0.0],
                 render_type: DataRenderType::Radar(RadarPolygonSeries {
                     color: s.color,

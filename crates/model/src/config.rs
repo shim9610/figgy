@@ -1510,6 +1510,8 @@ impl Config {
                 outline_width_px,
                 point_radius_extra_px,
                 contour_width_extra_px,
+                // An opacity, not a length.
+                rows_look: _,
             } = picked_data;
             *outline_width_px *= s;
             *point_radius_extra_px *= s;

@@ -27,17 +27,17 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> FieldOut {
 fn fs_main(in: FieldOut) -> @location(0) vec4<f32> {
     let lookup = field_lookup(field_fragment_center_t(in.axis_t), LATTICE_QUADS);
     if (!lookup.hit) {
-        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+        return faded(vec4<f32>(0.0, 0.0, 0.0, 0.0));
     }
     let s = field_cell_sample(lookup.t);
     if (!s.hit) {
-        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+        return faded(vec4<f32>(0.0, 0.0, 0.0, 0.0));
     }
     // An image (#139): its three channels are its colour.
     if (field_flag(FIELD_RGB)) {
-        return field_image_color(s.c, s.r, s.fc, s.fr);
+        return faded(field_image_color(s.c, s.r, s.fc, s.fr));
     }
-    return field_fill_color(s.z00, s.z10, s.z01, s.z11, s.fc, s.fr, style.color_premul);
+    return faded(field_fill_color(s.z00, s.z10, s.z01, s.z11, s.fc, s.fr, style.color_premul));
 }
 
 /// `fs_main` for a heat map with a cell style (#827): its own pipeline
@@ -47,14 +47,14 @@ fn fs_main(in: FieldOut) -> @location(0) vec4<f32> {
 fn fs_field_cell_style(in: FieldOut) -> @location(0) vec4<f32> {
     let lookup = field_lookup(field_fragment_center_t(in.axis_t), LATTICE_QUADS);
     if (!lookup.hit) {
-        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+        return faded(vec4<f32>(0.0, 0.0, 0.0, 0.0));
     }
     let s = field_cell_sample(lookup.t);
     if (!s.hit) {
-        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+        return faded(vec4<f32>(0.0, 0.0, 0.0, 0.0));
     }
     let fill = field_fill_color(s.z00, s.z10, s.z01, s.z11, s.fc, s.fr, style.color_premul);
-    return field_cell_style(lookup.t, field_cell_box(lookup.t), fill);
+    return faded(field_cell_style(lookup.t, field_cell_box(lookup.t), fill));
 }
 
 /// The rectangular cell at axis `t` for the cell style (#827): its index
@@ -223,7 +223,7 @@ fn fs_floor_contour(in: FieldOut) -> @location(0) vec4<f32> {
     floor_contour_on_screen = true;
     floor_dt_dx = dpdx(in.axis_t);
     floor_dt_dy = dpdy(in.axis_t);
-    return contour_color(in);
+    return faded(contour_color(in));
 }
 
 /// The floor contours' ID pick: the series (`view3d.flags.w`, its pick
@@ -246,7 +246,7 @@ fn fs_floor_contour_pick(in: FieldOut) -> @location(0) vec4<u32> {
 
 @fragment
 fn fs_contour(in: FieldOut) -> @location(0) vec4<f32> {
-    return contour_color(in);
+    return faded(contour_color(in));
 }
 
 @fragment
@@ -255,9 +255,9 @@ fn fs_contour_labelled(in: FieldOut) -> @location(0) vec4<f32> {
     // The anchor scan is paid only on pixels where a contour actually has
     // coverage, not across the field's whole rectangle.
     if (color.a > 0.0 && contour_label_gap_contains(in.axis_t)) {
-        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+        return faded(vec4<f32>(0.0, 0.0, 0.0, 0.0));
     }
-    return color;
+    return faded(color);
 }
 
 // A field series picks in two dispatches of one pass, this entry and then

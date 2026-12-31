@@ -15,6 +15,13 @@ fn vs_envelope_mapped_bars(in: VsIn, @builtin(instance_index) inst: u32) -> VsOu
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    return faded(in.color_premul);
+}
+
+/// `fs_main` at full opacity, for the picked and highlighted bins, which a
+/// dimmed series (#1040) draws over its faded bars.
+@fragment
+fn fs_bar_selection(in: VsOut) -> @location(0) vec4<f32> {
     return in.color_premul;
 }
 

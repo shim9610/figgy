@@ -190,6 +190,30 @@ impl Config {
     /// the annotations, the line offset layout, the overlay expansion, and
     /// each subplot held to the same rules with its links applied.
     pub fn validate_chart(&self) -> Result<(), ConfigError> {
+        // The dimmed selection look draws the rest of a series at an
+        // opacity (#1040).
+        if let Some(opacity) = self
+            .picked_data
+            .as_ref()
+            .and_then(|picked| picked.rows_look.dim_opacity())
+            && !(opacity.is_finite() && (0.0..=1.0).contains(&opacity))
+        {
+            return Err(ConfigError::chart(
+                "picked_data",
+                crate::RuleKind::RowsLookOpacity,
+            ));
+        }
+        if self
+            .picked_data
+            .as_ref()
+            .is_some_and(|picked| !picked.rows_look.is_ring())
+            && !self.draw_style.is_precise()
+        {
+            return Err(ConfigError::chart(
+                "picked_data",
+                crate::RuleKind::RowsLookDrawStyle,
+            ));
+        }
         // Without the `three_d` feature the renderer draws no 3D chart, so
         // it refuses one by name (#620).
         if cfg!(not(feature = "three_d"))
@@ -549,6 +573,36 @@ impl Config {
                     field: "highlight_rows",
                     kind: crate::RuleKind::HighlightRowsNotDrawn,
                 });
+            }
+            // A draw order orders an xy or ternary series' markers on a flat,
+            // polar, ternary or genomic chart, drawn precisely (#1040). A 3D
+            // chart decides what is in front by depth, and a stylized draw
+            // seeds its artwork by instance.
+            if item.draw_order.is_some() {
+                let draws_markers = match &item.render_type {
+                    crate::DataRenderType::Xy(xy) => xy.scatter.is_some(),
+                    crate::DataRenderType::Ternary(ternary) => ternary.scatter.is_some(),
+                    _ => false,
+                };
+                let kind = if !draws_markers
+                    || matches!(
+                        self.coordinates,
+                        crate::coordinates::Coordinates::View3d(_)
+                            | crate::coordinates::Coordinates::Parallel(_)
+                    ) {
+                    Some(crate::RuleKind::DrawOrderNotDrawn)
+                } else if !self.draw_style.is_precise() {
+                    Some(crate::RuleKind::DrawOrderDrawStyle)
+                } else {
+                    None
+                };
+                if let Some(kind) = kind {
+                    return Err(ConfigError {
+                        series_id: Some(item.series_id.clone()),
+                        field: "draw_order",
+                        kind,
+                    });
+                }
             }
             // A build without the `bar` feature draws no histogram, category
             // bar, box plot, violin, range bar or range link, so it refuses
@@ -1003,6 +1057,7 @@ mod tests {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            draw_order: None,
             pixel_offset: [0.0, 0.0],
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
                 scatter: Some(DataScatterStyleConfig {

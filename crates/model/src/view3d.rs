@@ -1130,6 +1130,7 @@ mod tests {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            draw_order: None,
             pixel_offset: [0.0, 0.0],
             render_type: DataRenderType::Field(crate::data_config::FieldSeries {
                 matrix: matrix(3),
@@ -1310,6 +1311,7 @@ mod tests {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            draw_order: None,
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
                 scatter: None,
                 line: Some(crate::defaults::data_line_style_config()),
@@ -1451,6 +1453,7 @@ mod tests {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            draw_order: None,
             render_type: DataRenderType::Vector(VectorSeries {
                 components: crate::data_config::VectorComponents::Points {
                     u: "u".into(),

@@ -38,7 +38,7 @@ fn fs_ribbon(in: RibbonVsOut) -> @location(0) vec4<f32> {
         if (cover <= 0.0 || !dash_pattern_on(in.edge.y, style.dash, style.dash_len)) {
             discard;
         }
-        return in.color * cover;
+        return faded(in.color * cover);
     }
     let cover = ribbon_band_coverage(in.edge);
     if (cover <= 0.0) {
@@ -46,7 +46,7 @@ fn fs_ribbon(in: RibbonVsOut) -> @location(0) vec4<f32> {
     }
     let ow = ribbon_outline_width();
     let inner = ribbon_band_coverage(in.edge - vec2<f32>(ow));
-    return in.color * inner + ribbon_outline() * (cover - inner);
+    return faded(in.color * inner + ribbon_outline() * (cover - inner));
 }
 
 // ───── Selection ─────

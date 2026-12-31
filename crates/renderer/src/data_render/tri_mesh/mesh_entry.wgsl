@@ -91,7 +91,7 @@ fn mesh_fragment_value(in: MeshOut) -> FieldFillValue {
 
 @fragment
 fn fs_tri(in: MeshOut) -> @location(0) vec4<f32> {
-    return field_value_color(mesh_fragment_value(in), style.color_premul);
+    return faded(field_value_color(mesh_fragment_value(in), style.color_premul));
 }
 
 /// The contour strokes over a triangle: the level set of its linear
@@ -145,7 +145,7 @@ fn mesh_contour_paint(in: MeshOut) -> ContourPaint {
 
 @fragment
 fn fs_tri_contour(in: MeshOut) -> @location(0) vec4<f32> {
-    return mesh_contour_paint(in).color;
+    return faded(mesh_contour_paint(in).color);
 }
 
 // ───── Typed data pick (compute entry) ──────────────────────────────────────

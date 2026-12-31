@@ -86,6 +86,8 @@ struct Transform {
     // Markers drawn whole past the plot edge (#895), as the draw's
     // `Transform`: a marker whose centre lies outside is not picked.
     marker_window: vec4<f32>,
+    // The draw's fade (#1040); a pick does not read it.
+    fade: vec4<f32>,
 };
 
 struct PickQueryParams {

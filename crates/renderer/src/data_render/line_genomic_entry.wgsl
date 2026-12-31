@@ -53,7 +53,7 @@ fn vs_line_genomic_y(in: VsIn, arc: VsArc, seg: VsGenomicSegment, @builtin(verte
 
 @fragment
 fn fs_line_genomic(in: VsOut) -> @location(0) vec4<f32> {
-    return line_fragment(in);
+    return faded(line_fragment(in));
 }
 
 @vertex
@@ -68,5 +68,5 @@ fn vs_area_genomic_y(in: VsIn, base: VsAreaBase, seg: VsGenomicSegment, @builtin
 
 @fragment
 fn fs_area_genomic(in: AreaOut) -> @location(0) vec4<f32> {
-    return area_fragment(in);
+    return faded(area_fragment(in));
 }

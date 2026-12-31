@@ -115,6 +115,23 @@ pub struct SeriesConfig {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub highlight_rows: Option<ColumnId>,
+    /// The order the series' markers are drawn in (#1040): a row set
+    /// column (`Renderer::upsert_row_set`), whose value `i` is the row
+    /// drawn `i`-th, so later rows lie on top. A host sorts the rows by a
+    /// value to put high values on top, shuffles them so no category
+    /// covers another, or lists a category last. A row listed twice is
+    /// drawn twice; a row the set does not list is not drawn; rows past
+    /// the series' length draw nothing. The line, fill, error bars and
+    /// stems keep the row order. The pick keeps its nearest-datum rule;
+    /// an exact tie goes to the row drawn later. Only the markers of an xy
+    /// series (`DataRenderType::Xy` with markers) on a flat panel take an
+    /// order: a 3D panel draws by depth. Several series may name one set.
+    /// `None` (omitted from JSON) draws the rows in order.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub draw_order: Option<ColumnId>,
     /// Where the series is drawn beside its data (#903), in logical pixels:
     /// x to the right and y down, as every other logical-pixel offset of a
     /// document. Its markers, line and fill, error bars, stems and picked
@@ -162,6 +179,7 @@ impl SeriesConfig {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            draw_order: None,
             pixel_offset: [0.0, 0.0],
         }
     }
@@ -217,6 +235,12 @@ impl SeriesConfig {
     /// Sets [`Self::highlight_rows`], for chained construction.
     pub fn with_highlight_rows(mut self, row_set: Option<ColumnId>) -> Self {
         self.highlight_rows = row_set;
+        self
+    }
+
+    /// Sets [`Self::draw_order`], for chained construction.
+    pub fn with_draw_order(mut self, row_set: Option<ColumnId>) -> Self {
+        self.draw_order = row_set;
         self
     }
 

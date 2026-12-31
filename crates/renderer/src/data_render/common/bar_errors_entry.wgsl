@@ -40,7 +40,7 @@ fn vs_range_bar_errors(@builtin(vertex_index) vi: u32, @builtin(instance_index) 
 
 @fragment
 fn fs_bar_errors(in: BarErrorOut) -> @location(0) vec4<f32> {
-    return in.color;
+    return faded(in.color);
 }
 
 // ───── Pick ─────

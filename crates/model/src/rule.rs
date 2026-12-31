@@ -785,6 +785,11 @@ rule_kinds! {
         RowSetOrder => "the row set source must write every row once, in row order",
         StreamedHighlightRows => "highlighted rows (highlight_rows) require GPU-resident columns; streamed sources are not supported",
         HighlightRowsNotDrawn => "energy levels and Feynman diagrams draw no highlighted rows (highlight_rows): they are drawn from the configuration, and a row set lives in the GPU column pool",
+        RowsLookOpacity => "the dimmed selection look's opacity (picked_data.rows_look) is finite and in 0..=1",
+        RowsLookDrawStyle => "the dimmed selection look (picked_data.rows_look) is drawn in the Precise style only",
+        StreamedDrawOrder => "a draw order (draw_order) requires GPU-resident columns; streamed sources are not supported",
+        DrawOrderNotDrawn => "a draw order (draw_order) orders the markers of an xy or ternary series on a flat, polar, ternary or genomic chart: the series draws markers and the chart is not 3D or parallel",
+        DrawOrderDrawStyle => "a draw order (draw_order) is drawn in the Precise style only",
         TreeEmpty => "a tree column needs at least one node",
         TreeParentsOrder => "the tree parent source must write every parent once, in row order",
         TreeFirstNotRoot => "a tree column's first row is a root (parent u32::MAX)",
@@ -957,6 +962,9 @@ rule_kinds! {
         /// `highlight_rows` names a column that is not a row set column
         /// (#651).
         NotRowSet { column: String },
+        /// `draw_order` names a column that is not a row set column
+        /// (#1040).
+        DrawOrderNotRowSet { column: String },
         /// A tree parent is not an integer in `0..=u32::MAX` (#646).
         TreeParentIndex { row: u64 },
         /// A tree row names a parent that is not on the current root path:
@@ -1307,6 +1315,10 @@ impl RuleKind {
             Self::NotRowSet { column } => write!(
                 f,
                 "highlight_rows names {column:?}, which is not a row set column (Renderer::upsert_row_set)"
+            ),
+            Self::DrawOrderNotRowSet { column } => write!(
+                f,
+                "draw_order names {column:?}, which is not a row set column (Renderer::upsert_row_set)"
             ),
             Self::NotBoxPlotRecord { id } => write!(
                 f,
@@ -3952,6 +3964,26 @@ mod tests {
                 "energy levels and Feynman diagrams draw no highlighted rows (highlight_rows): they are drawn from the configuration, and a row set lives in the GPU column pool",
             ),
             (
+                RuleKind::RowsLookOpacity,
+                "the dimmed selection look's opacity (picked_data.rows_look) is finite and in 0..=1",
+            ),
+            (
+                RuleKind::RowsLookDrawStyle,
+                "the dimmed selection look (picked_data.rows_look) is drawn in the Precise style only",
+            ),
+            (
+                RuleKind::StreamedDrawOrder,
+                "a draw order (draw_order) requires GPU-resident columns; streamed sources are not supported",
+            ),
+            (
+                RuleKind::DrawOrderNotDrawn,
+                "a draw order (draw_order) orders the markers of an xy or ternary series on a flat, polar, ternary or genomic chart: the series draws markers and the chart is not 3D or parallel",
+            ),
+            (
+                RuleKind::DrawOrderDrawStyle,
+                "a draw order (draw_order) is drawn in the Precise style only",
+            ),
+            (
                 RuleKind::StreamedRangeBars,
                 "range bar series require GPU-resident columns; streamed sources are not supported",
             ),
@@ -4508,6 +4540,12 @@ mod tests {
                     column: "rows_v".into(),
                 },
                 "highlight_rows names \"rows_v\", which is not a row set column (Renderer::upsert_row_set)",
+            ),
+            (
+                RuleKind::DrawOrderNotRowSet {
+                    column: "order_v".into(),
+                },
+                "draw_order names \"order_v\", which is not a row set column (Renderer::upsert_row_set)",
             ),
             (
                 RuleKind::NotBoxPlotRecord { id: "id_v".into() },

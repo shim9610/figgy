@@ -2358,6 +2358,7 @@ pub(crate) mod tests {
                     break_info,
                     scale_prob,
                     marker_window,
+                    fade,
                 }
             )
             .with(module, wgsl)

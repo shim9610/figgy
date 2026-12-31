@@ -31,6 +31,26 @@ pub(crate) fn selection_look(
     }
 }
 
+/// The opacity a series' bodies are drawn at under the dimmed selection
+/// look (#1040, `RowsLook::Dim`): `Some` when the chart's selection look
+/// dims and is shown, and the series highlights a row set
+/// (`SeriesConfig::highlight_rows`) that holds at least one row. An empty,
+/// missing or other-kind set dims nothing (a missing one fails where the
+/// highlight layer reads it).
+pub(in crate::renderer) fn series_dim_opacity(
+    pool: &ColumnPool,
+    chart_config: &Config,
+    cfg: &SeriesConfig,
+) -> Option<f32> {
+    let look = chart_config.picked_data.as_ref()?;
+    let opacity = look.rows_look.dim_opacity()?;
+    if !look.visible {
+        return None;
+    }
+    let rows = pool.row_set(cfg.highlight_rows.as_deref()?)?.rows()?;
+    (rows.len_values > 0).then_some(opacity)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SelectionRefFilter {
     All,

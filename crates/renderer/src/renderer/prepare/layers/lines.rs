@@ -310,7 +310,6 @@ impl PrepareContext<'_> {
         mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
     ) -> Result<Option<data_render::ternary_region::ColumnTernaryRegionLayer<'a>>> {
         let SeriesInputs {
-            view,
             chart_config,
             pipelines,
             column_buffer,
@@ -366,7 +365,7 @@ impl PrepareContext<'_> {
                 Some(data_render::ternary_region::ColumnTernaryRegionLayer {
                     stencil: pipeline(data_render::ternary_region::TernaryRegionPass::Stencil)?,
                     cover: pipeline(data_render::ternary_region::TernaryRegionPass::Cover)?,
-                    transform_bg: &view.transform_bg,
+                    transform_bg: s.group0(false)?,
                     region_bg,
                     count: params.count,
                     charge: std::borrow::Cow::Owned(charge),

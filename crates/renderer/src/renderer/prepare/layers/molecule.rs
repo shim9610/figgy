@@ -37,7 +37,7 @@ impl PrepareContext<'_> {
         let atoms = scratch.atoms;
         let layer = ColumnMoleculeLayer {
             pipeline: pipeline(MoleculePass::Draw)?,
-            transform_bg: s.view.transform_bg.clone(),
+            transform_bg: s.group0(false)?.clone(),
             style_bg: scratch.style_bg.clone(),
             data_bg: scratch.data_bg.clone(),
             charge: Arc::clone(&scratch.charge),

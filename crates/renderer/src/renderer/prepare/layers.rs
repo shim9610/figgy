@@ -339,6 +339,9 @@ impl PrepareContext<'_> {
         let mut out = Vec::with_capacity(series_specs.len());
         for (idx, series) in series_specs.iter().enumerate() {
             let cfg = series.config;
+            // The series' own transform when it is moved (#903) or dimmed
+            // (#1040).
+            let shift = series_transforms.get(idx).and_then(Option::as_deref);
             let rt = &cfg.render_type;
             let constellation_only = matches!(styled, Some(StyleSet::Constellation(_)));
             let primitives = effective_series_primitives(&chart_config.draw_style, rt);
@@ -367,7 +370,7 @@ impl PrepareContext<'_> {
             if let Some(tree) = tree_series(rt) {
                 let layer = if primitives.tree && phase.is_none() {
                     self.tree_layer(
-                        view,
+                        series_group0(view, chart_config, shift, false)?,
                         chart_config,
                         pipelines,
                         column_buffer,
@@ -412,6 +415,7 @@ impl PrepareContext<'_> {
                 }
                 out.push(self.polygon_layers(
                     view,
+                    series_group0(view, chart_config, shift, false)?,
                     chart_config,
                     series,
                     pipelines,
@@ -507,7 +511,7 @@ impl PrepareContext<'_> {
                 x_h,
                 y_h,
                 z_3d,
-                shift: series_transforms.get(idx).and_then(Option::as_deref),
+                shift,
             };
             let FieldLayers {
                 field,

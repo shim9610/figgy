@@ -73,14 +73,14 @@ fn fs_tile_matrix(in: TileVsOut) -> @location(0) vec4<f32> {
         if (cover <= 0.0 || in.fill.a <= 0.0) {
             discard;
         }
-        return in.fill * cover;
+        return faded(in.fill * cover);
     }
     if (in.metrics.z == TILE_KIND_RECT && width <= 0.0) {
         // The quad is the box.
         if (in.fill.a <= 0.0) {
             discard;
         }
-        return in.fill;
+        return faded(in.fill);
     }
     let filled = shape.y > 0.5;
     // An open marker glyph's stroke is the default at 1x: a tile glyph is
@@ -98,7 +98,7 @@ fn fs_tile_matrix(in: TileVsOut) -> @location(0) vec4<f32> {
     if (color.a <= 0.0) {
         discard;
     }
-    return color;
+    return faded(color);
 }
 
 // ───── Selection ─────

@@ -29,11 +29,11 @@ fn fs_range_bars(in: RangeVsOut) -> @location(0) vec4<f32> {
         if (c.a <= 0.0) {
             discard;
         }
-        return c;
+        return faded(c);
     }
     // A whisker or a connector is a flat quad at the one-pixel floor, as an
     // error bar is.
-    return in.fill;
+    return faded(in.fill);
 }
 
 @vertex

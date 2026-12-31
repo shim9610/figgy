@@ -316,7 +316,7 @@ fn fs_range_links(in: RangeLinkVsOut) -> @location(0) vec4<f32> {
     if (cover <= 0.0) {
         discard;
     }
-    return in.color * cover;
+    return faded(in.color * cover);
 }
 
 // ───── Selection ─────

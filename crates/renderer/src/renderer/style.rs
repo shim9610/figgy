@@ -1576,6 +1576,7 @@ impl Renderer {
             y_segment_column: _,
             // The highlight draws with the chart's selection look (#651).
             highlight_rows: _,
+            draw_order: _,
             // Where the series is drawn, not how (#903): its own transform
             // (`PrepareContext::series_transforms`).
             pixel_offset: _,

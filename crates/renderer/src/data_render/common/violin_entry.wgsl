@@ -35,7 +35,7 @@ fn fs_violin(in: ViolinVsOut) -> @location(0) vec4<f32> {
     }
     let fill = body * max(cover.x - cover.y, 0.0);
     let ring = in.outline_color + body * (1.0 - in.outline_color.a);
-    return fill + ring * cover.y;
+    return faded(fill + ring * cover.y);
 }
 
 @vertex
@@ -106,7 +106,7 @@ fn fs_box_points(in: BoxPointVsOut) -> @location(0) vec4<f32> {
     if (alpha <= 0.0) {
         discard;
     }
-    return in.fill * alpha;
+    return faded(in.fill * alpha);
 }
 
 @vertex

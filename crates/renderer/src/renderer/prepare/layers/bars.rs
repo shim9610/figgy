@@ -11,7 +11,6 @@ impl PrepareContext<'_> {
         mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
     ) -> Result<Option<data_render::ColumnCategoryBarLayer<'a>>> {
         let SeriesInputs {
-            view,
             chart_config,
             series_specs,
             bar_slots,
@@ -334,11 +333,8 @@ impl PrepareContext<'_> {
         };
         let genomic = crate::renderer::device::series_on_genomic_axis(cfg)
             || crate::renderer::device::ribbon_on_genomic_axis(cfg);
-        let transform_bg = if genomic && category_bars.is_some() {
-            genomic_group0(view, chart_config)?
-        } else {
-            &view.transform_bg
-        };
+        // The series' own group 0 when it is dimmed (#1040).
+        let transform_bg = s.group0(genomic && category_bars.is_some())?;
         Ok(
             category_bars.map(|(data, count, kind, vertices, pipeline, errors)| {
                 data_render::ColumnCategoryBarLayer {
@@ -363,7 +359,6 @@ impl PrepareContext<'_> {
         mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
     ) -> Result<BoxExtraLayers<'a>> {
         let SeriesInputs {
-            view,
             chart_config,
             series_specs,
             bar_slots,
@@ -414,7 +409,7 @@ impl PrepareContext<'_> {
                     errors: None,
                     pipeline: pipeline
                         .ok_or(FiggyError::internal("prepare ensured the violin pipelines"))?,
-                    transform_bg: &view.transform_bg,
+                    transform_bg: s.group0(false)?,
                     style_bg: &series.style.bar_bg,
                     data,
                     count,
@@ -503,7 +498,7 @@ impl PrepareContext<'_> {
                         )?,
                 ),
                 pipeline,
-                transform_bg: &view.transform_bg,
+                transform_bg: s.group0(false)?,
                 style_bg: &series.style.bar_bg,
                 style_map_bg: style_map.map(|map| &map.bind_group),
                 pool_buffer: column_buffer,
