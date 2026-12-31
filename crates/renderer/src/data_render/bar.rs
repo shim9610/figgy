@@ -180,6 +180,7 @@ pub(crate) const BAR_LETTER_SHADER_BY_SET: crate::shader_assembly::AssembledBySe
     "data_render/common/radial_sector.wgsl",
     "data_render/common/column_lanes.wgsl",
     "data_render/common/category_bars.wgsl",
+    "data_render/common/selection_rows.wgsl",
     "data_render/common/ramp.wgsl",
     "data_render/common/sketch_noise.wgsl",
     "data_render/common/category_jitter.wgsl",
@@ -257,9 +258,11 @@ pub const BAR_VERTICES_PER_INSTANCE: u32 = 30;
 
 /// Four axis-aligned outline quads for one selected histogram bin.
 /// Must match `vs_bar_selection` in `bar_columnar.wgsl`.
+#[cfg(feature = "bar")]
 pub const BAR_SELECTION_VERTICES: u32 = 24;
 
-/// A histogram bar pipeline from `(vertex entry, label)` into `fs_main`.
+/// A histogram bar pipeline from `(vertex entry, label)` into `fs_main`,
+/// or for the selected bin's outline into `fs_bar_selection` (#1040).
 /// Slots (all per-instance): 0 = edge_lo, 1 = edge_hi, 2 = value. The
 /// caller binds the edge column twice, the second time shifted by one
 /// logical value, and picks which pool column is edges vs values from the
@@ -314,7 +317,16 @@ pub(crate) fn create_bar_pipeline(
         label,
         layout: &layout,
         shader,
-        entries: (vertex_entry, "fs_main"),
+        // The picked bin's outline draws at full opacity over a dimmed
+        // series' bars (#1040): `fs_bar_selection` never fades.
+        entries: (
+            vertex_entry,
+            if vertex_entry.starts_with("vs_bar_selection") {
+                "fs_bar_selection"
+            } else {
+                "fs_main"
+            },
+        ),
         buffers: &buffers,
         topology: wgpu::PrimitiveTopology::TriangleList,
         depth_stencil: None,
@@ -348,7 +360,7 @@ pub(crate) fn create_bar_highlight_pipeline(
         label,
         layout: &layout,
         shader,
-        entries: (vertex_entry, "fs_main"),
+        entries: (vertex_entry, "fs_bar_selection"),
         buffers: &[],
         topology: wgpu::PrimitiveTopology::TriangleList,
         depth_stencil: None,
@@ -1149,4 +1161,19 @@ pub struct ColumnCategoryBarLayer<'a> {
     pub count: u32,
     /// Vertices per instance.
     pub vertices: u32,
+    /// A dimmed series' highlighted rows (#1040): drawn again after its
+    /// body and error bars through the same pipelines and groups 2 and 3,
+    /// at full opacity.
+    pub lit: Option<CategoryBarLit<'a>>,
+}
+
+/// The second draw of a dimmed category layer (#1040): an unfaded group 0
+/// and the body's style marked with the highlighted row set
+/// (`selection_rows.wgsl`), so instance `i` draws row `rows[i]`.
+pub struct CategoryBarLit<'a> {
+    pub transform_bg: &'a wgpu::BindGroup,
+    pub style_bg: wgpu::BindGroup,
+    /// The set's length, or a violin's every segment (its vertex stage
+    /// keeps the set's groups).
+    pub instances: u32,
 }

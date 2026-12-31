@@ -3234,9 +3234,16 @@ layout leaves to the fragment stage, since a compute stage there would
 pass WebGPU's eight storage buffers per stage. Interpolated shading, a
 hexagonal lattice, contour lines and polar coordinates are refused too.
 
-A flat bar is written; a bar material other than `Flat` is refused
-(`FiggyError::VectorDataUnsupported`), since its texture and lighting are
-per-pixel shading the file cannot hold.
+A flat bar is written as its fill. A bar, range bar or box body in Matte,
+Ceramic or Enamel is written as the material's mean lit colour
+(`bar_emit_lit`: `material_light` of the base times
+`material_texture_mean`, at the constant normal, view and light
+`bar_surface` gives a flat body), since on a flat body their lighting is one
+colour and their texture varies it by about 1 % at the default strength.
+The other materials (Paper, Wood, BrushedMetal, SatinMetal, Hatch) show
+their texture on a flat body and are refused
+(`FiggyError::VectorDataUnsupported`): per-pixel shading the file cannot
+hold. Violin bodies have no material.
 
 The export (`renderer/vector_marks.rs`) dispatches each layer in the order
 the data slot draws it and binds the draw's own bind groups; the writer
@@ -4033,7 +4040,60 @@ by the reach.
 - **Cost.** Per fragment, one pass over the pieces of `2R + 1` slots
   (about 21 at 1.5 px on one-pixel columns); see `ci/shader-compilation.md`.
 
-### 5.42 Lines drawn as one shape (`line_entry.wgsl`, #1028)
+### 5.42 Series fade and lit highlights (`common/transform.wgsl`, #1040)
+
+A series that dims its selection (`RowsLook::Dim`) draws its body at an
+opacity and its highlighted rows again over it, in its own style.
+
+- **Fade.** `Transform.fade.x` is `1 - opacity` on a dimmed series'
+  transform and zero on every other. Each body fragment entry returns
+  `faded(colour)`, which multiplies the premultiplied colour by
+  `1 - fade.x`: exactly the colour when nothing dims. Selection,
+  highlight, picked and pick entries never call it, so binding a dimmed
+  transform to them draws them at full opacity. A dimmed series gets a
+  transform of its own (one more uniform slot per dimmed series); a moved
+  one (#903) also keeps an unfaded twin for its lit rows.
+- **Lit rows, category family.** The body pipeline draws a second time,
+  right after the body, with the body's style marked as a highlight's
+  (`SELECTION_ROWS_SHAPE`, the row set's base in `cap_half_px`, its length
+  in `dash_len`; a ribbon keeps `dash_len` for its dash, §5.36) and the
+  unfaded transform: instance `i` draws row `rows[i]`
+  (`category_selection_row`), rows past the series draw nothing. Category
+  and letter bars, boxes, violins (segments of held groups,
+  `selection_rows_hold`), range bars (genomic, polar) and links, ribbons,
+  tile matrix entries (`tile_selection_row`; background cells carry
+  `TILE_BACKGROUND` and are never faded or redrawn) and bar error bars.
+- **Lit rows, histogram.** The highlight style sets `SELECTION_LIT` in
+  `primitive_flags`; `bar_highlight_vertex` then returns the body's own
+  bar vertex for the bin instead of its outline.
+- **Lit rows, fields.** `DATA_SELECTION_KIND_CELL_ROWS_LIT` (heat map
+  cells) and `DATA_SELECTION_KIND_TRIANGLE_ROWS_LIT` (mesh triangles)
+  colour the selected cell or triangle with the body's own colour mapping
+  (`field_body_color`, `field_value_color`), the missing colour in
+  `color_premul`. Mesh contour strokes stay faded.
+- **Other families** keep their highlight entry over the faded body.
+
+### 5.43 Row set markers and draw order (`scatter_highlight_entry.wgsl`, #1040)
+
+`vs_rows_marker*` / `fs_rows_marker*` (and the genomic twins) draw the
+markers of a row set's rows in the series' own marker style, on the
+highlight layout (§5.38): instance `i` draws row `rows[i]`, a row past the
+series draws nothing. A dimmed series draws its highlighted rows with them
+(line-only series and vector anchors keep the ring). A draw order
+(`SeriesConfig::draw_order`) draws the whole series through them with the
+`_body` fragments (faded when the series dims), so the order's `i`-th row
+paints `i`-th; no sorted copy of the columns exists.
+
+The pick reads the same order (`gpu_pick/core.wgsl`, `PICK_FLAG_ROW_ORDER`,
+`PickQueryParams.order = (order lane base, series rows, 0, 0)`): scan
+position `k` tests row `order[k]` (`pick_order_row`) in the gates, the
+exact pass and the nearest pass, skips a row past the series
+(`pick_order_row_drawn`), reports the row, and breaks an exact tie by `k`
+(`pick_order_tie`), so the marker drawn last wins. A region selection
+refuses the series. An empty order scans one position and tests nothing.
+Cost: one more `u32` read per tested point under an order; none without.
+
+### 5.44 Lines drawn as one shape (`line_entry.wgsl`, #1028)
 
 Each segment of an ordinary line is its own quad, blended on its own: where
 pieces overlap (every joint, a dense line's neighbours, a line crossing

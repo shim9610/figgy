@@ -127,39 +127,80 @@ impl Renderer {
             return Ok(());
         }
         // The y range: what the reduction kept, per axis.
+        self.fit_monotonic_y_axes(chart, &|m| lent(&m.group))
+    }
+
+    /// Fits each y axis that a monotonic series `fits` picks draws on, as
+    /// [`MonotonicRange::Autoscale`] fits it: padded by 5 %, to the lowest
+    /// and highest value every monotonic series on that axis keeps in the
+    /// plot, this group's and any other's. One fit per axis: fitting member
+    /// by member would leave the axis at the last member's range, and an
+    /// axis two groups share (an overlay that follows its chart's y axis,
+    /// or groups of one panel, #618) must keep both in view. Each envelope
+    /// is read at its current mapping, and the y range moves no mapping. A
+    /// fit that changes nothing writes nothing.
+    pub(super) fn fit_monotonic_y_axes(
+        &mut self,
+        chart: ChartId,
+        fits: &dyn Fn(&model::data_config::MonotonicLineSeries) -> bool,
+    ) -> Result<()> {
         let state = self
             .chart_states
             .get(&chart)
             .ok_or(FiggyError::UnknownChart { id: chart })?;
-        let mut config = state.config.clone();
-        // One fit per y axis the group draws on, over every monotonic series
-        // drawn on it, this group's and any other group's: fitting member by
-        // member would leave the axis at the last member's range, and an
-        // axis two groups share (an overlay that follows its chart's y axis,
-        // or groups of one panel, #618) must keep both in view. Another
-        // group's envelope is at its current mapping: a call that moved it
-        // was refused above.
-        let axis_of = |layer: &crate::LayerRef| y_axis_layer(&state.config, *layer);
-        for (index, (_, layer)) in members.iter().enumerate() {
-            let axis = axis_of(layer);
-            if members[..index]
+        let axis_of = |cfg: &SeriesConfig| {
+            y_axis_layer(&state.config, state.config.layer_of_series(&cfg.series_id))
+        };
+        let picked = |cfg: &SeriesConfig| cfg.monotonic().is_some_and(fits);
+        let mut config = None;
+        for (index, cfg) in state.series.iter().enumerate() {
+            if !picked(cfg) {
+                continue;
+            }
+            let axis = axis_of(cfg);
+            if state.series[..index]
                 .iter()
-                .any(|(_, seen)| axis_of(seen) == axis)
+                .any(|seen| picked(seen) && axis_of(seen) == axis)
             {
                 continue;
             }
             let mut extent = crate::chart::FitExtent::EMPTY;
-            for cfg in state.series.iter().filter(|cfg| {
-                cfg.monotonic().is_some()
-                    && axis_of(&state.config.layer_of_series(&cfg.series_id)) == axis
-            }) {
-                if let Some((envelope, channel)) = self.monotonic.envelope_of(cfg) {
+            for other in state
+                .series
+                .iter()
+                .filter(|other| other.monotonic().is_some() && axis_of(other) == axis)
+            {
+                if let Some((envelope, channel)) = self.monotonic.envelope_of(other) {
                     extent.union(&plot_extent(envelope, channel));
                 }
             }
-            fit_y_axis(&mut config, axis, &extent);
+            fit_y_axis(
+                config.get_or_insert_with(|| state.config.clone()),
+                axis,
+                &extent,
+            );
         }
-        self.set_chart_config_unreported(chart, config)
+        match config {
+            Some(config) if config != state.config => {
+                self.set_chart_config_unreported(chart, config)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Fits the y axes of every group of chart `chart` whose series fit
+    /// their y range to the view (`MonotonicLineSeries::fit_y`), after a
+    /// call that moved a mapping, added samples or turned the fit on.
+    pub(in crate::renderer) fn fit_monotonic_y_to_view(&mut self, chart: ChartId) -> Result<()> {
+        self.fit_monotonic_y_axes(chart, &|m| m.fit_y)
+    }
+
+    /// `result`, after the y fit of the groups that fit to the view
+    /// ([`Self::fit_monotonic_y_to_view`]) when it succeeded.
+    pub(super) fn then_fit_y<T>(&mut self, chart: ChartId, result: Result<T>) -> Result<T> {
+        let value = result?;
+        self.fit_monotonic_y_to_view(chart)?;
+        Ok(value)
     }
 
     /// The shared step of every call that changes a registered chart

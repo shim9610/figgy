@@ -74,7 +74,7 @@ fn fs_3d_pick(in: VsLinePickOut) -> @location(0) vec4<u32> {
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    return line_fragment(in);
+    return faded(line_fragment(in));
 }
 
 // ───────────── stroke coverage (#1028) ─────────────
@@ -145,7 +145,7 @@ fn fs_3d(in: VsOut) -> @location(0) vec4<f32> {
     if (!polar_fragment_visible(in.polar_px, in.polar_limits, in.polar_sector)) {
         discard;
     }
-    return depth_cue(line_fragment_color(in, style.color_premul), in.pos.z);
+    return faded(depth_cue(line_fragment_color(in, style.color_premul), in.pos.z));
 }
 
 @vertex
@@ -192,7 +192,7 @@ fn fs_main_mapped(in: MappedVsOut) -> @location(0) vec4<f32> {
     stroke.polar_sector = in.polar_sector;
     let mapped = (line_value_map.flags & VALUE_MAP_COLOR) != 0u;
     let color = select(line_value_color(in.value), line_value_map.nan_color_premul, mapped && in.value_missing != 0u);
-    return line_fragment_color(stroke, color);
+    return faded(line_fragment_color(stroke, color));
 }
 
 @fragment
@@ -211,7 +211,7 @@ fn vs_area(in: VsIn, base: VsAreaBase, @builtin(vertex_index) vid: u32) -> AreaO
 
 @fragment
 fn fs_area(in: AreaOut) -> @location(0) vec4<f32> {
-    return area_fragment(in);
+    return faded(area_fragment(in));
 }
 
 // Subdivide each sketch line segment into S spans (k = vid/2 ∈ 0..=S,

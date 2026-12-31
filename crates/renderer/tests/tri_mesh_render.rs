@@ -1886,4 +1886,19 @@ fn highlighted_rows_outline_as_picked_triangles() {
         &[1, 0, 7],
         harness::RowRefs::Triangles,
     );
+    // Dimmed (#1040): the highlighted triangles redraw as the body draws
+    // them. A contour's strokes belong to its levels and stay faded, so the
+    // mesh is drawn without one here.
+    harness::assert_dim_redraws_rows(
+        &mut renderer,
+        &wide_chart(Some(colorbar(0.0, 6.0))),
+        &[mesh_series(
+            MeshValueLocation::Vertices,
+            Some(fill(Shading::Interpolated, FillMode::Continuous)),
+            None,
+        )],
+        "mesh",
+        &(0..1024).collect::<Vec<u32>>(),
+        &[1],
+    );
 }

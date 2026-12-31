@@ -635,6 +635,12 @@ fn pathway_network_draws_nodes_and_edges() {
     let tiny = builder.build(&r, 320, 240).unwrap();
     small(&mut r, "network", tiny);
     let config = built.0.config();
+    let bar = config.colorbar.as_ref().unwrap();
+    let majors = renderer::tick::major_ticks(&bar.axis).count();
+    assert!(
+        (3..=7).contains(&majors),
+        "{majors} majors on the network's bar"
+    );
     match pick(&mut r, &built, px(config, x[6], y[6])) {
         Some(PickedData::Point {
             series_id,

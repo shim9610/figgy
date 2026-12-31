@@ -89,6 +89,15 @@ recomputes hit regions or label positions.
   typed hits answer as before. A body owner on a layer other than the active one runs that layer's
   typed kernel alone and selects its typed hit: with an overlay active, a click on a base-layer bar
   selects the bar.
+- 마커를 행 집합 순서로 그리는 시리즈(`SeriesConfig::draw_order`, #1040)는 그 순서가 그리는 행만
+  검사한다. 순서에 없는 행이나 시리즈 길이를 넘는 행은 잡히지 않고, 같은 거리면 나중에 그린 행이
+  이긴다. 답하는 `point_index`는 행 번호다. `step_selection`은 다른 시리즈처럼 행 번호로 움직이고,
+  영역(올가미·상자) 선택은 이 시리즈를 거부한다(`GpuPickError::RegionNotSupported`).
+- A series whose markers draw in a row set's order (`SeriesConfig::draw_order`, #1040) is picked over
+  the rows the order draws: a row the order leaves out, or one past the series, is never picked, and an
+  exact tie goes to the row drawn later. The answered `point_index` is the row. `step_selection` steps by
+  row as in every series; a region (lasso or box) selection refuses the series
+  (`GpuPickError::RegionNotSupported`).
 
 장식 요소 선택은 `chart.decorations.selected`에, 데이터 선택과 호버는 원형의
 `interaction.selected`·`interaction.hovered`에 저장한다.

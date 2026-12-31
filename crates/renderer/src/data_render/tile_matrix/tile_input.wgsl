@@ -53,6 +53,9 @@ const TILE_FLAG_DENSE: u32 = 16u;
 
 /// `TileGlyphSlot.params.w`: the glyph's box, filled.
 const TILE_KIND_RECT: f32 = 0.0;
+/// A background cell's `metrics.y`, which a box glyph never reads: its
+/// draw is not a row and a dimmed series (#1040) does not fade it.
+const TILE_BACKGROUND: f32 = -1.0;
 /// `TileGlyphSlot.params.w`: a marker shape inscribed in the box.
 const TILE_KIND_MARKER: f32 = 1.0;
 /// `TileGlyphSlot.params.w`: a letter (#672). `params.y` is the lane
@@ -395,7 +398,7 @@ fn tile_background_draw(cell: u32) -> TileDraw {
     }
     let w = TILE_LANE_BACKGROUND_COLOR;
     let fill = vec4<f32>(tile_f32(w), tile_f32(w + 1u), tile_f32(w + 2u), tile_f32(w + 3u));
-    return TileDraw(true, box.rect, fill, vec4<f32>(0.0), vec4<f32>(0.0, 0.0, TILE_KIND_RECT, 0.0));
+    return TileDraw(true, box.rect, fill, vec4<f32>(0.0), vec4<f32>(0.0, TILE_BACKGROUND, TILE_KIND_RECT, 0.0));
 }
 
 /// The signed distance in render pixels from `p` to the glyph's contour,

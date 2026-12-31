@@ -413,8 +413,7 @@ fn vs_tree_selected(@builtin(vertex_index) vid: u32, @builtin(instance_index) in
     return tree_out(tree_stroke(inst / 3u, inst % 3u, TREE_LEADERS, vid), style.color_premul);
 }
 
-@fragment
-fn fs_tree(in: TreeVsOut) -> @location(0) vec4<f32> {
+fn tree_stroke_color(in: TreeVsOut) -> vec4<f32> {
     if (!polar_fragment_visible(in.polar_px, in.polar_limits, in.polar_sector)) {
         discard;
     }
@@ -427,7 +426,19 @@ fn fs_tree(in: TreeVsOut) -> @location(0) vec4<f32> {
     stroke.polar_px = in.polar_px;
     stroke.polar_limits = in.polar_limits;
     stroke.polar_sector = in.polar_sector;
-    return line_fragment_color(stroke, in.color);
+    return (line_fragment_color(stroke, in.color));
+}
+
+@fragment
+fn fs_tree(in: TreeVsOut) -> @location(0) vec4<f32> {
+    return faded(tree_stroke_color(in));
+}
+
+/// `fs_tree` at full opacity, for the picked clade and the highlighted
+/// nodes, which a dimmed series (#1040) draws over its faded tree.
+@fragment
+fn fs_tree_lit(in: TreeVsOut) -> @location(0) vec4<f32> {
+    return tree_stroke_color(in);
 }
 
 // ───── node markers ─────
@@ -491,7 +502,7 @@ fn fs_tree_dot(in: TreeDotOut) -> @location(0) vec4<f32> {
     if (alpha <= 0.0) {
         discard;
     }
-    return in.color * alpha;
+    return faded(in.color * alpha);
 }
 
 // ───── collapsed wedges ─────
@@ -579,7 +590,7 @@ fn fs_tree_wedge(in: TreeWedgeOut) -> @location(0) vec4<f32> {
     if (!polar_fragment_visible(in.polar_px, in.polar_limits, in.polar_sector)) {
         discard;
     }
-    return in.color;
+    return faded(in.color);
 }
 
 // ───── Typed data pick (compute entry) ─────

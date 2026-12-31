@@ -755,6 +755,16 @@ fn highlighted_rows_ring_as_picked_entries() {
         let got = export(&mut r, &hidden, std::slice::from_ref(&highlighted), scale);
         assert!(got.rgba == before.rgba, "{scale}x: a hidden layer hides it");
     }
+    // Dimmed (#1040): the highlighted entries redraw as the body draws
+    // them, over a background that stays at full opacity.
+    harness::assert_dim_redraws_rows(
+        &mut r,
+        &chart(5, 4),
+        std::slice::from_ref(&plain),
+        "onco",
+        &(0..256).collect::<Vec<u32>>(),
+        &[3, 2],
+    );
 }
 
 /// A tile matrix document survives a JSON round trip: the series (glyph

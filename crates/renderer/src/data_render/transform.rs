@@ -9,7 +9,8 @@ use super::*;
 /// offset 64, stride 16, two polar `vec4<f32>` at 112 and 128, two
 /// ternary `vec4<f32>` at 144 and 160, the break table
 /// `array<vec4<f32>, 6>` at 176, its `vec4<f32>` info at 272, the
-/// probability scale codes at 288 and the marker window at 304, WGSL
+/// probability scale codes at 288, the marker window at 304 and the fade at
+/// 320, WGSL
 /// uniform layout). Pixel sizes (point radius, cap half-length) live in
 /// [`PrimitiveStyle`]; shaders convert them to NDC via `pixel_to_ndc`.
 #[repr(C)]
@@ -82,8 +83,17 @@ pub struct ScatterTransform {
     /// `Config::clip_markers`): `(x0, y0, x1, y1)` in the panel's NDC, the
     /// data area or the piece this transform draws. All zero (`x1 <= x0`)
     /// keeps every marker, clipped by the scissor as before.
-    pub marker_window: [f32; 4], // offset 304 → 320 byte
+    pub marker_window: [f32; 4], // offset 304
+    /// The dimmed selection look (#1040, `RowsLook::Dim`): `(fade, 0, 0,
+    /// 0)`, where a body fragment entry multiplies its premultiplied colour
+    /// by `1 - fade`. Zero, an exact multiply by one, on every transform
+    /// but a dimmed series' own (`ScatterTransform::faded`); highlight, picked and
+    /// pick entries never read it.
+    pub fade: [f32; 4], // offset 320 → 336 byte
 }
+
+/// The fade of [`ScatterTransform`] that draws a series at full opacity.
+pub const NO_FADE: [f32; 4] = [0.0; 4];
 
 /// The marker window of [`ScatterTransform`] that keeps every marker
 /// (#895): the chart clips them at the plot edge.
@@ -175,6 +185,13 @@ impl ScatterTransform {
     pub(crate) fn moved_by_px(mut self, offset_px: [f32; 2]) -> Self {
         self.data_to_panel_offset[0] += offset_px[0] * self.pixel_to_ndc[0] * 0.5;
         self.data_to_panel_offset[1] -= offset_px[1] * self.pixel_to_ndc[1] * 0.5;
+        self
+    }
+
+    /// This transform with its bodies drawn at `opacity` (#1040, the
+    /// dimmed selection look): the fade every body fragment entry applies.
+    pub(crate) fn faded(mut self, opacity: f32) -> Self {
+        self.fade = [1.0 - opacity.clamp(0.0, 1.0), 0.0, 0.0, 0.0];
         self
     }
 }
@@ -483,6 +500,7 @@ pub fn scatter_transform_from_config(config: &Config) -> ScatterTransform {
         break_info,
         scale_prob,
         marker_window: NO_MARKER_WINDOW,
+        fade: NO_FADE,
     };
     // Markers drawn whole past the plot edge (#895): a marker is kept
     // where its centre lies in the data area. Only a rectangular chart

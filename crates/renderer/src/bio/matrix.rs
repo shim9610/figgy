@@ -14,7 +14,7 @@ use std::sync::Arc;
 use super::Class;
 use super::{BioChart, INK, check, facts, finish};
 use crate::SelectionGeometry;
-use crate::config::{Category, TickVisibility};
+use crate::config::{AxisScale, Category, TickVisibility};
 use crate::data_config::{
     BarGroups, CategoryBarDirection, CategoryBarMode, CategoryBarStyle, PointColorMap,
     ScatterShape, TileGlyph, TileMatrixSeries, TileShape, TileSizeMap, XySeries,
@@ -291,9 +291,11 @@ fn bare_track(
         .with_series(vec![series.into()])
 }
 
-/// A strip of one cell per category, docked along a matrix's shared axis.
+/// A strip of one cell per category, docked along a matrix's shared axis,
+/// with its `name` (none when empty) beside it, on the side the matrix
+/// names its rows: right of a strip over or under the matrix.
 #[cfg(feature = "hierarchy")]
-fn strip_track(parent: CellRef, side: DockSide, gap: f32, series: &str) -> Subplot {
+fn strip_track(parent: CellRef, side: DockSide, gap: f32, series: &str, name: &str) -> Subplot {
     let mut config = crate::default::default_config();
     bare(&mut config);
     config.chart_title.visible = false;
@@ -316,6 +318,17 @@ fn strip_track(parent: CellRef, side: DockSide, gap: f32, series: &str) -> Subpl
         &mut config.left_y
     };
     own.categories = Some(categories(&[String::new()]));
+    if !name.is_empty() {
+        let named = if matches!(side, DockSide::Left | DockSide::Right) {
+            &mut config.top_x
+        } else {
+            &mut config.right_y
+        };
+        named.categories = Some(categories(&[name.to_owned()]));
+        named.label_style.visible = true;
+        named.label_style.label_visible = true;
+        named.label_style.font_size = 12.0;
+    }
     Subplot::docked(config, parent, side, 14.0)
         .with_dock(Some(TrackDock::new(parent, side, 14.0).with_gap(gap)))
         .with_series(vec![series.into()])
@@ -882,8 +895,7 @@ impl DotPlot {
             config.left_y.categories = Some(categories(&self.groups));
             let mut bar = crate::default::default_colorbar_options();
             bar.colormap = ColorMap::Viridis;
-            bar.axis.min = lo;
-            bar.axis.max = hi;
+            crate::chart::apply_colorbar_range(&mut bar.axis, lo, hi, &AxisScale::Linear);
             config.colorbar = Some(bar);
         }
         let mut chart = chart.with_colorbar_title("Mean expression");
@@ -956,6 +968,10 @@ pub struct SampleStrip {
     /// The class code of each cell, an index into `classes`.
     pub class: ColumnId,
     pub classes: Vec<Class>,
+    /// The strip's name (such as "Tissue" or "Batch"), drawn beside it on
+    /// the side of the row names; empty for none.
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "String::is_empty"))]
+    pub name: String,
 }
 
 /// A clustered heat map: the host's values (such as z-scores) as a dense
@@ -1053,6 +1069,14 @@ impl ClusteredHeatmap {
                 .row_tree
                 .as_ref()
                 .map(|t| Arc::from(t.leaves.as_slice()));
+            // The row names stand right of their rows, on the side the row
+            // tree leaves free (the tree is docked left, between the plot
+            // and the left axis' labels): the right axis names the same
+            // rows in the same order.
+            config.right_y.categories = config.left_y.categories.clone();
+            config.right_y.category_order = config.left_y.category_order.clone();
+            config.right_y.label_style.label_visible = true;
+            config.left_y.label_style.label_visible = false;
             for axis in [
                 &mut config.bottom_x,
                 &mut config.top_x,
@@ -1062,7 +1086,7 @@ impl ClusteredHeatmap {
                 axis.line_visible = false;
                 axis.tick = TickVisibility::None;
             }
-            config.left_y.label_style.font_size = 12.0;
+            config.right_y.label_style.font_size = 12.0;
             config.bottom_x.label_style.font_size = 12.0;
             let mut bar = crate::default::default_colorbar_options();
             // Blue for low, red for high (ColorBrewer RdBu, from its blue
@@ -1076,8 +1100,7 @@ impl ClusteredHeatmap {
                     Color::from_rgb8(178, 24, 43),
                 ],
             };
-            bar.axis.min = -reach;
-            bar.axis.max = reach;
+            crate::chart::apply_colorbar_range(&mut bar.axis, -reach, reach, &AxisScale::Linear);
             config.colorbar = Some(bar);
         }
         let tree = |id: &str, tree: &str, height: &str, depth| {
@@ -1153,6 +1176,7 @@ impl ClusteredHeatmap {
                 DockSide::Top,
                 if i == 0 { 3.0 } else { 2.0 },
                 &id,
+                &strip.name,
             ));
         }
         if let Some(clustering) = &self.column_tree {

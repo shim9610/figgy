@@ -17,7 +17,7 @@ fn vs_ternary(in: VsTernaryIn) -> VsOut {
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    return marker_fragment(in);
+    return faded(marker_fragment(in));
 }
 
 @vertex
@@ -60,19 +60,19 @@ fn vs_ternary_mapped(in: VsTernaryMappedIn, @builtin(instance_index) inst: u32) 
 /// the depth cue. The live ring and the pick keep their own entries.
 @fragment
 fn fs_3d(in: VsOut) -> @location(0) vec4<f32> {
-    return depth_cue(marker_fragment(in), in.pos.z);
+    return faded(depth_cue(marker_fragment(in), in.pos.z));
 }
 
 /// A 3D chart's mapped marker in the panel composite (#564): `fs_mapped`
 /// faded by the depth cue.
 @fragment
 fn fs_3d_mapped(in: VsMappedOut) -> @location(0) vec4<f32> {
-    return depth_cue(mapped_marker_fragment(in), in.pos.z);
+    return faded(depth_cue(mapped_marker_fragment(in), in.pos.z));
 }
 
 @fragment
 fn fs_mapped(in: VsMappedOut) -> @location(0) vec4<f32> {
-    return mapped_marker_fragment(in);
+    return faded(mapped_marker_fragment(in));
 }
 
 @vertex

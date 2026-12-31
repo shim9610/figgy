@@ -411,6 +411,13 @@ fn dot_plot_maps_the_hosts_fractions_and_means() {
     round_trips("dotplot", &built);
     let bar = built.0.config().colorbar.as_ref().unwrap();
     assert_eq!((bar.axis.min, bar.axis.max), (0.0, 2.8f32 as f64));
+    // A handful of majors on the bar, not the default 0.2 step over the
+    // whole range (blind test 0.20).
+    let majors = renderer::tick::major_ticks(&bar.axis).count();
+    assert!(
+        (3..=7).contains(&majors),
+        "{majors} majors on the dot plot's bar"
+    );
     // Gene 2 in group 2 is a large dot: entry 2 * groups + 2.
     let at = cell_px(&built.0, 2, 2);
     assert_eq!(
@@ -484,6 +491,7 @@ fn clustered_heatmap_orders_cells_by_the_trees() {
                 bio::Class::new("Tumour", renderer::Color::from_rgb8(200, 80, 60)),
                 bio::Class::new("Normal", renderer::Color::from_rgb8(90, 160, 110)),
             ],
+            name: "Tissue".into(),
         }]);
     let built = builder.build(&r, 760, 700).unwrap();
     draws(&mut r, "clustered_heatmap", &built);
@@ -494,6 +502,22 @@ fn clustered_heatmap_orders_cells_by_the_trees() {
     let bar = built.0.config().colorbar.as_ref().unwrap();
     let reach = values.iter().fold(0.0f32, |m, v| m.max(v.abs())) as f64;
     assert_eq!((bar.axis.min, bar.axis.max), (-reach, reach));
+    let majors = renderer::tick::major_ticks(&bar.axis).count();
+    assert!(
+        (3..=7).contains(&majors),
+        "{majors} majors on the heat map's bar"
+    );
+    // The strip is named beside it, on the side of the row names (blind
+    // test 0.20: strips stood unnamed over the map).
+    let named: Vec<_> = built
+        .0
+        .config()
+        .subplots
+        .iter()
+        .filter_map(|sub| sub.config.right_y.categories.as_ref())
+        .filter(|names| names.len() == 1 && names[0].label == "Tissue")
+        .collect();
+    assert_eq!(named.len(), 1, "the strip's name is drawn once");
     // Row 0 (slot 1), column 4 (slot 4): entry 0 * cols + 4.
     let at = cell_px(&built.0, slot_of(&col_leaves, 4), slot_of(&row_leaves, 0));
     assert_eq!(point_index(pick(&mut r, &built, at), "values"), 4);

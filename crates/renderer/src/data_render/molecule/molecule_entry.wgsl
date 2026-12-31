@@ -261,7 +261,7 @@ fn fs_molecule(in: MoleculeVertex) -> MoleculeFragment {
     }
     let a = hit.color.a * hit.coverage;
     let depth = molecule_depth(hit.p);
-    return MoleculeFragment(depth_cue(vec4<f32>(molecule_hit_shade(hit) * a, a), depth), depth);
+    return MoleculeFragment(faded(depth_cue(vec4<f32>(molecule_hit_shade(hit) * a, a), depth)), depth);
 }
 
 /// The live highlight's quads: the picked atom's or bond's, or for a

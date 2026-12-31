@@ -24,8 +24,9 @@ fn ribbon_draw_vertex(vi: u32, row: u32) -> RibbonVsOut {
 }
 
 @vertex
-fn vs_ribbon(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> RibbonVsOut {
-    return ribbon_draw_vertex(vi, row);
+fn vs_ribbon(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> RibbonVsOut {
+    // A lit highlight's row (#1040), as the highlight's outline reads it.
+    return ribbon_draw_vertex(vi, category_selection_row(i));
 }
 
 /// A band in its fill, its outline (inside its edges) in the outline's
@@ -38,7 +39,7 @@ fn fs_ribbon(in: RibbonVsOut) -> @location(0) vec4<f32> {
         if (cover <= 0.0 || !dash_pattern_on(in.edge.y, style.dash, style.dash_len)) {
             discard;
         }
-        return in.color * cover;
+        return faded(in.color * cover);
     }
     let cover = ribbon_band_coverage(in.edge);
     if (cover <= 0.0) {
@@ -46,7 +47,7 @@ fn fs_ribbon(in: RibbonVsOut) -> @location(0) vec4<f32> {
     }
     let ow = ribbon_outline_width();
     let inner = ribbon_band_coverage(in.edge - vec2<f32>(ow));
-    return in.color * inner + ribbon_outline() * (cover - inner);
+    return faded(in.color * inner + ribbon_outline() * (cover - inner));
 }
 
 // ───── Selection ─────

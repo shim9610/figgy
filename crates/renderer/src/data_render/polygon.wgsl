@@ -479,13 +479,13 @@ fn polygon_fill(p: u32, shade: vec3<f32>) -> vec4<f32> {
 @fragment
 fn fs_polygon(in: PolygonOut) -> @location(0) vec4<f32> {
     let tf = transform;
-    return polygon_fill(in.polygon, polygon_shade_all(tf, polygon_range(in.polygon), in.px));
+    return faded(polygon_fill(in.polygon, polygon_shade_all(tf, polygon_range(in.polygon), in.px)));
 }
 
 @fragment
 fn fs_polygon_indexed(in: PolygonOut) -> @location(0) vec4<f32> {
     let tf = transform;
-    return polygon_fill(in.polygon, polygon_shade(tf, in.polygon, in.px, polygon.look.y + 1.0));
+    return faded(polygon_fill(in.polygon, polygon_shade(tf, in.polygon, in.px, polygon.look.y + 1.0)));
 }
 
 /// The polygon instance `i` outlines: `i` for a picked polygon, row `i` of

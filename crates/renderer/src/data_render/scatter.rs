@@ -556,6 +556,14 @@ pub struct ColumnScatterLayer<'a> {
     /// the columns are bound at slots 3 and 4 (precise) or 6 and 7
     /// (mapped). `None` for every other series.
     pub segments: Option<[ColumnHandle; 2]>,
+    /// A draw order (#1040, `SeriesConfig::draw_order`): the highlight
+    /// group (the series' marker style, the pool and the order's
+    /// parameters, `create_highlight_bind_group`) bound as group 1 in place
+    /// of `style_bg`, and the order's length. `pipeline` is then a draw
+    /// order entry (`vs_rows_marker*`), which reads every column from the
+    /// pool: the draw binds only the quad, instance `i` drawing row
+    /// `order[i]`. `None` draws the rows in their own order.
+    pub order: Option<(wgpu::BindGroup, u32)>,
 }
 impl ColumnScatterLayer<'_> {
     /// The lanes of each vertex slot the scatter draw binds (#630): slot 0 is the

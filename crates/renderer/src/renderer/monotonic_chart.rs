@@ -275,10 +275,13 @@ impl MonotonicChart<'_> {
 
     /// Replaces the series: a style, a channel, a group, series added or
     /// removed. A Feynman series is refused (`RuleKind::MonotonicFeynman`). A series of a group never supplied draws nothing until its
-    /// first [`Self::set_monotonic`].
+    /// first [`Self::set_monotonic`]. A group whose series fit their y
+    /// range to the view (`MonotonicLineSeries::fit_y`) is fitted at once,
+    /// from the envelope it holds: turning the fit on needs no source.
     pub fn set_series(&mut self, series: Vec<SeriesConfig>) -> Result<()> {
         let result = super::registry::refuse_feynman_series(&series)
-            .and_then(|()| self.renderer.set_chart_series_unreported(self.id, series));
+            .and_then(|()| self.renderer.set_chart_series_unreported(self.id, series))
+            .and_then(|()| self.renderer.fit_monotonic_y_to_view(self.id));
         self.renderer.reported(result)
     }
 

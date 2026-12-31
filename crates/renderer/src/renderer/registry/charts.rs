@@ -339,10 +339,12 @@ impl Renderer {
         // monotonic chart is registered `Fixed` (M4).
         if fit && !monotonic {
             // A native first fit measures a stacked bar group's stacks
-            // (#466): the reduction is created here, by the fit, and kept.
+            // (#466) and error-bar ends (#1039): the reductions are created
+            // here, by the fit, and kept.
             #[cfg(not(target_arch = "wasm32"))]
             if config.layout_state.is_fitted() {
                 self.ensure_category_stack_fit_for(&config, &series);
+                self.ensure_errorbar_extent_engine_for(&config, &series)?;
             }
             config = self.first_fit(config, &mut series)?;
         }

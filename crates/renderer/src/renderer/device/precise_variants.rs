@@ -104,6 +104,24 @@ impl PreciseNeeds {
                     if let Some(kind) = bar_highlight_kind(item.chart_config, series) {
                         needs.highlight[kind as usize] = true;
                     }
+                    // A dimmed series redraws its highlighted markers in
+                    // their own style (#1040).
+                    if item
+                        .chart_config
+                        .picked_data
+                        .as_ref()
+                        .is_some_and(|look| !look.rows_look.is_ring())
+                        && let Some(kind) = rows_marker_kind(item.chart_config, series, false)
+                    {
+                        needs.highlight[kind as usize] = true;
+                    }
+                }
+                // A draw order draws the markers through its own entry
+                // (#1040).
+                if series.config.draw_order.is_some()
+                    && let Some(kind) = rows_marker_kind(item.chart_config, series, true)
+                {
+                    needs.highlight[kind as usize] = true;
                 }
             }
             if style_variant(&item.chart_config.draw_style).is_some() {
@@ -493,6 +511,27 @@ pub(in crate::renderer) fn highlight_kind(
         view3d,
         !view3d && series_on_genomic_axis(series.config),
     ))
+}
+
+/// The row-set marker pipeline (#1040) `series` draws its markers through:
+/// a dimmed series' highlighted rows, or with `order` its draw order. The
+/// kind of its point ring ([`highlight_kind`]) with the marker entries;
+/// `None` for a series without markers or on a stylized chart, which
+/// refuses both.
+pub(in crate::renderer) fn rows_marker_kind(
+    config: &Config,
+    series: &Series<'_>,
+    order: bool,
+) -> Option<HighlightPipeline> {
+    let rt = &series.config.render_type;
+    if !config.draw_style.is_precise()
+        || !effective_series_primitives(&config.draw_style, rt).scatter
+        || extract_scatter(rt).is_none()
+        || series.config.monotonic().is_some()
+    {
+        return None;
+    }
+    HighlightPipeline::marker(highlight_kind(config, series, false)?, order)
 }
 
 /// Whether `series` strokes through the monotonic column stroke (#999,

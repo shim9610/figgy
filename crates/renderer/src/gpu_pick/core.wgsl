@@ -32,6 +32,10 @@ const PICK_FLAG_VECTOR: u32 = 64u;
 // A ternary series' region fill: the cursor inside one of the polygons its
 // samples outline (even-odd) picks the series as a fill hit.
 const PICK_FLAG_REGION: u32 = 128u;
+// A draw order (#1040): scan position `k` tests row `order[k]` of the
+// series' draw order row set (`pick_order_row`), as the draw paints row
+// `order[k]` at instance `k`.
+const PICK_FLAG_ROW_ORDER: u32 = 256u;
 // `PickQueryParams.vector.w` bit 8: `VectorScale::Pixels` (else `Data`).
 const PICK_VECTOR_SCALE_PIXELS: u32 = 256u;
 
@@ -86,6 +90,8 @@ struct Transform {
     // Markers drawn whole past the plot edge (#895), as the draw's
     // `Transform`: a marker whose centre lies outside is not picked.
     marker_window: vec4<f32>,
+    // The draw's fade (#1040); a pick does not read it.
+    fade: vec4<f32>,
 };
 
 struct PickQueryParams {
@@ -182,6 +188,9 @@ struct PickQueryParams {
     // (1 with stems, the `ERRORBAR_HAS_*` direction, dash count, 1 when the
     // base colour paints else 0).
     stem_info: vec4<u32>,
+    // A draw order (#1040, `PICK_FLAG_ROW_ORDER`): (the order row set's
+    // `u32` lane base, the series' row count, 0, 0).
+    order: vec4<u32>,
 };
 
 struct PickScatterStyleSlot {
@@ -284,6 +293,34 @@ fn pick_read_pair(base: u32, point_index: u32) -> vec2<f32> {
         bitcast<f32>(pick_pool_words[word]),
         bitcast<f32>(pick_pool_words[word + 1u]),
     );
+}
+
+// The row scan position `k` tests: `k`, or under a draw order (#1040) row
+// `order[k]` of the order row set, read in place. Every read and test of
+// the point then takes that row; only the exact tie
+// (`pick_order_tie`) keeps the position.
+fn pick_order_row(k: u32) -> u32 {
+    if (pick_query_params.style.x & PICK_FLAG_ROW_ORDER) == 0u {
+        return k;
+    }
+    return pick_pool_words[pick_query_params.order.x + k];
+}
+
+// Whether the draw paints `row`: under a draw order, an order row past the
+// series' rows draws nothing (`highlight_row_drawn`), so it picks nothing.
+fn pick_order_row_drawn(row: u32) -> bool {
+    return (pick_query_params.style.x & PICK_FLAG_ROW_ORDER) == 0u
+        || row < pick_query_params.order.y;
+}
+
+// A candidate of scan position `k`: under a draw order its exact tie goes by
+// the position, the order the markers paint in, rather than by the row.
+fn pick_order_tie(candidate: PickCandidate, k: u32) -> PickCandidate {
+    var out = candidate;
+    if (pick_query_params.style.x & PICK_FLAG_ROW_ORDER) != 0u {
+        out.primitive_index = k;
+    }
+    return out;
 }
 
 fn pick_source_row(local_index: u32) -> u32 {

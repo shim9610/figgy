@@ -6258,6 +6258,107 @@ Within the spread of the runs (pipelines 33.4 to 50.4 ms, largest frame
 creates the stroke's pipeline, so a host that prepares or records that
 group covers a monotonic chart's first frame as before this PR.
 
+## Dimmed selection and draw order (#1040)
+
+`DataSelectionsConfig::rows_look` (`RowsLook::Dim`) fades a series' bodies
+through the transform's new `fade` and redraws its highlighted rows lit on
+top; `SeriesConfig::draw_order` draws markers in a host-given row set's
+order and picks them in that order. Every body fragment wraps its colour in
+`faded()` (`common/transform.wgsl`), the category, histogram, heat map,
+mesh and violin entries carry the lit-row branch, and the data picks read
+the order lane (`FLAG_ROW_ORDER`).
+
+Sizes (lavapipe, `all_shader_compilation_times_and_entry_coverage`):
+
+| | Before (92383845) | After | Change |
+|---|---:|---:|---:|
+| Modules | 123 | 123 | 0 |
+| Pipelines | 1,037 | 1,093 | +56 |
+| WGSL, all modules | 6,779,654 B | 6,851,552 B | +1.1 % |
+| scatter highlight | 84,088 B | 88,309 B | +5.0 % |
+| pick gate | 49,639 B | 51,388 B | +3.5 % |
+| field columnar | 159,720 B | 162,573 B | +1.8 % |
+| bar (category, violin, box) | 342,801 B | 345,500 B | +0.8 % |
+| field emit (vector marks) | 151,217 B | 151,732 B | +0.3 % |
+
+Also pick nearest +3.3 %, scatter genomic highlight +2.4 %, tile matrix
++2.2 % and pick exact marker +1.5 %; every other changed module grows
+about 0.5 to 2 % (the transform's fade).
+The 56 new pipelines are the draw-order marker entries (plain, mapped,
+genomic, genomic mapped, ternary, ternary mapped; 4 each) and the lit
+highlighted-row entries (those six plus 3D and 3D mapped; 4 each). They are
+created lazily, the first time a chart uses a draw order or a dimmed
+highlight, so a chart that uses neither compiles none of them.
+
+First round (release, lavapipe, `MESA_SHADER_CACHE_DISABLE=true`,
+`value_label_measure` scenes, before and after interleaved; median, with
+the range; 3 runs, points and violins 8):
+
+| Scene | First frame | Later frame | First pick | Peak memory after the first frame |
+|---|---:|---:|---:|---:|
+| points-linear | 0.325 → 0.343 s (0.314–0.482 → 0.322–0.474) | 0.020 → 0.021 s | 0.344 → 0.333 s | 131 → 132 MiB |
+| bars-flat | 0.683 → 0.737 s (0.680–0.721 → 0.679–0.750) | 0.018 → 0.019 s | 0.385 → 0.396 s | 147 → 147 MiB |
+| violins | 1.510 → 1.693 s (1.463–2.180 → 1.543–2.303) | 0.029 → 0.030 s | 1.135 → 1.135 s | 169 → 169 MiB |
+| heatmap-cells | 0.787 → 0.800 s (0.778–0.800 → 0.797–0.823) | 0.029 → 0.028 s | 1.869 → 1.812 s | 161 → 165 MiB |
+
+- That first round ran two builds in turn and showed the first frame about
+  +6 % (points), +8 % (bars), +12 % (violins) and +2 % (heat maps). To
+  see whether charts that use neither feature could keep the old cost by a
+  module assembled without the new code, a second round (after merging
+  integration/0.20 at 2d1433d1, on a restarted host) ran three test
+  executables in turn, 16 runs each: the base, this PR, and this PR with
+  the new shader code switched off (`faded()` returning its colour,
+  `selection_rows_on()` false, `SELECTION_LIT` zero, which is what such a
+  module would compile):
+
+  | Scene | Base | This PR | New code off |
+  |---|---:|---:|---:|
+  | points-linear, first frame | 0.450 s (0.419–0.653) | 0.449 s (0.418–0.532) | 0.446 s (0.422–0.582) |
+  | bars-flat, first frame | 1.010 s (0.987–1.490) | 1.038 s (0.977–1.151) | 1.037 s (0.971–1.356) |
+  | violins, first frame | 2.234 s (2.092–3.053) | 2.310 s (2.164–2.682) | 2.306 s (2.097–2.656) |
+  | points-linear, first pick | 0.540 s | 0.521 s | 0.544 s |
+  | bars-flat, first pick | 0.566 s | 0.573 s | 0.567 s |
+  | violins, first pick | 1.645 s | 1.645 s | 1.648 s |
+
+  With more runs the difference shrinks to 0 % (points), +2.8 % (bars) and
+  +3.4 % (violins), inside every range. Switching the new code off does
+  not move the first frame (bars 1.037 against 1.038 s, violins 2.306
+  against 2.310 s), so a module without it would not bring the base's time
+  back, and none is built. Later frames and memory stay within the spread.
+- Vector export (`FIGGY_MEASURE_MARKS=1`) stays within the spread: points
+  first SVG 0.356 → 0.355 s, bars 0.262 → 0.282 s, violins 1.012 → 1.038 s,
+  heat map 0.222 → 0.217 s; the files are byte-identical in size.
+- SwiftShader and WARP are left to the final 0.20 run.
+
+## Lit bar bodies written as vector marks (Matte, Ceramic, Enamel)
+
+`bar_emit.wgsl` gains `bar_emit_lit`: a flat body's fill in Matte, Ceramic or
+Enamel is written as `material_light` of the base times
+`material_texture_mean` (Flat returns the fill unchanged). The bar emit
+module grows by 1,379 bytes (Basic 264,495 → 265,874, Full 275,587 →
+276,966, Mercator 281,372 → 282,751); no other module changes. No binding,
+bind group layout, entry point or pipeline is added; the prewarm contract is
+regenerated (source keys only).
+
+Scenes `box-plots` and `bars-flat` of
+`crates/renderer/tests/value_label_measure.rs` with `FIGGY_MEASURE_MARKS=1`.
+Before is integration/0.20 at 92383845; after is this change. Measured on
+2026-12-31: lavapipe (Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`,
+release, a fresh process per run, sides interleaved), 3 runs a side.
+Medians (min–max).
+
+| Scene | First frame | Later frame | First pick | First SVG with marks | Peak after first frame |
+|---|---:|---:|---:|---:|---:|
+| Boxes, before | 0.762 s (0.753–0.836) | 0.023 s (0.022–0.023) | 0.505 s (0.485–0.514) | 0.501 s (0.494–0.517) | 151 MiB |
+| Boxes, after | 0.835 s (0.777–0.851) | 0.023 s (0.022–0.024) | 0.471 s (0.456–0.472) | 0.446 s (0.434–0.511) | 151 MiB |
+| Bars, before | 0.619 s (0.554–0.635) | 0.018 s (0.018–0.019) | 0.382 s (0.344–0.390) | 0.234 s (0.210–0.234) | 143 MiB |
+| Bars, after | 0.558 s (0.535–0.606) | 0.018 s (0.017–0.018) | 0.381 s (0.375–0.386) | 0.239 s (0.230–0.246) | 143 MiB |
+
+The first frame and the first pick do not compile the emit module; their
+differences, and the first SVG's, lie within the runs' spread (the sides'
+ranges overlap). Chromium with SwiftShader was not run for this change: the
+final 0.20 run covers it.
+
 ## Lines drawn as one shape (#1028)
 
 A precise line that is translucent, or dense (segments at least a quarter

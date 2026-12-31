@@ -242,6 +242,130 @@ fn volcano_and_ma() {
     round_trips("ma", &ma);
 }
 
+/// Whether segments `a0`–`a1` and `b0`–`b1` cross inside both.
+fn segments_cross(a0: (f32, f32), a1: (f32, f32), b0: (f32, f32), b1: (f32, f32)) -> bool {
+    let side = |p: (f32, f32), q: (f32, f32), r: (f32, f32)| {
+        (q.0 - p.0) * (r.1 - p.1) - (q.1 - p.1) * (r.0 - p.0)
+    };
+    side(b0, b1, a0) * side(b0, b1, a1) < 0.0 && side(a0, a1, b0) * side(a0, a1, b1) < 0.0
+}
+
+/// The names' leaders of a built volcano or MA plot, in pixels: from the
+/// name's end to its point.
+fn leaders(chart: &Chart) -> Vec<((f32, f32), (f32, f32))> {
+    use renderer::{Anchor, AnnotationKind};
+    let cfg = chart.config();
+    let da = cfg.data_area().unwrap();
+    let px = |anchor: &Anchor| match *anchor {
+        Anchor::Ratio { x, y } => (
+            da.x as f32 + x * da.width as f32,
+            da.y as f32 + y * da.height as f32,
+        ),
+        Anchor::Data { x, y } => data_px(chart, x, y),
+        _ => unreachable!("the builders anchor to the plot or the data"),
+    };
+    cfg.annotations
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            AnnotationKind::Arrow { from, to, .. } => Some((px(from), px(to))),
+            _ => None,
+        })
+        .collect()
+}
+
+// The blind test of 0.20: ten genes named in the upper corners of a volcano
+// plot got leaders that crossed, names over other genes and a legend the
+// significance line ran through. The names now line the plot's edges, no
+// two leaders cross, every name ends clear of its point's side of the plot
+// and the legend sits clear of the threshold lines; also for an MA plot.
+#[test]
+fn volcano_names_do_not_cross_and_the_legend_clears_the_lines() {
+    use renderer::SelectionGeometry as _;
+    let mut r = renderer();
+    study(&mut r, 5000);
+    // The ten most significant genes of the blind test, close together in
+    // the upper corners.
+    let names: Vec<NamedPoint> = [
+        (-5.9, 12.7),
+        (-6.1, 11.4),
+        (-5.3, 10.8),
+        (-4.8, 10.75),
+        (-6.5, 10.75),
+        (-6.0, 10.8),
+        (6.4, 14.3),
+        (5.4, 11.15),
+        (5.0, 10.75),
+        (4.5, 10.75),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, &(x, y))| NamedPoint::new(format!("GENE{:05}", 200 + i * 7), x, y))
+    .collect();
+    let volcano = bio::Volcano::new("fold", "logp")
+        .with_class("class")
+        .with_names(names.clone())
+        .build(&r, 1000, 800)
+        .unwrap();
+    draws(&mut r, "volcano names", &volcano);
+    let ma = bio::MaPlot::new("mean", "fold")
+        .with_class("class")
+        .with_names(
+            names
+                .iter()
+                .map(|n| NamedPoint::new(n.name.clone(), 2.0 + n.x.abs() * 2.0, n.x))
+                .collect(),
+        )
+        .build(&r, 1000, 800)
+        .unwrap();
+    draws(&mut r, "ma names", &ma);
+    for (what, built) in [("volcano", &volcano), ("ma", &ma)] {
+        let chart = &built.0;
+        let lines = leaders(chart);
+        assert_eq!(lines.len(), names.len(), "{what}: one leader per name");
+        for (i, a) in lines.iter().enumerate() {
+            for b in &lines[i + 1..] {
+                assert!(
+                    !segments_cross(a.0, a.1, b.0, b.1),
+                    "{what}: leaders {a:?} and {b:?} cross"
+                );
+            }
+        }
+        let cfg = chart.config();
+        let measure = renderer::CpuTextMeasure::for_style(&cfg.draw_style);
+        let legend = renderer::LegendElement
+            .bounds(cfg, &measure)
+            .expect("legend");
+        for (from, _) in &lines {
+            let inside = from.0 >= legend.x
+                && from.0 <= legend.x + legend.width
+                && from.1 >= legend.y
+                && from.1 <= legend.y + legend.height;
+            assert!(!inside, "{what}: a leader starts in the legend");
+        }
+    }
+    // The volcano's legend clears its threshold lines: |fold| = 1 and the
+    // p = 0.05 line.
+    let cfg = volcano.0.config();
+    let measure = renderer::CpuTextMeasure::for_style(&cfg.draw_style);
+    let legend = renderer::LegendElement
+        .bounds(cfg, &measure)
+        .expect("legend");
+    let (left, _) = data_px(&volcano.0, -1.0, 0.0);
+    let (right, _) = data_px(&volcano.0, 1.0, 0.0);
+    let (_, p) = data_px(&volcano.0, 0.0, -(0.05f64).log10());
+    for x in [left, right] {
+        assert!(
+            x < legend.x || x > legend.x + legend.width,
+            "a fold line crosses the legend"
+        );
+    }
+    assert!(
+        p < legend.y || p > legend.y + legend.height,
+        "the p line crosses the legend"
+    );
+}
+
 /// A column that is not registered is refused by name, before anything is
 /// built.
 #[test]

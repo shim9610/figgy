@@ -3,7 +3,12 @@
 // (`bar_emit.wgsl`) assembles the same functions without them.
 
 @vertex
-fn vs_box_plot(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> BoxVsOut {
+fn vs_box_plot(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> BoxVsOut {
+    // A lit highlight's row (#1040), as `vs_category_bars`.
+    let row = category_selection_row(i);
+    if (row >= category_params.count) {
+        return box_vs_empty();
+    }
     let quad = vi / BOX_PLOT_QUAD_VERTICES;
     let s = box_stats(row);
     if (!s.valid) {
@@ -74,14 +79,14 @@ fn fs_box_plot(in: BoxVsOut) -> @location(0) vec4<f32> {
         if (c.a <= 0.0) {
             discard;
         }
-        return c;
+        return faded(c);
     }
     if (in.draws == BOX_DRAW_MARKER) {
         let alpha = 1.0 - smoothstep(-aa, aa, marker_edge(d, filled, in.metrics.z));
         if (alpha <= 0.0) {
             discard;
         }
-        return in.fill * alpha;
+        return faded(in.fill * alpha);
     }
     // A stroke is a flat quad at the one-pixel floor, as an error bar is.
     // A dashed median keeps its "on" spans (#901): its dash spans are in
@@ -93,7 +98,7 @@ fn fs_box_plot(in: BoxVsOut) -> @location(0) vec4<f32> {
             discard;
         }
     }
-    return in.fill;
+    return faded(in.fill);
 }
 
 @vertex

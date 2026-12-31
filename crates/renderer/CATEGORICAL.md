@@ -132,6 +132,48 @@ not change with material, outline or hover. Textures need no external
 texture files. This is a 2D look for comparing category colors; the radial
 chart's 3D camera and extrusion are not applied.
 
+## Error bars
+
+A `CategoryBars` series draws error bars when its `errors` is set
+([#902](https://github.com/shim9610/figgy/issues/902)). `BarErrors` names the
+error columns, one value per category like the value column, and the style
+the error bars of an XY series use. Each error bar stands at the middle of its
+bar, from the bar's value, and moves with the bar's slot in a group.
+
+```rust,ignore
+use renderer::data_config::{BarErrors, DataErrorBarStyleConfig, DataRenderType, ErrorRef};
+use renderer::SeriesConfig;
+
+// Columns "region.pos" (0..n), "q1.revenue" and "q1.stderr" are registered.
+let mut q1 = SeriesConfig::category_bars("q1", "region.pos", "q1.revenue").label("Q1");
+if let DataRenderType::CategoryBars(bars) = &mut q1.render_type {
+    bars.errors = Some(BarErrors::new(
+        // value ± stderr; `ErrorRef::Asymmetric { lower, upper }` for two columns.
+        ErrorRef::Symmetric { column: "q1.stderr".into() },
+        DataErrorBarStyleConfig::new(),
+    ));
+}
+```
+
+- Grouped and superimposed bars of a rectangular chart take error bars.
+  Stacked and percent groups are refused (`RuleKind::BarErrorsStacked`), and
+  so are polar roses (`BarErrorsPolar`).
+- An unnamed error column is refused (`BarErrorsColumns`), and so is a
+  per-point style table, style index column or style overrides in the error
+  bar style (`BarErrorsStyle`).
+- A pick on an error bar reports its bar's row. SVG and PDF data marks
+  write the error bars.
+- Every fit reaches the error ends
+  ([#1039](https://github.com/shim9610/figgy/issues/1039)). On native,
+  `Renderer::fit_ranges`, `fit_config`, `fit_y_axes_config`,
+  `fit_config_scoped` and `register_chart`'s first fit measure them on the
+  GPU and wait for them, as `ChartRef::begin_auto_fit_all` does on every
+  target. A browser's synchronous fits and `Chart::auto_fit_layer_union`
+  take their statistics bound: the values' span widened by the largest
+  error on each side, which can be a little wider than the drawn ends.
+- Range bars take the same `errors` field, drawn at each bar's end value;
+  see [RANGEBARS.md](RANGEBARS.md).
+
 ## Labels and fonts
 
 - `labels`: `None` / `Inside` / `Outside` / `Auto` (default). A per-bar
@@ -327,6 +369,39 @@ chart.selected = Some(target);
 0이 아닌 조각 끝만 둥글게 만들고 내부 경계는 반듯하게 유지한다. 원본 값과 막대의 끝 위치는
 재질·외곽선·호버에 따라 바뀌지 않는다. 질감에 외부 텍스처 파일은 필요 없다.
 범주 색을 비교하기 위한 2D 표현이며 원형 차트의 입체 카메라·돌출 효과는 적용하지 않는다.
+
+### 오차 막대
+
+`CategoryBars` 시리즈에 `errors`를 두면 오차 막대를 그린다([#902](https://github.com/shim9610/figgy/issues/902)).
+`BarErrors`는 오차 컬럼(값 컬럼처럼 범주마다 값 하나)과, XY 시리즈의 오차 막대와 같은 스타일을 가진다.
+오차 막대는 막대 가운데에서 막대 값부터 그리며, 묶음 안에서 막대 칸을 따라 움직인다.
+
+```rust,ignore
+use renderer::data_config::{BarErrors, DataErrorBarStyleConfig, DataRenderType, ErrorRef};
+use renderer::SeriesConfig;
+
+// "region.pos"(0..n), "q1.revenue", "q1.stderr" 컬럼을 등록해 둔다.
+let mut q1 = SeriesConfig::category_bars("q1", "region.pos", "q1.revenue").label("Q1");
+if let DataRenderType::CategoryBars(bars) = &mut q1.render_type {
+    bars.errors = Some(BarErrors::new(
+        // 값 ± stderr. 위아래가 다르면 `ErrorRef::Asymmetric { lower, upper }`.
+        ErrorRef::Symmetric { column: "q1.stderr".into() },
+        DataErrorBarStyleConfig::new(),
+    ));
+}
+```
+
+- 직교 좌표 차트의 묶음·겹침 막대만 오차 막대를 받는다. 누적·백분율 묶음은
+  `RuleKind::BarErrorsStacked`, 극좌표 로즈는 `BarErrorsPolar`로 거부한다.
+- 이름이 빈 오차 컬럼은 `BarErrorsColumns`로, 오차 막대 스타일의 점별 스타일 표·스타일 인덱스
+  컬럼·개별 설정은 `BarErrorsStyle`로 거부한다.
+- 오차 막대를 피킹하면 그 막대의 행을 돌려준다. SVG와 PDF의 데이터 마크에도 오차 막대를 쓴다.
+- 모든 맞춤이 오차 끝까지 넣는다([#1039](https://github.com/shim9610/figgy/issues/1039)). 네이티브에서는
+  `Renderer::fit_ranges`, `fit_config`, `fit_y_axes_config`, `fit_config_scoped`, `register_chart`의 첫
+  맞춤이 GPU로 오차 끝을 재고 기다린다. `ChartRef::begin_auto_fit_all`은 모든 대상에서 그렇게 한다.
+  브라우저의 동기 맞춤과 `Chart::auto_fit_layer_union`은 통계 경계를 쓴다. 값의 범위를 양쪽으로 가장 큰
+  오차만큼 넓히므로, 그려진 끝보다 조금 넓을 수 있다.
+- 범위 막대도 같은 `errors` 필드를 가지며 막대의 끝 값에서 그린다([RANGEBARS.md](RANGEBARS.md) 참고).
 
 ### 표기와 글꼴
 
