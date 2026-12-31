@@ -815,6 +815,7 @@ fn samples() -> Vec<(String, &'static str, Value)> {
                         row: "strip.row".into(),
                         class: "strip.class".into(),
                         classes: classes(),
+                        name: "Tissue".into(),
                     }]),
             ),
         );

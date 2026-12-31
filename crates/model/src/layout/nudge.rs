@@ -394,7 +394,61 @@ impl Config {
             self.set_offset(&element, previous);
             return reject;
         }
+        if let Element::Legend = element {
+            self.reanchor_legend(measure);
+        }
         NudgeResult::Moved
+    }
+
+    /// Anchor a moved legend box to the plot corner nearest its centre,
+    /// with the offset that keeps it where it is drawn. A box dragged next
+    /// to another corner then keeps its distance from that corner when the
+    /// plot is resized, as a box left in its own corner does. A box that
+    /// shares its corner with the size legend stays on that corner, so the
+    /// size legend keeps standing beside it.
+    fn reanchor_legend(&mut self, measure: &dyn MeasureText) {
+        use crate::legend::LegendCorner;
+        if self
+            .size_legend
+            .as_ref()
+            .is_some_and(|size| size.visible && size.corner == self.legend.corner)
+        {
+            return;
+        }
+        let Ok(da) = self.data_area() else {
+            return;
+        };
+        let area = RectF {
+            x: da.x as f32,
+            y: da.y as f32,
+            width: da.width as f32,
+            height: da.height as f32,
+        };
+        let lg = &self.legend;
+        let extents = measure.measure_rich(&lg.content);
+        let rect = super::legend_rect_in(
+            area,
+            lg.corner,
+            lg.padding,
+            (lg.offset_x, lg.offset_y),
+            extents,
+        );
+        let (cx, cy) = rect.center();
+        let left = cx < area.x + area.width * 0.5;
+        let top = cy < area.y + area.height * 0.5;
+        let corner = match (left, top) {
+            (true, true) => LegendCorner::TopLeft,
+            (false, true) => LegendCorner::TopRight,
+            (true, false) => LegendCorner::BottomLeft,
+            (false, false) => LegendCorner::BottomRight,
+        };
+        if corner == lg.corner {
+            return;
+        }
+        let base = super::legend_rect_in(area, corner, lg.padding, (0.0, 0.0), extents);
+        self.legend.corner = corner;
+        self.legend.offset_x = rect.x - base.x;
+        self.legend.offset_y = rect.y - base.y;
     }
 
     /// Subplot frame rule (#205): translate subplot `i`'s `chart_area`, or
@@ -1227,6 +1281,70 @@ mod tests {
         let mut cfg = crate::defaults::config();
         cfg.chart_title.text.segments = rich_segments_from_text("T");
         cfg
+    }
+
+    /// The legend box as drawn: its corner of the data area, moved by its
+    /// offsets.
+    fn legend_box(cfg: &Config) -> RectF {
+        let da = cfg.data_area().unwrap();
+        let area = RectF {
+            x: da.x as f32,
+            y: da.y as f32,
+            width: da.width as f32,
+            height: da.height as f32,
+        };
+        let lg = &cfg.legend;
+        let m = LaysOut.measure_rich(&lg.content);
+        super::super::legend_rect_in(area, lg.corner, lg.padding, (lg.offset_x, lg.offset_y), m)
+    }
+
+    // A legend dragged next to another plot corner is anchored there, drawn
+    // where it was dropped, and keeps its distance from that corner when
+    // the plot is resized (blind test 0.20: a box dragged to the lower left
+    // drifted into the data when the chart grew). A small drag keeps the
+    // corner it has.
+    #[test]
+    fn a_dragged_legend_anchors_to_the_nearest_plot_corner() {
+        use crate::legend::LegendCorner;
+        let mut cfg = crate::defaults::config();
+        cfg.legend.visible = true;
+        cfg.legend.corner = LegendCorner::TopRight;
+        cfg.legend.content.segments = rich_segments_from_text("Normal, Tumour");
+        let start = legend_box(&cfg);
+        assert_eq!(
+            cfg.nudge(Element::Legend, &LaysOut, -12.0, 9.0),
+            NudgeResult::Moved
+        );
+        assert_eq!(cfg.legend.corner, LegendCorner::TopRight);
+        assert_eq!((cfg.legend.offset_x, cfg.legend.offset_y), (-12.0, 9.0));
+        let da = cfg.data_area().unwrap();
+        let (dx, dy) = (
+            -(da.width as f32) + start.width + 40.0,
+            da.height as f32 - start.height - 30.0,
+        );
+        let before = legend_box(&cfg);
+        assert_eq!(
+            cfg.nudge(Element::Legend, &LaysOut, dx, dy),
+            NudgeResult::Moved
+        );
+        assert_eq!(cfg.legend.corner, LegendCorner::BottomLeft);
+        let dropped = legend_box(&cfg);
+        assert!((dropped.x - (before.x + dx)).abs() < 1e-3, "{dropped:?}");
+        assert!((dropped.y - (before.y + dy)).abs() < 1e-3, "{dropped:?}");
+        let gap = |cfg: &Config| {
+            let da = cfg.data_area().unwrap();
+            let b = legend_box(cfg);
+            (
+                b.x - da.x as f32,
+                (da.y + da.height) as f32 - (b.y + b.height),
+            )
+        };
+        let kept = gap(&cfg);
+        cfg.chart_area.0.width += 220;
+        cfg.chart_area.0.height += 160;
+        let after = gap(&cfg);
+        assert!((after.0 - kept.0).abs() < 1e-3, "{kept:?} -> {after:?}");
+        assert!((after.1 - kept.1).abs() < 1e-3, "{kept:?} -> {after:?}");
     }
 
     // data_area() must be identical before and after nudge().
