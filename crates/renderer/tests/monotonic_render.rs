@@ -5361,6 +5361,277 @@ fn the_follow_round_trips_and_a_group_follows_alike() {
 }
 
 // ---------------------------------------------------------------------------
+// Fitting y to the view (MonotonicLineSeries::fit_y)
+// ---------------------------------------------------------------------------
+
+/// `series` with its fit to the view set to `on`.
+fn fitting(mut series: SeriesConfig, on: bool) -> SeriesConfig {
+    if let renderer::DataRenderType::MonotonicLine(m) = &mut series.render_type {
+        m.fit_y = on;
+    }
+    series
+}
+
+/// The y range the fit gives samples `values[first..=last]`: their lowest
+/// and highest value, padded by 5 % on each side, as `Autoscale` pads.
+fn padded(values: &[f64], first: usize, last: usize) -> (f64, f64) {
+    let (lo, hi) = values[first..=last]
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+    let pad = (hi - lo) * 0.05;
+    (lo - pad, hi + pad)
+}
+
+fn shown_y(r: &Renderer, id: MonotonicChartId) -> (f64, f64) {
+    let config = r.monotonic_chart_ref(id).expect("config").config();
+    (config.left_y.min, config.left_y.max)
+}
+
+fn assert_close(got: (f64, f64), want: (f64, f64), what: &str) {
+    assert!(
+        (got.0 - want.0).abs() < 1e-12 && (got.1 - want.1).abs() < 1e-12,
+        "{what}: y range {got:?}, the samples in view give {want:?}"
+    );
+}
+
+/// With `fit_y` on, every call that moves the x mapping fits y to the
+/// exact extremes of the samples in view: a zoom, a pan, a sliding append
+/// and a resize. The envelope keeps each column's true lowest and highest
+/// sample, so the range is the samples' own, not an estimate. A chart
+/// without the fit keeps the y range the host set.
+#[test]
+fn fit_y_fits_the_samples_in_view_on_zoom_pan_append_and_resize() {
+    let values = signal_values(0..400_000);
+    let mut r = renderer();
+    let config = bare_config(600, 300, (0.0, 1.0), (-9.0, 9.0));
+    let id = r
+        .register_monotonic_chart(config.clone(), vec![fitting(monotonic_series(1.0), true)])
+        .expect("chart");
+    let plain = r
+        .register_monotonic_chart(config, vec![named_monotonic("p", 1.0)])
+        .expect("plain chart");
+    let channels = [values.as_slice()];
+    let source = MonotonicSlices::new(0.0, 1.0, &channels);
+    for (min, max) in [
+        (10_000.0, 30_000.0),
+        (25_000.0, 26_000.0),
+        (180_000.0, 380_000.0),
+    ] {
+        for chart in [id, plain] {
+            r.monotonic_chart(chart)
+                .expect("chart")
+                .set_monotonic("g", &source, MonotonicRange::X { min, max })
+                .expect("zoom");
+        }
+        assert_close(
+            shown_y(&r, id),
+            padded(&values, min as usize, max as usize),
+            &format!("x {min}..{max}"),
+        );
+        assert_eq!(shown_y(&r, plain), (-9.0, 9.0), "the plain chart keeps y");
+    }
+
+    // A sliding append moves the window by the new samples and fits again.
+    let at = 380_001;
+    let start = 200_000;
+    let window = [&values[start..at]];
+    r.monotonic_chart(id)
+        .expect("chart")
+        .set_monotonic(
+            "g",
+            &MonotonicSlices::new(start as f64, 1.0, &window),
+            MonotonicRange::X {
+                min: 200_000.0,
+                max: 380_000.0,
+            },
+        )
+        .expect("window");
+    let fresh = [&values[at..at + 15_000]];
+    r.monotonic_chart(id)
+        .expect("chart")
+        .append_monotonic(
+            "g",
+            &MonotonicSlices::new(0.0, 1.0, &fresh),
+            MonotonicAppend::sliding(),
+        )
+        .expect("append");
+    let (x_min, x_max) = {
+        let c = r.monotonic_chart_ref(id).expect("config").config();
+        (c.bottom_x.min, c.bottom_x.max)
+    };
+    assert_eq!((x_min, x_max), (215_000.0, 395_000.0));
+    assert_close(
+        shown_y(&r, id),
+        padded(&values, 215_000, 395_000),
+        "after a sliding append",
+    );
+
+    // A resize reduces again at the new width and fits again.
+    let all = MonotonicSlices::new(0.0, 1.0, &channels);
+    r.monotonic_chart(id)
+        .expect("chart")
+        .set_monotonic(
+            "g",
+            &all,
+            MonotonicRange::X {
+                min: 1_000.0,
+                max: 2_000.0,
+            },
+        )
+        .expect("zoom");
+    let groups = [MonotonicGroupRef::new("g", &all)];
+    r.monotonic_chart(id)
+        .expect("chart")
+        .resize(
+            Rect {
+                x: 0,
+                y: 0,
+                width: 900,
+                height: 400,
+            },
+            None,
+            None,
+            &groups,
+        )
+        .expect("resize");
+    assert_close(
+        shown_y(&r, id),
+        padded(&values, 1_000, 2_000),
+        "after a resize",
+    );
+}
+
+/// With `fit_y` on, the picture after a zoom is the picture of a plain
+/// chart given that zoom and the fitted y range, at 1x and 2x: the fit is a
+/// y range, nothing else of the draw changes.
+#[test]
+fn fit_y_draws_as_a_plain_chart_at_the_fitted_range() {
+    let values = signal_values(0..200_000);
+    let mut r = renderer();
+    let config = bare_config(600, 300, (0.0, 1.0), (-9.0, 9.0));
+    let id = r
+        .register_monotonic_chart(config, vec![fitting(monotonic_series(1.0), true)])
+        .expect("chart");
+    let channels = [values.as_slice()];
+    let source = MonotonicSlices::new(0.0, 1.0, &channels);
+    let zoom = MonotonicRange::X {
+        min: 50_000.0,
+        max: 60_000.0,
+    };
+    r.monotonic_chart(id)
+        .expect("chart")
+        .set_monotonic("g", &source, zoom)
+        .expect("zoom");
+    let fitted = r.monotonic_chart_ref(id).expect("config").config().clone();
+    let plain = r
+        .register_monotonic_chart(fitted, vec![named_monotonic("p", 1.0)])
+        .expect("plain");
+    r.monotonic_chart(plain)
+        .expect("plain")
+        .set_monotonic("g", &source, zoom)
+        .expect("plain zoom");
+    assert_identical(
+        &export(&mut r, id, 1.0).expect("fitted"),
+        &export(&mut r, plain, 1.0).expect("plain"),
+        "1x",
+    );
+    let groups = [MonotonicGroupRef::new("g", &source)];
+    assert_identical(
+        &export_with(&mut r, id, 2.0, &groups),
+        &export_with(&mut r, plain, 2.0, &groups),
+        "2x",
+    );
+}
+
+/// Turning the fit on through `set_series` fits at once from the envelope
+/// the chart holds, with no source; turning it off leaves the range where
+/// it is. On an axis two groups share, the fit keeps both in view, the
+/// other group's samples included, as `Autoscale` does (#618).
+#[test]
+fn fit_y_turns_on_without_a_source_and_covers_every_group_on_the_axis() {
+    let values = signal_values(0..100_000);
+    let mut r = renderer();
+    let config = bare_config(600, 300, (0.0, 1.0), (-9.0, 9.0));
+    let a = SeriesConfig::monotonic_line("a", "g", 0).color(BLUE);
+    let b = SeriesConfig::monotonic_line("b", "h", 0).color(BLUE);
+    let id = r
+        .register_monotonic_chart(config, vec![a.clone(), b.clone()])
+        .expect("chart");
+    let low: Vec<f64> = values.iter().map(|v| v - 5.0).collect();
+    let g = [values.as_slice()];
+    let h = [low.as_slice()];
+    let g_source = MonotonicSlices::new(0.0, 1.0, &g);
+    let h_source = MonotonicSlices::new(0.0, 1.0, &h);
+    r.monotonic_chart(id)
+        .expect("chart")
+        .set_monotonic_groups(
+            &[
+                MonotonicGroupRef::new("g", &g_source),
+                MonotonicGroupRef::new("h", &h_source),
+            ],
+            MonotonicRange::X {
+                min: 20_000.0,
+                max: 40_000.0,
+            },
+        )
+        .expect("both groups");
+    assert_eq!(shown_y(&r, id), (-9.0, 9.0));
+    r.monotonic_chart(id)
+        .expect("chart")
+        .set_series(vec![fitting(a.clone(), true), b.clone()])
+        .expect("fit on");
+    let (g_lo, g_hi) = padded(&values, 20_000, 40_000);
+    let (h_lo, _) = padded(&low, 20_000, 40_000);
+    let (lo, hi) = {
+        let lo = low[20_000..=40_000]
+            .iter()
+            .copied()
+            .fold(f64::MAX, f64::min);
+        let hi = values[20_000..=40_000]
+            .iter()
+            .copied()
+            .fold(f64::MIN, f64::max);
+        let pad = (hi - lo) * 0.05;
+        (lo - pad, hi + pad)
+    };
+    assert!(h_lo < g_lo && g_hi <= hi, "both groups matter");
+    assert_close(shown_y(&r, id), (lo, hi), "fit on, both groups");
+    r.monotonic_chart(id)
+        .expect("chart")
+        .set_series(vec![a, b])
+        .expect("fit off");
+    assert_close(shown_y(&r, id), (lo, hi), "fit off keeps the range");
+}
+
+/// `fit_y` is absent from the JSON while off and round-trips while on; the
+/// series of one group fit alike (`MonotonicFitYMixed`).
+#[test]
+fn fit_y_round_trips_and_a_group_fits_alike() {
+    let plain = SeriesConfig::monotonic_line("m", "g", 0);
+    let json = serde_json::to_string(&plain).expect("json");
+    assert!(!json.contains("fit_y"), "{json}");
+    let on = fitting(plain.clone(), true);
+    let json = serde_json::to_string(&on).expect("json");
+    assert!(json.contains("\"fit_y\":true"), "{json}");
+    let back: SeriesConfig = serde_json::from_str(&json).expect("parse");
+    assert_eq!(back, on);
+    let mut r = renderer();
+    let config = bare_config(600, 300, (0.0, 1.0), (-1.6, 1.6));
+    let other = SeriesConfig::monotonic_line("n", "g", 0);
+    let mixed = r.register_monotonic_chart(config, vec![on, other]);
+    assert!(
+        matches!(
+            mixed,
+            Err(FiggyError::InvalidSeriesConfig {
+                kind: renderer::RuleKind::MonotonicFitYMixed,
+                ..
+            })
+        ),
+        "{mixed:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Highlighted rows (#651)
 // ---------------------------------------------------------------------------
 

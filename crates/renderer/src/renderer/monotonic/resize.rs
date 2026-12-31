@@ -48,6 +48,7 @@ impl Renderer {
                     )
                 })
             });
+        let result = self.then_fit_y(chart, result);
         self.reported(result)
     }
 
@@ -69,6 +70,7 @@ impl Renderer {
         range: MonotonicRange,
     ) -> Result<Vec<MonotonicUpdate>> {
         let result = self.set_monotonic_groups_checked(chart, sources, range);
+        let result = self.then_fit_y(chart, result);
         self.reported(result)
     }
 
@@ -148,6 +150,7 @@ impl Renderer {
     ) -> Result<()> {
         let result =
             self.resize_monotonic_unreported(chart, chart_area, plot_area, surface, monotonic);
+        let result = self.then_fit_y(chart, result);
         self.reported(result)
     }
 
@@ -261,6 +264,7 @@ impl Renderer {
         monotonic: &[MonotonicGroupRef<'_>],
     ) -> Result<()> {
         let result = self.fit_layout_unreported(chart, monotonic);
+        let result = self.then_fit_y(chart, result);
         self.reported(result)
     }
 
@@ -304,6 +308,7 @@ impl Renderer {
             self.append_monotonic_unreported(chart, group, options.sliding, &mut |envelope| {
                 envelope.append_monotonic(new, options)
             });
+        let result = self.then_fit_y(chart, result);
         self.reported(result)
     }
 
@@ -325,6 +330,7 @@ impl Renderer {
         options: MonotonicAppend,
     ) -> Result<Vec<MonotonicUpdate>> {
         let result = self.append_monotonic_groups_checked(chart, new, options);
+        let result = self.then_fit_y(chart, result);
         self.reported(result)
     }
 
