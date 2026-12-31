@@ -49,6 +49,20 @@ pub struct MonotonicLineSeries {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub follow: Option<MonotonicFollow>,
+    /// Whether the y range follows the view: after every call that moves
+    /// the group's x-to-pixel mapping (`set_monotonic` with any range,
+    /// `append_monotonic`, `resize`, `fit_layout`) and when it is turned on,
+    /// each y axis the group draws on is fitted, padded by 5 % on each
+    /// side, to the lowest and highest value every monotonic series on that
+    /// axis keeps in the plot, as `MonotonicRange::Autoscale` fits it. The
+    /// envelope keeps every column's true extremes, so the fit is the exact
+    /// range of the samples in view. Every series of a group fits alike.
+    /// `false` (the default, absent in JSON) leaves the y range to the host.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "crate::annotation::is_false")
+    )]
+    pub fit_y: bool,
 }
 
 /// How a monotonic group follows its newest samples (#587): the x range is
@@ -76,6 +90,7 @@ impl MonotonicLineSeries {
             channel,
             line,
             follow: None,
+            fit_y: false,
         }
     }
 
@@ -100,6 +115,12 @@ impl MonotonicLineSeries {
     /// Sets [`Self::follow`], for chained construction.
     pub fn with_follow(mut self, follow: Option<MonotonicFollow>) -> Self {
         self.follow = follow;
+        self
+    }
+
+    /// Sets [`Self::fit_y`], for chained construction.
+    pub fn with_fit_y(mut self, fit_y: bool) -> Self {
+        self.fit_y = fit_y;
         self
     }
 }
@@ -205,6 +226,14 @@ impl crate::config::Config {
                     .is_some_and(|m| m.group == monotonic.group && m.follow != monotonic.follow)
             }) {
                 return Err(crate::RuleKind::MonotonicFollowMixed);
+            }
+            // A group fits its y range as one: its series share every call.
+            if series.iter().any(|other| {
+                other
+                    .monotonic()
+                    .is_some_and(|m| m.group == monotonic.group && m.fit_y != monotonic.fit_y)
+            }) {
+                return Err(crate::RuleKind::MonotonicFitYMixed);
             }
             let shared = series.iter().enumerate().any(|(other, s)| {
                 let mut reads = false;
