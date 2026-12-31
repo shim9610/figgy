@@ -2696,6 +2696,7 @@ pub(crate) mod tests {
                     stem,
                     stem_dash,
                     stem_info,
+                    order,
                 }
             ),
             mirror!(

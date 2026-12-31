@@ -6257,3 +6257,58 @@ Within the spread of the runs (pipelines 33.4 to 50.4 ms, largest frame
 85.0 to 106.5 ms over all six). The basic preparation group now also
 creates the stroke's pipeline, so a host that prepares or records that
 group covers a monotonic chart's first frame as before this PR.
+
+## Dimmed selection and draw order (#1040)
+
+`DataSelectionsConfig::rows_look` (`RowsLook::Dim`) fades a series' bodies
+through the transform's new `fade` and redraws its highlighted rows lit on
+top; `SeriesConfig::draw_order` draws markers in a host-given row set's
+order and picks them in that order. Every body fragment wraps its colour in
+`faded()` (`common/transform.wgsl`), the category, histogram, heat map,
+mesh and violin entries carry the lit-row branch, and the data picks read
+the order lane (`FLAG_ROW_ORDER`).
+
+Sizes (lavapipe, `all_shader_compilation_times_and_entry_coverage`):
+
+| | Before (92383845) | After | Change |
+|---|---:|---:|---:|
+| Modules | 123 | 123 | 0 |
+| Pipelines | 1,037 | 1,093 | +56 |
+| WGSL, all modules | 6,779,654 B | 6,851,552 B | +1.1 % |
+| scatter highlight | 84,088 B | 88,309 B | +5.0 % |
+| pick gate | 49,639 B | 51,388 B | +3.5 % |
+| field columnar | 159,720 B | 162,573 B | +1.8 % |
+| bar (category, violin, box) | 342,801 B | 345,500 B | +0.8 % |
+| field emit (vector marks) | 151,217 B | 151,732 B | +0.3 % |
+
+Also pick nearest +3.3 %, scatter genomic highlight +2.4 %, tile matrix
++2.2 % and pick exact marker +1.5 %; every other changed module grows
+about 0.5 to 2 % (the transform's fade).
+The 56 new pipelines are the draw-order marker entries (plain, mapped,
+genomic, genomic mapped, ternary, ternary mapped; 4 each) and the lit
+highlighted-row entries (those six plus 3D and 3D mapped; 4 each). They are
+created lazily, the first time a chart uses a draw order or a dimmed
+highlight, so a chart that uses neither compiles none of them.
+
+Timings (release, lavapipe, `MESA_SHADER_CACHE_DISABLE=true`,
+`value_label_measure` scenes, before and after interleaved; median, with
+the range; 3 runs, points and violins 8):
+
+| Scene | First frame | Later frame | First pick | Peak memory after the first frame |
+|---|---:|---:|---:|---:|
+| points-linear | 0.325 → 0.343 s (0.314–0.482 → 0.322–0.474) | 0.020 → 0.021 s | 0.344 → 0.333 s | 131 → 132 MiB |
+| bars-flat | 0.683 → 0.737 s (0.680–0.721 → 0.679–0.750) | 0.018 → 0.019 s | 0.385 → 0.396 s | 147 → 147 MiB |
+| violins | 1.510 → 1.693 s (1.463–2.180 → 1.543–2.303) | 0.029 → 0.030 s | 1.135 → 1.135 s | 169 → 169 MiB |
+| heatmap-cells | 0.787 → 0.800 s (0.778–0.800 → 0.797–0.823) | 0.029 → 0.028 s | 1.869 → 1.812 s | 161 → 165 MiB |
+
+- The first frame is slower on lavapipe: about +6 % for points, +8 % for
+  bars, +12 % for violins and +2 % for heat maps. The first frame compiles
+  the family's module, and its body entries now carry the fade and the
+  lit-row branch; for violins the vertex entry also gains the scan of the
+  highlighted set (`selection_rows_hold`). Later frames, first picks and
+  memory stay within the spread. This regression waits for the
+  maintainer's approval in the PR.
+- Vector export (`FIGGY_MEASURE_MARKS=1`) stays within the spread: points
+  first SVG 0.356 → 0.355 s, bars 0.262 → 0.282 s, violins 1.012 → 1.038 s,
+  heat map 0.222 → 0.217 s; the files are byte-identical in size.
+- SwiftShader and WARP are left to the final 0.20 run.

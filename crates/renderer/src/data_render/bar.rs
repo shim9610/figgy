@@ -258,6 +258,7 @@ pub const BAR_VERTICES_PER_INSTANCE: u32 = 30;
 
 /// Four axis-aligned outline quads for one selected histogram bin.
 /// Must match `vs_bar_selection` in `bar_columnar.wgsl`.
+#[cfg(feature = "bar")]
 pub const BAR_SELECTION_VERTICES: u32 = 24;
 
 /// A histogram bar pipeline from `(vertex entry, label)` into `fs_main`,
