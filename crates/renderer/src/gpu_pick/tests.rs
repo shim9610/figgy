@@ -3706,7 +3706,10 @@ fn pick_modules_splice_their_draw_modules_common_fragments() {
     // linear depth (#564) colour the 3D composite only. A fill pattern
     // (#901) only decides which pixels of a fill take ink: the pick answers
     // for the whole filled shape, as the bar pick does for hatched bars.
-    const DRAW_ONLY: [&str; 8] = [
+    // `solid_clip.wgsl` (#999) bounds a solid stroke's quad to the viewport
+    // before extrusion: geometry the draw rasterizes, never a value the
+    // pick measures, which walks the unclipped segment.
+    const DRAW_ONLY: [&str; 9] = [
         "data_render/common/transform.wgsl",
         "data_render/common/style.wgsl",
         "data_render/common/arc_walk.wgsl",
@@ -3715,6 +3718,7 @@ fn pick_modules_splice_their_draw_modules_common_fragments() {
         "data_render/common/view_depth.wgsl",
         "data_render/common/depth_cue.wgsl",
         "data_render/common/fill_pattern.wgsl",
+        "data_render/common/solid_clip.wgsl",
     ];
     let common = |fragments: &[&'static str]| -> BTreeSet<&'static str> {
         fragments
