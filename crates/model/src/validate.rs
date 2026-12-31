@@ -1602,7 +1602,9 @@ mod error_tests {
             config
         };
         for opacity in [0.0, 0.5, 1.0] {
-            with(opacity).validate_chart().expect("an opacity in [0, 1]");
+            with(opacity)
+                .validate_chart()
+                .expect("an opacity in [0, 1]");
         }
         for opacity in [-0.1, 1.5, f32::NAN, f32::INFINITY] {
             let error = with(opacity).validate_chart().expect_err("outside [0, 1]");
@@ -1626,7 +1628,7 @@ mod error_tests {
     #[cfg(feature = "three_d")]
     fn a_draw_order_needs_a_markers_only_series() {
         use crate::data_config::{
-            DataLineStyleConfig, DataScatterStyleConfig, DataRenderType, XySeries,
+            DataLineStyleConfig, DataRenderType, DataScatterStyleConfig, XySeries,
         };
         let series = |xy: XySeries| {
             crate::SeriesConfig::new("s", "x", "y", DataRenderType::Xy(xy))
@@ -1669,14 +1671,20 @@ mod error_tests {
     #[cfg(feature = "serde")]
     fn the_look_and_the_order_round_trip_and_stay_out_of_json_unset() {
         use crate::config::{DataSelectionsConfig, RowsLook};
-        use crate::data_config::{DataScatterStyleConfig, DataRenderType, XySeries};
+        use crate::data_config::{DataRenderType, DataScatterStyleConfig, XySeries};
         let plain = DataSelectionsConfig::new();
         let text = serde_json::to_string(&plain).unwrap();
         assert!(!text.contains("rows_look"), "{text}");
         let dim = DataSelectionsConfig::new().with_rows_look(RowsLook::Dim { opacity: 0.25 });
         let text = serde_json::to_string(&dim).unwrap();
-        assert!(text.contains(r#""rows_look":{"kind":"dim","opacity":0.25}"#), "{text}");
-        assert_eq!(serde_json::from_str::<DataSelectionsConfig>(&text).unwrap(), dim);
+        assert!(
+            text.contains(r#""rows_look":{"kind":"dim","opacity":0.25}"#),
+            "{text}"
+        );
+        assert_eq!(
+            serde_json::from_str::<DataSelectionsConfig>(&text).unwrap(),
+            dim
+        );
         let series = crate::SeriesConfig::new(
             "s",
             "x",
@@ -1688,7 +1696,10 @@ mod error_tests {
         let ordered = series.with_draw_order(Some("order".into()));
         let text = serde_json::to_string(&ordered).unwrap();
         assert!(text.contains(r#""draw_order":"order""#), "{text}");
-        assert_eq!(serde_json::from_str::<crate::SeriesConfig>(&text).unwrap(), ordered);
+        assert_eq!(
+            serde_json::from_str::<crate::SeriesConfig>(&text).unwrap(),
+            ordered
+        );
     }
 
     #[test]

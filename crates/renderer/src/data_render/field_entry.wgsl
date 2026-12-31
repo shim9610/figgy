@@ -417,6 +417,32 @@ fn pick_field_cell_style() {
     data_pick_output = candidate;
 }
 
+/// A selection's colour (`data_selection.indices.x` its kind): here and
+/// not in `field_columnar.wgsl`, since a dimmed series' lit cells
+/// (`DATA_SELECTION_KIND_CELL_ROWS_LIT`, #1040) take the body's colour
+/// from this module, which the field emit module does not splice.
+fn data_selection_color(in: FieldSelectionOut) -> vec4<f32> {
+    let kind = data_selection.indices.x;
+    if (kind == DATA_PICK_KIND_MATRIX_CELL || kind == DATA_SELECTION_KIND_CELL_ROWS) {
+        // At the pixel centre, as the fill reads its cell: the full quad
+        // and a row's cell quad interpolate `axis_t` with different
+        // rounding, and the outline must not depend on which one drew it.
+        let t = field_fragment_center_t(in.axis_t);
+        return selection_color(selected_cell_coverage(t, in.cell.x, in.cell.y));
+    }
+    if (kind == DATA_SELECTION_KIND_CELL_ROWS_LIT) {
+        let t = field_fragment_center_t(in.axis_t);
+        if (!(selected_cell_coverage(t, in.cell.x, in.cell.y) > 0.0)) {
+            return vec4<f32>(0.0);
+        }
+        return field_body_color(in.axis_t, data_selection.color_premul);
+    }
+    if (kind == DATA_PICK_KIND_CONTOUR_LEVEL) {
+        return selection_color(selected_contour_coverage(in.axis_t));
+    }
+    return vec4<f32>(0.0);
+}
+
 /// Cell outlines and whole-level contour highlights from the same grid,
 /// lattice and implicit-contour functions as the normal field draw.
 @fragment

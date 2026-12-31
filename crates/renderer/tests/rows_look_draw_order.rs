@@ -426,3 +426,131 @@ fn vector_marks_refuse_a_draw_order_and_a_dimmed_selection() {
         );
     }
 }
+
+/// An overlay's and a subplot's series dim and draw in order as a base
+/// series does: each is checked as the base layer's are, at 1x and 2x.
+#[test]
+fn overlays_and_subplots_dim_and_draw_in_order() {
+    let mut r = renderer();
+    let n = 10;
+    let xs: Vec<f64> = (0..n).map(|i| (i / 2) as f64).collect();
+    let ys: Vec<f64> = (0..n).map(|i| (i / 2 % 3) as f64).collect();
+    let vs: Vec<f64> = (0..n).map(|i| i as f64 / (n - 1) as f64).collect();
+    upload(&mut r, "x", "y", xs.clone(), ys.clone());
+    r.upsert_column("v", &col(vs.clone())).unwrap();
+    // The overlay's markers lie above the base's.
+    let raised: Vec<f64> = ys.iter().map(|y| y + 3.5).collect();
+    r.upsert_column("yo", &col(raised.clone())).unwrap();
+    let y_of = |id: &str| if id == "over" { "yo" } else { "y" };
+    let mut base = fitted(n);
+    base.colorbar = Some(Default::default());
+    let mut overlay = renderer::OverlayLayer::default();
+    overlay.y_axis.min = -1.0;
+    overlay.y_axis.max = 7.0;
+    overlay.y_axis.major_spacing = 2.0;
+    overlay.y_axis.out_margin = 40.0;
+    overlay.series = vec!["over".into()];
+    base.overlays.push(overlay);
+    let mut side = fitted(n);
+    side.colorbar = Some(Default::default());
+    side.chart_area.0.x += side.chart_area.0.width;
+    base.subplots.push(renderer::Subplot::new(side, &["side"]));
+    let chart = renderer::Chart::new(base.clone());
+    let series = |order: bool| {
+        ["base", "over", "side"]
+            .into_iter()
+            .map(|id| {
+                let s = stacked(id, "x", y_of(id), "v");
+                if order {
+                    s.with_draw_order(Some("order".into()))
+                } else {
+                    s
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    // The panel export draws the base layer only: these compare whole
+    // documents. Every row lit over a body at opacity 0 draws as the plain
+    // chart; a part of the rows draws less; a faded rest shows.
+    let doc = |r: &mut Renderer, config: &renderer::Config, series: &[SeriesConfig], scale| {
+        use test_gpu::BlockOn;
+        r.export_rgba(
+            renderer::ExportSource::chart(&renderer::Chart::new(config.clone()), series),
+            renderer::ExportOptions::document(scale),
+        )
+        .block_on()
+        .expect("export")
+        .rgba
+    };
+    let dim_config = |opacity| {
+        let mut config = base.clone();
+        config.picked_data =
+            Some(DataSelectionsConfig::new().with_rows_look(RowsLook::Dim { opacity }));
+        config
+    };
+    for id in ["over", "side"] {
+        let linked: Vec<SeriesConfig> = series(false)
+            .into_iter()
+            .map(|s| {
+                if s.series_id == id {
+                    s.with_highlight_rows(Some("lit".into()))
+                } else {
+                    s
+                }
+            })
+            .collect();
+        for scale in [1.0, 2.0] {
+            let want = doc(&mut r, &base, &series(false), scale);
+            r.upsert_row_set(
+                "lit",
+                &RowSetSource {
+                    rows: &(0..n as u32).collect::<Vec<u32>>(),
+                },
+            )
+            .unwrap();
+            assert!(
+                want == doc(&mut r, &dim_config(0.0), &linked, scale),
+                "{id} {scale}x all"
+            );
+            r.upsert_row_set(
+                "lit",
+                &RowSetSource {
+                    rows: &vec![1u32, 4],
+                },
+            )
+            .unwrap();
+            let part = doc(&mut r, &dim_config(0.0), &linked, scale);
+            assert!(want != part, "{id} {scale}x part");
+            let faded = doc(&mut r, &dim_config(0.4), &linked, scale);
+            assert!(faded != part && faded != want, "{id} {scale}x faded");
+        }
+    }
+    // The draw order: the oracle draws copies sorted by the order.
+    let order: Vec<u32> = (0..n as u32).rev().collect();
+    r.upsert_row_set("order", &RowSetSource { rows: &order })
+        .unwrap();
+    for (id, values) in [("ox", &xs), ("oy", &ys), ("oyo", &raised), ("ov", &vs)] {
+        let sorted = order.iter().map(|&i| values[i as usize]).collect();
+        r.upsert_column(id, &col(sorted)).unwrap();
+    }
+    let copies: Vec<SeriesConfig> = ["base", "over", "side"]
+        .into_iter()
+        .map(|id| stacked(id, "ox", if id == "over" { "oyo" } else { "oy" }, "ov"))
+        .collect();
+    for scale in [1.0, 2.0] {
+        let shot = |r: &mut Renderer, series: &[SeriesConfig]| {
+            use test_gpu::BlockOn;
+            r.export_rgba(
+                renderer::ExportSource::chart(&chart, series),
+                renderer::ExportOptions::document(scale),
+            )
+            .block_on()
+            .expect("export")
+        };
+        let want = shot(&mut r, &copies);
+        let got = shot(&mut r, &series(true));
+        harness::save(&format!("draw_order_layers_{scale}x"), &got);
+        assert!(want.rgba == got.rgba, "{scale}x");
+        assert!(want.rgba != shot(&mut r, &series(false)).rgba, "{scale}x");
+    }
+}
