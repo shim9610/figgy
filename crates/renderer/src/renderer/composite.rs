@@ -336,7 +336,7 @@ pub(crate) fn draw_chart_panel(
     cached_bodies: Option<AxisLayer<'_>>,
     slot: Slot,
     steps: DataSteps,
-    cursor: &mut crate::data_render::DrawCursor,
+    cursor: &mut crate::data_render::DrawCursor<'_>,
 ) {
     let Some(panel_clamped) = target.clamp(panel_rect) else {
         return;
@@ -383,7 +383,7 @@ pub(crate) fn draw_chart_panel(
     // the draw sequence falls (`cursor`, #978): all of them on one pass.
     let blit = |pass: &mut wgpu::RenderPass<'_>,
                 layer: &AxisLayer<'_>,
-                cursor: &crate::data_render::DrawCursor| {
+                cursor: &crate::data_render::DrawCursor<'_>| {
         if cursor.here() {
             pass.set_pipeline(layer.pipeline);
             pass.set_bind_group(0, layer.bind_group, &[]);

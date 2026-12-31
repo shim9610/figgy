@@ -119,6 +119,11 @@ lane variant. Ranged uploads and streamed sources always stage pairs.
 
 ### Exact streaming and residency
 
+Streaming is an experimental feature. A streamed line is drawn segment by
+segment, so where its pieces overlap a dense line looks thicker and a
+translucent line darker than the same data uploaded as resident columns,
+which the panel composite draws as one shape (#1028).
+
 ![Column-based screen update loop: conditional CPU rasterization, resident GPU data, chunked streaming and composition](https://raw.githubusercontent.com/shim9610/figgy/807327081b97d20964cc96ce543dfb93a27499be/crates/renderer/assets/streaming-architecture-en.png)
 
 The loop shows initial resident upload outside screen updates, conditional CPU

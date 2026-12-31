@@ -847,6 +847,7 @@ impl Renderer {
                     view3d: Some(line),
                     genomic: false,
                     monotonic: None,
+                    coverage: None,
                 },
             );
         }

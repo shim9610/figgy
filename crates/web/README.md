@@ -67,7 +67,11 @@ A long call (an export, a pick, `selectionDetails`, `autoFitAll`, a prewarm,
 `releaseUnusedGpuMemory`) does not hold the page while it waits for the GPU:
 the wasm page begins it, a step object awaits it, and the page continues it.
 The JS page runs those steps and keeps the promise-returning names, so the
-other charts keep drawing meanwhile. The streaming waits
+other charts keep drawing meanwhile. Streaming (`configureStreaming`,
+`renderStreamingChart`) is an experimental feature: a streamed line is drawn
+segment by segment, so where its pieces overlap a dense line looks thicker
+and a translucent line darker than the same data uploaded as columns (#1028).
+The streaming waits
 (`cancelStreamingAndWait`, `finishStreamExport` and a streamed chart's pick)
 still hold the page; while one runs, the JS page refuses every other call
 with `page_busy`.

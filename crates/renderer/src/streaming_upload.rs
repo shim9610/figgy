@@ -1168,6 +1168,7 @@ mod tests {
                                     view3d: None,
                                     genomic: false,
                                     monotonic: None,
+                                    coverage: None,
                                 }),
                                 scatter: (!line).then_some(ColumnScatterLayer {
                                     pipeline: &scatter_pipeline,

@@ -49,7 +49,7 @@ of that kind is refused.
 | `feynman` | on | Feynman diagrams |
 | `energy_levels` | on | Energy-level diagrams |
 | `monotonic` | on | Monotonic-x line charts ([MONOTONIC.md](https://github.com/shim9610/figgy/blob/master/crates/model/MONOTONIC.md)) |
-| `streaming` | on | Streamed sources and streaming charts |
+| `streaming` | on | Streamed sources and streaming charts (experimental; see below) |
 | `genomic` | on | Genomic coordinate axes ([BIO.md](BIO.md#genomic-coordinate-axes)) |
 | `hierarchy` | on | Trees, dendrograms, fish and Muller plots |
 | `tracks` | on | Tracks docked beside a plot or round a polar chart |
@@ -269,6 +269,11 @@ values are integers up to `u32::MAX`), refusing a count that is not a
 non-zero multiple of three, and `remove_triangles` removes it; a `TriMesh`
 series names it in `triangles`. See the
 [triangle mesh guide](https://github.com/shim9610/figgy/blob/master/crates/renderer/TRIMESH.md).
+
+Streaming is an experimental feature. A streamed line is drawn segment by
+segment, so where its pieces overlap a dense line looks thicker and a
+translucent line darker than the same data uploaded as columns, which is
+drawn as one shape (#1028).
 
 Streamed columns (`StreamColumn`) declare `StreamReplay::Sequential` or
 `RandomAccess`. `Unavailable` is rejected: the renderer keeps a bounded working

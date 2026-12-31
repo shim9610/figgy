@@ -135,7 +135,37 @@ pub(in crate::renderer) struct TargetPipelines {
     pub(in crate::renderer) map: Option<crate::map::MapPipelines>,
     pub(in crate::renderer) sample_count: u32,
     pub(in crate::renderer) styled: HashMap<StyleKey, StyleSet>,
+    /// The coverage pipelines of a line drawn as one shape (#1028) a layer
+    /// asked for before they were created: bits 0-3 the plain strokes' by
+    /// channel, bits 4-7 the ternary strokes' (any of them with the
+    /// composite). They are created on the first frame that draws such a
+    /// line, by
+    /// [`Self::ensure_missed_lanes`], and its layers built again, as a
+    /// missed lane variant is.
+    pub(in crate::renderer) coverage_missed: std::sync::atomic::AtomicU8,
+    /// Every line keeps its pieces' own blending, with no coverage pass
+    /// (#1028): set by a vector export that writes its data as marks, which
+    /// never draws its lines, so it creates no coverage pipeline or target;
+    /// and by tests, so a cached display compares with the direct draw,
+    /// which draws in the host's pass and so has no coverage pass, and a
+    /// vector export with the PNG drawn the way it writes lines.
+    pub(in crate::renderer) line_shapes_off: bool,
 }
+
+/// The coverage strokes of a line drawn as one shape (#1028), by channel of
+/// the coverage target: four lines share one coverage pass.
+const PRECISE_COVERAGE: [PrecisePipeline; 4] = [
+    PrecisePipeline::LineCoverage,
+    PrecisePipeline::LineCoverageG,
+    PrecisePipeline::LineCoverageB,
+    PrecisePipeline::LineCoverageA,
+];
+const TERNARY_COVERAGE: [TernaryPipeline; 4] = [
+    TernaryPipeline::LineCoverage,
+    TernaryPipeline::LineCoverageG,
+    TernaryPipeline::LineCoverageB,
+    TernaryPipeline::LineCoverageA,
+];
 
 /// A pipeline kind with its lane variants (#630): what a layer builder
 /// resolves once it knows the columns its slots bind.
@@ -470,6 +500,60 @@ impl TargetPipelines {
                 .iter()
                 .any(data_render::LaneVariants::has_missed)
             || self.styled.values().any(StyleSet::has_missed_lanes)
+            || self
+                .coverage_missed
+                .load(std::sync::atomic::Ordering::Relaxed)
+                != 0
+    }
+
+    /// The coverage strokes, one per channel of the coverage target (the
+    /// ternary ones for a ternary stroke), and the composite of a line
+    /// drawn as one shape (#1028), or `None` with the miss recorded when
+    /// they are not created yet.
+    pub(in crate::renderer) fn line_coverage(
+        &self,
+        ternary: bool,
+    ) -> Option<([Option<LaneRef<'_>>; 4], &wgpu::RenderPipeline)> {
+        if self.line_shapes_off {
+            return None;
+        }
+        let strokes = [0, 1, 2, 3].map(|channel| self.coverage_stroke(ternary, channel));
+        let found = strokes[0]
+            .is_some()
+            .then_some(strokes)
+            .zip(self.precise(PrecisePipeline::LineCoverageComposite));
+        if found.is_none() {
+            self.want_line_coverage(1, ternary);
+        }
+        found
+    }
+
+    /// The coverage stroke of `channel` (#1028), when created.
+    fn coverage_stroke(&self, ternary: bool, channel: usize) -> Option<LaneRef<'_>> {
+        if ternary {
+            self.ternary_lanes(TERNARY_COVERAGE[channel])
+        } else {
+            self.precise_lanes(PRECISE_COVERAGE[channel])
+        }
+    }
+
+    /// Record that a panel draws `lines` lines as shapes (#1028): the
+    /// coverage strokes of its first `min(lines, 4)` channels not created
+    /// yet are missed, so a chart with one such line creates one stroke,
+    /// and the composite. The miss bits are the plain channels (bits 0-3)
+    /// and the ternary ones (bits 4-7).
+    pub(in crate::renderer) fn want_line_coverage(&self, lines: usize, ternary: bool) {
+        let mut bits = 0u8;
+        // The composite comes with the first channel's stroke.
+        for channel in 0..lines.min(4) {
+            if self.coverage_stroke(ternary, channel).is_none() {
+                bits |= 1 << (channel + if ternary { 4 } else { 0 });
+            }
+        }
+        if bits != 0 {
+            self.coverage_missed
+                .fetch_or(bits, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     /// The lane variants created, every kind and style set together.
@@ -575,6 +659,27 @@ impl TargetPipelines {
                 );
                 self.view3d_lanes[kind as usize].insert(lanes, pipeline);
                 created = true;
+            }
+        }
+        let coverage = std::mem::take(self.coverage_missed.get_mut());
+        if coverage != 0 {
+            // Only the channels a panel asked for (#1028).
+            let wanted = PRECISE_COVERAGE
+                .iter()
+                .enumerate()
+                .map(|(channel, &kind)| (kind, coverage & (1 << channel) != 0))
+                .chain([(PrecisePipeline::LineCoverageComposite, true)]);
+            for (kind, wanted) in wanted {
+                if wanted && self.precise[kind as usize].is_none() {
+                    self.ensure_precise(kind, layouts);
+                    created |= self.precise[kind as usize].is_some();
+                }
+            }
+            for (channel, kind) in TERNARY_COVERAGE.into_iter().enumerate() {
+                if coverage & (1 << (channel + 4)) != 0 && self.ternary[kind as usize].is_none() {
+                    self.ensure_ternary(kind, layouts);
+                    created = true;
+                }
             }
         }
         let sample_count = self.sample_count;

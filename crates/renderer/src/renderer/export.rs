@@ -755,6 +755,17 @@ impl ExportFrame {
 }
 
 impl Renderer {
+    /// Test support (#1028): draw every line through its pieces' own
+    /// blending, as before lines were drawn as one shape, on screen and in
+    /// PNG exports. The SVG and PDF exports write a line's pieces as separate
+    /// paths, so a test compares a translucent line's vector picture with the
+    /// PNG drawn this way.
+    #[cfg(any(test, feature = "test-internals"))]
+    #[doc(hidden)]
+    pub fn draw_lines_as_pieces_for_test(&mut self, pieces: bool) {
+        self.pipelines.line_shapes_off = pieces;
+    }
+
     /// Render `source` offscreen and read it back as straight-alpha RGBA8
     /// (#160): the panel or the document by `options.scope`, at
     /// `options.scale × ` its logical size, over `options.clear`.
@@ -887,9 +898,17 @@ impl Renderer {
                 return Ok(Some(readiness));
             }
         }
+        // Options asking for marks are a vector export's, which draws no
+        // line coverage (#1028).
         let prepare = |renderer: &mut Self| {
             renderer
-                .prepare_export_frame(chart, series, options.scale, options.scope)
+                .prepare_export_frame_with(
+                    chart,
+                    series,
+                    options.scale,
+                    options.scope,
+                    options.vector_data == VectorData::Marks,
+                )
                 .map(drop)
         };
         #[cfg(target_arch = "wasm32")]
@@ -1189,11 +1208,12 @@ impl Renderer {
         };
         let prepare = |renderer: &mut Self| {
             renderer.export_begin(&series)?;
-            let frame = renderer.prepare_export_frame(
+            let frame = renderer.prepare_export_frame_with(
                 &chart,
                 &series,
                 options.scale,
                 ExportScope::Document,
+                options.vector_data == VectorData::Marks,
             )?;
             let marks = check_vector_data(&frame, &series, options)?;
             let buffers = match marks {
@@ -1531,8 +1551,13 @@ impl Renderer {
         let result = native_export_scoped_blocking(
             &device,
             || {
-                let mut frame =
-                    self.prepare_export_frame(chart, series, options.scale, ExportScope::Document)?;
+                let mut frame = self.prepare_export_frame_with(
+                    chart,
+                    series,
+                    options.scale,
+                    ExportScope::Document,
+                    options.vector_data == VectorData::Marks,
+                )?;
                 let marks = check_vector_data(&frame, series, options)?;
                 if marks {
                     self.ensure_vector_emit(super::vector_marks::EmitFamilies::of(&frame))?;
@@ -1684,8 +1709,13 @@ impl Renderer {
             ))
             .await;
         }
-        let mut frame =
-            self.prepare_export_frame(chart, series, options.scale, ExportScope::Document)?;
+        let mut frame = self.prepare_export_frame_with(
+            chart,
+            series,
+            options.scale,
+            ExportScope::Document,
+            options.vector_data == VectorData::Marks,
+        )?;
         let marks = check_vector_data(&frame, series, options)?;
         if marks {
             // After the prepare, which picks the shader set the emit uses.
@@ -1770,6 +1800,21 @@ impl Renderer {
         series: &[SeriesConfig],
         scale: f32,
         scope: ExportScope,
+    ) -> Result<ExportFrame> {
+        self.prepare_export_frame_with(chart, series, scale, scope, false)
+    }
+
+    /// [`Self::prepare_export_frame`] for a vector export: with
+    /// `data_as_marks` (the export asked for [`VectorData::Marks`], so it
+    /// writes every series as marks or fails), its lines are resolved
+    /// without the coverage pass, which only a drawn image needs (#1028).
+    fn prepare_export_frame_with(
+        &mut self,
+        chart: &Chart,
+        series: &[SeriesConfig],
+        scale: f32,
+        scope: ExportScope,
+        data_as_marks: bool,
     ) -> Result<ExportFrame> {
         #[cfg(target_arch = "wasm32")]
         let browser_scopes = BrowserErrorScopes::push(&self.device, "figgy export target")?;
@@ -1959,6 +2004,9 @@ impl Renderer {
                 &mut |_| {},
             ),
         };
+        // A vector export that writes its data as marks never draws its
+        // lines: no coverage pass for them (#1028).
+        export_target_pipelines.line_shapes_off = data_as_marks || self.pipelines.line_shapes_off;
         self.ensure_contour_label_pipelines(items);
         export_target_pipelines.ensure_surface_pipelines(
             &self.device,
@@ -2153,7 +2201,10 @@ impl Renderer {
     /// colour and depth-stencil targets in the export's format and sample
     /// count, the surfaces drawn into them with the depth test, blitted in
     /// the data slot as the screen blits its resident composite. Transient:
-    /// charged for the export and dropped with it. Flat panels draw
+    /// charged for the export and dropped with it. A flat panel with a
+    /// line drawn as one shape (#1028) takes the same path, without the
+    /// depth-stencil attachment unless it needs one, so its coverage passes
+    /// run between its draws as on the screen. Other flat panels draw
     /// directly, as before.
     fn attach_export_composites(
         &self,
@@ -2170,7 +2221,21 @@ impl Renderer {
             let (w, h) = (panel.width, panel.height);
             let needs_attachment = input.chart_config.view_3d().is_some()
                 || super::prepare::panel_stencil(input.chart_config, input.series);
-            if !needs_attachment || item.series.is_empty() || w == 0 || h == 0 || w > max || h > max
+            // A flat panel with a line drawn as one shape (#1028) draws its
+            // composite too, as the screen's resident display does, with
+            // no depth-stencil attachment unless it needs one.
+            let shapes = item.series.iter().any(|series| {
+                series
+                    .line
+                    .as_ref()
+                    .is_some_and(|line| line.coverage.is_some())
+            });
+            if !(needs_attachment || shapes)
+                || item.series.is_empty()
+                || w == 0
+                || h == 0
+                || w > max
+                || h > max
             {
                 continue;
             }
@@ -2219,18 +2284,22 @@ impl Renderer {
                     )
                 }),
             );
-            let depth = super::prepare::create_composite_depth(
-                &self.device,
-                &self.gpu_ledger,
-                (w, h),
-                sample_count,
-                lighting.is_some(),
-            );
+            let depth = needs_attachment.then(|| {
+                super::prepare::create_composite_depth(
+                    &self.device,
+                    &self.gpu_ledger,
+                    (w, h),
+                    sample_count,
+                    lighting.is_some(),
+                )
+            });
             let view = texture.create_view(&Default::default());
             let msaa_view = msaa
                 .as_ref()
                 .map(|texture| texture.create_view(&Default::default()));
-            let depth_view = depth.create_view(&Default::default());
+            let depth_view = depth
+                .as_ref()
+                .map(|depth| depth.create_view(&Default::default()));
             let series_list: Vec<_> = item.series.iter().map(PreparedSeries::layers).collect();
             let own = item.own_piece_layers();
             let encoder = encoder.get_or_insert_with(|| {
@@ -2244,11 +2313,16 @@ impl Renderer {
                 super::prepare::PanelCompositeTargets {
                     color: msaa_view.as_ref().unwrap_or(&view),
                     resolve: msaa_view.as_ref().map(|_| &view),
-                    depth: Some(&depth_view),
+                    depth: depth_view.as_ref(),
                     depth_carried: None,
                     post: lighting.is_some(),
                     clip: None,
                     pass: None,
+                    coverage: Some(super::prepare::LineCoverageTargets {
+                        device: &self.device,
+                        ledger: &self.gpu_ledger,
+                        sample_count,
+                    }),
                 },
                 (w, h),
                 &item
@@ -2271,14 +2345,14 @@ impl Renderer {
                     msaa_view.is_some(),
                 ),
             );
-            if let Some((pipeline, params)) = &lighting {
+            if let (Some((pipeline, params)), Some(depth)) = (&lighting, &depth) {
                 pipeline.record(
                     &self.device,
                     &self.gpu_ledger,
                     encoder,
                     msaa_view.as_ref().unwrap_or(&view),
                     msaa_view.as_ref().map(|_| &view),
-                    &depth,
+                    depth,
                     params,
                     super::prepare::lighting_scissor(
                         Rect {

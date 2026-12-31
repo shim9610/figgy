@@ -2291,7 +2291,10 @@ impl FiggyPage {
         self.chart(chart)?.has_selection()
     }
 
-    /// Install the renderer's bounded streaming resources once. `limits`
+    /// Install the renderer's bounded streaming resources once. Streaming is
+    /// experimental: a streamed line keeps its pieces' own blending (#1028),
+    /// so dense lines look thicker and translucent lines darker where they
+    /// overlap than the same data uploaded as columns. `limits`
     /// is `{ maxActiveCharts, maxInFlightChunks, maxColumnsPerChunk,
     /// maxChunkInputBytes, maxInFlightGpuBytes }` (#499), every field
     /// required. Byte limits are JavaScript safe integers; no source

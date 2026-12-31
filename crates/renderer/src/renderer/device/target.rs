@@ -461,6 +461,7 @@ impl Renderer {
         let had_view3d = self.pipelines.view3d.each_ref().map(Option::is_some);
         // The new set keeps the old one's shader set (#299).
         let set = self.pipelines.shaders.set;
+        let line_shapes_off = self.pipelines.line_shapes_off;
         self.pipelines = create_target_pipelines(
             &self.device,
             self.pipeline_cache.as_ref(),
@@ -472,6 +473,8 @@ impl Renderer {
             target_sample_count,
             set,
         );
+        // The lines' choice survives a new set (#1028).
+        self.pipelines.line_shapes_off = line_shapes_off;
         let layouts = PreciseLayouts {
             device: &self.device,
             cache: self.pipeline_cache.as_ref(),
@@ -627,6 +630,7 @@ impl Renderer {
         if needed <= current {
             return;
         }
+        let line_shapes_off = self.pipelines.line_shapes_off;
         self.pipelines = create_target_pipelines(
             &self.device,
             self.pipeline_cache.as_ref(),
@@ -638,6 +642,8 @@ impl Renderer {
             self.target_sample_count,
             needed,
         );
+        // The lines' choice survives a new set (#1028).
+        self.pipelines.line_shapes_off = line_shapes_off;
         self.contour_label_pipelines = None;
         self.arc_pipelines = None;
         // A renderer that compiles its lower set's pipelines in the

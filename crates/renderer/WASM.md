@@ -884,6 +884,8 @@ renderer.request_auto_streaming_chart(chart_id, &view, options)?;
 
 ## Streaming contract (English)
 
+Streaming is an experimental feature. A streamed line is drawn segment by segment, so where its pieces overlap a dense line looks thicker and a translucent line darker than the same data uploaded as columns, which is drawn as one shape (#1028).
+
 The API below has been available since figgy 0.10.0. `renderChart()` runs the job, so the application does not call `frame()` repeatedly. The steps `renderChart()` drives (the automatic stream request and step, the range, selection and operation calls, chunk budgets and GPU completion waits) are the protocol between `figgy-chart.js` and the kernel: their JS names start with an underscore (`_requestAutoStreamingChart`, `_autoStreamChartStep`, ...), and the element no longer exposes them (#499). Their behaviour is unchanged. Native Rust hosts can still use borrowed `ColumnSource` inputs and the chunk execution API.
 
 ![figgy resident and nonresident display rendering architecture](https://raw.githubusercontent.com/shim9610/figgy/807327081b97d20964cc96ce543dfb93a27499be/crates/renderer/assets/streaming-architecture-en.png)

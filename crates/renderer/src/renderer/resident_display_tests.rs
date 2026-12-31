@@ -266,6 +266,8 @@ fn an_unchanged_repaint_never_draws_the_bodies_again() {
     ] {
         for samples in [1, 4] {
             let mut r = renderer(format, samples);
+            // The direct draw has no coverage pass (#1028).
+            r.pipelines.line_shapes_off = true;
             let id = r
                 .register_chart(base_config(), vec![series("s0", "a")])
                 .unwrap();
@@ -1710,10 +1712,14 @@ fn paint_target_place_keeps_the_size_and_the_corner() {
 /// a series, between series, and around a fill and markers. A broken x
 /// axis draws the data in two pieces, and a picked point and a text
 /// annotation lie over the strokes, so a draw that moves to another window
-/// of a split export changes the image.
-fn split_scene(r: &mut Renderer) -> ChartId {
+/// of a split export changes the image. With `glass`, a translucent line
+/// drawn as one shape (#1028) lies between the dashed and the plain one,
+/// so the split also cuts inside and around its coverage pass, and the
+/// export draws the panel through its composite as the screen does.
+fn split_scene(r: &mut Renderer, glass: bool) -> ChartId {
     let mut filled = series("filled", "a");
     let mut dashed = series("dashed", "c");
+    let mut glass_line = declaration("glass", "x", "c");
     let mut plain = declaration("plain", "x", "b");
     fn line(s: &mut SeriesConfig) -> &mut crate::data_config::DataLineStyleConfig {
         match &mut s.render_type {
@@ -1726,6 +1732,8 @@ fn split_scene(r: &mut Renderer) -> ChartId {
     area.fill_color = Some(Color::new(0.2, 0.8, 0.4, 0.5));
     line(&mut dashed).line_style = LineStylePreset::Dash;
     line(&mut plain).line_width = 5.0;
+    line(&mut glass_line).line_width = 6.0;
+    line(&mut glass_line).line_color = Color::new(0.8, 0.1, 0.5, 0.5);
     let mut config = base_config();
     config.left_y.max = 60.0;
     config.bottom_x.breaks = Some(
@@ -1749,17 +1757,37 @@ fn split_scene(r: &mut Renderer) -> ChartId {
         align: Default::default(),
         angle_degrees: None,
     })];
-    let config_series = vec![filled, dashed, plain];
+    let config_series = if glass {
+        // More translucent lines than one coverage pass holds (four), so
+        // the scene crosses a group boundary, with strokes drawn as pieces
+        // between them.
+        let more = (0..4).map(|k| {
+            let mut extra = declaration(&format!("glass{k}"), "x", ["a", "c"][k % 2]);
+            line(&mut extra).line_width = 3.0 + k as f32;
+            line(&mut extra).line_color = Color::new(0.2 * k as f32, 0.6, 0.3, 0.4);
+            extra
+        });
+        let mut all = vec![filled, glass_line, dashed];
+        all.extend(more);
+        all.push(plain);
+        all
+    } else {
+        vec![filled, dashed, plain]
+    };
     r.register_chart(config, config_series).unwrap()
 }
 
 /// What one renderer draws of the split scene: the resident display painted
 /// into the target, the exports at 1x and 2x, and the owner a pick finds on
 /// a grid over the plot (the ink mask).
-fn split_outputs(samples: u32, budget: Option<u64>) -> (Vec<u8>, Vec<Vec<u8>>, Vec<String>) {
+fn split_outputs(
+    samples: u32,
+    budget: Option<u64>,
+    glass: bool,
+) -> (Vec<u8>, Vec<Vec<u8>>, Vec<String>) {
     let mut r = renderer(wgpu::TextureFormat::Rgba8Unorm, samples);
     r.caps.stroke_split = budget.map(|budget| (budget, budget));
-    let id = split_scene(&mut r);
+    let id = split_scene(&mut r, glass);
     let mut view = r
         .create_chart_view(
             &Chart::new(r.chart_config(id).unwrap().clone()),
@@ -1802,11 +1830,13 @@ fn split_outputs(samples: u32, budget: Option<u64>) -> (Vec<u8>, Vec<Vec<u8>>, V
 // one pass bit for bit, at 1x and 4x: the resident display, the ink mask
 // a pick reads, and the PNG export at 1x and 2x, whose single pass splits
 // the same way (every draw of the export in its place in the sequence).
+// With a line drawn as one shape (#1028) the panel's passes are cut at its
+// coverage pass too, which splits at the budget as well.
 #[test]
 fn a_split_stroke_pass_draws_the_unsplit_image_bit_for_bit() {
     let _fonts = font_lock();
-    for samples in [1, 4] {
-        let (painted, exports, picks) = split_outputs(samples, None);
+    for (samples, glass) in [(1, false), (4, false), (1, true), (4, true)] {
+        let (painted, exports, picks) = split_outputs(samples, None, glass);
         assert!(
             picks.iter().filter(|owner| owner.contains("Some")).count() >= 3,
             "{samples}x: the picks hit the data"
@@ -1815,8 +1845,10 @@ fn a_split_stroke_pass_draws_the_unsplit_image_bit_for_bit() {
             let passes =
                 || super::export::EXPORT_SPLIT_PASSES.load(std::sync::atomic::Ordering::Relaxed);
             let before = passes();
-            let split = split_outputs(samples, Some(budget));
-            if budget < 250 {
+            let split = split_outputs(samples, Some(budget), glass);
+            // A panel with a shape draws through its composite, not the
+            // export's own pass.
+            if budget < 250 && !glass {
                 assert!(
                     passes() > before + 2,
                     "{samples}x budget {budget}: the export did not split"
@@ -2437,6 +2469,8 @@ fn four_pass_ink_masks_agree_with_the_4x_masks() {
 fn a_four_pass_display_is_drawn_again_exactly_when_its_data_changes() {
     let _fonts = font_lock();
     let mut r = four_pass_renderer(4);
+    // The direct draw has no coverage pass (#1028).
+    r.pipelines.line_shapes_off = true;
     four_pass_columns(&mut r);
     let scene = four_pass_scenes().into_iter().next().unwrap();
     let (_frame, mut view, size, id) = four_pass_chart_frame(&mut r, &scene, 1);
@@ -2701,9 +2735,9 @@ fn an_offscreen_chart_is_cut_where_the_target_cuts_it() {
         }
         out
     };
-    for samples in [1, 4] {
+    for (samples, glass) in [(1, false), (4, false), (1, true), (4, true)] {
         let mut r = renderer(wgpu::TextureFormat::Rgba8Unorm, samples);
-        let id = split_scene(&mut r);
+        let id = split_scene(&mut r, glass);
         let mut view = r
             .create_chart_view(
                 &Chart::new(r.chart_config(id).unwrap().clone()),
@@ -3254,4 +3288,276 @@ fn monotonic_stroke_cost() {
         later[later.len() / 2],
         later[later.len() - 1],
     );
+}
+
+// A measurement, not a check (#1028): an ordinary line's cost from a fresh
+// renderer. `FIGGY_DENSE_MEASURE=plain|four|one` (a 4x host, the forced
+// Apple four-pass device, a 1-sample host); `FIGGY_DENSE_POINTS` the
+// points (1,000,000), `FIGGY_DENSE_OPACITY` the colour's alpha (1),
+// `FIGGY_DENSE_SERIES` how many such lines the chart draws (1), each 1.5
+// px. One 800 x 500 chart: the first frame (prepare and paint to the GPU's
+// completion), then 24 pan and zoom frames (an x range edit each), their
+// median and largest, the shader modules and render pipelines created
+// with their compile time, and the peak resident memory. Run each path in
+// its own process, three times, with --ignored --nocapture.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn dense_line_cost() {
+    let (mode, four, samples) = match std::env::var("FIGGY_DENSE_MEASURE").as_deref() {
+        Ok("four") => ("four", true, 4),
+        Ok("plain") => ("plain", false, 4),
+        Ok("one") => ("one", false, 1),
+        _ => return,
+    };
+    let env = |name: &str, default: f64| {
+        std::env::var(name)
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(default)
+    };
+    let n = env("FIGGY_DENSE_POINTS", 1e6) as usize;
+    let opacity = env("FIGGY_DENSE_OPACITY", 1.0) as f32;
+    let lines = env("FIGGY_DENSE_SERIES", 1.0) as usize;
+    let _fonts = font_lock();
+    let session = crate::gpu_compile::capture::Session::begin();
+    let mut r = if four {
+        four_pass_renderer(samples)
+    } else {
+        plain_renderer(samples)
+    };
+    let xs: Vec<f64> = (0..n).map(|i| i as f64).collect();
+    r.upsert_column("dx", &xs).unwrap();
+    let mut series = Vec::new();
+    for k in 0..lines {
+        let ys: Vec<f64> = (0..n)
+            .map(|i| {
+                let t = i as f64 / n as f64;
+                (t * 6.0 * std::f64::consts::TAU + k as f64).sin()
+                    + 0.3 * (t * 97.0 * std::f64::consts::TAU).sin()
+                    + 0.05 * ((i.wrapping_mul(2_654_435_761)) % 1000) as f64 / 1000.0
+            })
+            .collect();
+        let name = format!("dy{k}");
+        r.upsert_column(&name, &ys).unwrap();
+        series.push(
+            crate::SeriesConfig::line(format!("s{k}"), "dx", name)
+                .color(crate::Color::new(0.0, 0.0, 0.0, opacity))
+                .width(1.5),
+        );
+    }
+    let mut config = crate::default::default_config();
+    config.chart_area = ChartArea(crate::layout::Rect {
+        x: 0,
+        y: 0,
+        width: 800,
+        height: 500,
+    });
+    config.legend.visible = false;
+    config.bottom_x.min = 0.0;
+    config.bottom_x.max = (n - 1) as f64;
+    config.left_y.min = -1.5;
+    config.left_y.max = 1.5;
+    let wait = |r: &Renderer| {
+        r.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    };
+    let started = std::time::Instant::now();
+    let id = r.register_chart(config.clone(), series).unwrap();
+    let frame_at = |r: &mut Renderer, min: f64, max: f64| {
+        let mut config = config.clone();
+        config.bottom_x.min = min;
+        config.bottom_x.max = max;
+        r.chart_mut(id).unwrap().set_config(config.clone()).unwrap();
+        let mut view = r
+            .create_chart_view(
+                &Chart::new(config.clone()),
+                config.chart_area.0,
+                crate::ViewOptions::new(),
+            )
+            .unwrap();
+        let frame = prepare(r, id, &mut view);
+        let _ = try_paint(r, &frame, samples, (800, 500)).unwrap();
+        wait(r);
+    };
+    frame_at(&mut r, 0.0, (n - 1) as f64);
+    let first = started.elapsed();
+    let mut later = Vec::new();
+    for k in 0..24 {
+        // Zoom from the whole line into 1/512 of it and back, panning.
+        let span = ((n - 1) as f64 / 2f64.powi(k % 10)).max(2.0);
+        let min = ((k as f64) * 13_331.0) % (n as f64 - span).max(1.0);
+        let started = std::time::Instant::now();
+        frame_at(&mut r, min, min + span);
+        later.push(started.elapsed().as_secs_f64() * 1e3);
+    }
+    later.sort_by(f64::total_cmp);
+    let capture = session.finish();
+    let sum = |kind: &str| {
+        capture
+            .timings
+            .iter()
+            .filter(|t| t["kind"] == kind)
+            .map(|t| t["ms"].as_f64().unwrap_or(0.0))
+            .fold((0usize, 0.0f64), |(n, ms), t| (n + 1, ms + t))
+    };
+    let (modules, module_ms) = sum("module");
+    let (pipelines, pipeline_ms) = sum("render");
+    let peak = std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+            status
+                .lines()
+                .find(|line| line.starts_with("VmHWM:"))
+                .map(|line| line.split_whitespace().nth(1).unwrap_or("0").to_owned())
+        })
+        .unwrap_or_default();
+    let source_bytes: usize = capture
+        .sources
+        .iter()
+        .map(|s| s["code"].as_str().map_or(0, str::len))
+        .sum();
+    println!(
+        "DENSE_MEASURE {mode} n{n} o{opacity} x{lines}: modules {modules} ({source_bytes} B WGSL) {module_ms:.1} ms; render pipelines {pipelines} {pipeline_ms:.1} ms; first frame {:.1} ms; pan/zoom median {:.1} ms max {:.1} ms; peak RSS {peak} kB",
+        first.as_secs_f64() * 1e3,
+        later[later.len() / 2],
+        later[later.len() - 1],
+    );
+}
+
+// A chart draws a line as one shape through as many coverage strokes as a
+// panel can fill (#1028): one translucent line creates the first channel's
+// stroke only, two the first two, and a chart with five all four. A chart
+// draws the same bytes whichever strokes the renderer already holds.
+#[test]
+fn coverage_strokes_are_created_for_the_channels_a_panel_fills() {
+    use crate::renderer::device::PrecisePipeline as K;
+    let _fonts = font_lock();
+    let mut r = plain_renderer(4);
+    let n = 400;
+    let xs: Vec<f64> = (0..n).map(|i| i as f64).collect();
+    r.upsert_column("cx", &xs).unwrap();
+    let chart = |r: &mut Renderer, lines: usize| {
+        let mut series = Vec::new();
+        for k in 0..lines {
+            let ys: Vec<f64> = (0..n).map(|i| (i as f64 * 0.05 + k as f64).sin()).collect();
+            let name = format!("cy{lines}_{k}");
+            r.upsert_column(&name, &ys).unwrap();
+            series.push(
+                crate::SeriesConfig::line(format!("s{k}"), "cx", name)
+                    .color(crate::Color::new(0.1 * k as f32, 0.3, 0.8, 0.5))
+                    .width(2.0 + k as f32 * 0.5),
+            );
+        }
+        let mut config = crate::default::default_config();
+        config.chart_area = ChartArea(crate::layout::Rect {
+            x: 0,
+            y: 0,
+            width: 320,
+            height: 200,
+        });
+        config.bottom_x.min = 0.0;
+        config.bottom_x.max = (n - 1) as f64;
+        config.left_y.min = -1.2;
+        config.left_y.max = 1.2;
+        let id = r.register_chart(config.clone(), series).unwrap();
+        let mut view = r
+            .create_chart_view(
+                &Chart::new(config.clone()),
+                config.chart_area.0,
+                crate::ViewOptions::new(),
+            )
+            .unwrap();
+        let frame = prepare(r, id, &mut view);
+        try_paint(r, &frame, 4, (320, 200)).unwrap()
+    };
+    let created = |r: &Renderer| {
+        [
+            K::LineCoverage,
+            K::LineCoverageG,
+            K::LineCoverageB,
+            K::LineCoverageA,
+        ]
+        .map(|kind| r.pipelines.precise(kind).is_some())
+    };
+    let one = chart(&mut r, 1);
+    assert_eq!(created(&r), [true, false, false, false]);
+    assert!(r.pipelines.precise(K::LineCoverageComposite).is_some());
+    let two = chart(&mut r, 2);
+    assert_eq!(created(&r), [true, true, false, false]);
+    let _ = chart(&mut r, 5);
+    assert_eq!(created(&r), [true, true, true, true]);
+    // The same charts drawn by a renderer that already holds every
+    // channel's stroke draw the same bytes.
+    let mut all = plain_renderer(4);
+    all.upsert_column("cx", &xs).unwrap();
+    let _ = chart(&mut all, 5);
+    assert_eq!(chart(&mut all, 1), one);
+    assert_eq!(chart(&mut all, 2), two);
+}
+
+/// A vector export that writes its data as marks never draws its lines, so
+/// it creates no coverage pipeline (#1028): a chart of one translucent line,
+/// prepared for and exported as SVG and PDF with marks on a fresh renderer, leaves the export
+/// set without the coverage stroke and composite, and writes the same files
+/// as a renderer that draws its lines as pieces. A PNG export then creates
+/// them.
+#[test]
+fn a_marks_export_creates_no_coverage_pipeline() {
+    use crate::renderer::device::PrecisePipeline as K;
+    use crate::{ExportOptions, ExportSource, VectorData};
+    let _fonts = font_lock();
+    let n = 400;
+    let xs: Vec<f64> = (0..n).map(|i| i as f64).collect();
+    let ys: Vec<f64> = (0..n).map(|i| (i as f64 * 0.05).sin()).collect();
+    let mut config = crate::default::default_config();
+    config.chart_area = ChartArea(crate::layout::Rect {
+        x: 0,
+        y: 0,
+        width: 320,
+        height: 200,
+    });
+    let marks = ExportOptions::document(1.0).with_vector_data(VectorData::Marks);
+    let export = |pieces: bool| {
+        let mut r = plain_renderer(4);
+        r.draw_lines_as_pieces_for_test(pieces);
+        r.upsert_column("cx", &xs).unwrap();
+        r.upsert_column("cy", &ys).unwrap();
+        let id = r
+            .register_chart(
+                config.clone(),
+                vec![
+                    crate::SeriesConfig::line("s", "cx", "cy")
+                        .color(crate::Color::new(0.1, 0.3, 0.8, 0.5))
+                        .width(2.0),
+                ],
+            )
+            .unwrap();
+        // Preparing a marks export compiles no coverage either.
+        assert!(
+            r.begin_prepare_export(ExportSource::Registered(id), marks)
+                .unwrap()
+                .is_none()
+        );
+        let svg = r
+            .export_svg_blocking(ExportSource::Registered(id), marks)
+            .unwrap();
+        let pdf = r
+            .export_pdf_blocking(ExportSource::Registered(id), marks)
+            .unwrap();
+        (r, id, svg, pdf)
+    };
+    let (mut r, id, svg, pdf) = export(false);
+    let coverage = |r: &Renderer| {
+        r.export_pipelines.as_ref().is_some_and(|set| {
+            set.precise(K::LineCoverage).is_some()
+                || set.precise(K::LineCoverageComposite).is_some()
+        })
+    };
+    assert!(r.export_pipelines.is_some(), "the exports keep their set");
+    assert!(!coverage(&r), "a marks export created a coverage pipeline");
+    let (_, _, svg_pieces, pdf_pieces) = export(true);
+    assert!(svg == svg_pieces, "the SVG differs");
+    assert!(pdf == pdf_pieces, "the PDF differs");
+    r.export_rgba_blocking(ExportSource::Registered(id), ExportOptions::document(1.0))
+        .unwrap();
+    assert!(coverage(&r), "the PNG export draws the line as one shape");
 }
