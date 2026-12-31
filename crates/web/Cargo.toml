@@ -74,7 +74,8 @@ network = ["renderer/network"]
 # Text written as text in SVG and PDF exports (#793): the `text` export
 # option. Without it, text other than "outlines" is refused.
 vector-text = ["renderer/vector-text"]
-# Streamed sources and streaming charts (#620).
+# Streamed sources and streaming charts (#620). Experimental: a streamed
+# line keeps its pieces' own blending (#1028).
 streaming = ["renderer/streaming"]
 # Map charts on the page (#699): PMTiles archives read over byte ranges.
 # Off by default, so a build that draws no maps carries none of their code

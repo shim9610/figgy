@@ -3715,6 +3715,76 @@
           "visibility": 7
         }
       ],
+      [
+        {
+          "binding": 8,
+          "texture": {
+            "multisampled": true,
+            "sampleType": "unfilterable-float",
+            "viewDimension": "2d"
+          },
+          "visibility": 2
+        }
+      ]
+    ],
+    [
+      [
+        {
+          "binding": 0,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "uniform"
+          },
+          "visibility": 7
+        }
+      ],
+      [
+        {
+          "binding": 0,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "uniform"
+          },
+          "visibility": 7
+        }
+      ],
+      [
+        {
+          "binding": 9,
+          "texture": {
+            "multisampled": false,
+            "sampleType": "unfilterable-float",
+            "viewDimension": "2d"
+          },
+          "visibility": 2
+        }
+      ]
+    ],
+    [
+      [
+        {
+          "binding": 0,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "uniform"
+          },
+          "visibility": 7
+        }
+      ],
+      [
+        {
+          "binding": 0,
+          "buffer": {
+            "hasDynamicOffset": false,
+            "minBindingSize": 0,
+            "type": "uniform"
+          },
+          "visibility": 7
+        }
+      ],
       null,
       [
         {
@@ -6347,7 +6417,7 @@
           "entryPoint": "cs_label_gather"
         },
         "label": "map label gather",
-        "layout": 69
+        "layout": 71
       },
       "kind": "compute",
       "source": "0edd2098da1cfd63"
@@ -6359,7 +6429,7 @@
           "entryPoint": "cs_label_place"
         },
         "label": "map label place",
-        "layout": 69
+        "layout": 71
       },
       "kind": "compute",
       "source": "0edd2098da1cfd63"
@@ -6371,7 +6441,7 @@
           "entryPoint": "cs_label_sort"
         },
         "label": "map label sort",
-        "layout": 69
+        "layout": 71
       },
       "kind": "compute",
       "source": "0edd2098da1cfd63"
@@ -6467,7 +6537,7 @@
           "entryPoint": "mask"
         },
         "label": "stream replay mask",
-        "layout": 75
+        "layout": 77
       },
       "kind": "compute",
       "source": "f95a2e6c23dd3d9e"
@@ -6479,7 +6549,7 @@
           "entryPoint": "mask"
         },
         "label": "stream replay mask",
-        "layout": 80
+        "layout": 82
       },
       "kind": "compute",
       "source": "71ff5525f44eb84d"
@@ -6491,7 +6561,7 @@
           "entryPoint": "pick"
         },
         "label": "radial pick",
-        "layout": 70
+        "layout": 72
       },
       "kind": "compute",
       "source": "9adcd29cc0ea0244"
@@ -6503,7 +6573,7 @@
           "entryPoint": "pick_box_plot"
         },
         "label": "figgy box plot data pick pipeline",
-        "layout": 54
+        "layout": 56
       },
       "kind": "compute",
       "source": "90a2f8d894bbaeef"
@@ -6515,7 +6585,7 @@
           "entryPoint": "pick_category_bar"
         },
         "label": "figgy category bar data pick pipeline",
-        "layout": 54
+        "layout": 56
       },
       "kind": "compute",
       "source": "90a2f8d894bbaeef"
@@ -6527,7 +6597,7 @@
           "entryPoint": "pick_category_bar_errors"
         },
         "label": "figgy category bar error data pick pipeline",
-        "layout": 54
+        "layout": 56
       },
       "kind": "compute",
       "source": "90a2f8d894bbaeef"
@@ -6539,7 +6609,7 @@
           "entryPoint": "pick_field_cell"
         },
         "label": "figgy field cell data pick pipeline",
-        "layout": 58
+        "layout": 60
       },
       "kind": "compute",
       "source": "707d9b8a97d789c7"
@@ -6551,7 +6621,7 @@
           "entryPoint": "pick_field_cell_style"
         },
         "label": "figgy field cell style data pick pipeline",
-        "layout": 58
+        "layout": 60
       },
       "kind": "compute",
       "source": "707d9b8a97d789c7"
@@ -6563,7 +6633,7 @@
           "entryPoint": "pick_field_contour"
         },
         "label": "figgy field contour data pick pipeline",
-        "layout": 58
+        "layout": 60
       },
       "kind": "compute",
       "source": "707d9b8a97d789c7"
@@ -6575,7 +6645,7 @@
           "entryPoint": "pick_fish"
         },
         "label": "figgy fish data pick pipeline",
-        "layout": 53
+        "layout": 55
       },
       "kind": "compute",
       "source": "4ae6e1bbcfec579b"
@@ -6611,7 +6681,7 @@
           "entryPoint": "pick_histogram_bin"
         },
         "label": "figgy histogram data pick pipeline",
-        "layout": 55
+        "layout": 57
       },
       "kind": "compute",
       "source": "90a2f8d894bbaeef"
@@ -6671,10 +6741,10 @@
           "entryPoint": "pick_parallel"
         },
         "label": "figgy parallel data pick pipeline",
-        "layout": 56
+        "layout": 58
       },
       "kind": "compute",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -6683,7 +6753,7 @@
           "entryPoint": "pick_polygon"
         },
         "label": "figgy polygon data pick pipeline",
-        "layout": 53
+        "layout": 55
       },
       "kind": "compute",
       "source": "c0a26120deb2e310"
@@ -6695,7 +6765,7 @@
           "entryPoint": "pick_polygon_indexed"
         },
         "label": "figgy indexed polygon data pick pipeline",
-        "layout": 53
+        "layout": 55
       },
       "kind": "compute",
       "source": "c0a26120deb2e310"
@@ -6707,7 +6777,7 @@
           "entryPoint": "pick_range_bar"
         },
         "label": "figgy range bar data pick pipeline",
-        "layout": 54
+        "layout": 56
       },
       "kind": "compute",
       "source": "90a2f8d894bbaeef"
@@ -6731,7 +6801,7 @@
           "entryPoint": "pick_range_bar_errors"
         },
         "label": "figgy range bar error data pick pipeline",
-        "layout": 54
+        "layout": 56
       },
       "kind": "compute",
       "source": "90a2f8d894bbaeef"
@@ -6743,7 +6813,7 @@
           "entryPoint": "pick_range_bar_polar"
         },
         "label": "figgy polar range bar data pick pipeline",
-        "layout": 54
+        "layout": 56
       },
       "kind": "compute",
       "source": "6d569a2aad2b82a6"
@@ -6767,7 +6837,7 @@
           "entryPoint": "pick_range_links"
         },
         "label": "figgy range link data pick pipeline",
-        "layout": 54
+        "layout": 56
       },
       "kind": "compute",
       "source": "90a2f8d894bbaeef"
@@ -6779,7 +6849,7 @@
           "entryPoint": "pick_reduce_candidates"
         },
         "label": "figgy GPU pick candidate reduction pipeline",
-        "layout": 83
+        "layout": 85
       },
       "kind": "compute",
       "source": "fbb31515018149eb"
@@ -6791,7 +6861,7 @@
           "entryPoint": "pick_reduce_data"
         },
         "label": "figgy category data pick reduction pipeline",
-        "layout": 54
+        "layout": 56
       },
       "kind": "compute",
       "source": "90a2f8d894bbaeef"
@@ -6803,7 +6873,7 @@
           "entryPoint": "pick_reduce_data"
         },
         "label": "figgy histogram data pick reduction pipeline",
-        "layout": 55
+        "layout": 57
       },
       "kind": "compute",
       "source": "90a2f8d894bbaeef"
@@ -6815,7 +6885,7 @@
           "entryPoint": "pick_reduce_data"
         },
         "label": "figgy value label data pick reduction pipeline",
-        "layout": 50
+        "layout": 52
       },
       "kind": "compute",
       "source": "90a2f8d894bbaeef"
@@ -6827,7 +6897,7 @@
           "entryPoint": "pick_reduce_fish"
         },
         "label": "figgy fish data pick reduction pipeline",
-        "layout": 53
+        "layout": 55
       },
       "kind": "compute",
       "source": "4ae6e1bbcfec579b"
@@ -6839,10 +6909,10 @@
           "entryPoint": "pick_reduce_parallel"
         },
         "label": "figgy parallel data pick reduction pipeline",
-        "layout": 56
+        "layout": 58
       },
       "kind": "compute",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -6851,7 +6921,7 @@
           "entryPoint": "pick_reduce_polygon"
         },
         "label": "figgy polygon data pick reduction pipeline",
-        "layout": 53
+        "layout": 55
       },
       "kind": "compute",
       "source": "c0a26120deb2e310"
@@ -6863,7 +6933,7 @@
           "entryPoint": "pick_reduce_tile_matrix"
         },
         "label": "figgy tile matrix data pick reduction pipeline",
-        "layout": 54
+        "layout": 56
       },
       "kind": "compute",
       "source": "49f5c34f36cb7b84"
@@ -6875,7 +6945,7 @@
           "entryPoint": "pick_reduce_tree"
         },
         "label": "figgy tree data pick reduction pipeline",
-        "layout": 57
+        "layout": 59
       },
       "kind": "compute",
       "source": "4d0dce64aea3f8cc"
@@ -6887,7 +6957,7 @@
           "entryPoint": "pick_reduce_tri_mesh"
         },
         "label": "figgy triangle mesh data pick reduction pipeline",
-        "layout": 51
+        "layout": 53
       },
       "kind": "compute",
       "source": "75cf6dee560936c9"
@@ -6899,7 +6969,7 @@
           "entryPoint": "pick_reduce_vector_edge"
         },
         "label": "figgy vector edge data pick reduction pipeline",
-        "layout": 52
+        "layout": 54
       },
       "kind": "compute",
       "source": "0ba38009fd578e28"
@@ -6911,7 +6981,7 @@
           "entryPoint": "pick_ribbon"
         },
         "label": "figgy ribbon data pick pipeline",
-        "layout": 54
+        "layout": 56
       },
       "kind": "compute",
       "source": "7764b65fc72e7df0"
@@ -6923,7 +6993,7 @@
           "entryPoint": "pick_ribbon"
         },
         "label": "figgy ribbon flow data pick pipeline",
-        "layout": 54
+        "layout": 56
       },
       "kind": "compute",
       "source": "094a477adc284d4a"
@@ -6971,7 +7041,7 @@
           "entryPoint": "pick_tile_matrix"
         },
         "label": "figgy tile matrix data pick pipeline",
-        "layout": 54
+        "layout": 56
       },
       "kind": "compute",
       "source": "49f5c34f36cb7b84"
@@ -6983,7 +7053,7 @@
           "entryPoint": "pick_tree"
         },
         "label": "figgy tree data pick pipeline",
-        "layout": 57
+        "layout": 59
       },
       "kind": "compute",
       "source": "4d0dce64aea3f8cc"
@@ -6995,7 +7065,7 @@
           "entryPoint": "pick_tri_mesh"
         },
         "label": "figgy triangle mesh data pick pipeline",
-        "layout": 51
+        "layout": 53
       },
       "kind": "compute",
       "source": "75cf6dee560936c9"
@@ -7007,7 +7077,7 @@
           "entryPoint": "pick_value_labels_bars"
         },
         "label": "figgy bar value label data pick pipeline",
-        "layout": 50
+        "layout": 52
       },
       "kind": "compute",
       "source": "90a2f8d894bbaeef"
@@ -7019,7 +7089,7 @@
           "entryPoint": "pick_value_labels_boxes"
         },
         "label": "figgy box plot value label data pick pipeline",
-        "layout": 50
+        "layout": 52
       },
       "kind": "compute",
       "source": "90a2f8d894bbaeef"
@@ -7031,7 +7101,7 @@
           "entryPoint": "pick_value_labels_flow"
         },
         "label": "figgy flow node name data pick pipeline",
-        "layout": 50
+        "layout": 52
       },
       "kind": "compute",
       "source": "90a2f8d894bbaeef"
@@ -7043,7 +7113,7 @@
           "entryPoint": "pick_value_labels_radar"
         },
         "label": "figgy radar value label data pick pipeline",
-        "layout": 50
+        "layout": 52
       },
       "kind": "compute",
       "source": "90a2f8d894bbaeef"
@@ -7055,7 +7125,7 @@
           "entryPoint": "pick_value_labels_range"
         },
         "label": "figgy range bar value label data pick pipeline",
-        "layout": 50
+        "layout": 52
       },
       "kind": "compute",
       "source": "90a2f8d894bbaeef"
@@ -7067,7 +7137,7 @@
           "entryPoint": "pick_vector_cell"
         },
         "label": "figgy vector grid data pick pipeline",
-        "layout": 59
+        "layout": 61
       },
       "kind": "compute",
       "source": "7d37e2e71592d87c"
@@ -7079,7 +7149,7 @@
           "entryPoint": "pick_vector_edge"
         },
         "label": "figgy vector edge data pick pipeline",
-        "layout": 52
+        "layout": 54
       },
       "kind": "compute",
       "source": "0ba38009fd578e28"
@@ -7091,7 +7161,7 @@
           "entryPoint": "pick_violin"
         },
         "label": "figgy violin data pick pipeline",
-        "layout": 54
+        "layout": 56
       },
       "kind": "compute",
       "source": "90a2f8d894bbaeef"
@@ -7103,7 +7173,7 @@
           "entryPoint": "polygon_index_build"
         },
         "label": "figgy polygon index pipeline",
-        "layout": 64
+        "layout": 66
       },
       "kind": "compute",
       "source": "c0a26120deb2e310"
@@ -7127,7 +7197,7 @@
           "entryPoint": "reduce_category_stacks"
         },
         "label": "category stack extent",
-        "layout": 85
+        "layout": 87
       },
       "kind": "compute",
       "source": "90a2f8d894bbaeef"
@@ -7163,7 +7233,7 @@
           "entryPoint": "ring_apply"
         },
         "label": "figgy ternary ring scan pipeline",
-        "layout": 84
+        "layout": 86
       },
       "kind": "compute",
       "source": "3e69e55c74c7a740"
@@ -7175,7 +7245,7 @@
           "entryPoint": "ring_init"
         },
         "label": "figgy ternary ring scan pipeline",
-        "layout": 84
+        "layout": 86
       },
       "kind": "compute",
       "source": "3e69e55c74c7a740"
@@ -7187,7 +7257,7 @@
           "entryPoint": "ring_scan_block"
         },
         "label": "figgy ternary ring scan pipeline",
-        "layout": 84
+        "layout": 86
       },
       "kind": "compute",
       "source": "3e69e55c74c7a740"
@@ -8346,7 +8416,7 @@
           ]
         },
         "label": "figgy line 3D pipeline",
-        "layout": 48,
+        "layout": 50,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -8454,7 +8524,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -8486,7 +8556,7 @@
           ]
         },
         "label": "figgy line 3D pipeline",
-        "layout": 48,
+        "layout": 50,
         "multisample": {
           "alphaToCoverageEnabled": true,
           "count": 4,
@@ -8594,7 +8664,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -8626,7 +8696,7 @@
           ]
         },
         "label": "figgy scatter 3D pipeline",
-        "layout": 48,
+        "layout": 50,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -8722,7 +8792,7 @@
           ]
         },
         "label": "figgy scatter 3D pipeline",
-        "layout": 48,
+        "layout": 50,
         "multisample": {
           "alphaToCoverageEnabled": true,
           "count": 4,
@@ -9181,7 +9251,7 @@
           ]
         },
         "label": "figgy line 3D pick pipeline",
-        "layout": 48,
+        "layout": 50,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -9289,7 +9359,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -9309,7 +9379,7 @@
           ]
         },
         "label": "figgy scatter 3D pick pipeline",
-        "layout": 48,
+        "layout": 50,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -12425,7 +12495,7 @@
           ]
         },
         "label": "figgy four pass average pipeline",
-        "layout": 76,
+        "layout": 78,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -12471,7 +12541,7 @@
           ]
         },
         "label": "radial surfaces",
-        "layout": 66,
+        "layout": 68,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -12517,7 +12587,7 @@
           ]
         },
         "label": "radial surfaces",
-        "layout": 66,
+        "layout": 68,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -12563,7 +12633,7 @@
           ]
         },
         "label": "figgy line area pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -12649,7 +12719,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -12676,7 +12746,7 @@
           ]
         },
         "label": "figgy line area pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -12762,7 +12832,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -12789,7 +12859,7 @@
           ]
         },
         "label": "figgy line area pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -12875,7 +12945,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -12902,7 +12972,7 @@
           ]
         },
         "label": "figgy line area pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -12988,7 +13058,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -14199,7 +14269,7 @@
           ]
         },
         "label": "figgy selected histogram bin pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -14279,7 +14349,7 @@
           ]
         },
         "label": "figgy selected histogram bin pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -14359,7 +14429,7 @@
           ]
         },
         "label": "figgy selected histogram bin pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -14439,7 +14509,7 @@
           ]
         },
         "label": "figgy selected histogram bin pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -15575,7 +15645,7 @@
           ]
         },
         "label": "figgy point constellation line pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -15661,7 +15731,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -15688,7 +15758,7 @@
           ]
         },
         "label": "figgy point constellation line pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -15774,7 +15844,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -16124,6 +16194,2986 @@
       "descriptor": {
         "fragment": {
           "constants": {},
+          "entryPoint": "fs_coverage_a",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba16float",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line coverage a pipeline",
+        "layout": 51,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 0,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 0,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_main"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_coverage_a",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba16float",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line coverage a pipeline",
+        "layout": 51,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_main"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_coverage_a",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba16float",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line coverage a pipeline",
+        "layout": 51,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 0,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 0,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_main"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_coverage_a",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba16float",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line coverage a pipeline",
+        "layout": 51,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_main"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_coverage_a",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba16float",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line ternary coverage a pipeline",
+        "layout": 51,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 6
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 7
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_ternary"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_coverage_a",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba16float",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line ternary coverage a pipeline",
+        "layout": 51,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 6
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 7
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_ternary"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_coverage_b",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba16float",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line coverage b pipeline",
+        "layout": 51,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 0,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 0,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_main"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_coverage_b",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba16float",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line coverage b pipeline",
+        "layout": 51,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_main"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_coverage_b",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba16float",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line coverage b pipeline",
+        "layout": 51,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 0,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 0,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_main"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_coverage_b",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba16float",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line coverage b pipeline",
+        "layout": 51,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_main"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_coverage_b",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba16float",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line ternary coverage b pipeline",
+        "layout": 51,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 6
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 7
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_ternary"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_coverage_b",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba16float",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line ternary coverage b pipeline",
+        "layout": 51,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 6
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 7
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_ternary"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_coverage_composite_ms",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line coverage composite pipeline",
+        "layout": 46,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_coverage_composite"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_coverage_composite_one",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one-minus-src-alpha",
+                  "operation": "add",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba8unorm",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line coverage composite pipeline",
+        "layout": 47,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-list",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [],
+          "constants": {},
+          "entryPoint": "vs_coverage_composite"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_coverage_g",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba16float",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line coverage g pipeline",
+        "layout": 51,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 0,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 0,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_main"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_coverage_g",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba16float",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line coverage g pipeline",
+        "layout": 51,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_main"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_coverage_g",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba16float",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line coverage g pipeline",
+        "layout": 51,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 0,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 0,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_main"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_coverage_g",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba16float",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line coverage g pipeline",
+        "layout": 51,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_main"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_coverage_g",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba16float",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line ternary coverage g pipeline",
+        "layout": 51,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 6
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 7
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_ternary"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_coverage_g",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba16float",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line ternary coverage g pipeline",
+        "layout": 51,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 6
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 7
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_ternary"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_coverage_r",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba16float",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line coverage pipeline",
+        "layout": 51,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 0,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 0,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_main"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_coverage_r",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba16float",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line coverage pipeline",
+        "layout": 51,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_main"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_coverage_r",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba16float",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line coverage pipeline",
+        "layout": 51,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 4,
+              "attributes": [
+                {
+                  "format": "float32",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 0,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 0,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_main"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_coverage_r",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba16float",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line coverage pipeline",
+        "layout": 51,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_main"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_coverage_r",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba16float",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line ternary coverage pipeline",
+        "layout": 51,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 1,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 6
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 7
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_ternary"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
+          "entryPoint": "fs_coverage_r",
+          "targets": [
+            {
+              "blend": {
+                "alpha": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                },
+                "color": {
+                  "dstFactor": "one",
+                  "operation": "max",
+                  "srcFactor": "one"
+                }
+              },
+              "format": "rgba16float",
+              "writeMask": 15
+            }
+          ]
+        },
+        "label": "figgy line ternary coverage pipeline",
+        "layout": 51,
+        "multisample": {
+          "alphaToCoverageEnabled": false,
+          "count": 4,
+          "mask": 4294967295
+        },
+        "primitive": {
+          "cullMode": "none",
+          "frontFace": "ccw",
+          "topology": "triangle-strip",
+          "unclippedDepth": false
+        },
+        "vertex": {
+          "buffers": [
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 0
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 1
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 2
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 3
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 4
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "uint32x2",
+                  "offset": 0,
+                  "shaderLocation": 5
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 6
+                }
+              ],
+              "stepMode": "instance"
+            },
+            {
+              "arrayStride": 8,
+              "attributes": [
+                {
+                  "format": "float32x2",
+                  "offset": 0,
+                  "shaderLocation": 7
+                }
+              ],
+              "stepMode": "instance"
+            }
+          ],
+          "constants": {},
+          "entryPoint": "vs_ternary"
+        }
+      },
+      "kind": "render",
+      "source": "b0afc1ebb4e99505"
+    },
+    {
+      "descriptor": {
+        "fragment": {
+          "constants": {},
           "entryPoint": "fs_data_selection",
           "targets": [
             {
@@ -16145,7 +19195,7 @@
           ]
         },
         "label": "figgy selected field data pipeline",
-        "layout": 62,
+        "layout": 64,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -16191,7 +19241,7 @@
           ]
         },
         "label": "figgy selected field data pipeline",
-        "layout": 62,
+        "layout": 64,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -16237,7 +19287,7 @@
           ]
         },
         "label": "figgy selected labelled field data pipeline",
-        "layout": 61,
+        "layout": 63,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -16283,7 +19333,7 @@
           ]
         },
         "label": "figgy selected labelled field data pipeline",
-        "layout": 61,
+        "layout": 63,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -16329,7 +19379,7 @@
           ]
         },
         "label": "figgy dimmed selected field data pipeline",
-        "layout": 62,
+        "layout": 64,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -16375,7 +19425,7 @@
           ]
         },
         "label": "figgy dimmed selected field data pipeline",
-        "layout": 62,
+        "layout": 64,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -16605,7 +19655,7 @@
           ]
         },
         "label": "map fill values",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -16651,7 +19701,7 @@
           ]
         },
         "label": "map fill",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -16697,7 +19747,7 @@
           ]
         },
         "label": "map fill values",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -16743,7 +19793,7 @@
           ]
         },
         "label": "map fill",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -16777,7 +19827,7 @@
           ]
         },
         "label": "map fill pick values",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -16811,7 +19861,7 @@
           ]
         },
         "label": "map fill pick",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -16857,7 +19907,7 @@
           ]
         },
         "label": "figgy fish pipeline",
-        "layout": 65,
+        "layout": 67,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -16903,7 +19953,7 @@
           ]
         },
         "label": "figgy fish pipeline",
-        "layout": 65,
+        "layout": 67,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -16949,7 +19999,7 @@
           ]
         },
         "label": "figgy selected fish pipeline",
-        "layout": 63,
+        "layout": 65,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -16995,7 +20045,7 @@
           ]
         },
         "label": "figgy selected fish pipeline",
-        "layout": 63,
+        "layout": 65,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -18443,7 +21493,7 @@
           ]
         },
         "label": "figgy milkyway jets pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -18556,7 +21606,7 @@
           ]
         },
         "label": "figgy milkyway jets pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -18669,7 +21719,7 @@
           ]
         },
         "label": "map label values",
-        "layout": 67,
+        "layout": 69,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -18715,7 +21765,7 @@
           ]
         },
         "label": "map label values",
-        "layout": 67,
+        "layout": 69,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -18761,7 +21811,7 @@
           ]
         },
         "label": "map label",
-        "layout": 67,
+        "layout": 69,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -18807,7 +21857,7 @@
           ]
         },
         "label": "map label",
-        "layout": 67,
+        "layout": 69,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -18841,7 +21891,7 @@
           ]
         },
         "label": "map label pick values",
-        "layout": 67,
+        "layout": 69,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -18875,7 +21925,7 @@
           ]
         },
         "label": "map label pick",
-        "layout": 67,
+        "layout": 69,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -18921,7 +21971,7 @@
           ]
         },
         "label": "figgy lighting post msaa pipeline",
-        "layout": 77,
+        "layout": 79,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -18967,7 +22017,7 @@
           ]
         },
         "label": "figgy lighting post pipeline",
-        "layout": 71,
+        "layout": 73,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -19013,7 +22063,7 @@
           ]
         },
         "label": "map line highlight values",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -19059,7 +22109,7 @@
           ]
         },
         "label": "map line highlight",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -19105,7 +22155,7 @@
           ]
         },
         "label": "map line values",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -19151,7 +22201,7 @@
           ]
         },
         "label": "map line",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -19197,7 +22247,7 @@
           ]
         },
         "label": "map line highlight values",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -19243,7 +22293,7 @@
           ]
         },
         "label": "map line highlight",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -19289,7 +22339,7 @@
           ]
         },
         "label": "map line values",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -19335,7 +22385,7 @@
           ]
         },
         "label": "map line",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -19921,7 +22971,7 @@
           ]
         },
         "label": "map line joined values",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -19967,7 +23017,7 @@
           ]
         },
         "label": "map line joined",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -20013,7 +23063,7 @@
           ]
         },
         "label": "map line joined values",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -20059,7 +23109,7 @@
           ]
         },
         "label": "map line joined",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -20093,7 +23143,7 @@
           ]
         },
         "label": "map line pick values",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -20127,7 +23177,7 @@
           ]
         },
         "label": "map line pick",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -20173,7 +23223,7 @@
           ]
         },
         "label": "figgy bar columnar pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -20253,7 +23303,7 @@
           ]
         },
         "label": "figgy bar columnar pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -20333,7 +23383,7 @@
           ]
         },
         "label": "figgy bar columnar pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -20413,7 +23463,7 @@
           ]
         },
         "label": "figgy bar columnar pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -20649,7 +23699,7 @@
           ]
         },
         "label": "figgy errorbar columnar pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -20762,7 +23812,7 @@
           ]
         },
         "label": "figgy errorbar columnar pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -20875,7 +23925,7 @@
           ]
         },
         "label": "figgy errorbar columnar pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -20988,7 +24038,7 @@
           ]
         },
         "label": "figgy errorbar columnar pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -21101,7 +24151,7 @@
           ]
         },
         "label": "figgy errorbar styled pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -21214,7 +24264,7 @@
           ]
         },
         "label": "figgy errorbar styled pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -21419,7 +24469,7 @@
           ]
         },
         "label": "figgy fullscreen textured pipeline",
-        "layout": 72,
+        "layout": 74,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -21465,7 +24515,7 @@
           ]
         },
         "label": "figgy fullscreen textured pipeline",
-        "layout": 72,
+        "layout": 74,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -21511,7 +24561,7 @@
           ]
         },
         "label": "figgy line columnar pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -21597,7 +24647,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -21624,7 +24674,7 @@
           ]
         },
         "label": "figgy line columnar pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -21710,7 +24760,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -21737,7 +24787,7 @@
           ]
         },
         "label": "figgy line columnar pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -21823,7 +24873,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -21850,7 +24900,7 @@
           ]
         },
         "label": "figgy line columnar pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -21936,7 +24986,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -21963,7 +25013,7 @@
           ]
         },
         "label": "figgy line styled pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -22049,7 +25099,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -22076,7 +25126,7 @@
           ]
         },
         "label": "figgy line styled pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -22162,7 +25212,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -22189,7 +25239,7 @@
           ]
         },
         "label": "figgy line ternary pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -22297,7 +25347,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -22324,7 +25374,7 @@
           ]
         },
         "label": "figgy line ternary pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -22432,7 +25482,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -22779,7 +25829,7 @@
           ]
         },
         "label": "figgy scatter columnar pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -22859,7 +25909,7 @@
           ]
         },
         "label": "figgy scatter columnar pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -22939,7 +25989,7 @@
           ]
         },
         "label": "figgy scatter columnar pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -23019,7 +26069,7 @@
           ]
         },
         "label": "figgy scatter columnar pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -23099,7 +26149,7 @@
           ]
         },
         "label": "figgy scatter ternary pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -23190,7 +26240,7 @@
           ]
         },
         "label": "figgy scatter ternary pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -23757,7 +26807,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -23892,7 +26942,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -25531,7 +28581,7 @@
           ]
         },
         "label": "figgy line parallel pipeline",
-        "layout": 46,
+        "layout": 48,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -25550,7 +28600,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -25577,7 +28627,7 @@
           ]
         },
         "label": "figgy line parallel pipeline",
-        "layout": 46,
+        "layout": 48,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -25596,7 +28646,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -25623,7 +28673,7 @@
           ]
         },
         "label": "figgy selected parallel row pipeline",
-        "layout": 46,
+        "layout": 48,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -25642,7 +28692,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -25669,7 +28719,7 @@
           ]
         },
         "label": "figgy selected parallel row pipeline",
-        "layout": 46,
+        "layout": 48,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -25688,7 +28738,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -25963,7 +29013,7 @@
           ]
         },
         "label": "figgy picked point 3D ring pipeline",
-        "layout": 48,
+        "layout": 50,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -26054,7 +29104,7 @@
           ]
         },
         "label": "figgy picked point 3D ring pipeline",
-        "layout": 48,
+        "layout": 50,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -26597,7 +29647,7 @@
           ]
         },
         "label": "figgy picked point ring pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -26677,7 +29727,7 @@
           ]
         },
         "label": "figgy picked point ring pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -26757,7 +29807,7 @@
           ]
         },
         "label": "figgy picked point ring pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -26837,7 +29887,7 @@
           ]
         },
         "label": "figgy picked point ring pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -27165,7 +30215,7 @@
           ]
         },
         "label": "figgy picked point ternary ring pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -27256,7 +30306,7 @@
           ]
         },
         "label": "figgy picked point ternary ring pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -27981,7 +31031,7 @@
           ]
         },
         "label": "map point highlight values",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -28027,7 +31077,7 @@
           ]
         },
         "label": "map point highlight",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -28073,7 +31123,7 @@
           ]
         },
         "label": "map point values",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -28119,7 +31169,7 @@
           ]
         },
         "label": "map point",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -28165,7 +31215,7 @@
           ]
         },
         "label": "map point highlight values",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -28211,7 +31261,7 @@
           ]
         },
         "label": "map point highlight",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -28257,7 +31307,7 @@
           ]
         },
         "label": "map point values",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -28303,7 +31353,7 @@
           ]
         },
         "label": "map point",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -28337,7 +31387,7 @@
           ]
         },
         "label": "map point pick values",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -28371,7 +31421,7 @@
           ]
         },
         "label": "map point pick",
-        "layout": 68,
+        "layout": 70,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -28417,7 +31467,7 @@
           ]
         },
         "label": "figgy polygon pipeline",
-        "layout": 65,
+        "layout": 67,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -28463,7 +31513,7 @@
           ]
         },
         "label": "figgy polygon pipeline",
-        "layout": 65,
+        "layout": 67,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -28509,7 +31559,7 @@
           ]
         },
         "label": "figgy indexed polygon pipeline",
-        "layout": 65,
+        "layout": 67,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -28555,7 +31605,7 @@
           ]
         },
         "label": "figgy indexed polygon pipeline",
-        "layout": 65,
+        "layout": 67,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -28601,7 +31651,7 @@
           ]
         },
         "label": "figgy selected polygon pipeline",
-        "layout": 63,
+        "layout": 65,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -28647,7 +31697,7 @@
           ]
         },
         "label": "figgy selected polygon pipeline",
-        "layout": 63,
+        "layout": 65,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -28693,7 +31743,7 @@
           ]
         },
         "label": "figgy selected indexed polygon pipeline",
-        "layout": 63,
+        "layout": 65,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -28739,7 +31789,7 @@
           ]
         },
         "label": "figgy selected indexed polygon pipeline",
-        "layout": 63,
+        "layout": 65,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -29791,7 +32841,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -29904,7 +32954,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -32291,7 +35341,7 @@
           ]
         },
         "label": "figgy scatter styled pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -32371,7 +35421,7 @@
           ]
         },
         "label": "figgy scatter styled pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -32470,7 +35520,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -32516,7 +35566,7 @@
         }
       },
       "kind": "render",
-      "source": "bc8bd75a1d5a840f"
+      "source": "b0afc1ebb4e99505"
     },
     {
       "descriptor": {
@@ -32543,7 +35593,7 @@
           ]
         },
         "label": "figgy stem pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -32656,7 +35706,7 @@
           ]
         },
         "label": "figgy stem pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -32769,7 +35819,7 @@
           ]
         },
         "label": "figgy stem pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -32882,7 +35932,7 @@
           ]
         },
         "label": "figgy stem pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -32995,7 +36045,7 @@
           ]
         },
         "label": "figgy stem pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -33108,7 +36158,7 @@
           ]
         },
         "label": "figgy stem pipeline",
-        "layout": 49,
+        "layout": 51,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -33497,7 +36547,7 @@
           ]
         },
         "label": "figgy tree coloured edge pipeline",
-        "layout": 47,
+        "layout": 49,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -33543,7 +36593,7 @@
           ]
         },
         "label": "figgy tree coloured edge pipeline",
-        "layout": 47,
+        "layout": 49,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -33589,7 +36639,7 @@
           ]
         },
         "label": "figgy tree edge pipeline",
-        "layout": 47,
+        "layout": 49,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -33635,7 +36685,7 @@
           ]
         },
         "label": "figgy tree edge pipeline",
-        "layout": 47,
+        "layout": 49,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -33681,7 +36731,7 @@
           ]
         },
         "label": "figgy tree tip leader pipeline",
-        "layout": 47,
+        "layout": 49,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -33727,7 +36777,7 @@
           ]
         },
         "label": "figgy tree tip leader pipeline",
-        "layout": 47,
+        "layout": 49,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -33773,7 +36823,7 @@
           ]
         },
         "label": "figgy tree node pipeline",
-        "layout": 47,
+        "layout": 49,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -33819,7 +36869,7 @@
           ]
         },
         "label": "figgy tree node pipeline",
-        "layout": 47,
+        "layout": 49,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -33865,7 +36915,7 @@
           ]
         },
         "label": "figgy selected tree clade pipeline",
-        "layout": 47,
+        "layout": 49,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -33911,7 +36961,7 @@
           ]
         },
         "label": "figgy selected tree clade pipeline",
-        "layout": 47,
+        "layout": 49,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -33957,7 +37007,7 @@
           ]
         },
         "label": "figgy tree wedge pipeline",
-        "layout": 47,
+        "layout": 49,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -34003,7 +37053,7 @@
           ]
         },
         "label": "figgy tree wedge pipeline",
-        "layout": 47,
+        "layout": 49,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -34233,7 +37283,7 @@
           ]
         },
         "label": "figgy selected triangle mesh pipeline",
-        "layout": 62,
+        "layout": 64,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -34279,7 +37329,7 @@
           ]
         },
         "label": "figgy selected triangle mesh pipeline",
-        "layout": 62,
+        "layout": 64,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -34325,7 +37375,7 @@
           ]
         },
         "label": "figgy bar value label pipeline",
-        "layout": 60,
+        "layout": 62,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -34371,7 +37421,7 @@
           ]
         },
         "label": "figgy bar value label pipeline",
-        "layout": 60,
+        "layout": 62,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -34417,7 +37467,7 @@
           ]
         },
         "label": "figgy box plot value label pipeline",
-        "layout": 60,
+        "layout": 62,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -34463,7 +37513,7 @@
           ]
         },
         "label": "figgy box plot value label pipeline",
-        "layout": 60,
+        "layout": 62,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -34509,7 +37559,7 @@
           ]
         },
         "label": "figgy flow node name pipeline",
-        "layout": 60,
+        "layout": 62,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -34555,7 +37605,7 @@
           ]
         },
         "label": "figgy flow node name pipeline",
-        "layout": 60,
+        "layout": 62,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -34601,7 +37651,7 @@
           ]
         },
         "label": "figgy radar value label pipeline",
-        "layout": 60,
+        "layout": 62,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -34647,7 +37697,7 @@
           ]
         },
         "label": "figgy radar value label pipeline",
-        "layout": 60,
+        "layout": 62,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -34693,7 +37743,7 @@
           ]
         },
         "label": "figgy range bar value label pipeline",
-        "layout": 60,
+        "layout": 62,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -34739,7 +37789,7 @@
           ]
         },
         "label": "figgy range bar value label pipeline",
-        "layout": 60,
+        "layout": 62,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -34785,7 +37835,7 @@
           ]
         },
         "label": "figgy bar value label selection pipeline",
-        "layout": 60,
+        "layout": 62,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -34831,7 +37881,7 @@
           ]
         },
         "label": "figgy bar value label selection pipeline",
-        "layout": 60,
+        "layout": 62,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -34877,7 +37927,7 @@
           ]
         },
         "label": "figgy box plot value label selection pipeline",
-        "layout": 60,
+        "layout": 62,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -34923,7 +37973,7 @@
           ]
         },
         "label": "figgy box plot value label selection pipeline",
-        "layout": 60,
+        "layout": 62,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -34969,7 +38019,7 @@
           ]
         },
         "label": "figgy flow node name selection pipeline",
-        "layout": 60,
+        "layout": 62,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -35015,7 +38065,7 @@
           ]
         },
         "label": "figgy flow node name selection pipeline",
-        "layout": 60,
+        "layout": 62,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -35061,7 +38111,7 @@
           ]
         },
         "label": "figgy radar value label selection pipeline",
-        "layout": 60,
+        "layout": 62,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -35107,7 +38157,7 @@
           ]
         },
         "label": "figgy radar value label selection pipeline",
-        "layout": 60,
+        "layout": 62,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -35153,7 +38203,7 @@
           ]
         },
         "label": "figgy range bar value label selection pipeline",
-        "layout": 60,
+        "layout": 62,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -35199,7 +38249,7 @@
           ]
         },
         "label": "figgy range bar value label selection pipeline",
-        "layout": 60,
+        "layout": 62,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -35417,7 +38467,7 @@
           ]
         },
         "label": "figgy ink mask pipeline",
-        "layout": 74,
+        "layout": 76,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -35463,7 +38513,7 @@
           ]
         },
         "label": "figgy offscreen chart pipeline",
-        "layout": 74,
+        "layout": 76,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -35497,7 +38547,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 73,
+        "layout": 75,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -35531,7 +38581,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 78,
+        "layout": 80,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -35565,7 +38615,7 @@
           ]
         },
         "label": "stream replay restore",
-        "layout": 81,
+        "layout": 83,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -35599,7 +38649,7 @@
           ]
         },
         "label": "stream replay restore",
-        "layout": 82,
+        "layout": 84,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -35645,7 +38695,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 74,
+        "layout": 76,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -35691,7 +38741,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 79,
+        "layout": 81,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,
@@ -35725,7 +38775,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 74,
+        "layout": 76,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 1,
@@ -35759,7 +38809,7 @@
           ]
         },
         "label": "stream prefix sample transfer",
-        "layout": 79,
+        "layout": 81,
         "multisample": {
           "alphaToCoverageEnabled": false,
           "count": 4,

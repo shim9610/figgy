@@ -279,7 +279,7 @@ sources draw lines, scatter, error bars and heatmaps in a single-panel
 document. Contours, fills and step lines, vector fields, colour and size maps,
 polar plots, and documents with overlays or subplots reject streamed sources
 with an explicit error, and so do histograms, categorical bars, box plots,
-range bars and radar series. Pies and donuts keep their values in their own model
+range bars and radar series. Streaming is an experimental feature: a streamed line is still drawn segment by segment, so where its pieces overlap a dense line looks thicker and a translucent line darker than the same data uploaded as columns, which draws each line as one shape ([#1028](https://github.com/shim9610/figgy/issues/1028)). Pies and donuts keep their values in their own model
 (`RadialChart`), with no `ColumnSource`, and are a chart kind of the same
 `Renderer` (`register_radial_chart`). The annotation layer works with both.
 

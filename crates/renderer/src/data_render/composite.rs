@@ -418,45 +418,170 @@ pub(crate) fn clamp_rect_to_target(r: Rect, target: (u32, u32)) -> Option<Rect> 
 /// falls. Every draw, and every segment, is issued exactly once and in the
 /// same order, so the image does not depend on the window size. `all`
 /// issues everything, as an unsplit pass does.
+///
+/// A panel composite that draws lines as one shape (#1028) gathers the
+/// coverage of [`LINE_COVERAGE_CHANNELS`] such lines in one coverage pass,
+/// one channel each, and cuts the sequence where a group starts:
+/// [`ShapeWindow`] `k` holds the draws from the first line of group `k`
+/// (the composite of shape line `4k`) to the first line of group `k + 1`,
+/// window 0 also everything before. The coverage pass of group `k` runs
+/// before window `k`, once the composites of group `k - 1` are drawn. A
+/// composite only reads the target, so every draw keeps its place in the
+/// sequence. Within a window the stroke segments are counted and split as
+/// above, counting only that window's strokes.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct DrawCursor {
+pub(crate) struct DrawCursor<'c> {
     /// Line segment positions `[start, end)` this pass issues.
     start: u64,
     end: u64,
     /// Line segment positions passed so far in the sequence.
     at: u64,
+    /// The shape-line window this pass issues, `None` when the pass draws
+    /// shape lines' pieces as every other stroke's (no coverage target).
+    shapes: Option<ShapeWindow<'c>>,
 }
 
-impl DrawCursor {
+/// Which part of a panel composite's draw sequence, cut at its shape lines
+/// (#1028), a pass issues: see [`DrawCursor`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ShapeWindow<'c> {
+    /// The window this pass issues.
+    window: u32,
+    /// The shape lines one coverage pass gathers, 1 to 4.
+    channels: u32,
+    /// Shape lines passed so far in the sequence.
+    passed: u32,
+    /// The coverage target, as the composite's group 2.
+    coverage: &'c wgpu::BindGroup,
+}
+
+impl<'c> DrawCursor<'c> {
     /// Issue everything: the unsplit pass.
     pub(crate) const fn all() -> Self {
         Self {
             start: 0,
             end: u64::MAX,
             at: 0,
+            shapes: None,
         }
     }
 
     /// Issue the window `[start, end)` of line segment positions.
     pub(crate) const fn window(start: u64, end: u64) -> Self {
-        Self { start, end, at: 0 }
+        Self {
+            start,
+            end,
+            at: 0,
+            shapes: None,
+        }
+    }
+
+    /// The same window of segment positions within shape window `window`
+    /// (#1028) of groups of `channels` shape lines, each shape line
+    /// composited from `coverage`.
+    pub(crate) const fn in_shape_window(
+        self,
+        window: u32,
+        channels: u32,
+        coverage: &'c wgpu::BindGroup,
+    ) -> Self {
+        Self {
+            shapes: Some(ShapeWindow {
+                window,
+                channels,
+                passed: 0,
+                coverage,
+            }),
+            ..self
+        }
+    }
+
+    /// Whether the pass is in its shape window (always, without shapes).
+    fn in_window(&self) -> bool {
+        self.shapes
+            .is_none_or(|s| shape_window_of(s.passed, s.channels) == s.window)
     }
 
     /// Whether a draw that is not a line stroke, at the current position,
     /// belongs to this pass.
     pub(crate) fn here(&self) -> bool {
-        self.start <= self.at && self.at < self.end
+        self.in_window() && self.start <= self.at && self.at < self.end
     }
 
     /// Pass `n` stroke segments; the part of them inside the window, as
-    /// instance indices of that stroke.
+    /// instance indices of that stroke. Outside its shape window a stroke's
+    /// segments are not counted: each window counts its own.
     fn segments(&mut self, n: u64) -> Option<std::ops::Range<u32>> {
+        if !self.in_window() {
+            return None;
+        }
         let first = self.at;
         self.at = first.saturating_add(n);
         let lo = first.max(self.start);
         let hi = self.at.min(self.end);
         (lo < hi).then(|| (lo - first) as u32..(hi - first) as u32)
     }
+
+    /// Pass a shape line's stroke (#1028), where its composite is drawn
+    /// (a group's first line starts its window). The coverage target and
+    /// the line's channel when this pass issues its composite; `None` when
+    /// it does not, or when the pass draws no shapes (the caller then draws
+    /// its pieces).
+    fn shape(&mut self) -> Option<Option<(&'c wgpu::BindGroup, u32)>> {
+        let shapes = self.shapes.as_mut()?;
+        let channel = shapes.passed % shapes.channels.max(1);
+        shapes.passed += 1;
+        let coverage = shapes.coverage;
+        Some(self.here().then_some((coverage, channel)))
+    }
+}
+
+/// The shape window (#1028) the draws after `passed` shape lines belong to,
+/// in groups of `channels`: the group of the last of them, window 0 before
+/// the first.
+fn shape_window_of(passed: u32, channels: u32) -> u32 {
+    passed.saturating_sub(1) / channels.clamp(1, LINE_COVERAGE_CHANNELS as u32)
+}
+
+/// The shape lines (#1028) of a panel composite's series lists, in draw
+/// order: each piece's list in turn, its series in order. `each` is called
+/// with the piece's index and the line.
+pub(crate) fn for_each_shape_line<'l, 'a>(
+    lists: impl IntoIterator<Item = (usize, &'l [SeriesLayers<'a>])>,
+    mut each: impl FnMut(usize, &'l ColumnLineLayer<'a>),
+) where
+    'a: 'l,
+{
+    for (piece, list) in lists {
+        for line in list.iter().filter_map(|s| s.line.as_ref()) {
+            if line.coverage.is_some() {
+                each(piece, line);
+            }
+        }
+    }
+}
+
+/// The stroke segments shape window `window` (#1028) of the series lists
+/// issues: the strokes of lines not drawn as shapes from the first line of
+/// group `window` to the first of the next, counted as
+/// [`series_line_segments`] counts them.
+pub(crate) fn shape_window_segments<'l, 'a: 'l>(
+    lists: impl IntoIterator<Item = &'l [SeriesLayers<'a>]>,
+    window: u32,
+    channels: u32,
+) -> u64 {
+    let mut passed = 0u32;
+    let mut total = 0u64;
+    for list in lists {
+        for line in list.iter().filter_map(|s| s.line.as_ref()) {
+            if line.coverage.is_some() {
+                passed += 1;
+            } else if shape_window_of(passed, channels) == window {
+                total += u64::from(super::line::line_segment_count(line));
+            }
+        }
+    }
+    total
 }
 
 /// The stroke segments a series' line layer draws in a panel composite:
@@ -552,15 +677,31 @@ fn issue_series_data_in(
     pass: &mut wgpu::RenderPass<'_>,
     series: &SeriesLayers<'_>,
     markers: Option<MarkerScissor>,
-    cursor: &mut DrawCursor,
+    cursor: &mut DrawCursor<'_>,
 ) {
     if cursor.here() {
         issue_series_under_line(pass, series);
     }
     if let Some(l) = series.line.as_ref() {
-        let n = super::line::line_segment_count(l);
-        if let Some(range) = cursor.segments(u64::from(n)) {
-            super::line::draw_line_layer_range(pass, l, range);
+        // A line drawn as one shape (#1028) in a pass with a coverage
+        // target: its pieces went into the target between the windows, so
+        // here only its composite is drawn, first in its window.
+        match l
+            .coverage
+            .as_ref()
+            .map(|coverage| (coverage, cursor.shape()))
+        {
+            Some((coverage, Some(composite))) => {
+                if let Some((target, channel)) = composite {
+                    super::line::draw_line_coverage_composite(pass, l, coverage, target, channel);
+                }
+            }
+            _ => {
+                let n = super::line::line_segment_count(l);
+                if let Some(range) = cursor.segments(u64::from(n)) {
+                    super::line::draw_line_layer_range(pass, l, range);
+                }
+            }
         }
     }
     if cursor.here() {
@@ -1112,7 +1253,7 @@ pub(crate) fn issue_series_bodies_in(
     pass: &mut wgpu::RenderPass<'_>,
     series_list: &[SeriesLayers<'_>],
     markers: Option<MarkerScissor>,
-    cursor: &mut DrawCursor,
+    cursor: &mut DrawCursor<'_>,
 ) {
     issue_series_fills_in(pass, series_list, cursor);
     issue_series_bodies_without_fills_in(pass, series_list, markers, cursor);
@@ -1125,7 +1266,7 @@ pub(crate) fn issue_series_bodies_in(
 pub(crate) fn issue_series_fills_in(
     pass: &mut wgpu::RenderPass<'_>,
     series_list: &[SeriesLayers<'_>],
-    cursor: &mut DrawCursor,
+    cursor: &mut DrawCursor<'_>,
 ) {
     if cursor.here() {
         for s in series_list {
@@ -1141,7 +1282,7 @@ pub(crate) fn issue_series_bodies_without_fills_in(
     pass: &mut wgpu::RenderPass<'_>,
     series_list: &[SeriesLayers<'_>],
     markers: Option<MarkerScissor>,
-    cursor: &mut DrawCursor,
+    cursor: &mut DrawCursor<'_>,
 ) {
     for s in series_list {
         issue_series_data_in(pass, s, markers, cursor);

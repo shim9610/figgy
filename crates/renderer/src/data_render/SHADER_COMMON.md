@@ -4143,3 +4143,47 @@ module read the value where the vertex already finds its feature id
 - **Cost.** Two arena reads for the feature id and one header and one or
   two value reads per mapped vertex; nothing per feature is stored. See
   `ci/shader-compilation.md`.
+
+### 5.45 Lines drawn as one shape (`line_entry.wgsl`, #1028)
+
+Each segment of an ordinary line is its own quad, blended on its own: where
+pieces overlap (every joint, a dense line's neighbours, a line crossing
+itself) the antialiased fringes stack, `1 - (1 - a)^k`, and the stroke
+reads wider and darker than its width and colour. A precise line that is
+translucent, or dense (its segments at least a quarter of the plot's width
+and height in logical pixels together, `line_drawn_as_shape`), is drawn as
+the union of its pieces instead, in two steps inside the panel composite.
+
+- **Coverage pass.** `fs_coverage_r`, `_g`, `_b` and `_a` (on `vs_main`
+  and `vs_ternary`) write `stroke_alpha(in) * dash_alpha(in)`, the alpha
+  `fs_main` multiplies the colour by, to one channel of an `Rgba16Float`
+  target at the panel's sample count and zero to the others, blended with
+  `max` (`LINE_COVERAGE_BLEND`): each sample keeps the largest coverage
+  any piece gives it, and the other channels keep theirs. Four shape lines
+  share one coverage pass, one channel each (`LINE_COVERAGE_CHANNELS`);
+  a renderer creates a channel's stroke only once a panel has that many
+  such lines, and a panel groups as many lines as its lines all have
+  strokes for (the image is the same for any group size).
+  The pipelines are the stroke's own (same vertex stage, lanes and clip),
+  so the samples they cover are the stroke's.
+- **Composite.** `vs_coverage_composite` draws one triangle over the
+  viewport, scissored to the piece of the data area; `fs_coverage_composite_ms`
+  reads the target per sample (`@builtin(sample_index)`, group 2 binding 8)
+  and `fs_coverage_composite_one` at the pixel (binding 9), the line's
+  channel given as the draw's instance (flat), and both return
+  `faded(style.color_premul * coverage)`, blended as the stroke is. The coverage
+  is read at the fragment's own pixel: in a moved pass of the four 1-sample
+  passes the target is that pass's (with its margin), so the composite
+  entries are not wrapped (they take `@builtin(position)` directly, which
+  the wrapper leaves alone) while the coverage strokes are, like `fs_main`.
+- **Order.** Each composite takes its line's place in the draw sequence.
+  The coverage pass of the first four shape lines runs before the panel's
+  pass; at the fifth (and every fourth after) the panel's pass ends, the
+  next group's coverage pass runs, and the pass resumes
+  (`DrawCursor::in_shape_window`). A composite only reads the target, so
+  every draw keeps its place and the image is the one a pass per line
+  draws. Split passes (#978) count each window's strokes on their own and
+  split the coverage pass at the same budget.
+- **Fallback.** Styled charts, streamed, colour-mapped, genomic and 3D
+  lines, and a line painted outside a panel composite (a panel the screen
+  draws directly), keep the per-piece blending.

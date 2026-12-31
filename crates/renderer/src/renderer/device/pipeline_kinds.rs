@@ -48,7 +48,7 @@ pub(in crate::renderer) fn draws_mesh_floor(rt: &crate::data_config::DataRenderT
 }
 
 /// The ternary pipelines (`TargetPipelines::ternary`).
-pub(in crate::renderer) const TERNARY_PIPELINES: usize = 5;
+pub(in crate::renderer) const TERNARY_PIPELINES: usize = 9;
 
 /// One of a ternary chart's pipelines (`TargetPipelines::ternary`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,11 +58,19 @@ pub(in crate::renderer) enum TernaryPipeline {
     ScatterMapped = 2,
     Ring = 3,
     RingMapped = 4,
+    /// The stroke's coverage pass of a ternary line drawn as one shape
+    /// (#1028): `vs_ternary` into the coverage target.
+    LineCoverage = 5,
+    /// The same into the coverage target's other channels (#1028): four
+    /// lines share a coverage pass, one channel each.
+    LineCoverageG = 6,
+    LineCoverageB = 7,
+    LineCoverageA = 8,
 }
 
 // `TargetPipelines::ternary` is indexed by `kind as usize`: the last
 // discriminant is the last slot (#152).
-const _: () = assert!(TernaryPipeline::RingMapped as usize + 1 == TERNARY_PIPELINES);
+const _: () = assert!(TernaryPipeline::LineCoverageA as usize + 1 == TERNARY_PIPELINES);
 
 impl TernaryPipeline {
     pub(in crate::renderer) const ALL: [Self; TERNARY_PIPELINES] = [
@@ -71,10 +79,18 @@ impl TernaryPipeline {
         Self::ScatterMapped,
         Self::Ring,
         Self::RingMapped,
+        Self::LineCoverage,
+        Self::LineCoverageG,
+        Self::LineCoverageB,
+        Self::LineCoverageA,
     ];
 
     pub(super) fn stage(self) -> &'static str {
         match self {
+            Self::LineCoverage
+            | Self::LineCoverageG
+            | Self::LineCoverageB
+            | Self::LineCoverageA => "ternary line coverage",
             Self::Line => "ternary line",
             Self::Scatter => "ternary scatter",
             Self::ScatterMapped => "mapped ternary scatter",
@@ -93,6 +109,10 @@ impl TernaryPipeline {
             Self::ScatterMapped => "figgy scatter ternary mapped pipeline",
             Self::Ring => "figgy picked point ternary ring pipeline",
             Self::RingMapped => "figgy picked point ternary mapped ring pipeline",
+            Self::LineCoverage => "figgy line ternary coverage pipeline",
+            Self::LineCoverageG => "figgy line ternary coverage g pipeline",
+            Self::LineCoverageB => "figgy line ternary coverage b pipeline",
+            Self::LineCoverageA => "figgy line ternary coverage a pipeline",
         }
     }
 }
@@ -121,6 +141,32 @@ pub(super) fn create_ternary_pipeline(
             sample_count,
             ("vs_ternary", "fs_main", label),
             wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+            wgpu::PrimitiveTopology::TriangleStrip,
+            None,
+            lanes,
+        ),
+        TernaryPipeline::LineCoverage
+        | TernaryPipeline::LineCoverageG
+        | TernaryPipeline::LineCoverageB
+        | TernaryPipeline::LineCoverageA => data_render::create_line_pipeline(
+            device,
+            cache,
+            shaders.line(),
+            &[Some(transform_bgl), Some(style_bgl)],
+            data_render::LINE_MAPPED_SLOTS,
+            data_render::LINE_COVERAGE_FORMAT,
+            sample_count,
+            (
+                "vs_ternary",
+                match kind {
+                    TernaryPipeline::LineCoverageG => "fs_coverage_g",
+                    TernaryPipeline::LineCoverageB => "fs_coverage_b",
+                    TernaryPipeline::LineCoverageA => "fs_coverage_a",
+                    _ => "fs_coverage_r",
+                },
+                label,
+            ),
+            data_render::LINE_COVERAGE_BLEND,
             wgpu::PrimitiveTopology::TriangleStrip,
             None,
             lanes,
@@ -1294,7 +1340,7 @@ thread_local! {
 }
 
 /// The precise pipelines (`TargetPipelines::precise`, #341).
-pub(in crate::renderer) const PRECISE_PIPELINES: usize = 64;
+pub(in crate::renderer) const PRECISE_PIPELINES: usize = 69;
 
 /// One of a target's precise (unstyled) pipelines (`TargetPipelines::precise`,
 /// #341): the one table that frame preparation, the prewarm and the format
@@ -1407,11 +1453,21 @@ pub(in crate::renderer) enum PrecisePipeline {
     CategoryBarErrors = 61,
     /// The error bars of a range bar series with error columns (#902).
     RangeBarErrors = 62,
+    /// The coverage pass of a line drawn as one shape (#1028): `vs_main`
+    /// into the coverage target's first channel through `fs_coverage_r`.
+    LineCoverage = 63,
+    /// The composite of such a line's colour by its coverage.
+    LineCoverageComposite = 64,
+    /// [`Self::LineCoverage`] into the coverage target's other channels:
+    /// four lines share a coverage pass, one channel each.
+    LineCoverageG = 65,
+    LineCoverageB = 66,
+    LineCoverageA = 67,
     /// A dimmed heat map's highlighted cells (#1040,
     /// `fs_data_selection_lit`): each cell painted as the body paints it.
     /// Apart from `FieldSelection` so a cell outline does not compile the
     /// body's cell style; only a dimmed chart creates it.
-    FieldSelectionLit = 63,
+    FieldSelectionLit = 68,
 }
 
 // `TargetPipelines::precise` is indexed by `kind as usize`: the last
@@ -1484,6 +1540,11 @@ impl PrecisePipeline {
         Self::ValueLabelFlowSelection,
         Self::CategoryBarErrors,
         Self::RangeBarErrors,
+        Self::LineCoverage,
+        Self::LineCoverageComposite,
+        Self::LineCoverageG,
+        Self::LineCoverageB,
+        Self::LineCoverageA,
         Self::FieldSelectionLit,
     ];
 
@@ -1553,6 +1614,11 @@ impl PrecisePipeline {
             Self::CategoryBarLetter => "letter bars",
             Self::CategoryBarErrors => "category bar error bars",
             Self::RangeBarErrors => "range bar error bars",
+            Self::LineCoverage
+            | Self::LineCoverageG
+            | Self::LineCoverageB
+            | Self::LineCoverageA => "line coverage",
+            Self::LineCoverageComposite => "line coverage composite",
             Self::FieldSelectionLit => "dimmed selected field data",
         }
     }
@@ -1625,6 +1691,11 @@ impl PrecisePipeline {
             Self::CategoryBarLetter => "figgy letter bar pipeline",
             Self::CategoryBarErrors => "figgy category bar error pipeline",
             Self::RangeBarErrors => "figgy range bar error pipeline",
+            Self::LineCoverage => "figgy line coverage pipeline",
+            Self::LineCoverageG => "figgy line coverage g pipeline",
+            Self::LineCoverageB => "figgy line coverage b pipeline",
+            Self::LineCoverageA => "figgy line coverage a pipeline",
+            Self::LineCoverageComposite => "figgy line coverage composite pipeline",
             Self::FieldSelectionLit => "figgy dimmed selected field data pipeline",
         }
     }
@@ -1723,7 +1794,12 @@ impl PrecisePipeline {
             })
         };
         match self {
-            Self::Line | Self::Area => Some(slots(6, 0)),
+            Self::Line
+            | Self::Area
+            | Self::LineCoverage
+            | Self::LineCoverageG
+            | Self::LineCoverageB
+            | Self::LineCoverageA => Some(slots(6, 0)),
             Self::Scatter | Self::PickRing => Some(slots(2, 1)),
             Self::ScatterMapped | Self::PickRingMapped => Some(slots(5, 1)),
             Self::Errorbar | Self::ErrorbarStem => Some(slots(6, 0)),
@@ -1799,6 +1875,11 @@ impl PrecisePipeline {
             // them (#902).
             Self::CategoryBarErrors => "category_bar_errors",
             Self::RangeBarErrors => "range_bar_errors",
+            Self::LineCoverage
+            | Self::LineCoverageG
+            | Self::LineCoverageB
+            | Self::LineCoverageA => "line_coverage",
+            Self::LineCoverageComposite => "line_coverage_composite",
             Self::FieldSelectionLit => "field_selection_lit",
         }
     }
@@ -2081,6 +2162,40 @@ pub(super) fn create_precise_pipeline(
             wgpu::PrimitiveTopology::TriangleStrip,
             None,
             lanes,
+        ),
+        K::LineCoverage | K::LineCoverageG | K::LineCoverageB | K::LineCoverageA => {
+            data_render::create_line_pipeline(
+                device,
+                cache,
+                shaders.line(),
+                &[Some(transform_bgl), Some(style_bgl)],
+                data_render::LINE_SLOTS,
+                data_render::LINE_COVERAGE_FORMAT,
+                sample_count,
+                (
+                    "vs_main",
+                    match kind {
+                        K::LineCoverageG => "fs_coverage_g",
+                        K::LineCoverageB => "fs_coverage_b",
+                        K::LineCoverageA => "fs_coverage_a",
+                        _ => "fs_coverage_r",
+                    },
+                    label,
+                ),
+                data_render::LINE_COVERAGE_BLEND,
+                wgpu::PrimitiveTopology::TriangleStrip,
+                None,
+                lanes,
+            )
+        }
+        K::LineCoverageComposite => data_render::create_line_coverage_composite_pipeline(
+            device,
+            cache,
+            shaders.line(),
+            [transform_bgl, style_bgl],
+            surface_format,
+            sample_count,
+            label,
         ),
         K::LineMapped => data_render::create_line_pipeline(
             device,

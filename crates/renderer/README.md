@@ -140,6 +140,8 @@ layers, subplots and annotations (in English). Runnable editors are
 `winit_simple` and `radial_editor`; the second is in the repository's
 [egui example crate](https://github.com/shim9610/figgy/blob/master/examples/egui).
 
+Streaming is an experimental feature: a streamed line is still drawn segment by segment, so where its pieces overlap a dense line looks thicker and a translucent line darker than the same data uploaded as columns, which draws each line as one shape (#1028).
+
 Automatic Cartesian streaming fits the axes only on request: call
 `Renderer::request_stream_auto_fit(chart_id, padding)` when the initial range is
 unknown or the user asks for a fit, not on every chunk, repaint or tab switch.
@@ -171,7 +173,7 @@ it returns the same encoded values for the same source revision; see the
 | `errorbar` (default) | Error bars on xy series. A series kind ([#620](https://github.com/shim9610/figgy/issues/620)): without it a series with `errors` is refused by name. |
 | `parallel` (default) | Parallel coordinates charts. A series kind ([#620](https://github.com/shim9610/figgy/issues/620)): without it a parallel chart and a parallel series are refused by name. |
 | `ternary` (default) | Ternary charts. A series kind ([#620](https://github.com/shim9610/figgy/issues/620)): without it a ternary chart and a ternary series are refused by name. |
-| `streaming` (default) | Streamed sources and streaming charts ([#620](https://github.com/shim9610/figgy/issues/620)). Without it the streaming calls are refused by name; the types stay. |
+| `streaming` (default) | Experimental. Streamed sources and streaming charts ([#620](https://github.com/shim9610/figgy/issues/620)); a streamed line keeps its pieces' own blending, so dense lines look thicker and translucent lines darker where they overlap than the same data uploaded as columns ([#1028](https://github.com/shim9610/figgy/issues/1028)). Without it the streaming calls are refused by name; the types stay. |
 | `genomic` (default) | Genomic coordinate axes ([#645](https://github.com/shim9610/figgy/issues/645)): segment columns and the genomic entries of the scatter, line and range bar modules. |
 | `hierarchy` (default) | Trees and dendrograms ([#646](https://github.com/shim9610/figgy/issues/646)) and fish/Muller plots: the tree and fish columns and their layout records. |
 | `tracks` (default) | Annotation tracks docked beside a plot ([#647](https://github.com/shim9610/figgy/issues/647)). |

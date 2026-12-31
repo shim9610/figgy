@@ -579,6 +579,32 @@ pub(in crate::renderer) fn monotonic_column_stroke(
         })
 }
 
+/// Whether a line stroke draws as one shape (#1028): its pieces' coverage
+/// gathered with `max`, then its colour blended once. A translucent line
+/// always does, so where it crosses itself or its pieces overlap it is not
+/// darker; an opaque one once its pieces overlap: when it has at least a
+/// quarter as many segments as the plot area's width and height in logical
+/// pixels together. The count is the series' own, not the part in view,
+/// so zooming never changes the choice; only the data's length, the
+/// layout or the colour does.
+pub(in crate::renderer) fn line_drawn_as_shape(
+    config: &Config,
+    opacity: f32,
+    points: usize,
+) -> bool {
+    if !(opacity > 0.0) || points < 2 {
+        return false;
+    }
+    if opacity < 1.0 {
+        return true;
+    }
+    let Ok(area) = config.data_area() else {
+        return false;
+    };
+    let reach = u64::from(area.0.width) + u64::from(area.0.height);
+    (points as u64 - 1).saturating_mul(4) >= reach
+}
+
 /// The highlight entry a histogram's highlighted bins take (#651), as
 /// `histogram_highlight_layer` picks it; `None` for any other series.
 pub(in crate::renderer) fn bar_highlight_kind(

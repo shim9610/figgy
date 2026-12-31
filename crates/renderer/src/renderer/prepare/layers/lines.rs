@@ -170,10 +170,45 @@ impl PrepareContext<'_> {
                 closed,
                 value_map,
                 monotonic: None,
+                coverage: None,
             };
-            with_lanes(layer, pipeline, ColumnLineLayer::lanes, |l, p| {
+            // A dense or translucent precise stroke draws as one shape
+            // (#1028); a styled, streamed, colour-mapped, 3D or genomic one
+            // keeps its pieces' own blending.
+            let points = layer
+                .x
+                .len_values
+                .min(layer.y.len_values)
+                .min(layer.third.map_or(usize::MAX, |c| c.len_values));
+            let opacity = extract_line(rt).map_or(1.0, |line| {
+                model::internal::fields::data_line_style_config(&line)
+                    .line_color
+                    .a
+            });
+            let shape = styled.is_none()
+                && phase.is_none()
+                && layer.value_map.is_none()
+                && layer.view3d.is_none()
+                && !layer.genomic
+                && crate::renderer::device::line_drawn_as_shape(chart_config, opacity, points);
+            let lanes = layer.lanes();
+            let Some(mut layer) = with_lanes(layer, pipeline, ColumnLineLayer::lanes, |l, p| {
                 l.pipeline = p
-            })
+            }) else {
+                return Ok(None);
+            };
+            if shape
+                && let Some((strokes, composite)) = pipelines.line_coverage(ternary_c.is_some())
+                && let strokes = strokes.map(|stroke| stroke.and_then(|s| s.get(lanes)))
+                && strokes[0].is_some()
+            {
+                layer.coverage = Some(data_render::LineCoverage {
+                    strokes,
+                    composite,
+                    ternary: ternary_c.is_some(),
+                });
+            }
+            Some(layer)
         } else {
             None
         };
@@ -471,6 +506,7 @@ impl PrepareContext<'_> {
                 quad_vb: (**self.quad_vb).clone(),
                 slots,
             }),
+            coverage: None,
         }))
     }
 }
