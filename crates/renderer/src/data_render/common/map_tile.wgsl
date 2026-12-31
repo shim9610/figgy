@@ -21,8 +21,8 @@ struct MapGlobals {
     // The colour bar (#1041): its z range as hi/lo pairs, x and y the
     // lower bound, z and w the upper, already log10 on a log bar.
     ramp_range: vec4<f32>,
-    // x: the ramp's stop count (its stops open `map_stops`); y: flags
-    // (`MAP_RAMP_LOG`, `MAP_TARGET_SRGB`).
+    // x: the ramp's stop count; y: flags (`MAP_RAMP_LOG`,
+    // `MAP_TARGET_SRGB`); z: the word of `map_values` where its stops start.
     ramp_info: vec4<u32>,
     // The colour bar's `nan_color`, premultiplied, in the target's
     // encoding: a feature coloured by value that has none.

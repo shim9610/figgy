@@ -72,11 +72,16 @@ async fn turn() {
 /// Wait until no compile is in flight: the chart's background queue has
 /// issued everything it holds and all of it has settled (#299). Fails after
 /// `seconds`, naming the compiles still in flight and the slowest settled.
+///
+/// Nothing in flight is not enough: after a frame the queue holds its
+/// background compiles until the page is idle, so it can be between two
+/// issues with compiles still waiting. `all.compiling` counts those too.
 async fn drain(chart: &mut PageChart, seconds: f64) {
     let start = js_sys::Date::now();
     loop {
         turn().await;
-        if count("open") == 0 {
+        let status = support::value(&chart.pipeline_status().unwrap());
+        if count("open") == 0 && status["all"]["compiling"] == 0 {
             return;
         }
         if js_sys::Date::now() - start > seconds * 1000.0 {

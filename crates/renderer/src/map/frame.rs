@@ -25,7 +25,8 @@ pub(crate) struct GlobalsGpu {
     /// The colour bar's z range as hi/lo pairs (lower, then upper), log10
     /// on a log bar (#1041).
     pub(crate) ramp_range: [f32; 4],
-    /// x: the colour bar's stop count; y: `RAMP_LOG` | `TARGET_SRGB`.
+    /// x: the colour bar's stop count; y: `RAMP_LOG` | `TARGET_SRGB`; z:
+    /// the word of the value buffer where its stops start.
     pub(crate) ramp_info: [u32; 4],
     /// The colour bar's `nan_color`, premultiplied, in the target's
     /// encoding.
@@ -55,7 +56,8 @@ pub(crate) struct ValueStyleGpu {
     /// The fill, line and point colourings (`BY_*`) and the size map's
     /// scale (`PointSizeScale` as the scatter's `SIZE_MAP_*`).
     pub(crate) modes: [u32; 4],
-    /// Where each colouring's category colours start in the stops.
+    /// The word of the value buffer where each colouring's category
+    /// colours start.
     pub(crate) tables: [u32; 4],
     /// How many category colours each colouring has.
     pub(crate) counts: [u32; 4],
@@ -173,9 +175,8 @@ pub struct MapFrame {
     pub(crate) _globals: TrackedBuffer,
     pub(crate) _draws: TrackedBuffer,
     pub(crate) _styles: TrackedBuffer,
-    /// The value mappings and their colours (#1041).
+    /// The value mappings and their colours, one buffer (#1041).
     pub(crate) _values: TrackedBuffer,
-    pub(crate) _stops: TrackedBuffer,
     pub(crate) _arena: Arc<TrackedBuffer>,
     /// The tile arena keeps a `Weak` of this: while the frame lives, the
     /// tiles it draws are not evicted.

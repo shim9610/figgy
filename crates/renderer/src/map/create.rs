@@ -178,11 +178,12 @@ impl MapPipelines {
                         storage(1, 4),
                         storage(2, std::mem::size_of::<super::frame::DrawGpu>() as u64),
                         storage(3, std::mem::size_of::<super::frame::StyleGpu>() as u64),
-                        // The column pool, the value mappings and their colours
-                        // (#1041).
+                        // The column pool, and the value mappings with their
+                        // colours in one buffer (#1041): the label draw adds
+                        // three storage buffers to its vertex stage, and
+                        // WebGPU's default allows eight.
                         storage(4, 4),
-                        storage(5, std::mem::size_of::<super::frame::ValueStyleGpu>() as u64),
-                        storage(6, 16),
+                        storage(5, 16),
                     ],
                 },
             )

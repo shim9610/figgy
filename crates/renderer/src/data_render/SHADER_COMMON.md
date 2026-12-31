@@ -4105,12 +4105,17 @@ module read the value where the vertex already finds its feature id
 (`map_feature`, the selected-feature highlight's path), then map it.
 
 - **Input.** Group 0 of the map layout: binding 4 the column pool
-  (`array<u32>`, read in place, never copied), binding 5 one
-  `MapValueStyle` per layer style (112 B; CPU twin `ValueStyleGpu`), binding
-  6 the colours: the colour bar's ramp stops, then each style's category
-  colours, straight alpha and sRGB-encoded as the document gives them.
-  `MapGlobals` carries the colour bar's range (hi/lo, log10 on a log bar),
-  its stop count, the log and target-encoding flags and its `nan_color`.
+  (`array<u32>`, read in place, never copied), binding 5 one buffer of
+  `vec4<u32>` words: each layer style's `MapValueStyle` as seven words
+  (112 B; CPU twin `ValueStyleGpu`, read by `map_value_style`), then the
+  colour bar's ramp stops, then each style's category colours (`map_stop`,
+  f32 bits, straight alpha and sRGB-encoded as the document gives them).
+  One buffer, not two, because the label draw adds three storage buffers
+  to its vertex stage and WebGPU's default limit is eight per stage
+  (`every_map_pipeline_fits_the_default_limits`). `MapGlobals` carries the
+  colour bar's range (hi/lo, log10 on a log bar), its stop count, the log
+  and target-encoding flags, the word where its stops start and its
+  `nan_color`.
 - **Colour.** By value: `ramp_t`, `ramp_segment` and `ramp_blend` (§5.4)
   over the stops, then `map_encode` converts to the target's encoding and
   premultiplies, as the CPU does for the fixed colours. A feature past the
