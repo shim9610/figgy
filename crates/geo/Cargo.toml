@@ -71,7 +71,7 @@ pmtiles = { version = "0.28", default-features = false }
 # The map benchmark (`examples/map_bench.rs`) draws an archive with the
 # renderer's map chart.
 renderer = { package = "figgy-renderer", path = "../renderer", default-features = false, features = ["map", "helpers"] }
-wgpu = "30"
+wgpu = "31"
 # GeoParquet fixtures written in the tests (`tests/geoparquet.rs`).
 geoarrow-schema = "0.10"
 geo-types = "0.7"

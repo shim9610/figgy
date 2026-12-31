@@ -36,7 +36,7 @@ png = "0.18"
 # Deflates the PDF export's content and image streams (#48); already in the
 # graph through png.
 flate2 = "1"
-wgpu = "30"
+wgpu = "31"
 
 # Pure-Rust CPU raster stack (axis chrome + text) — compiles on every target
 # including wasm32-unknown-unknown.

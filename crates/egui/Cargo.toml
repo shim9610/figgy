@@ -29,7 +29,7 @@ name = "egui_figure"
 renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.20.0-beta.1", default-features = false, features = ["helpers", "bundled-fonts", "monotonic", "radial", "region_select"] }
 egui = { version = "0.38", default-features = false }
 egui-wgpu = { version = "0.38", default-features = false }
-wgpu = "30"
+wgpu = "31"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 eframe = { version = "0.38", default-features = false, features = ["wgpu", "x11", "wayland", "default_fonts"] }
