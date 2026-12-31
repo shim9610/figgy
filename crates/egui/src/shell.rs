@@ -17,7 +17,7 @@ use crate::slot::{Gesture, Target, WidgetSlot};
 use crate::{Error, FiggyContext, FiggyStyle};
 
 /// How far from drawn ink a hover or click still picks it, in egui points.
-const PICK_REACH_POINTS: f32 = 6.0;
+pub(crate) const PICK_REACH_POINTS: f32 = 6.0;
 
 /// What one plot type does in the shared `show`.
 pub(crate) trait PlotKind {
@@ -2659,7 +2659,7 @@ pub(crate) fn selected(renderer: &Renderer, target: Target) -> Result<Option<Dat
 
 /// The hover readout: the picked datum (with a monotonic sample's kept
 /// `(x, y)`) and the pointer's data coordinates, with their axes' names.
-fn tooltip_text(
+pub(crate) fn tooltip_text(
     renderer: &Renderer,
     target: Target,
     hovered: Option<&DataIndex>,

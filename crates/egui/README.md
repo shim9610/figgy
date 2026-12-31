@@ -1110,6 +1110,28 @@ MapPlot::new("world")
   and the host's annotations move.
 - **Export**: `MapPlot::export_png(ctx, id, scale, &source)` at 1x or 2x,
   with the source lent to the export. Maps have no SVG or PDF export.
+- **Plot items over the map**: `map.plot(|plot| ..)` takes the items of a
+  `Plot` (points, lines, bands and the rest) with x the longitude and y the
+  latitude in degrees:
+
+  ```rust,ignore
+  MapPlot::new("world").plot_legend(Legend::default()).show(ui, &source, |map| {
+      map.plot(|plot| {
+          plot.points(Points::new("cities", &lons, &lats).radius(4.0));
+      });
+  });
+  ```
+
+  They follow the map's view (the renderer's map link, the map owning it:
+  a drag still pans the map), are picked before the map's features
+  (`DataIndex::Point` with the series id `item0`, ...), and hold one
+  selection with the map: a click on a datum ends the feature's, a click
+  on a feature ends the datum's. The arrow keys step the items' selection
+  while they hold one. Their document has a Web Mercator y axis and no
+  axes, grid or background; `plot.configure(rev, |config| ..)` edits it.
+  `plot_legend` shows their legend, which moves with `edit_decorations`.
+  Text, notes, lines and arrows added through the `PlotUi` join the map's
+  annotations. The export draws them over the map.
 
 ## Widgets
 
