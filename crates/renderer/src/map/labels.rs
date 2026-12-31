@@ -515,8 +515,15 @@ fn write_styles(config: &super::MapConfig, scale: f32, srgb: bool, out: &mut wgp
         let Some(label) = &style.label else {
             continue;
         };
-        let marker = if style.point.is_some() && style.point_radius > 0.0 {
-            style.point_radius * scale
+        // A point sized by a column (#1041) places its label past the size
+        // map's largest radius, so no marker reaches its text; the marker
+        // itself draws at its own mapped radius.
+        let radius = style
+            .point_size_map
+            .as_ref()
+            .map_or(style.point_radius, |map| map.min_px.max(map.max_px));
+        let marker = if style.draws_point() && radius > 0.0 {
+            radius * scale
         } else {
             0.0
         };
@@ -566,10 +573,9 @@ impl LabelAtlas {
         map: &super::MapPipelines,
         input: LabelInput<'_>,
     ) -> crate::Result<LabelDraw> {
-        let stale = self
-            .pipelines
-            .as_ref()
-            .is_none_or(|p| p.format != map.format || p.sample_count != map.sample_count);
+        let stale = self.pipelines.as_ref().is_none_or(|p| {
+            p.format != map.format || p.sample_count != map.sample_count || p.values != map.values
+        });
         if stale {
             self.pipelines = Some(super::create::LabelPipelines::create(
                 &self.gpu.device(),

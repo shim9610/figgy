@@ -326,7 +326,15 @@ impl MapChartMut<'_> {
     /// The chart's document, its cache on the current map pipelines, the
     /// renderer's tile arena and the link's stretch, after every link of
     /// the chart synced ([`Renderer::link_map`]).
-    fn state(&mut self) -> Result<(&MapConfig, &mut MapCache, &mut MapArena, f64)> {
+    fn state(
+        &mut self,
+    ) -> Result<(
+        &MapConfig,
+        &mut MapCache,
+        &mut MapArena,
+        f64,
+        &crate::data_render::column_pool::ColumnPool,
+    )> {
         self.renderer.health.check()?;
         self.renderer
             .sync_map_links(super::map_link::Side::Map(self.id))?;
@@ -349,9 +357,29 @@ impl MapChartMut<'_> {
             .map_arena
             .as_mut()
             .ok_or(FiggyError::internal("the map arena was just created"))?;
+        // Streaming is not extended to map value columns (rule 8, G5).
+        if entry
+            .config
+            .layers
+            .iter()
+            .flat_map(|style| style.columns())
+            .flatten()
+            .any(|id| renderer.streaming_sources.contains_key(id))
+        {
+            return Err(FiggyError::InvalidConfig {
+                field: "map layer style",
+                kind: crate::RuleKind::StreamedMapColumn,
+            });
+        }
         entry.cache.use_pipelines(pipelines);
         entry.cache.offscreen = offscreen;
-        Ok((&entry.config, &mut entry.cache, arena, entry.stretch))
+        Ok((
+            &entry.config,
+            &mut entry.cache,
+            arena,
+            entry.stretch,
+            &renderer.pool,
+        ))
     }
 
     /// Remove the chart with its document. Frames the host still holds stay
@@ -398,9 +426,13 @@ impl MapChartMut<'_> {
     ) -> Result<Arc<MapFrame>> {
         self.renderer.frame_prepare();
         let id = self.archive()?;
-        let result = self.state().and_then(|(config, cache, arena, stretch)| {
-            cache.prepare(arena, id, config, source, size, scale, stretch, guides)
-        });
+        let result = self
+            .state()
+            .and_then(|(config, cache, arena, stretch, pool)| {
+                cache.prepare(
+                    arena, id, config, source, pool, size, scale, stretch, guides,
+                )
+            });
         self.renderer.reported(result)
     }
 
@@ -428,7 +460,7 @@ impl MapChartMut<'_> {
     ) -> Result<Arc<crate::annotation::BoundedAnnotationFrame>> {
         let result = self
             .state()
-            .and_then(|(config, cache, _, _)| annotations(cache, config, frame, guides, true));
+            .and_then(|(config, cache, _, _, _)| annotations(cache, config, frame, guides, true));
         self.renderer.reported(result)
     }
 
@@ -444,12 +476,13 @@ impl MapChartMut<'_> {
         options: crate::ExportOptions,
     ) -> Result<RasterImage> {
         let id = self.archive()?;
-        let (config, cache, arena, stretch) = self.state()?;
+        let (config, cache, arena, stretch, pool) = self.state()?;
         let frame = cache.build(
             arena,
             id,
             config,
             source,
+            pool,
             size,
             options.scale,
             stretch,
@@ -477,26 +510,29 @@ impl MapChartMut<'_> {
         options: crate::ExportOptions,
     ) -> Result<crate::ExportStep> {
         let id = self.archive()?;
-        let result = self.state().and_then(|(config, cache, arena, stretch)| {
-            let frame = cache.build(
-                arena,
-                id,
-                config,
-                source,
-                size,
-                options.scale,
-                stretch,
-                crate::layout::SnapGuides::NONE,
-            )?;
-            let layer = annotations(
-                cache,
-                config,
-                &frame,
-                crate::layout::SnapGuides::NONE,
-                false,
-            )?;
-            cache.begin_rgba(&frame, &layer, options.clear)
-        });
+        let result = self
+            .state()
+            .and_then(|(config, cache, arena, stretch, pool)| {
+                let frame = cache.build(
+                    arena,
+                    id,
+                    config,
+                    source,
+                    pool,
+                    size,
+                    options.scale,
+                    stretch,
+                    crate::layout::SnapGuides::NONE,
+                )?;
+                let layer = annotations(
+                    cache,
+                    config,
+                    &frame,
+                    crate::layout::SnapGuides::NONE,
+                    false,
+                )?;
+                cache.begin_rgba(&frame, &layer, options.clear)
+            });
         Ok(crate::ExportStep::Submitted(
             self.renderer.reported(result)?,
         ))
@@ -569,26 +605,29 @@ impl MapChartMut<'_> {
         options: crate::ExportOptions,
     ) -> Result<RasterImage> {
         let id = self.archive()?;
-        let result = self.state().and_then(|(config, cache, arena, stretch)| {
-            let frame = cache.build(
-                arena,
-                id,
-                config,
-                source,
-                size,
-                options.scale,
-                stretch,
-                crate::layout::SnapGuides::NONE,
-            )?;
-            let layer = annotations(
-                cache,
-                config,
-                &frame,
-                crate::layout::SnapGuides::NONE,
-                false,
-            )?;
-            cache.render_rgba_blocking(&frame, &layer, options.clear)
-        });
+        let result = self
+            .state()
+            .and_then(|(config, cache, arena, stretch, pool)| {
+                let frame = cache.build(
+                    arena,
+                    id,
+                    config,
+                    source,
+                    pool,
+                    size,
+                    options.scale,
+                    stretch,
+                    crate::layout::SnapGuides::NONE,
+                )?;
+                let layer = annotations(
+                    cache,
+                    config,
+                    &frame,
+                    crate::layout::SnapGuides::NONE,
+                    false,
+                )?;
+                cache.render_rgba_blocking(&frame, &layer, options.clear)
+            });
         self.renderer.reported(result)
     }
 

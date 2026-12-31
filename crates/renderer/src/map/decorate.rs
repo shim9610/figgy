@@ -179,8 +179,10 @@ fn emit_legend(config: &MapConfig, legend: &MapLegend, f: &Frame, sink: &mut dyn
     let width = PAD + SWATCH + GAP + text_w + PAD;
     let height = PAD * 2.0 + row * count as f32 - 4.0;
     let offset = config.decorations.effective_offset(&DecorationId::Legend);
-    let x = f.area.x + f.area.width - INSET - width + offset[0];
-    let y = f.area.y + INSET + offset[1];
+    // Beside a colour bar on its side (#1041); the whole area without one.
+    let area = legend_area(config, f);
+    let x = area.x + area.width - INSET - width + offset[0];
+    let y = area.y + INSET + offset[1];
     sink.rect(
         Slot::Above,
         RectF {
@@ -286,6 +288,218 @@ fn emit_scale_bar(config: &MapConfig, bar: &MapScaleBar, f: &Frame, sink: &mut d
     );
 }
 
+/// The union of the rectangles and texts `emit` places.
+fn drawn_bounds(emit: impl FnOnce(&mut dyn Sink)) -> Option<RectF> {
+    let mut drawn: Option<RectF> = None;
+    emit(&mut Parts(&mut |part| {
+        let r = match part {
+            DrawnPart::Text(r) | DrawnPart::Rect(r) => r,
+            _ => return,
+        };
+        drawn = Some(drawn.map_or(r, |u| model::internal::sink::union(u, r)));
+    }));
+    drawn
+}
+
+/// The colour bar's strip on the map (#1041): inside the data area along
+/// its `side`, its length `length_frac` of the area's edge less the insets,
+/// placed by `align` and inset with its labels and title (at their own
+/// place) in a box; then moved by the bar's own offset. Returns the strip,
+/// the box, and the box before the offset (the band the legends leave to
+/// it). The general chart's emit code draws it around the strip.
+fn colorbar_place(
+    bar: &model::config::ColorBarOptions,
+    f: &Frame,
+    measure: &FrameMeasure,
+) -> Option<(RectF, RectF, RectF)> {
+    use model::config::BarAlign;
+    use model::layout::Side;
+    let vertical = matches!(bar.side, Side::Left | Side::Right);
+    let room = |edge: f32| (edge - 2.0 * (INSET + PAD)).max(0.0) * bar.length_frac.clamp(0.0, 1.0);
+    let thick = bar.thickness_px.max(0.0);
+    let strip = if vertical {
+        RectF {
+            x: 0.0,
+            y: 0.0,
+            width: thick,
+            height: room(f.area.height),
+        }
+    } else {
+        RectF {
+            x: 0.0,
+            y: 0.0,
+            width: room(f.area.width),
+            height: thick,
+        }
+    };
+    if strip.width <= 0.0 || strip.height <= 0.0 {
+        return None;
+    }
+    // The bar with its labels and its title at their own place: the title's
+    // drag offset moves the title alone.
+    let title = [
+        bar.axis.title_option.offset_x,
+        bar.axis.title_option.offset_y,
+    ];
+    let pieces = [
+        drawn_bounds(|sink| {
+            model::internal::chrome::emit_colorbar_at(
+                bar,
+                strip,
+                Some(model::internal::chrome::ColorBarPiece::Bar),
+                measure,
+                sink,
+            )
+        }),
+        drawn_bounds(|sink| {
+            model::internal::chrome::emit_colorbar_at(
+                bar,
+                strip,
+                Some(model::internal::chrome::ColorBarPiece::Title),
+                measure,
+                sink,
+            )
+        })
+        .map(|r| r.translated(-title[0], -title[1])),
+    ];
+    let content = pieces
+        .into_iter()
+        .flatten()
+        .reduce(model::internal::sink::union)?;
+    let (w, h) = (content.width + 2.0 * PAD, content.height + 2.0 * PAD);
+    let along = |start: f32, edge: f32, size: f32| match bar.align {
+        BarAlign::Start => start + INSET,
+        BarAlign::End => start + edge - INSET - size,
+        _ => start + (edge - size) * 0.5,
+    };
+    let (bx, by) = match bar.side {
+        Side::Left => (f.area.x + INSET, along(f.area.y, f.area.height, h)),
+        Side::Right => (
+            f.area.x + f.area.width - INSET - w,
+            along(f.area.y, f.area.height, h),
+        ),
+        Side::Top => (along(f.area.x, f.area.width, w), f.area.y + INSET),
+        _ => (
+            along(f.area.x, f.area.width, w),
+            f.area.y + f.area.height - INSET - h,
+        ),
+    };
+    let (dx, dy) = (
+        bx + PAD - content.x + bar.offset_x,
+        by + PAD - content.y + bar.offset_y,
+    );
+    let home = RectF {
+        x: bx,
+        y: by,
+        width: w,
+        height: h,
+    };
+    Some((
+        strip.translated(dx, dy),
+        home.translated(bar.offset_x, bar.offset_y),
+        home,
+    ))
+}
+
+/// The part of the data area the map's legend and size legend take their
+/// corners in: all of it, less the band along its side the colour bar
+/// takes when it shows (at its place before a drag, so dragging the bar
+/// moves nothing else).
+fn legend_area(config: &MapConfig, f: &Frame) -> RectF {
+    use model::layout::Side;
+    let Some(bar) = config.colorbar.as_ref().filter(|b| b.visible) else {
+        return f.area;
+    };
+    let Some((_, _, home)) = colorbar_place(bar, f, &FrameMeasure { scale: f.scale }) else {
+        return f.area;
+    };
+    let a = f.area;
+    let (left, top) = (a.x, a.y);
+    let (right, bottom) = (a.x + a.width, a.y + a.height);
+    let (l, t, r, b) = match bar.side {
+        Side::Left => ((home.x + home.width).min(right), top, right, bottom),
+        Side::Right => (left, top, home.x.max(left), bottom),
+        Side::Top => (left, (home.y + home.height).min(bottom), right, bottom),
+        _ => (left, top, right, home.y.max(top)),
+    };
+    RectF {
+        x: l,
+        y: t,
+        width: r - l,
+        height: b - t,
+    }
+}
+
+fn emit_colorbar(
+    config: &MapConfig,
+    f: &Frame,
+    piece: model::internal::chrome::ColorBarPiece,
+    sink: &mut dyn Sink,
+) {
+    let Some(bar) = config.colorbar.as_ref().filter(|b| b.visible) else {
+        return;
+    };
+    let measure = FrameMeasure { scale: f.scale };
+    let Some((strip, back, _)) = colorbar_place(bar, f, &measure) else {
+        return;
+    };
+    if piece == model::internal::chrome::ColorBarPiece::Bar {
+        let background = config
+            .legend
+            .as_ref()
+            .map_or(Color::new(1.0, 1.0, 1.0, 0.85), |l| l.background);
+        sink.rect(
+            Slot::Above,
+            back,
+            Some(background),
+            Some(Border {
+                color: Color::new(0.0, 0.0, 0.0, 0.2),
+                width: 1.0,
+                tag: "colorbar",
+            }),
+        );
+    }
+    model::internal::chrome::emit_colorbar_at(bar, strip, Some(piece), &measure, sink);
+}
+
+/// The size legend on the map (#1041): the general chart's, explaining the
+/// first visible style sized by a column (or the one it names), in its
+/// corner of the data area, after the map's legend when that shares it.
+fn emit_size_legend(
+    config: &MapConfig,
+    f: &Frame,
+    part: model::size_legend::SizeLegendPart,
+    sink: &mut dyn Sink,
+) {
+    let (Some(legend), Some(style)) = (config.size_legend.as_ref(), config.size_legend_style())
+    else {
+        return;
+    };
+    let Some(map) = style.point_size_map.as_ref() else {
+        return;
+    };
+    let beside = config
+        .legend
+        .as_ref()
+        .filter(|_| legend.corner == model::legend::LegendCorner::TopRight)
+        .and_then(|l| drawn_bounds(|sink| emit_legend(config, l, f, sink)));
+    // The points' own colour, or a neutral grey when a column colours them.
+    let color = style
+        .point
+        .filter(|_| style.point_by.is_single())
+        .unwrap_or(Color::new(0.45, 0.45, 0.45, 1.0));
+    model::internal::chrome::emit_map_size_legend(
+        legend,
+        map,
+        color,
+        legend_area(config, f),
+        beside,
+        Some(part),
+        &FrameMeasure { scale: f.scale },
+        sink,
+    );
+}
+
 /// The one placement of decoration `id` of `config` on a canvas of logical
 /// `size` at `scale`: the data area (a rectangle that paints nothing), the
 /// title, the legend or the scale bar. The raster draws with it and the
@@ -317,6 +531,24 @@ pub(super) fn emit_decoration(
                 emit_scale_bar(config, bar, &f, sink);
             }
         }
+        DecorationId::ColorBar => emit_colorbar(
+            config,
+            &f,
+            model::internal::chrome::ColorBarPiece::Bar,
+            sink,
+        ),
+        DecorationId::ColorBarTitle => emit_colorbar(
+            config,
+            &f,
+            model::internal::chrome::ColorBarPiece::Title,
+            sink,
+        ),
+        DecorationId::SizeLegend => {
+            emit_size_legend(config, &f, model::size_legend::SizeLegendPart::Box, sink)
+        }
+        DecorationId::SizeLegendTitle => {
+            emit_size_legend(config, &f, model::size_legend::SizeLegendPart::Title, sink)
+        }
         _ => {}
     }
     true
@@ -344,21 +576,12 @@ impl MapDecoration {
         let base = match self.id {
             DecorationId::DataArea => self.automatic,
             _ => {
-                let mut drawn: Option<RectF> = None;
-                emit_decoration(
-                    config,
-                    self.size,
-                    self.scale,
-                    &self.id,
-                    &mut Parts(&mut |part| {
-                        let r = match part {
-                            DrawnPart::Text(r) | DrawnPart::Rect(r) => r,
-                            _ => return,
-                        };
-                        drawn = Some(drawn.map_or(r, |u| model::internal::sink::union(u, r)));
-                    }),
-                );
-                let offset = config.decorations.effective_offset(&self.id);
+                let drawn = drawn_bounds(|sink| {
+                    emit_decoration(config, self.size, self.scale, &self.id, sink);
+                });
+                // The colour bar's and the size legend's offsets are their
+                // own options' (#1041), the others' the decorations'.
+                let offset = config.decoration_offset(&self.id);
                 drawn?.translated(-offset[0], -offset[1])
             }
         };
@@ -450,6 +673,10 @@ pub(super) fn layout(
         DecorationId::ChartTitle,
         DecorationId::ScaleBar,
         DecorationId::Legend,
+        DecorationId::ColorBar,
+        DecorationId::ColorBarTitle,
+        DecorationId::SizeLegend,
+        DecorationId::SizeLegendTitle,
     ];
     // Back to front: the data area first, a later element wins where two
     // overlap.
@@ -471,6 +698,8 @@ pub(super) fn layout(
     let draws = config.chart_title.as_ref().is_some_and(|t| t.visible)
         || config.legend.is_some()
         || config.scale_bar.is_some()
+        || config.colorbar.as_ref().is_some_and(|b| b.visible)
+        || config.size_legend_style().is_some()
         || selected.is_some();
     if !draws {
         return Ok((map, f, None));

@@ -11,7 +11,7 @@ use crate::config::{AxisScale, Config};
 use crate::data_config::{
     DataRenderType, DataScatterStyleConfig, PointSizeMap, ScatterShape, SeriesConfig,
 };
-use crate::layout::{LEGEND_INSET, NudgeResult, RectF, legend_rect};
+use crate::layout::{LEGEND_INSET, NudgeResult, RectF, legend_rect, legend_rect_in};
 use crate::legend::LegendCorner;
 use crate::sink::{Border, PlacedText, Sink, Slot, StrokeStyle, TextRef};
 use crate::size_legend::{SizeLegend, SizeLegendDirection, SizeLegendPart, SizeLegendRef};
@@ -132,10 +132,56 @@ struct Source<'a> {
     range: (f64, f64),
 }
 
+/// A map's markers (#1041): filled circles without an outline.
+static MAP_MARKER: ScatterShape = ScatterShape::CircleFilled;
+
 impl<'a> Source<'a> {
     fn of(cfg: &'a Config, series: &'a [SeriesConfig]) -> Option<Self> {
         let legend = cfg.size_legend.as_ref().filter(|legend| legend.visible)?;
         let (scatter, map) = sized_markers(series, &legend.series_id)?;
+        let color = legend.color.unwrap_or(scatter.point_color);
+        Some(Self::new(
+            legend,
+            map,
+            &scatter.point_shape,
+            color,
+            Outline {
+                color: scatter.outline_color.unwrap_or(color),
+                width: scatter.outline_width.unwrap_or(MARKER_OUTLINE_WIDTH_PX),
+                ground: scatter.ground,
+                outlined: scatter.outline_color.is_some() || scatter.outline_width.is_some(),
+            },
+        ))
+    }
+
+    /// A map chart's legend for `map` (#1041): filled circles in
+    /// `legend.color`, else `color`.
+    fn of_map(legend: &'a SizeLegend, map: &'a PointSizeMap, color: Color) -> Option<Self> {
+        if !legend.visible {
+            return None;
+        }
+        let color = legend.color.unwrap_or(color);
+        Some(Self::new(
+            legend,
+            map,
+            &MAP_MARKER,
+            color,
+            Outline {
+                color,
+                width: 0.0,
+                ground: None,
+                outlined: false,
+            },
+        ))
+    }
+
+    fn new(
+        legend: &'a SizeLegend,
+        map: &'a PointSizeMap,
+        shape: &'a ScatterShape,
+        color: Color,
+        outline: Outline,
+    ) -> Self {
         let values = match &legend.values {
             Some(values) if !values.is_empty() => Values::Host(values),
             _ => chosen_values(map.domain_min, map.domain_max, legend.count),
@@ -156,21 +202,19 @@ impl<'a> Source<'a> {
             .reduce(f64::min)
             .or_else(|| nice_linear_step(map.domain_max - map.domain_min, 3, LooseRange::AtLeast))
             .unwrap_or(1.0);
-        Some(Self {
+        Self {
             legend,
             map,
-            shape: &scatter.point_shape,
-            color: legend.color.unwrap_or(scatter.point_color),
-            outline_color: scatter
-                .outline_color
-                .unwrap_or(legend.color.unwrap_or(scatter.point_color)),
-            outline_width: scatter.outline_width.unwrap_or(MARKER_OUTLINE_WIDTH_PX),
-            ground: scatter.ground,
-            outlined: scatter.outline_color.is_some() || scatter.outline_width.is_some(),
+            shape,
+            color,
+            outline_color: outline.color,
+            outline_width: outline.width,
+            ground: outline.ground,
+            outlined: outline.outlined,
             values,
             step,
             range: (lo, hi),
-        })
+        }
     }
 
     /// The label of `value`, formatted as a tick label of the legend's
@@ -207,6 +251,14 @@ impl<'a> Source<'a> {
     }
 }
 
+/// The outline a legend's markers take from their series (#821).
+struct Outline {
+    color: Color,
+    width: f32,
+    ground: Option<Color>,
+    outlined: bool,
+}
+
 /// Where the legend's parts stand.
 struct Placement {
     rect: RectF,
@@ -229,8 +281,36 @@ fn place(
     measure: &dyn MeasureText,
     scale: f32,
 ) -> Option<Placement> {
-    let legend = source.legend;
     let da = cfg.data_area().ok()?;
+    let area = RectF::from_rect(&da.0);
+    // Beside the ordinary legend in the same corner: right after it.
+    let other = &cfg.legend;
+    let beside = (other.visible
+        && !other.content.segments.is_empty()
+        && other.corner == source.legend.corner)
+        .then(|| {
+            let m = measure.measure_rich(&other.content);
+            legend_rect(
+                &da,
+                other.corner,
+                other.padding,
+                (other.offset_x, other.offset_y),
+                m,
+            )
+        });
+    place_in(area, beside, source, measure, scale)
+}
+
+/// The legend's placement in the region `area`, after the box `beside`
+/// when another legend shares its corner.
+fn place_in(
+    area: RectF,
+    beside: Option<RectF>,
+    source: &Source<'_>,
+    measure: &dyn MeasureText,
+    scale: f32,
+) -> Option<Placement> {
+    let legend = source.legend;
     let (gap, between, title_gap) = gaps(legend.label_style.font_size);
     let values = source.values.as_slice();
     let max_radius = values
@@ -265,24 +345,14 @@ fn place(
         ascent: height,
         descent: 0.0,
     };
-    let mut rect = legend_rect(
-        &da,
+    let mut rect = legend_rect_in(
+        area,
         legend.corner,
         legend.padding,
         (legend.offset_x, legend.offset_y),
         content,
     );
-    // Beside the ordinary legend in the same corner: right after it.
-    let other = &cfg.legend;
-    if other.visible && !other.content.segments.is_empty() && other.corner == legend.corner {
-        let m = measure.measure_rich(&other.content);
-        let beside = legend_rect(
-            &da,
-            other.corner,
-            other.padding,
-            (other.offset_x, other.offset_y),
-            m,
-        );
+    if let Some(beside) = beside {
         let inset = LEGEND_INSET * scale;
         rect.y = match legend.corner {
             LegendCorner::TopLeft | LegendCorner::TopRight => {
@@ -366,6 +436,43 @@ pub fn emit_size_legend(
     let Some(placement) = place(cfg, &source, measure, scale) else {
         return false;
     };
+    emit_placed(&source, &placement, part, measure, sink, scale)
+}
+
+/// A map chart's size legend (#1041), explaining `map` with filled circles
+/// in `legend.color` or `color`, in its corner of the map's region `area`
+/// (logical pixels), after the box `beside` when the map's own legend
+/// shares that corner; only `part` of it with `Some`. The general chart's
+/// placement and drawing. `false` when it is hidden.
+#[allow(clippy::too_many_arguments)]
+pub fn emit_map_size_legend(
+    legend: &SizeLegend,
+    map: &PointSizeMap,
+    color: Color,
+    area: RectF,
+    beside: Option<RectF>,
+    part: Option<SizeLegendPart>,
+    measure: &dyn MeasureText,
+    sink: &mut dyn Sink,
+) -> bool {
+    let Some(source) = Source::of_map(legend, map, color) else {
+        return false;
+    };
+    let Some(placement) = place_in(area, beside, &source, measure, 1.0) else {
+        return false;
+    };
+    emit_placed(&source, &placement, part, measure, sink, 1.0)
+}
+
+/// Draw a placed legend, or only `part` of it.
+fn emit_placed(
+    source: &Source<'_>,
+    placement: &Placement,
+    part: Option<SizeLegendPart>,
+    measure: &dyn MeasureText,
+    sink: &mut dyn Sink,
+    scale: f32,
+) -> bool {
     let legend = source.legend;
     if part != Some(SizeLegendPart::Title) {
         sink.rect(Slot::Above, placement.rect, Some(legend.bg_color), None);
@@ -382,12 +489,12 @@ pub fn emit_size_legend(
         );
         let ls = &legend.label_style;
         each_entry(
-            &source,
-            &placement,
+            source,
+            placement,
             measure,
             scale,
             |text, center, r, origin, m| {
-                draw_marker(sink, &source, center, r, scale);
+                draw_marker(sink, source, center, r, scale);
                 if ls.label_visible {
                     sink.text(
                         Slot::Above,

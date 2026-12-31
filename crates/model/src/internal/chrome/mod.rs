@@ -38,8 +38,8 @@ pub(crate) use side_tag::*;
 mod size_legend;
 pub(crate) use size_legend::{MARKER_OUTLINE_WIDTH_PX, base_shape as marker_base_shape};
 pub use size_legend::{
-    MARKER_SHAPE_SCALE, MARKER_STAR_SCALE, emit_size_legend, size_legend_bounds, size_legend_hit,
-    size_legend_markers, size_legend_selection_box,
+    MARKER_SHAPE_SCALE, MARKER_STAR_SCALE, emit_map_size_legend, emit_size_legend,
+    size_legend_bounds, size_legend_hit, size_legend_markers, size_legend_selection_box,
 };
 mod box3d;
 pub(crate) use box3d::box_label_reach as box3d_label_reach;
@@ -637,6 +637,37 @@ pub(crate) fn emit_colorbar(config: &Config, measure: &dyn MeasureText, sink: &m
     emit_colorbar_axis_strokes(&bar.axis, bar.side.clone(), &rect, sink);
     emit_colorbar_tick_labels(&bar.axis, bar.side.clone(), &rect, measure, sink);
     emit_element(config, &Element::ColorBarTitle, measure, sink);
+}
+
+/// Which part of a colour bar [`emit_colorbar_at`] places.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorBarPiece {
+    /// The strip with its border, axis line, ticks and tick labels.
+    Bar,
+    /// The title.
+    Title,
+}
+
+/// A colour bar whose strip stands at `rect`, placed as the general
+/// chart's colourbar is around its strip (#1041, the map chart's bar): the
+/// strip and border, the axis line and ticks and the tick labels
+/// ([`ColorBarPiece::Bar`]), or the title moved by its own offsets
+/// ([`ColorBarPiece::Title`]); both with `None`.
+pub fn emit_colorbar_at(
+    bar: &crate::config::ColorBarOptions,
+    rect: RectF,
+    piece: Option<ColorBarPiece>,
+    measure: &dyn MeasureText,
+    sink: &mut dyn Sink,
+) {
+    if piece != Some(ColorBarPiece::Title) {
+        crate::select::colorbar_strip_at(bar, rect, sink);
+        emit_colorbar_axis_strokes(&bar.axis, bar.side.clone(), &rect, sink);
+        emit_colorbar_tick_labels(&bar.axis, bar.side.clone(), &rect, measure, sink);
+    }
+    if piece != Some(ColorBarPiece::Bar) {
+        crate::select::colorbar_title_at(bar, rect, measure, sink);
+    }
 }
 
 /// The colourbar axis' line and ticks along the strip `rect`

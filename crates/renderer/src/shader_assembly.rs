@@ -140,7 +140,7 @@ macro_rules! fragment_table {
 }
 
 /// How many fragment files the table lists.
-pub const FRAGMENT_COUNT: usize = 161;
+pub const FRAGMENT_COUNT: usize = 164;
 
 // Every fragment file a module can splice. Each text is a `static` of its
 // own ([`fragment_ref`]), so the binary holds it once, however many modules
@@ -195,6 +195,8 @@ fragment_table!(
     "data_render/common/line_stroke.wgsl",
     "data_render/common/map_label_types.wgsl",
     "data_render/common/map_tile.wgsl",
+    "data_render/common/map_values.wgsl",
+    "data_render/common/map_values_off.wgsl",
     "data_render/common/marker.wgsl",
     "data_render/common/marker_emit.wgsl",
     "data_render/common/material.wgsl",
@@ -225,6 +227,7 @@ fragment_table!(
     "data_render/common/ribbon_place_flow.wgsl",
     "data_render/common/sample_validity.wgsl",
     "data_render/common/selection_rows.wgsl",
+    "data_render/common/size_map.wgsl",
     "data_render/common/sketch_noise.wgsl",
     "data_render/common/solid_clip.wgsl",
     "data_render/common/style.wgsl",
@@ -719,6 +722,8 @@ pub const MODULES: &[(&str, Assembled)] = &[
     ),
     ("map", crate::map::MAP_SHADER),
     ("map_label", crate::map::MAP_LABEL_SHADER),
+    ("map_values", crate::map::MAP_VALUES_SHADER),
+    ("map_label_values", crate::map::MAP_LABEL_VALUES_SHADER),
     ("map_label_place", crate::map::MAP_LABEL_PLACE_SHADER),
     (
         "annotation_marks",

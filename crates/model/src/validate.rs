@@ -180,6 +180,42 @@ fn validate_axis_range(field: &'static str, axis: &AxisOptions) -> Result<(), Co
     Ok(())
 }
 
+impl crate::config::ColorBarOptions {
+    /// The rules a colour bar's z axis keeps wherever the bar stands, as
+    /// [`Config::validate_chart`] holds `Config::colorbar` to them: never
+    /// categorical, probability or Web Mercator, no breaks, extra ticks,
+    /// genomic segments or category groups, and a value range of its own
+    /// (finite, increasing, positive on a log scale). The map chart's bar
+    /// (#1041) is checked here.
+    #[cfg(feature = "map")]
+    pub(crate) fn validate_bar_rule(&self) -> Result<(), crate::RuleKind> {
+        let axis = &self.axis;
+        if axis.categories.is_some() {
+            return Err(crate::RuleKind::ColorbarCategorical);
+        }
+        if matches!(axis.scale, AxisScale::Probability(_)) {
+            return Err(crate::RuleKind::ColorbarProbabilityAxis);
+        }
+        validate_axis_range("colorbar.axis", axis).map_err(ConfigError::into_kind)?;
+        if matches!(axis.scale, AxisScale::WebMercator) {
+            return Err(crate::RuleKind::WebMercatorAxis);
+        }
+        if axis.genomic.is_some() {
+            return Err(crate::RuleKind::GenomicAxisPlacement);
+        }
+        if axis.category_groups.is_some() {
+            return Err(crate::RuleKind::CategoryGroupsAxis);
+        }
+        if axis.breaks.is_some() {
+            return Err(crate::RuleKind::BreaksAxis);
+        }
+        if !axis.extra_ticks.is_empty() {
+            return Err(crate::RuleKind::ExtraTicksAxis);
+        }
+        Ok(())
+    }
+}
+
 impl Config {
     /// Every rule on the chart itself, in a fixed order: a non-empty target,
     /// the four axes and the colourbar's (finite, increasing, positive on a

@@ -261,6 +261,10 @@ pub(crate) fn create_every_pipeline(device: &wgpu::Device, gpu: &RendererDevice)
         // The label pipelines (#699 phase 5), created by the first frame
         // that places labels.
         crate::map::LabelPipelines::create(&device, gpu.pipeline_cache(), &map);
+        // The value variants (#1041), created by the first frame of a chart
+        // whose styles map a value.
+        let values = map.with_values(&device, gpu.pipeline_cache());
+        crate::map::LabelPipelines::create(&device, gpu.pipeline_cache(), &values);
     }
     // The hexagonal lattice check (#692), created by the first hexagonal
     // grid a renderer prepares.

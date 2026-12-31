@@ -48,6 +48,17 @@ pub enum DecorationId {
     Annotation(usize),
     /// A map chart's scale bar (#699).
     ScaleBar,
+    /// A map chart's colour bar with its axis and tick labels (#1041). Its
+    /// offset is the bar's own (`ColorBarOptions::offset_x`/`offset_y`).
+    ColorBar,
+    /// A map chart's colour bar title (#1041), offset by its own
+    /// `title_option` offsets.
+    ColorBarTitle,
+    /// A map chart's size legend box (#1041), offset by its own offsets.
+    SizeLegend,
+    /// A map chart's size legend title (#1041), offset by its own title
+    /// offsets.
+    SizeLegendTitle,
 }
 impl DecorationId {
     pub fn element_id(&self) -> String {
@@ -82,6 +93,10 @@ impl DecorationId {
             Self::Overlay { layer, inner } => format!("overlay_{layer}:{}", inner.element_id()),
             Self::Annotation(index) => format!("annotation_{index}"),
             Self::ScaleBar => "scale_bar".into(),
+            Self::ColorBar => "colorbar".into(),
+            Self::ColorBarTitle => "colorbar_title".into(),
+            Self::SizeLegend => "size_legend".into(),
+            Self::SizeLegendTitle => "size_legend_title".into(),
         }
     }
 }

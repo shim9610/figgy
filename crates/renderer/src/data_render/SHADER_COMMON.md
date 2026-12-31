@@ -43,7 +43,10 @@ To change shared shader code:
 | `grid_pair.wgsl`, `field_grid.wgsl` (§5) | field, contour anchor, surface mesh, triangle mesh, triangle surface (§5.25); `grid_pair` also errorbar, the fit reduction (`gpu_errorbar.wgsl`, whose two-sum it is), every vector module and every pick module that splices `arrow.wgsl` (`pair_add`), and the pick marker modules |
 | `arc_pair.wgsl` (§5.6 arc pairs) | line, line_arc, the path vector module, the pick line modules |
 | `ramp.wgsl` (§5.4) | field, triangle mesh, surface mesh, triangle surface, the molecule and cartoon modules, scatter, line (the colour-mapped stroke, §5.6), vector, bar (read by `marker.wgsl`), the pick marker, line and vector modules |
-| `marker.wgsl` (§5.4 size map, §5.5, §5.7) | scatter, bar (box plot means and outliers, §5.15), the pick marker modules |
+| `marker.wgsl` (§5.5, §5.7) | scatter, bar (box plot means and outliers, §5.15), the pick marker modules |
+| `size_map.wgsl` (§5.4 size map) | every module that splices `marker.wgsl`, after it; the map module and the map label module (#1041) |
+| `map_values.wgsl` (§5.42) | the map value module and the map label value module (#1041), after `map_tile.wgsl`, `column_lanes.wgsl`, `ramp.wgsl` and `size_map.wgsl` |
+| `map_values_off.wgsl` (§5.42) | the plain map module and the plain map label module (#1041), after `map_tile.wgsl` |
 | `marker_emit.wgsl` (§5.30) | the marker and bar emits (the marker outline table and the marker record) |
 | `sketch_noise.wgsl`, `line_stroke.wgsl` (§5.6) | line, the pick line modules; the noise also scatter, errorbar, bar (read by `marker.wgsl`, `errorbar_segment.wgsl` and `category_jitter.wgsl`) and the pick marker modules |
 | `dash_pattern.wgsl` (§5.6 dashes) | every module that splices `line_stroke.wgsl`, before it; bar (the dashed box median, §5.15) |
@@ -953,7 +956,7 @@ cannot pass as an argument) stays the only per-shader line. CPU twins:
 `ColorBarOptions::normalized_z`, `ColorMap::sample` and
 `PointSizeMap::radius_px`.
 
-The colour ramp is the fragment [`data_render/common/ramp.wgsl`](common/ramp.wgsl) and the size-map radius is part of [`data_render/common/marker.wgsl`](common/marker.wgsl), spliced into each module that needs them by `assembled!` (`shader_assembly.rs`), the pick marker modules included.
+The colour ramp is the fragment [`data_render/common/ramp.wgsl`](common/ramp.wgsl) and the size-map radius the fragment [`data_render/common/size_map.wgsl`](common/size_map.wgsl), spliced into each module that needs them by `assembled!` (`shader_assembly.rs`), the pick marker modules included. The map chart (#1041) splices both without the scatter's projection: the ramp writes its log10 out (the same expression as `maybe_log` with `is_log` 1) so it needs no transform fragment, and the radius left `marker.wgsl` for its own fragment.
 
 ### 5.5 Marker shape
 
@@ -4032,3 +4035,40 @@ by the reach.
   (`monotonic_column_stroke`).
 - **Cost.** Per fragment, one pass over the pieces of `2R + 1` slots
   (about 21 at 1.5 px on one-pixel columns); see `ci/shader-compilation.md`.
+
+### 5.42 Map feature values (`common/map_values.wgsl`, #1041)
+
+A map layer style may colour its fills, lines or points, or size its
+points, by one value per layer-wide feature id: a pool column the host
+added with `add_column` (rule 5, G1). The map module and the map label
+module read the value where the vertex already finds its feature id
+(`map_feature`, the selected-feature highlight's path), then map it.
+
+- **Input.** Group 0 of the map layout: binding 4 the column pool
+  (`array<u32>`, read in place, never copied), binding 5 one
+  `MapValueStyle` per layer style (112 B; CPU twin `ValueStyleGpu`), binding
+  6 the colours: the colour bar's ramp stops, then each style's category
+  colours, straight alpha and sRGB-encoded as the document gives them.
+  `MapGlobals` carries the colour bar's range (hi/lo, log10 on a log bar),
+  its stop count, the log and target-encoding flags and its `nan_color`.
+- **Colour.** By value: `ramp_t`, `ramp_segment` and `ramp_blend` (§5.4)
+  over the stops, then `map_encode` converts to the target's encoding and
+  premultiplies, as the CPU does for the fixed colours. A feature past the
+  column's rows, a non-finite value or one outside a log bar's domain takes
+  `nan_color`. By category: the rounded value indexes the style's table; an
+  index outside it keeps the style's fixed colour.
+- **Radius.** `size_map_radius` (§5.4); a feature without a value returns
+  a negative radius and its point (and its label marker) is skipped. The
+  highlight and the pick widen the mapped radius.
+- **Variant.** Only the value modules (`MAP_VALUES_SHADER`,
+  `MAP_LABEL_VALUES_SHADER`) splice this fragment; the plain map and map
+  label modules splice `map_values_off.wgsl`, whose `map_mapped_color` and
+  `map_point_radius` return the style's fixed colour and radius, so a map
+  without value mappings compiles none of the value code. A chart whose
+  styles map a value creates the value pipelines
+  (`MapPipelines::with_values`, the plain set's layout) with its first such
+  frame, and its label pipelines follow the set they are made beside.
+- **Cost.** Two arena reads for the feature id and one header and one or
+  two value reads per mapped vertex; nothing per feature is stored. See
+  `ci/shader-compilation.md`.
+

@@ -18,6 +18,15 @@ struct MapGlobals {
     // z: how much taller than wide the world is drawn (1 unless a linked
     // chart stretches the map, #699 phase 4).
     widen: vec4<f32>,
+    // The colour bar (#1041): its z range as hi/lo pairs, x and y the
+    // lower bound, z and w the upper, already log10 on a log bar.
+    ramp_range: vec4<f32>,
+    // x: the ramp's stop count (its stops open `map_stops`); y: flags
+    // (`MAP_RAMP_LOG`, `MAP_TARGET_SRGB`).
+    ramp_info: vec4<u32>,
+    // The colour bar's `nan_color`, premultiplied, in the target's
+    // encoding: a feature coloured by value that has none.
+    nan_color: vec4<f32>,
 }
 
 // One draw: one section of one tile, placed by the host-side camera.

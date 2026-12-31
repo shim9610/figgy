@@ -481,6 +481,18 @@ export interface FiggyMapLayerStyle {
     point_radius?: number;
     name?: string;
     label?: FiggyMapLabelStyle;
+    /**
+     * Fill colour by a value column (#1041): one value per layer-wide
+     * feature id, added with `addColumn`. `Value` reads the document's
+     * `colorbar`; `Category` paints value `i` in category `i`'s colour.
+     */
+    fill_by?: FiggyPolygonColor;
+    /** Line colour by a value column, as `fill_by`. */
+    line_by?: FiggyPolygonColor;
+    /** Point colour by a value column, as `fill_by`. */
+    point_by?: FiggyPolygonColor;
+    /** Point radius by a value column, one value per feature id; a feature without one draws no point. */
+    point_size_map?: FiggyPointSizeMap | null;
 }
 
 /**
@@ -522,6 +534,10 @@ export interface FiggyMapDocument {
     scale_bar?: { font_family: string; font_size: number; color: FiggyColor };
     annotations?: FiggyAnnotationLayer;
     active_layer?: FiggyLayerRef;
+    /** The colour bar: the map's one z scale for layers coloured by value, drawn inside the map (#1041). */
+    colorbar?: FiggyColorBarOptions | null;
+    /** The size legend for a layer whose points are sized by a column (#1041). */
+    size_legend?: FiggySizeLegend | null;
 }
 
 /** How `linkMap` joins a map and a chart (#699). */

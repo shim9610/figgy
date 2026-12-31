@@ -6257,3 +6257,76 @@ Within the spread of the runs (pipelines 33.4 to 50.4 ms, largest frame
 85.0 to 106.5 ms over all six). The basic preparation group now also
 creates the stroke's pipeline, so a host that prepares or records that
 group covers a monotonic chart's first frame as before this PR.
+
+## Map features coloured and sized by a value (#1041)
+
+A map layer style may colour its fills, lines and points and size its
+points by a pool column (`map_values.wgsl`, SHADER_COMMON.md §5.42). That
+code lives only in a second pair of modules, `MAP_VALUES_SHADER` and
+`MAP_LABEL_VALUES_SHADER`; the plain map and map label modules splice
+`map_values_off.wgsl` (fixed colour and radius) instead. A chart creates
+the value pipelines with its first frame whose styles map a value, over
+the plain set's bind group layout; a map without value mappings never
+compiles them.
+
+A first version put the value code in the one map module (and then behind
+an override constant). Every map paid for it: lavapipe compiled the map
+pipelines in 198 ms instead of 124 ms, and 146 ms with the override off.
+The second module removes that cost.
+
+Lavapipe (`/opt/lavapipe`), `MESA_SHADER_CACHE_DISABLE=true`, the map
+pipelines of `all_shader_compilation_times_and_entry_coverage`, median of
+three processes, before and after run alternately:
+
+| WGSL source (fragments concatenated) | Before | After |
+|---|---:|---:|
+| Map module | 22,306 B | 24,092 B plain, 34,469 B value |
+| Map label module | 15,226 B | 16,872 B plain, 27,249 B value |
+
+| Compile, ms | Before | After, plain | Value variant (first use) |
+|---|---:|---:|---:|
+| map module | 10.0 | 9.2 | 4.6 |
+| fill | 3.9 | 4.6 | 10.3 |
+| line | 7.7 | 9.5 | 15.5 |
+| line joined | 9.4 | 9.4 | 18.1 |
+| point | 3.8 | 5.7 | 12.1 |
+| line highlight | 8.7 | 11.0 | 14.5 |
+| point highlight | 4.7 | 7.5 | 15.9 |
+| fill pick | 3.9 | 3.8 | 5.1 |
+| line pick | 11.6 | 9.1 | 11.9 |
+| point pick | 5.8 | 6.7 | 11.8 |
+| label module | 2.7 | 2.6 | 3.4 |
+| label render | 6.9 | 0.4 | 0.3 |
+| label pick | 7.1 | 0.3 | 0.4 |
+| label placement module | 3.2 | 3.2 | 3.0 |
+| label gather | 9.5 | 8.4 | 6.7 |
+| label sort | 1.8 | 2.2 | 1.9 |
+| label place | 6.9 | 6.2 | 5.0 |
+| **Total** | **104.8 (97.0–121.5)** | **97.8 (90.6–107.0)** | **146.6 (120.1–160.6)** |
+
+Render pipeline count: 9 map and 3 label render pipelines per target as
+before; a chart that maps a value adds the same 12 once (the label set is
+created again with its placement passes, about 15 ms of the value column).
+The label render rows differ between the two binaries on every run; the
+plain label module itself is unchanged apart from the two stub functions.
+
+`cargo run --release -p figgy-geo --example map_bench`, Natural Earth
+10 m countries (11,370 tiles), 1920 x 1080, lavapipe, three runs each.
+`FIGGY_MAP_BENCH_VALUES=1` adds a hidden colour bar and, per layer, an f32
+column that colours fills, lines and points and sizes the points:
+
+| | First frame | Frame median | Frame p99 | Prepare median | First pick | Pick median | Peak RSS |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Before | 0.255–0.424 s | 11.29–11.56 ms | 20.2–25.0 ms | 0.061 ms | 90.2–98.1 ms | 0.43–0.60 ms | 167–171 MiB |
+| After, plain | 0.257–0.460 s | 11.04–12.49 ms | 19.9–24.6 ms | 0.073 ms | 88.6–91.9 ms | 0.43–0.62 ms | 171–172 MiB |
+| After, values | 0.511–0.533 s | 13.98–15.46 ms | 31.4–37.1 ms | 0.081–0.085 ms | 87.1–90.5 ms | 0.43–0.58 ms | 211–214 MiB |
+
+- A plain map is where it was: the first frame's spread (one run near
+  0.45 s in both) is the process's first device. Prepare grows by about
+  12 µs for the value record and colour uploads.
+- A map with value mappings pays its pipelines once (the first frame) and
+  one header and one or two value reads per mapped vertex; lavapipe draws
+  its frames about 3 ms slower. The memory is lavapipe making the bound
+  column pool resident, as for the other pool-bound draws; a GPU
+  allocates nothing more. Chromium with SwiftShader is left to the final
+  0.20 run, as agreed for feature PRs.

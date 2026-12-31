@@ -29,7 +29,9 @@ fn ramp_t(zv: vec2<f32>, z_min: vec2<f32>, z_max: vec2<f32>, log_z: bool) -> f32
     // Same shape as `axis_pair_to_t`: the linear form keeps the hi/lo split so
     // a large absolute z still resolves small deltas.
     let linear_num = (zv.x - z_min.x) + (zv.y - z_min.y);
-    let log_num = (maybe_log(raw, 1.0) - z_min.x) - z_min.y;
+    // `maybe_log(raw, 1.0)` (`projection.wgsl`), written out so the ramp
+    // needs no transform fragment: a map chart (#1041) splices it alone.
+    let log_num = (log(max(raw, 1e-30)) / log(10.0) - z_min.x) - z_min.y;
     let span = (z_max.x - z_min.x) + (z_max.y - z_min.y);
     if (!ramp_finite(linear_num) || !ramp_finite(log_num)
         || !ramp_finite(span) || span <= 0.0) {
