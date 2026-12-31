@@ -1590,6 +1590,107 @@ mod error_tests {
         }
     }
 
+    /// The dimmed look's opacity lies in `[0, 1]` and it draws precisely
+    /// (#1040).
+    #[test]
+    fn the_dimmed_look_checks_its_opacity_and_draw_style() {
+        use crate::config::{DataSelectionsConfig, RowsLook};
+        let with = |opacity: f32| {
+            let mut config = crate::Config::default();
+            config.picked_data =
+                Some(DataSelectionsConfig::new().with_rows_look(RowsLook::Dim { opacity }));
+            config
+        };
+        for opacity in [0.0, 0.5, 1.0] {
+            with(opacity).validate_chart().expect("an opacity in [0, 1]");
+        }
+        for opacity in [-0.1, 1.5, f32::NAN, f32::INFINITY] {
+            let error = with(opacity).validate_chart().expect_err("outside [0, 1]");
+            assert_eq!(error.field(), "picked_data");
+            assert_eq!(error.kind(), &RuleKind::RowsLookOpacity);
+        }
+        let mut sketch = with(0.3);
+        sketch.draw_style = crate::config::DrawStyle::Sketch(Default::default());
+        let error = sketch.validate_chart().expect_err("a stylized draw");
+        assert_eq!(error.kind(), &RuleKind::RowsLookDrawStyle);
+        // The ring is every draw style's.
+        let mut ring = crate::Config::default();
+        ring.draw_style = crate::config::DrawStyle::Sketch(Default::default());
+        ring.picked_data = Some(DataSelectionsConfig::new());
+        ring.validate_chart().expect("the ring look");
+    }
+
+    /// A draw order orders the markers of a series that draws markers only,
+    /// on a flat chart, drawn precisely (#1040).
+    #[test]
+    #[cfg(feature = "three_d")]
+    fn a_draw_order_needs_a_markers_only_series() {
+        use crate::data_config::{
+            DataLineStyleConfig, DataScatterStyleConfig, DataRenderType, XySeries,
+        };
+        let series = |xy: XySeries| {
+            crate::SeriesConfig::new("s", "x", "y", DataRenderType::Xy(xy))
+                .with_draw_order(Some("order".into()))
+        };
+        let config = crate::Config::default();
+        config
+            .validate_series(&[series(XySeries::scatter(DataScatterStyleConfig::default()))])
+            .expect("markers only");
+        for refused in [
+            XySeries::line(DataLineStyleConfig::default()),
+            XySeries::new(
+                Some(DataScatterStyleConfig::default()),
+                Some(DataLineStyleConfig::default()),
+            ),
+        ] {
+            let error = config
+                .validate_series(&[series(refused)])
+                .expect_err("a line keeps the row order");
+            assert_eq!(error.field(), "draw_order");
+            assert_eq!(error.kind(), &RuleKind::DrawOrderNotDrawn);
+        }
+        let mut sketch = crate::Config::default();
+        sketch.draw_style = crate::config::DrawStyle::Sketch(Default::default());
+        let error = sketch
+            .validate_series(&[series(XySeries::scatter(DataScatterStyleConfig::default()))])
+            .expect_err("a stylized draw");
+        assert_eq!(error.kind(), &RuleKind::DrawOrderDrawStyle);
+        let mut view = crate::Config::default();
+        view.set_view_3d(Some(crate::view3d::View3d::new()));
+        let error = view
+            .validate_series(&[series(XySeries::scatter(DataScatterStyleConfig::default()))])
+            .expect_err("a 3D chart draws by depth");
+        assert_eq!(error.kind(), &RuleKind::DrawOrderNotDrawn);
+    }
+
+    /// Both fields are omitted from JSON when unset, so older documents
+    /// read and save unchanged, and round-trip when set (#1040).
+    #[test]
+    #[cfg(feature = "serde")]
+    fn the_look_and_the_order_round_trip_and_stay_out_of_json_unset() {
+        use crate::config::{DataSelectionsConfig, RowsLook};
+        use crate::data_config::{DataScatterStyleConfig, DataRenderType, XySeries};
+        let plain = DataSelectionsConfig::new();
+        let text = serde_json::to_string(&plain).unwrap();
+        assert!(!text.contains("rows_look"), "{text}");
+        let dim = DataSelectionsConfig::new().with_rows_look(RowsLook::Dim { opacity: 0.25 });
+        let text = serde_json::to_string(&dim).unwrap();
+        assert!(text.contains(r#""rows_look":{"kind":"dim","opacity":0.25}"#), "{text}");
+        assert_eq!(serde_json::from_str::<DataSelectionsConfig>(&text).unwrap(), dim);
+        let series = crate::SeriesConfig::new(
+            "s",
+            "x",
+            "y",
+            DataRenderType::Xy(XySeries::scatter(DataScatterStyleConfig::default())),
+        );
+        let text = serde_json::to_string(&series).unwrap();
+        assert!(!text.contains("draw_order"), "{text}");
+        let ordered = series.with_draw_order(Some("order".into()));
+        let text = serde_json::to_string(&ordered).unwrap();
+        assert!(text.contains(r#""draw_order":"order""#), "{text}");
+        assert_eq!(serde_json::from_str::<crate::SeriesConfig>(&text).unwrap(), ordered);
+    }
+
     #[test]
     fn a_public_validator_names_its_field_and_keeps_the_rule() {
         let mut groups = crate::defaults::bar_groups();

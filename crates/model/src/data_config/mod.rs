@@ -121,11 +121,15 @@ pub struct SeriesConfig {
     /// value to put high values on top, shuffles them so no category
     /// covers another, or lists a category last. A row listed twice is
     /// drawn twice; a row the set does not list is not drawn; rows past
-    /// the series' length draw nothing. The line, fill, error bars and
-    /// stems keep the row order. The pick keeps its nearest-datum rule;
-    /// an exact tie goes to the row drawn later. Only the markers of an xy
-    /// series (`DataRenderType::Xy` with markers) on a flat panel take an
-    /// order: a 3D panel draws by depth. Several series may name one set.
+    /// the series' length draw nothing. The pick tests the rows the order
+    /// draws, with its nearest-datum rule; an exact tie goes to the row
+    /// drawn later, and a row the order does not draw is never picked.
+    /// Only a series that draws markers only takes an order: an xy or
+    /// ternary series with markers and no line, error bars, stems or
+    /// region, on a chart that is not 3D (which draws by depth) or
+    /// parallel, in the Precise draw style. A region (lasso) selection and
+    /// a vector export with data marks refuse it; `step_selection` steps
+    /// by row as in every series. Several series may name one set.
     /// `None` (omitted from JSON) draws the rows in order.
     #[cfg_attr(
         feature = "serde",

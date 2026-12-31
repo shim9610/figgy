@@ -220,6 +220,14 @@ fn document_series() -> Vec<Value> {
             "highlight_rows": "picked",
             "render_type": {"Scatter": {"scatter": {"point_color": {"r": 0.1, "g": 0.1, "b": 0.1, "a": 1.0}, "point_shape": "Circle", "point_size": 4.0}}}
         }),
+        // Markers drawn in a row set's order (#1040).
+        json!({
+            "series_id": "ordered_points",
+            "x_column": "x",
+            "y_column": "y",
+            "draw_order": "by_value",
+            "render_type": {"Scatter": {"scatter": {"point_color": {"r": 0.1, "g": 0.1, "b": 0.1, "a": 1.0}, "point_shape": "Circle", "point_size": 4.0}}}
+        }),
     ]
 }
 
@@ -308,6 +316,19 @@ fn samples() -> Vec<(String, &'static str, Value)> {
             "config_genomic_axis".into(),
             "FiggyConfig",
             saved::<Config>(genomic),
+        );
+    }
+    // A dimmed selection look (#1040).
+    {
+        let mut dim = renderer::default::default_config();
+        dim.picked_data = Some(
+            renderer::config::DataSelectionsConfig::new()
+                .with_rows_look(renderer::config::RowsLook::Dim { opacity: 0.25 }),
+        );
+        push(
+            "config_rows_look_dim".into(),
+            "FiggyConfig",
+            serde_json::to_value(&dim).unwrap(),
         );
     }
     let mut series = every_series();
