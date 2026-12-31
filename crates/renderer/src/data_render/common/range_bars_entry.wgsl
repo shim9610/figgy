@@ -3,7 +3,12 @@
 // (`bar_emit.wgsl`) assembles the same functions without them.
 
 @vertex
-fn vs_range_bars(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> RangeVsOut {
+fn vs_range_bars(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> RangeVsOut {
+    // A lit highlight's row (#1040), as `vs_category_bars`.
+    let row = category_selection_row(i);
+    if (row >= category_params.count) {
+        return range_vs_empty();
+    }
     let quad = vi / BOX_PLOT_QUAD_VERTICES;
     let resolved = resolve_bar_style(category_base_style(), row);
     let bar = range_bar(row, resolved);

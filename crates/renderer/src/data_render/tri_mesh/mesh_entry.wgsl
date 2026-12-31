@@ -522,6 +522,11 @@ const DATA_SELECTION_KIND_MESH_TRIANGLE: u32 = 5u;
 /// triangle `rows[i]`, outlined as a picked triangle is.
 const DATA_SELECTION_KIND_TRIANGLE_ROWS: u32 = 8u;
 
+/// A dimmed mesh's highlighted triangles (#1040): the triangles of
+/// `DATA_SELECTION_KIND_TRIANGLE_ROWS`, each filled as `fs_tri` fills it, at
+/// full opacity; `color_premul` is the body's missing colour.
+const DATA_SELECTION_KIND_TRIANGLE_ROWS_LIT: u32 = 11u;
+
 /// The selection's triangles: the layer's own instances, or for a row set
 /// the triangle each instance's row names.
 @vertex
@@ -530,7 +535,8 @@ fn vs_tri_selection(
     @builtin(instance_index) instance: u32,
 ) -> MeshOut {
     var tri = instance;
-    if (data_selection.indices.x == DATA_SELECTION_KIND_TRIANGLE_ROWS) {
+    if (data_selection.indices.x == DATA_SELECTION_KIND_TRIANGLE_ROWS
+        || data_selection.indices.x == DATA_SELECTION_KIND_TRIANGLE_ROWS_LIT) {
         tri = bitcast<u32>(field_pool[data_selection.indices.y + instance]);
     }
     return mesh_vertex(vid, tri);
@@ -586,6 +592,9 @@ fn fs_tri_selection(in: MeshOut) -> @location(0) vec4<f32> {
     }
     if (kind == DATA_PICK_KIND_CONTOUR_LEVEL) {
         return mesh_selection_color(mesh_selected_contour_coverage(in));
+    }
+    if (kind == DATA_SELECTION_KIND_TRIANGLE_ROWS_LIT) {
+        return field_value_color(mesh_fragment_value(in), data_selection.color_premul);
     }
     return vec4<f32>(0.0);
 }

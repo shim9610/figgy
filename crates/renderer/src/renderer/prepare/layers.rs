@@ -126,6 +126,15 @@ impl<'a> SeriesInputs<'a, '_> {
     fn group0(&self, genomic: bool) -> Result<&'a wgpu::BindGroup> {
         series_group0(self.view, self.chart_config, self.shift, genomic)
     }
+
+    /// The group 0 a dimmed series' highlighted rows draw again with
+    /// (#1040): its moved transform without the fade when it is moved,
+    /// else the panel's.
+    #[cfg_attr(not(feature = "bar"), allow(dead_code))]
+    fn lit_group0(&self, genomic: bool) -> Result<&'a wgpu::BindGroup> {
+        let lit = self.shift.and_then(|shift| shift.lit.as_deref());
+        series_group0(self.view, self.chart_config, lit, genomic)
+    }
 }
 
 /// [`SeriesInputs::group0`] from its parts, for the selection layers too.

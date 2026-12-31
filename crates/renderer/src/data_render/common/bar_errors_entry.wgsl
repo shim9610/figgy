@@ -27,13 +27,25 @@ fn bar_error_vertex(vi: u32, row: u32, anchor: BarErrorAnchor) -> BarErrorOut {
 }
 
 @vertex
-fn vs_category_bar_errors(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> BarErrorOut {
+fn vs_category_bar_errors(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> BarErrorOut {
+    // A lit highlight's row (#1040), as `vs_category_bars`.
+    let row = category_selection_row(i);
+    if (row >= category_params.count) {
+        var none: BarErrorOut;
+        return none;
+    }
     let resolved = resolve_bar_style(category_geometry_style(), row);
     return bar_error_vertex(vi, row, category_error_anchor(row, resolved));
 }
 
 @vertex
-fn vs_range_bar_errors(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> BarErrorOut {
+fn vs_range_bar_errors(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> BarErrorOut {
+    // A lit highlight's row (#1040), as `vs_category_bars`.
+    let row = category_selection_row(i);
+    if (row >= category_params.count) {
+        var none: BarErrorOut;
+        return none;
+    }
     let resolved = resolve_bar_style(category_geometry_style(), row);
     return bar_error_vertex(vi, row, range_error_anchor(row, resolved));
 }

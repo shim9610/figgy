@@ -25,4 +25,10 @@ struct Style {
 /// No marker shape takes it (`style.rs::SELECTION_ROWS_SHAPE`).
 const SELECTION_ROWS_SHAPE: u32 = 0xfffffffeu;
 
+/// The `primitive_flags` bit of a lit highlight's style (#1040): a
+/// highlight entry that reads it draws the rows as the series' body draws
+/// them, at full opacity over a dimmed series, instead of outlining them
+/// (`style.rs::SELECTION_LIT`).
+const SELECTION_LIT: u32 = 0x80000000u;
+
 @group(1) @binding(0) var<uniform> style: Style;

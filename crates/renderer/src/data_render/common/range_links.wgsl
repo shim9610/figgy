@@ -307,7 +307,8 @@ fn range_link_coverage(in: RangeLinkVsOut) -> f32 {
 
 @vertex
 fn vs_range_links(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> RangeLinkVsOut {
-    return range_link_vertex(vi, i, range_link_width_px() * 0.5, style.color_premul);
+    // A lit highlight's row (#1040), as the highlight's outline reads it.
+    return range_link_vertex(vi, category_selection_row(i), range_link_width_px() * 0.5, style.color_premul);
 }
 
 @fragment

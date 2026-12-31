@@ -3,7 +3,12 @@
 // (`bar_emit.wgsl`) assembles the same functions without them.
 
 @vertex
-fn vs_box_plot(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> BoxVsOut {
+fn vs_box_plot(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> BoxVsOut {
+    // A lit highlight's row (#1040), as `vs_category_bars`.
+    let row = category_selection_row(i);
+    if (row >= category_params.count) {
+        return box_vs_empty();
+    }
     let quad = vi / BOX_PLOT_QUAD_VERTICES;
     let s = box_stats(row);
     if (!s.valid) {

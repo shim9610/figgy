@@ -166,5 +166,9 @@ fn bar_highlight_vertex(vi: u32, row: u32, resolved: ResolvedBarStyle) -> VsOut 
     in.edge_lo = highlight_pair(HIGHLIGHT_BASE_X, row);
     in.edge_hi = highlight_pair(HIGHLIGHT_BASE_X, row + 1u);
     in.value = highlight_pair(HIGHLIGHT_BASE_Y, row);
+    // A dimmed histogram's highlighted bins (#1040): the body's bars.
+    if ((style.primitive_flags & SELECTION_LIT) != 0u) {
+        return bar_vertex(in, resolved);
+    }
     return bar_selection_vertex(in, resolved);
 }

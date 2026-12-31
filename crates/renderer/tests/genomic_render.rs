@@ -1356,6 +1356,15 @@ fn highlighted_genomic_range_bars_outline_as_picked_bars() {
         &[2, 0],
         harness::RowRefs::Bins,
     );
+    // Dimmed (#1040): the highlighted rows redraw as the body draws them.
+    harness::assert_dim_redraws_rows(
+        &mut r,
+        &chart,
+        &[genes()],
+        "genes",
+        &(0..64).collect::<Vec<u32>>(),
+        &[2, 0],
+    );
 }
 
 /// A lasso and a box over a Manhattan-like cloud on a genomic x axis

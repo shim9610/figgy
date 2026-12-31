@@ -1233,6 +1233,15 @@ fn highlighted_rows_outline_as_picked_bins() {
         &[3, 0, 9],
         harness::RowRefs::Bins,
     );
+    // Dimmed (#1040): the highlighted rows redraw as the body draws them.
+    harness::assert_dim_redraws_rows(
+        &mut renderer,
+        &chart,
+        &series,
+        "hist",
+        &(0..256).collect::<Vec<u32>>(),
+        &[3, 0, 9],
+    );
     let mut mapped = series[0].clone();
     let DataRenderType::Histogram(HistogramSeries { bar, .. }) = &mut mapped.render_type else {
         unreachable!()
@@ -1246,10 +1255,19 @@ fn highlighted_rows_outline_as_picked_bins() {
     harness::assert_highlight_draws_as_picked(
         &mut renderer,
         &chart,
-        &[mapped],
+        std::slice::from_ref(&mapped),
         "hist",
         &[3, 1],
         harness::RowRefs::Bins,
+    );
+    // Dimmed (#1040): the highlighted rows redraw as the body draws them.
+    harness::assert_dim_redraws_rows(
+        &mut renderer,
+        &chart,
+        &[mapped],
+        "hist",
+        &(0..256).collect::<Vec<u32>>(),
+        &[3, 1],
     );
 }
 

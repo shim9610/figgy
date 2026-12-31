@@ -3,7 +3,14 @@
 // emit (`bar_emit.wgsl`) assembles the same functions without them.
 
 @vertex
-fn vs_category_bars(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> CategoryVsOut {
+fn vs_category_bars(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> CategoryVsOut {
+    // A lit highlight (#1040) draws instance `i` at row `rows[i]` of its
+    // row set (`selection_rows.wgsl`); a row past the series draws nothing.
+    let row = category_selection_row(i);
+    if (row >= category_params.count) {
+        var none: CategoryVsOut;
+        return none;
+    }
     return category_vertex(vi, row, resolve_bar_style(category_base_style(), row));
 }
 

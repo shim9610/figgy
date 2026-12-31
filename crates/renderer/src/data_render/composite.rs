@@ -635,6 +635,17 @@ fn issue_series_under_line(pass: &mut wgpu::RenderPass<'_>, series: &SeriesLayer
             pass.set_pipeline(errors);
             pass.draw(0..BAR_ERROR_VERTICES, 0..c.count);
         }
+        // A dimmed series' highlighted rows again, unfaded (#1040).
+        if let Some(lit) = c.lit.as_ref().filter(|lit| lit.instances > 0) {
+            pass.set_pipeline(c.pipeline);
+            pass.set_bind_group(0, lit.transform_bg, &[]);
+            pass.set_bind_group(1, &lit.style_bg, &[]);
+            pass.draw(0..c.vertices, 0..lit.instances);
+            if let Some(errors) = c.errors {
+                pass.set_pipeline(errors);
+                pass.draw(0..BAR_ERROR_VERTICES, 0..lit.instances);
+            }
+        }
     }
 
     // Contour lines: over the field they describe, under everything stroked for
@@ -867,7 +878,7 @@ pub(crate) fn issue_series_picked_with(
         );
         // One bin picked, or every bin a row set highlights (#651).
         pass.draw(
-            0..BAR_SELECTION_VERTICES,
+            0..selection.vertices,
             selection.instance..selection.instance.saturating_add(selection.instances),
         );
     }

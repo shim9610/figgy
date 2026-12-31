@@ -333,23 +333,66 @@ impl PrepareContext<'_> {
         };
         let genomic = crate::renderer::device::series_on_genomic_axis(cfg)
             || crate::renderer::device::ribbon_on_genomic_axis(cfg);
-        // The series' own group 0 when it is dimmed (#1040).
-        let transform_bg = s.group0(genomic && category_bars.is_some())?;
-        Ok(
-            category_bars.map(|(data, count, kind, vertices, pipeline, errors)| {
-                data_render::ColumnCategoryBarLayer {
-                    kind,
-                    pipeline,
-                    errors,
-                    genomic,
-                    transform_bg,
-                    style_bg: &series.style.bar_bg,
-                    data,
-                    count,
-                    vertices,
-                }
-            }),
-        )
+        let Some((data, count, kind, vertices, pipeline, errors)) = category_bars else {
+            return Ok(None);
+        };
+        // A ribbon's body reads `dash_len` as its dash: its lit mark leaves
+        // it.
+        let keep_dash = kind == data_render::BarLayerKind::Ribbons;
+        let lit = self.category_lit(s, |rows| rows, genomic, keep_dash, &mut lookup)?;
+        Ok(Some(data_render::ColumnCategoryBarLayer {
+            kind,
+            pipeline,
+            errors,
+            genomic,
+            // The series' own group 0 when it is moved or dimmed (#1040).
+            transform_bg: s.group0(genomic)?,
+            style_bg: &series.style.bar_bg,
+            data,
+            count,
+            vertices,
+            lit,
+        }))
+    }
+
+    /// The second draw of a dimmed category layer (#1040): its body's style
+    /// marked with the row set the series highlights, so instance `i` draws
+    /// row `rows[i]` (`selection_rows.wgsl`), over an unfaded group 0.
+    /// `instances` is the draw's instance count from the set's length (a
+    /// violin draws its every segment). `None` for a series that is not dimmed. The rows are the
+    /// host's row set, read in place.
+    fn category_lit<'a>(
+        &'a self,
+        s: &SeriesInputs<'a, '_>,
+        instances: impl FnOnce(u32) -> u32,
+        genomic: bool,
+        keep_dash: bool,
+        lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+    ) -> Result<Option<data_render::CategoryBarLit<'a>>> {
+        if crate::renderer::selection_prepare::series_dim_opacity(self.pool, s.chart_config, s.cfg)
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let Some((base, count, _)) =
+            self.series_highlight_lanes(s.chart_config, &s.series, lookup)?
+        else {
+            return Ok(None);
+        };
+        let mut style =
+            crate::renderer::style::series_bar_style(s.rt, s.series.style.display_scale);
+        style.series_salt = crate::sketch::fnv1a(&s.cfg.series_id);
+        style.shape_id = data_render::SELECTION_ROWS_SHAPE;
+        style.cap_half_px = f32::from_bits(base);
+        if !keep_dash {
+            style.dash_len = count;
+        }
+        let buffer = data_render::create_style_uniform_buffer(&self.device, &style);
+        Ok(Some(data_render::CategoryBarLit {
+            transform_bg: s.lit_group0(genomic)?,
+            style_bg: data_render::create_style_bind_group(&self.device, &self.style_bgl, &buffer),
+            instances: instances(count),
+        }))
     }
 
     /// A box plot series' violins and raw points.
@@ -403,6 +446,13 @@ impl PrepareContext<'_> {
                 points,
             )
             .and_then(|(data, count, _)| {
+                // A violin's highlighted groups again over its faded
+                // segments (#1040); a raw point is not a row of the set.
+                let lit = if points {
+                    None
+                } else {
+                    self.category_lit(s, |_| count, false, false, &mut lookup)?
+                };
                 Ok(data_render::ColumnCategoryBarLayer {
                     genomic: false,
                     kind,
@@ -414,6 +464,7 @@ impl PrepareContext<'_> {
                     data,
                     count,
                     vertices: data_render::VIOLIN_VERTICES,
+                    lit,
                 })
             })
         };

@@ -13,6 +13,11 @@ fn vs_violin(@builtin(vertex_index) vi: u32, @builtin(instance_index) inst: u32)
     if (!seg0.valid) {
         return violin_vs_empty();
     }
+    // A lit highlight (#1040) keeps the segments of the groups its row set
+    // holds, as the highlight's outline does.
+    if (selection_rows_on() && !selection_rows_hold(seg0.group)) {
+        return violin_vs_empty();
+    }
     let resolved = violin_style(at.x, seg0.group);
     let seg = violin_segment(at.x, at.y, resolved);
     if (!seg.valid) {

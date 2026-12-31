@@ -1576,10 +1576,23 @@ impl PrepareContext<'_> {
                         None => moved,
                     }
                 };
+                // A moved, dimmed series' highlighted rows draw again at
+                // its offset without the fade.
+                let lit = (opacity.is_some() && s.config.has_pixel_offset()).then(|| {
+                    let moved = |t: data_render::ScatterTransform| t.moved_by_px(offset);
+                    Box::new(super::frame::SeriesTransform {
+                        base: self.transform_binding(view, &moved(base)),
+                        pieces: piece_maps.map(|piece| {
+                            piece.map(|piece| self.transform_binding(view, &moved(piece)))
+                        }),
+                        lit: None,
+                    })
+                });
                 Some(Arc::new(super::frame::SeriesTransform {
                     base: self.transform_binding(view, &own(base)),
                     pieces: piece_maps
                         .map(|piece| piece.map(|piece| self.transform_binding(view, &own(piece)))),
+                    lit,
                 }))
             })
             .collect()

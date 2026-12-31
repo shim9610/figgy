@@ -180,6 +180,7 @@ pub(crate) const BAR_LETTER_SHADER_BY_SET: crate::shader_assembly::AssembledBySe
     "data_render/common/radial_sector.wgsl",
     "data_render/common/column_lanes.wgsl",
     "data_render/common/category_bars.wgsl",
+    "data_render/common/selection_rows.wgsl",
     "data_render/common/ramp.wgsl",
     "data_render/common/sketch_noise.wgsl",
     "data_render/common/category_jitter.wgsl",
@@ -1159,4 +1160,19 @@ pub struct ColumnCategoryBarLayer<'a> {
     pub count: u32,
     /// Vertices per instance.
     pub vertices: u32,
+    /// A dimmed series' highlighted rows (#1040): drawn again after its
+    /// body and error bars through the same pipelines and groups 2 and 3,
+    /// at full opacity.
+    pub lit: Option<CategoryBarLit<'a>>,
+}
+
+/// The second draw of a dimmed category layer (#1040): an unfaded group 0
+/// and the body's style marked with the highlighted row set
+/// (`selection_rows.wgsl`), so instance `i` draws row `rows[i]`.
+pub struct CategoryBarLit<'a> {
+    pub transform_bg: &'a wgpu::BindGroup,
+    pub style_bg: wgpu::BindGroup,
+    /// The set's length, or a violin's every segment (its vertex stage
+    /// keeps the set's groups).
+    pub instances: u32,
 }

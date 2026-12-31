@@ -115,6 +115,55 @@ fn a_dimmed_series_draws_as_a_faded_copy_under_its_highlighted_rows() {
     }
 }
 
+/// A moved series (#903) dims and redraws its highlighted markers at its
+/// offset: the same pixels as moved copies.
+#[test]
+fn a_moved_dimmed_series_redraws_its_rows_at_its_offset() {
+    let mut r = renderer();
+    let n = 12;
+    let xs: Vec<f64> = (0..n).map(|i| i as f64).collect();
+    let ys: Vec<f64> = (0..n).map(|i| (i % 7) as f64).collect();
+    upload(&mut r, "x", "y", xs.clone(), ys.clone());
+    let rows = vec![1u32, 8];
+    r.upsert_row_set("sel", &RowSetSource { rows: &rows })
+        .unwrap();
+    upload(
+        &mut r,
+        "sel_x",
+        "sel_y",
+        rows.iter().map(|&i| xs[i as usize]).collect(),
+        rows.iter().map(|&i| ys[i as usize]).collect(),
+    );
+    let offset = [7.0, -5.0];
+    let mut faded = RED;
+    faded.a = 0.5;
+    let oracle = r
+        .register_chart(
+            fitted(n),
+            vec![
+                markers("rest", "x", "y", faded).with_pixel_offset(offset),
+                markers("sel", "sel_x", "sel_y", RED).with_pixel_offset(offset),
+            ],
+        )
+        .unwrap();
+    let dim = r
+        .register_chart(
+            dimmed(0.5),
+            vec![
+                markers("a", "x", "y", RED)
+                    .with_pixel_offset(offset)
+                    .with_highlight_rows(Some("sel".into())),
+            ],
+        )
+        .unwrap();
+    for scale in [1.0, 2.0] {
+        assert!(
+            export(&mut r, oracle, scale) == export(&mut r, dim, scale),
+            "a moved dimmed series at {scale}x"
+        );
+    }
+}
+
 /// An empty set dims nothing: the chart draws the same bytes as one
 /// without a highlight, since the fade multiplies by exactly one.
 #[test]

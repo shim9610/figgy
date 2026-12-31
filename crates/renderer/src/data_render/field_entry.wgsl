@@ -25,19 +25,43 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> FieldOut {
 
 @fragment
 fn fs_main(in: FieldOut) -> @location(0) vec4<f32> {
-    let lookup = field_lookup(field_fragment_center_t(in.axis_t), LATTICE_QUADS);
+    return faded(field_plain_color(in.axis_t, style.color_premul));
+}
+
+/// The body's colour at chart-area `axis_t`, `missing` for a missing
+/// value: `fs_main`'s, and a dimmed heat map's highlighted cells' (#1040)
+/// with its cell style.
+fn field_body_color(axis_t: vec2<f32>, missing: vec4<f32>) -> vec4<f32> {
+    if (!field_flag(FIELD_CELL_STYLE)) {
+        return field_plain_color(axis_t, missing);
+    }
+    let lookup = field_lookup(field_fragment_center_t(axis_t), LATTICE_QUADS);
     if (!lookup.hit) {
-        return faded(vec4<f32>(0.0, 0.0, 0.0, 0.0));
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
     let s = field_cell_sample(lookup.t);
     if (!s.hit) {
-        return faded(vec4<f32>(0.0, 0.0, 0.0, 0.0));
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+    let fill = field_fill_color(s.z00, s.z10, s.z01, s.z11, s.fc, s.fr, missing);
+    return field_cell_style(lookup.t, field_cell_box(lookup.t), fill);
+}
+
+/// `fs_main`'s colour before the fade.
+fn field_plain_color(axis_t: vec2<f32>, missing: vec4<f32>) -> vec4<f32> {
+    let lookup = field_lookup(field_fragment_center_t(axis_t), LATTICE_QUADS);
+    if (!lookup.hit) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+    let s = field_cell_sample(lookup.t);
+    if (!s.hit) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
     // An image (#139): its three channels are its colour.
     if (field_flag(FIELD_RGB)) {
-        return faded(field_image_color(s.c, s.r, s.fc, s.fr));
+        return field_image_color(s.c, s.r, s.fc, s.fr);
     }
-    return faded(field_fill_color(s.z00, s.z10, s.z01, s.z11, s.fc, s.fr, style.color_premul));
+    return field_fill_color(s.z00, s.z10, s.z01, s.z11, s.fc, s.fr, missing);
 }
 
 /// `fs_main` for a heat map with a cell style (#827): its own pipeline
@@ -318,7 +342,8 @@ fn vs_field_selection(
     out.pos = vec4<f32>(corner, 0.0, 1.0);
     out.axis_t = (corner + vec2<f32>(1.0, 1.0)) * 0.5;
     out.cell = data_selection.indices.zw;
-    if (data_selection.indices.x != DATA_SELECTION_KIND_CELL_ROWS) {
+    if (data_selection.indices.x != DATA_SELECTION_KIND_CELL_ROWS
+        && data_selection.indices.x != DATA_SELECTION_KIND_CELL_ROWS_LIT) {
         return out;
     }
     let x_cells = data_selection.indices.z;

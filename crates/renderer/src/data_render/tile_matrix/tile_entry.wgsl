@@ -52,7 +52,10 @@ fn tile_margin(draw: TileDraw) -> f32 {
 fn vs_tile_matrix(@builtin(vertex_index) vi: u32, @builtin(instance_index) instance: u32) -> TileVsOut {
     let background = tile_background_cells();
     var draw: TileDraw;
-    if (instance < background) {
+    // A lit highlight (#1040) draws its row set's entries, no background.
+    if (style.shape_id == SELECTION_ROWS_SHAPE) {
+        draw = tile_entry_draw(tile_selection_row(instance));
+    } else if (instance < background) {
         draw = tile_background_draw(instance);
     } else {
         draw = tile_entry_draw(instance - background);
@@ -76,11 +79,12 @@ fn fs_tile_matrix(in: TileVsOut) -> @location(0) vec4<f32> {
         return faded(in.fill * cover);
     }
     if (in.metrics.z == TILE_KIND_RECT && width <= 0.0) {
-        // The quad is the box.
+        // The quad is the box. A background cell is not a row: a dimmed
+        // series (#1040) keeps it at full opacity.
         if (in.fill.a <= 0.0) {
             discard;
         }
-        return faded(in.fill);
+        return select(faded(in.fill), in.fill, in.metrics.y == TILE_BACKGROUND);
     }
     let filled = shape.y > 0.5;
     // An open marker glyph's stroke is the default at 1x: a tile glyph is
