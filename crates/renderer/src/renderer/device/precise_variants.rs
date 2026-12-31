@@ -106,6 +106,17 @@ impl PreciseNeeds {
                     }
                     if let Some(kind) = bar_highlight_kind(item.chart_config, series) {
                         needs.highlight[kind as usize] = true;
+                        // A dimmed chart's highlighted bins (#1040) draw
+                        // through the lit twin; whether a series is dimmed
+                        // also depends on its set, so both are ready.
+                        if item
+                            .chart_config
+                            .picked_data
+                            .as_ref()
+                            .is_some_and(|picked| !picked.rows_look.is_ring())
+                        {
+                            needs.highlight[kind.lit() as usize] = true;
+                        }
                     }
                     // A dimmed series redraws its highlighted markers in
                     // their own style (#1040).
@@ -575,20 +586,13 @@ pub(in crate::renderer) fn bar_highlight_kind(
     series: &Series<'_>,
 ) -> Option<HighlightPipeline> {
     let primitives = effective_series_primitives(&config.draw_style, &series.config.render_type);
-    // A dimmed chart's highlighted bins (#1040) draw as the body draws
-    // them, through their own entries.
-    let lit = config
-        .picked_data
-        .as_ref()
-        .is_some_and(|picked| !picked.rows_look.is_ring());
-    primitives
-        .bar
-        .then(|| match (lit, series.style.bar_map.is_some()) {
-            (false, false) => HighlightPipeline::Bar,
-            (false, true) => HighlightPipeline::BarMapped,
-            (true, false) => HighlightPipeline::BarLit,
-            (true, true) => HighlightPipeline::BarLitMapped,
-        })
+    primitives.bar.then(|| {
+        if series.style.bar_map.is_some() {
+            HighlightPipeline::BarMapped
+        } else {
+            HighlightPipeline::Bar
+        }
+    })
 }
 
 /// Whether `series` is placed on a genomic axis (#645): it names a segment

@@ -823,6 +823,16 @@ impl HighlightPipeline {
         })
     }
 
+    /// The dimmed twin (#1040) of a histogram bin kind: its bins drawn as
+    /// the body draws them. Any other kind is its own.
+    pub(in crate::renderer) fn lit(self) -> Self {
+        match self {
+            Self::Bar => Self::BarLit,
+            Self::BarMapped => Self::BarLitMapped,
+            other => other,
+        }
+    }
+
     /// The label of the pipeline [`create_highlight_pipeline`] builds,
     /// which the browser's background compile is keyed by (#299).
     pub(in crate::renderer) fn label(self) -> &'static str {

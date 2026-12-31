@@ -126,6 +126,7 @@ impl PrepareContext<'_> {
         let kind = device::bar_highlight_kind(chart_config, series).ok_or(FiggyError::internal(
             "a histogram highlight has a bar primitive",
         ))?;
+        let kind = if lit { kind.lit() } else { kind };
         let pipeline = pipelines.highlight[kind as usize]
             .as_ref()
             .ok_or(FiggyError::internal(
