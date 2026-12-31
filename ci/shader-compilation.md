@@ -6290,7 +6290,7 @@ highlighted-row entries (those six plus 3D and 3D mapped; 4 each). They are
 created lazily, the first time a chart uses a draw order or a dimmed
 highlight, so a chart that uses neither compiles none of them.
 
-Timings (release, lavapipe, `MESA_SHADER_CACHE_DISABLE=true`,
+First round (release, lavapipe, `MESA_SHADER_CACHE_DISABLE=true`,
 `value_label_measure` scenes, before and after interleaved; median, with
 the range; 3 runs, points and violins 8):
 
@@ -6301,13 +6301,30 @@ the range; 3 runs, points and violins 8):
 | violins | 1.510 → 1.693 s (1.463–2.180 → 1.543–2.303) | 0.029 → 0.030 s | 1.135 → 1.135 s | 169 → 169 MiB |
 | heatmap-cells | 0.787 → 0.800 s (0.778–0.800 → 0.797–0.823) | 0.029 → 0.028 s | 1.869 → 1.812 s | 161 → 165 MiB |
 
-- The first frame is slower on lavapipe: about +6 % for points, +8 % for
-  bars, +12 % for violins and +2 % for heat maps. The first frame compiles
-  the family's module, and its body entries now carry the fade and the
-  lit-row branch; for violins the vertex entry also gains the scan of the
-  highlighted set (`selection_rows_hold`). Later frames, first picks and
-  memory stay within the spread. This regression waits for the
-  maintainer's approval in the PR.
+- That first round ran two builds in turn and showed the first frame about
+  +6 % (points), +8 % (bars), +12 % (violins) and +2 % (heat maps). To
+  see whether charts that use neither feature could keep the old cost by a
+  module assembled without the new code, a second round (after merging
+  integration/0.20 at 2d1433d1, on a restarted host) ran three test
+  executables in turn, 16 runs each: the base, this PR, and this PR with
+  the new shader code switched off (`faded()` returning its colour,
+  `selection_rows_on()` false, `SELECTION_LIT` zero, which is what such a
+  module would compile):
+
+  | Scene | Base | This PR | New code off |
+  |---|---:|---:|---:|
+  | points-linear, first frame | 0.450 s (0.419–0.653) | 0.449 s (0.418–0.532) | 0.446 s (0.422–0.582) |
+  | bars-flat, first frame | 1.010 s (0.987–1.490) | 1.038 s (0.977–1.151) | 1.037 s (0.971–1.356) |
+  | violins, first frame | 2.234 s (2.092–3.053) | 2.310 s (2.164–2.682) | 2.306 s (2.097–2.656) |
+  | points-linear, first pick | 0.540 s | 0.521 s | 0.544 s |
+  | bars-flat, first pick | 0.566 s | 0.573 s | 0.567 s |
+  | violins, first pick | 1.645 s | 1.645 s | 1.648 s |
+
+  With more runs the difference shrinks to 0 % (points), +2.8 % (bars) and
+  +3.4 % (violins), inside every range. Switching the new code off does
+  not move the first frame (bars 1.037 against 1.038 s, violins 2.306
+  against 2.310 s), so a module without it would not bring the base's time
+  back, and none is built. Later frames and memory stay within the spread.
 - Vector export (`FIGGY_MEASURE_MARKS=1`) stays within the spread: points
   first SVG 0.356 → 0.355 s, bars 0.262 → 0.282 s, violins 1.012 → 1.038 s,
   heat map 0.222 → 0.217 s; the files are byte-identical in size.
