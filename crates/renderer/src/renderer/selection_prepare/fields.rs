@@ -48,9 +48,15 @@ impl PrepareContext<'_> {
             &selection,
         )?;
         selected_fields.push(ColumnFieldSelectionLayer {
-            pipeline: pipelines.precise(PrecisePipeline::FieldSelection).ok_or(
-                FiggyError::internal("prepare ensured field selection pipeline"),
-            )?,
+            pipeline: pipelines
+                .precise(if lit {
+                    PrecisePipeline::FieldSelectionLit
+                } else {
+                    PrecisePipeline::FieldSelection
+                })
+                .ok_or(FiggyError::internal(
+                    "prepare ensured field selection pipeline",
+                ))?,
             transform_bg: &view.transform_bg,
             selection_bg,
             selection_charge,

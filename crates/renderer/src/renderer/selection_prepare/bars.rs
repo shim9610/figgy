@@ -117,7 +117,6 @@ impl PrepareContext<'_> {
         let mut outline_style = PrimitiveStyle::from_bar(bar_cfg, series.style.display_scale);
         if lit {
             outline_style.series_salt = crate::sketch::fnv1a(&s.cfg.series_id);
-            outline_style.primitive_flags |= data_render::SELECTION_LIT;
         } else {
             outline_style.color_premul =
                 PrimitiveStyle::from_color(selection_cfg.highlight_color).color_premul;

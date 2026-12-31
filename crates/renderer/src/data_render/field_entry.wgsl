@@ -417,10 +417,10 @@ fn pick_field_cell_style() {
     data_pick_output = candidate;
 }
 
-/// A selection's colour (`data_selection.indices.x` its kind): here and
-/// not in `field_columnar.wgsl`, since a dimmed series' lit cells
-/// (`DATA_SELECTION_KIND_CELL_ROWS_LIT`, #1040) take the body's colour
-/// from this module, which the field emit module does not splice.
+/// A selection's colour (`data_selection.indices.x` its kind). A dimmed
+/// series' lit cells (`DATA_SELECTION_KIND_CELL_ROWS_LIT`, #1040) draw
+/// through `fs_data_selection_lit` instead, so the outlines do not compile
+/// the body's cell style.
 fn data_selection_color(in: FieldSelectionOut) -> vec4<f32> {
     let kind = data_selection.indices.x;
     if (kind == DATA_PICK_KIND_MATRIX_CELL || kind == DATA_SELECTION_KIND_CELL_ROWS) {
@@ -429,13 +429,6 @@ fn data_selection_color(in: FieldSelectionOut) -> vec4<f32> {
         // rounding, and the outline must not depend on which one drew it.
         let t = field_fragment_center_t(in.axis_t);
         return selection_color(selected_cell_coverage(t, in.cell.x, in.cell.y));
-    }
-    if (kind == DATA_SELECTION_KIND_CELL_ROWS_LIT) {
-        let t = field_fragment_center_t(in.axis_t);
-        if (!(selected_cell_coverage(t, in.cell.x, in.cell.y) > 0.0)) {
-            return vec4<f32>(0.0);
-        }
-        return field_body_color(in.axis_t, data_selection.color_premul);
     }
     if (kind == DATA_PICK_KIND_CONTOUR_LEVEL) {
         return selection_color(selected_contour_coverage(in.axis_t));
@@ -448,6 +441,20 @@ fn data_selection_color(in: FieldSelectionOut) -> vec4<f32> {
 @fragment
 fn fs_data_selection(in: FieldSelectionOut) -> @location(0) vec4<f32> {
     return data_selection_color(in);
+}
+
+/// A dimmed heat map's highlighted cells (#1040,
+/// `DATA_SELECTION_KIND_CELL_ROWS_LIT`): each cell of the row set painted
+/// as the body paints it, cell style included, at full opacity. Its own
+/// entry and pipeline (`PrecisePipeline::FieldSelectionLit`), created only
+/// for a dimmed chart, so the outline entries above stay as small as before.
+@fragment
+fn fs_data_selection_lit(in: FieldSelectionOut) -> @location(0) vec4<f32> {
+    let t = field_fragment_center_t(in.axis_t);
+    if (!(selected_cell_coverage(t, in.cell.x, in.cell.y) > 0.0)) {
+        return vec4<f32>(0.0);
+    }
+    return field_body_color(in.axis_t, data_selection.color_premul);
 }
 
 /// `fs_data_selection` for a labelled contour: the selected level's highlight

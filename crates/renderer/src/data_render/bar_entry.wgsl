@@ -166,9 +166,37 @@ fn bar_highlight_vertex(vi: u32, row: u32, resolved: ResolvedBarStyle) -> VsOut 
     in.edge_lo = highlight_pair(HIGHLIGHT_BASE_X, row);
     in.edge_hi = highlight_pair(HIGHLIGHT_BASE_X, row + 1u);
     in.value = highlight_pair(HIGHLIGHT_BASE_Y, row);
-    // A dimmed histogram's highlighted bins (#1040): the body's bars.
-    if ((style.primitive_flags & SELECTION_LIT) != 0u) {
-        return bar_vertex(in, resolved);
-    }
     return bar_selection_vertex(in, resolved);
+}
+
+/// A dimmed histogram's highlighted bins (#1040): `vs_bar_highlight`'s
+/// bins drawn as the body draws them, at full opacity. Their own entries
+/// (`HighlightPipeline::BarLit`), created only for a dimmed chart, so the
+/// outline entries do not compile the body's bar.
+@vertex
+fn vs_bar_highlight_lit(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> VsOut {
+    let row = highlight_row(i);
+    return bar_highlight_lit_vertex(vi, row, base_bar_style());
+}
+
+/// `vs_bar_highlight_lit` of a series drawn through its style map.
+@vertex
+fn vs_bar_highlight_lit_mapped(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> VsOut {
+    let row = highlight_row(i);
+    return bar_highlight_lit_vertex(vi, row, resolve_bar_style(base_bar_style(), row));
+}
+
+fn bar_highlight_lit_vertex(vi: u32, row: u32, resolved: ResolvedBarStyle) -> VsOut {
+    if (!highlight_row_drawn(row)) {
+        var out: VsOut;
+        out.pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+        out.color_premul = vec4<f32>(0.0);
+        return out;
+    }
+    var in: VsIn;
+    in.vi = vi;
+    in.edge_lo = highlight_pair(HIGHLIGHT_BASE_X, row);
+    in.edge_hi = highlight_pair(HIGHLIGHT_BASE_X, row + 1u);
+    in.value = highlight_pair(HIGHLIGHT_BASE_Y, row);
+    return bar_vertex(in, resolved);
 }

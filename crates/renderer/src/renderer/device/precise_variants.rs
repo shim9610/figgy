@@ -46,7 +46,10 @@ impl PreciseNeeds {
         // selection, which compiles with its labelled twin.
         let mut field_selection = false;
         let mut contour_label = false;
+        let mut field_selection_lit = false;
         for (item_index, item) in items.iter().enumerate() {
+            // This item's field selection alone, for its lit twin below.
+            let outer_field_selection = std::mem::take(&mut field_selection);
             let typed_picks = item
                 .chart_config
                 .picked_data
@@ -125,6 +128,8 @@ impl PreciseNeeds {
                 }
             }
             if style_variant(&item.chart_config.draw_style).is_some() {
+                // A stylized chart is never dimmed (`RowsLookDrawStyle`).
+                field_selection |= outer_field_selection;
                 continue;
             }
             // Whether the panel has the camera its 3D entries draw with.
@@ -472,8 +477,18 @@ impl PreciseNeeds {
                     needs.view3d[View3dPipeline::Ring as usize] |= primitives.vector && typed_point;
                 }
             }
+            // A dimmed chart's highlighted cells (#1040) are painted
+            // through their own entry.
+            field_selection_lit |= item
+                .chart_config
+                .picked_data
+                .as_ref()
+                .is_some_and(|picked| !picked.rows_look.is_ring())
+                && field_selection;
+            field_selection |= outer_field_selection;
         }
         needs.add(K::FieldSelection, field_selection);
+        needs.add(K::FieldSelectionLit, field_selection_lit);
         needs.add(K::FieldSelectionLabelled, field_selection);
         needs.add(K::ContourLabelled, contour_label);
         needs.add(K::ContourLabel, contour_label);
@@ -560,13 +575,20 @@ pub(in crate::renderer) fn bar_highlight_kind(
     series: &Series<'_>,
 ) -> Option<HighlightPipeline> {
     let primitives = effective_series_primitives(&config.draw_style, &series.config.render_type);
-    primitives.bar.then(|| {
-        if series.style.bar_map.is_some() {
-            HighlightPipeline::BarMapped
-        } else {
-            HighlightPipeline::Bar
-        }
-    })
+    // A dimmed chart's highlighted bins (#1040) draw as the body draws
+    // them, through their own entries.
+    let lit = config
+        .picked_data
+        .as_ref()
+        .is_some_and(|picked| !picked.rows_look.is_ring());
+    primitives
+        .bar
+        .then(|| match (lit, series.style.bar_map.is_some()) {
+            (false, false) => HighlightPipeline::Bar,
+            (false, true) => HighlightPipeline::BarMapped,
+            (true, false) => HighlightPipeline::BarLit,
+            (true, true) => HighlightPipeline::BarLitMapped,
+        })
 }
 
 /// Whether `series` is placed on a genomic axis (#645): it names a segment

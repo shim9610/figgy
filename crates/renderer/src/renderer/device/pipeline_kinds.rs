@@ -687,7 +687,7 @@ pub(super) fn create_genomic_pipeline(
 }
 
 /// The highlight ring pipelines (`TargetPipelines::highlight`, #651).
-pub(in crate::renderer) const HIGHLIGHT_PIPELINES: usize = 26;
+pub(in crate::renderer) const HIGHLIGHT_PIPELINES: usize = 28;
 
 /// One highlight ring pipeline (#651): the rings of the rows a series
 /// highlights (`SeriesConfig::highlight_rows`), one instance per row, each
@@ -738,9 +738,14 @@ pub(in crate::renderer) enum HighlightPipeline {
     OrderTernaryMapped = 23,
     OrderGenomic = 24,
     OrderGenomicMapped = 25,
+    /// A dimmed histogram's highlighted bins (#1040, `vs_bar_highlight_lit*`):
+    /// the bins drawn as the body draws them, at full opacity. Apart from
+    /// `Bar` so a histogram outline does not compile the body's bar.
+    BarLit = 26,
+    BarLitMapped = 27,
 }
 
-const _: () = assert!(HighlightPipeline::OrderGenomicMapped as usize + 1 == HIGHLIGHT_PIPELINES);
+const _: () = assert!(HighlightPipeline::BarLitMapped as usize + 1 == HIGHLIGHT_PIPELINES);
 
 impl HighlightPipeline {
     pub(in crate::renderer) const ALL: [Self; HIGHLIGHT_PIPELINES] = [
@@ -770,6 +775,8 @@ impl HighlightPipeline {
         Self::OrderTernaryMapped,
         Self::OrderGenomic,
         Self::OrderGenomicMapped,
+        Self::BarLit,
+        Self::BarLitMapped,
     ];
 
     /// The kind of a ring that is `mapped`, of a series that is ternary,
@@ -846,6 +853,8 @@ impl HighlightPipeline {
             Self::OrderTernaryMapped => "figgy draw order ternary mapped marker pipeline",
             Self::OrderGenomic => "figgy draw order genomic marker pipeline",
             Self::OrderGenomicMapped => "figgy draw order genomic mapped marker pipeline",
+            Self::BarLit => "figgy dimmed highlighted rows histogram bin pipeline",
+            Self::BarLitMapped => "figgy dimmed highlighted rows mapped histogram bin pipeline",
         }
     }
 
@@ -861,6 +870,8 @@ impl HighlightPipeline {
             Self::GenomicMapped => "vs_highlight_ring_genomic_mapped",
             Self::Bar => "vs_bar_highlight",
             Self::BarMapped => "vs_bar_highlight_mapped",
+            Self::BarLit => "vs_bar_highlight_lit",
+            Self::BarLitMapped => "vs_bar_highlight_lit_mapped",
             Self::Monotonic => "vs_monotonic_highlight",
             Self::MonotonicStroke => "vs_monotonic_stroke",
             Self::Marker | Self::Order => "vs_rows_marker",
@@ -953,10 +964,10 @@ pub(super) fn create_highlight_pipeline(
             ],
             Some(data_render::View3dPass::Live),
         ),
-        K::Bar | K::BarMapped => {
+        K::Bar | K::BarMapped | K::BarLit | K::BarLitMapped => {
             #[cfg(feature = "bar")]
             {
-                let mapped = kind == K::BarMapped;
+                let mapped = matches!(kind, K::BarMapped | K::BarLitMapped);
                 let groups = [
                     Some(transform_bgl),
                     Some(&highlight_bgl),
@@ -1273,7 +1284,7 @@ thread_local! {
 }
 
 /// The precise pipelines (`TargetPipelines::precise`, #341).
-pub(in crate::renderer) const PRECISE_PIPELINES: usize = 63;
+pub(in crate::renderer) const PRECISE_PIPELINES: usize = 64;
 
 /// One of a target's precise (unstyled) pipelines (`TargetPipelines::precise`,
 /// #341): the one table that frame preparation, the prewarm and the format
@@ -1386,11 +1397,16 @@ pub(in crate::renderer) enum PrecisePipeline {
     CategoryBarErrors = 61,
     /// The error bars of a range bar series with error columns (#902).
     RangeBarErrors = 62,
+    /// A dimmed heat map's highlighted cells (#1040,
+    /// `fs_data_selection_lit`): each cell painted as the body paints it.
+    /// Apart from `FieldSelection` so a cell outline does not compile the
+    /// body's cell style; only a dimmed chart creates it.
+    FieldSelectionLit = 63,
 }
 
 // `TargetPipelines::precise` is indexed by `kind as usize`: the last
 // discriminant is the last slot (#152).
-const _: () = assert!(PrecisePipeline::RangeBarErrors as usize + 1 == PRECISE_PIPELINES);
+const _: () = assert!(PrecisePipeline::FieldSelectionLit as usize + 1 == PRECISE_PIPELINES);
 
 impl PrecisePipeline {
     /// Every kind, in the order the prewarm creates them.
@@ -1458,6 +1474,7 @@ impl PrecisePipeline {
         Self::ValueLabelFlowSelection,
         Self::CategoryBarErrors,
         Self::RangeBarErrors,
+        Self::FieldSelectionLit,
     ];
 
     /// The prewarm's progress stage for this kind (#299).
@@ -1526,6 +1543,7 @@ impl PrecisePipeline {
             Self::CategoryBarLetter => "letter bars",
             Self::CategoryBarErrors => "category bar error bars",
             Self::RangeBarErrors => "range bar error bars",
+            Self::FieldSelectionLit => "dimmed selected field data",
         }
     }
 
@@ -1597,6 +1615,7 @@ impl PrecisePipeline {
             Self::CategoryBarLetter => "figgy letter bar pipeline",
             Self::CategoryBarErrors => "figgy category bar error pipeline",
             Self::RangeBarErrors => "figgy range bar error pipeline",
+            Self::FieldSelectionLit => "figgy dimmed selected field data pipeline",
         }
     }
 
@@ -1647,6 +1666,7 @@ impl PrecisePipeline {
                         | Self::Contour
                         | Self::ContourLabelled
                         | Self::FieldSelection
+                        | Self::FieldSelectionLit
                         | Self::FieldSelectionLabelled
                         | Self::ContourLabel
                 ))
@@ -1769,6 +1789,7 @@ impl PrecisePipeline {
             // them (#902).
             Self::CategoryBarErrors => "category_bar_errors",
             Self::RangeBarErrors => "range_bar_errors",
+            Self::FieldSelectionLit => "field_selection_lit",
         }
     }
 
@@ -2422,6 +2443,12 @@ pub(super) fn create_precise_pipeline(
             data_selection_bgl,
             None,
             ("vs_field_selection", "fs_data_selection"),
+        ),
+        K::FieldSelectionLit => field(
+            shaders.field(),
+            data_selection_bgl,
+            None,
+            ("vs_field_selection", "fs_data_selection_lit"),
         ),
         K::FieldSelectionLabelled => field(
             shaders.field(),
