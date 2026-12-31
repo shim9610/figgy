@@ -218,7 +218,17 @@ fn lines_in_every_step_mode_and_dash_are_written_as_the_png_draws_them() {
                 .with_interpolation(LineInterpolation::StepPre),
         ),
     ];
+    // The opaque lines (sparse: each piece blended once, as written) match
+    // the PNG as it is drawn.
+    let opaque = [series[0].clone(), series[2].clone()];
+    assert_written_as_drawn(&mut r, &chart(420, 300), &opaque, "lines opaque");
+    // A translucent line is drawn as one shape (#1028), while the SVG and
+    // PDF write its pieces as separate paths, whose overlaps (joints, step
+    // corners) blend twice. The whole chart matches the PNG drawn the way
+    // the vector files write lines.
+    r.draw_lines_as_pieces_for_test(true);
     assert_written_as_drawn(&mut r, &chart(420, 300), &series, "lines");
+    r.draw_lines_as_pieces_for_test(false);
 }
 
 #[test]

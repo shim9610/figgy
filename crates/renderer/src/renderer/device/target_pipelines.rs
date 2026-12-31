@@ -143,10 +143,12 @@ pub(in crate::renderer) struct TargetPipelines {
     /// [`Self::ensure_missed_lanes`], and its layers built again, as a
     /// missed lane variant is.
     pub(in crate::renderer) coverage_missed: std::sync::atomic::AtomicU8,
-    /// The renderer's own tests only: every line keeps its pieces' own
-    /// blending, so a cached display compares with the direct draw, which
-    /// draws in the host's pass and so has no coverage pass (#1028).
-    #[cfg(test)]
+    /// Every line keeps its pieces' own blending, with no coverage pass
+    /// (#1028): set by a vector export that writes its data as marks, which
+    /// never draws its lines, so it creates no coverage pipeline or target;
+    /// and by tests, so a cached display compares with the direct draw,
+    /// which draws in the host's pass and so has no coverage pass, and a
+    /// vector export with the PNG drawn the way it writes lines.
     pub(in crate::renderer) line_shapes_off: bool,
 }
 
@@ -512,7 +514,6 @@ impl TargetPipelines {
         &self,
         ternary: bool,
     ) -> Option<([Option<LaneRef<'_>>; 4], &wgpu::RenderPipeline)> {
-        #[cfg(test)]
         if self.line_shapes_off {
             return None;
         }

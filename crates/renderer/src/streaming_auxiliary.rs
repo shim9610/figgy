@@ -912,6 +912,9 @@ impl Renderer {
 
     /// Replay the completed streamed revision at export resolution. This leaves
     /// the screen execution, target, progress, and desired chart state unchanged.
+    /// Streaming is experimental: a streamed line keeps its pieces' own
+    /// blending (#1028), so the export matches the streamed screen, not a
+    /// resident export of the same data where line pieces overlap.
     pub fn begin_stream_export(
         &mut self,
         chart: ChartId,

@@ -159,7 +159,8 @@ network = ["model/network"]
 # Lasso and box selection (#684): `ChartMut::select_region`, its kernel
 # and `RowSelection`.
 region_select = []
-# Streamed sources and streaming charts (#620).
+# Streamed sources and streaming charts (#620). Experimental: a streamed
+# line keeps its pieces' own blending (#1028).
 streaming = []
 # One call per chart that is built from existing parts (#946): volcano,
 # Manhattan, Kaplan-Meier and the other `bio` builders. Plain Rust that

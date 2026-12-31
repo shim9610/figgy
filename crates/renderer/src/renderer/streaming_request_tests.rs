@@ -1614,6 +1614,9 @@ fn mixed_prepared_frame_preserves_resident_chart_and_exact_stream_output() {
                 samples,
             )
             .unwrap();
+            // Streamed lines keep their pieces' own blending (#1028); the resident
+            // reference draws its lines the same way.
+            r.draw_lines_as_pieces_for_test(true);
             r.configure_streaming_runtime(limits(2)).unwrap();
             r.register_streamed_columns(vec![source("x", 1), source("y", 1)])
                 .unwrap();
@@ -1908,6 +1911,9 @@ fn ordered_stream_draw_matches_resident_pixels_across_chunk_boundaries() {
                 samples,
             )
             .unwrap();
+            // Streamed lines keep their pieces' own blending (#1028); the resident
+            // reference draws its lines the same way.
+            r.draw_lines_as_pieces_for_test(true);
             r.configure_streaming_runtime(limits(2)).unwrap();
             r.register_streamed_columns(
                 ["x", "y", "ex_lo", "ex_hi", "ey_lo", "ey_hi"]
@@ -2662,6 +2668,9 @@ fn post_recording_reservation_failure_reissues_same_cursor_range() {
         .lock()
         .expect("font registration test lock poisoned");
     let (mut renderer, chart, _) = renderer(2);
+    // Streamed lines keep their pieces' own blending (#1028); the resident
+    // reference draws its lines the same way.
+    renderer.draw_lines_as_pieces_for_test(true);
     let config = renderer.chart_config(chart).unwrap().clone();
     let view = renderer
         .create_chart_view(
@@ -4881,6 +4890,9 @@ fn initial_stream_fit_presents_partial_data_with_matching_axis_pixels() {
         .lock()
         .expect("font registration test lock poisoned");
     let (mut r, chart_id, _) = renderer(2);
+    // Streamed lines keep their pieces' own blending (#1028); the resident
+    // reference draws its lines the same way.
+    r.draw_lines_as_pieces_for_test(true);
     let mut config = r.chart_config(chart_id).unwrap().clone();
     config.chart_area.0 = Rect {
         x: 0,
@@ -5659,6 +5671,9 @@ fn fitted_stream_two_passes_reveal_exact_chunks_before_completion() {
             samples,
         )
         .unwrap();
+        // Streamed lines keep their pieces' own blending (#1028); the resident
+        // reference draws its lines the same way.
+        r.draw_lines_as_pieces_for_test(true);
         r.configure_streaming_runtime(StreamLimits {
             max_jobs: 4,
             max_slots: 2,

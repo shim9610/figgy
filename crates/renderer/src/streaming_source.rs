@@ -265,6 +265,11 @@ pub enum StreamStatistics {
     Unknown,
 }
 
+/// A replayable source registered for streaming
+/// ([`crate::Renderer::register_streamed_columns`]). Streaming is
+/// experimental: a streamed line is drawn segment by segment, so it can look
+/// thicker or darker where its pieces overlap than the same data uploaded as
+/// columns (#1028).
 #[derive(Debug, Clone, PartialEq)]
 pub struct StreamColumn {
     pub id: String,

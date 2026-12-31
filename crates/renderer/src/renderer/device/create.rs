@@ -197,7 +197,6 @@ impl TargetPipelines {
             sample_count,
             styled: HashMap::new(),
             coverage_missed: std::sync::atomic::AtomicU8::new(0),
-            #[cfg(test)]
             line_shapes_off: false,
         }
     }

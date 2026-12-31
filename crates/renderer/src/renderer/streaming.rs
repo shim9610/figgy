@@ -444,6 +444,11 @@ impl Renderer {
 
     /// Register any number of replayable sources without uploading or retaining
     /// their payload. Existing ids are rejected, including resident ids.
+    ///
+    /// Streaming is experimental. A streamed line is drawn segment by
+    /// segment, so where its pieces overlap a dense line looks thicker and a
+    /// translucent line darker than the same data uploaded as columns,
+    /// which is drawn as one shape (#1028).
     pub fn register_streamed_columns(&mut self, columns: Vec<crate::StreamColumn>) -> Result<()> {
         let result = self.register_streamed_columns_unreported(columns);
         self.reported(result)

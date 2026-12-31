@@ -48,6 +48,9 @@ fn parity_with_samples(
     };
     let mut streamed = make();
     let mut resident = make();
+    // Streamed lines keep their pieces' own blending (#1028); the resident
+    // reference draws its lines the same way.
+    resident.draw_lines_as_pieces_for_test(true);
     streamed.arc_chunk_override = cap;
     resident.arc_chunk_override = cap;
     let base = if hilo { 1e12 } else { 0.0 };

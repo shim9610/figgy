@@ -3493,3 +3493,65 @@ fn coverage_strokes_are_created_for_the_channels_a_panel_fills() {
     assert_eq!(chart(&mut all, 1), one);
     assert_eq!(chart(&mut all, 2), two);
 }
+
+/// A vector export that writes its data as marks never draws its lines, so
+/// it creates no coverage pipeline (#1028): a chart of one translucent line,
+/// exported as SVG and PDF with marks on a fresh renderer, leaves the export
+/// set without the coverage stroke and composite, and writes the same files
+/// as a renderer that draws its lines as pieces. A PNG export then creates
+/// them.
+#[test]
+fn a_marks_export_creates_no_coverage_pipeline() {
+    use crate::renderer::device::PrecisePipeline as K;
+    use crate::{ExportOptions, ExportSource, VectorData};
+    let _fonts = font_lock();
+    let n = 400;
+    let xs: Vec<f64> = (0..n).map(|i| i as f64).collect();
+    let ys: Vec<f64> = (0..n).map(|i| (i as f64 * 0.05).sin()).collect();
+    let mut config = crate::default::default_config();
+    config.chart_area = ChartArea(crate::layout::Rect {
+        x: 0,
+        y: 0,
+        width: 320,
+        height: 200,
+    });
+    let marks = ExportOptions::document(1.0).with_vector_data(VectorData::Marks);
+    let export = |pieces: bool| {
+        let mut r = plain_renderer(4);
+        r.draw_lines_as_pieces_for_test(pieces);
+        r.upsert_column("cx", &xs).unwrap();
+        r.upsert_column("cy", &ys).unwrap();
+        let id = r
+            .register_chart(
+                config.clone(),
+                vec![
+                    crate::SeriesConfig::line("s", "cx", "cy")
+                        .color(crate::Color::new(0.1, 0.3, 0.8, 0.5))
+                        .width(2.0),
+                ],
+            )
+            .unwrap();
+        let svg = r
+            .export_svg_blocking(ExportSource::Registered(id), marks)
+            .unwrap();
+        let pdf = r
+            .export_pdf_blocking(ExportSource::Registered(id), marks)
+            .unwrap();
+        (r, id, svg, pdf)
+    };
+    let (mut r, id, svg, pdf) = export(false);
+    let coverage = |r: &Renderer| {
+        r.export_pipelines.as_ref().is_some_and(|set| {
+            set.precise(K::LineCoverage).is_some()
+                || set.precise(K::LineCoverageComposite).is_some()
+        })
+    };
+    assert!(r.export_pipelines.is_some(), "the exports keep their set");
+    assert!(!coverage(&r), "a marks export created a coverage pipeline");
+    let (_, _, svg_pieces, pdf_pieces) = export(true);
+    assert!(svg == svg_pieces, "the SVG differs");
+    assert!(pdf == pdf_pieces, "the PDF differs");
+    r.export_rgba_blocking(ExportSource::Registered(id), ExportOptions::document(1.0))
+        .unwrap();
+    assert!(coverage(&r), "the PNG export draws the line as one shape");
+}

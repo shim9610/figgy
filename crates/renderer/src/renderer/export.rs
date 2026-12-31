@@ -755,6 +755,17 @@ impl ExportFrame {
 }
 
 impl Renderer {
+    /// Test support (#1028): draw every line through its pieces' own
+    /// blending, as before lines were drawn as one shape, on screen and in
+    /// PNG exports. The SVG and PDF exports write a line's pieces as separate
+    /// paths, so a test compares a translucent line's vector picture with the
+    /// PNG drawn this way.
+    #[cfg(any(test, feature = "test-internals"))]
+    #[doc(hidden)]
+    pub fn draw_lines_as_pieces_for_test(&mut self, pieces: bool) {
+        self.pipelines.line_shapes_off = pieces;
+    }
+
     /// Render `source` offscreen and read it back as straight-alpha RGBA8
     /// (#160): the panel or the document by `options.scope`, at
     /// `options.scale × ` its logical size, over `options.clear`.
@@ -1189,11 +1200,12 @@ impl Renderer {
         };
         let prepare = |renderer: &mut Self| {
             renderer.export_begin(&series)?;
-            let frame = renderer.prepare_export_frame(
+            let frame = renderer.prepare_export_frame_with(
                 &chart,
                 &series,
                 options.scale,
                 ExportScope::Document,
+                options.vector_data == VectorData::Marks,
             )?;
             let marks = check_vector_data(&frame, &series, options)?;
             let buffers = match marks {
@@ -1531,8 +1543,13 @@ impl Renderer {
         let result = native_export_scoped_blocking(
             &device,
             || {
-                let mut frame =
-                    self.prepare_export_frame(chart, series, options.scale, ExportScope::Document)?;
+                let mut frame = self.prepare_export_frame_with(
+                    chart,
+                    series,
+                    options.scale,
+                    ExportScope::Document,
+                    options.vector_data == VectorData::Marks,
+                )?;
                 let marks = check_vector_data(&frame, series, options)?;
                 if marks {
                     self.ensure_vector_emit(super::vector_marks::EmitFamilies::of(&frame))?;
@@ -1684,8 +1701,13 @@ impl Renderer {
             ))
             .await;
         }
-        let mut frame =
-            self.prepare_export_frame(chart, series, options.scale, ExportScope::Document)?;
+        let mut frame = self.prepare_export_frame_with(
+            chart,
+            series,
+            options.scale,
+            ExportScope::Document,
+            options.vector_data == VectorData::Marks,
+        )?;
         let marks = check_vector_data(&frame, series, options)?;
         if marks {
             // After the prepare, which picks the shader set the emit uses.
@@ -1770,6 +1792,21 @@ impl Renderer {
         series: &[SeriesConfig],
         scale: f32,
         scope: ExportScope,
+    ) -> Result<ExportFrame> {
+        self.prepare_export_frame_with(chart, series, scale, scope, false)
+    }
+
+    /// [`Self::prepare_export_frame`] for a vector export: with
+    /// `data_as_marks` (the export asked for [`VectorData::Marks`], so it
+    /// writes every series as marks or fails), its lines are resolved
+    /// without the coverage pass, which only a drawn image needs (#1028).
+    fn prepare_export_frame_with(
+        &mut self,
+        chart: &Chart,
+        series: &[SeriesConfig],
+        scale: f32,
+        scope: ExportScope,
+        data_as_marks: bool,
     ) -> Result<ExportFrame> {
         #[cfg(target_arch = "wasm32")]
         let browser_scopes = BrowserErrorScopes::push(&self.device, "figgy export target")?;
@@ -1959,6 +1996,9 @@ impl Renderer {
                 &mut |_| {},
             ),
         };
+        // A vector export that writes its data as marks never draws its
+        // lines: no coverage pass for them (#1028).
+        export_target_pipelines.line_shapes_off = data_as_marks || self.pipelines.line_shapes_off;
         self.ensure_contour_label_pipelines(items);
         export_target_pipelines.ensure_surface_pipelines(
             &self.device,

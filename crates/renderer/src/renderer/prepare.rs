@@ -1241,10 +1241,7 @@ impl PrepareContext<'_> {
         // modules the other has compiled (#795's pattern), so no family is
         // compiled twice.
         four.pipelines.shaders.adopt(&self.pipelines.shaders);
-        #[cfg(test)]
-        {
-            four.pipelines.line_shapes_off = self.pipelines.line_shapes_off;
-        }
+        four.pipelines.line_shapes_off = self.pipelines.line_shapes_off;
         let built = self.four_pass_layers(&mut four.pipelines, items, &chosen, panels, &select);
         // The modules the passes compiled serve the screen too.
         self.pipelines.shaders.adopt(&four.pipelines.shaders);

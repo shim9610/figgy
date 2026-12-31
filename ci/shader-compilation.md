@@ -6441,7 +6441,13 @@ Lavapipe, the same measure (4x host, 50 % lines of 1,000 points, median of
   little, and its time goes to shading each composite over the plot
   (about 2.3 ms a line at 800 x 500, 4x). The grouping is aimed at tiled
   GPUs (Apple), where a pass break writes and reads back the whole 4x
-  target; the real-GPU numbers are in the PR.
+  target. On real GPUs (pan/zoom median, 50 % lines of 1,000 points,
+  before #1028 / one pass per line / four lines per pass): Apple M4,
+  1 line 8.8 / 8.9 / 9.8 ms, 5 lines 8.7 / 12.3 / 11.1, 10 lines
+  8.8 / 15.4 / 13.1, 20 lines 9.2 / 21.3 / 15.6, one opaque 1M line
+  20.0 / 20.4 / 20.1; RTX 4070 Ti, 20 lines 4.9 / 6.0 / 5.4 ms, 1 line
+  4.4 / 4.5 / 4.3. The grouping roughly halves the added cost of many
+  translucent lines on the M4; it does not remove it.
 - The three extra coverage strokes cost lavapipe about 65 ms of compile in
   the first frame and about 40 MB of peak process memory (measured; most
   likely lavapipe's compiled code for three more pipelines over the line

@@ -965,8 +965,7 @@ impl TargetPipelines {
             sample_count: source.sample_count,
             styled: HashMap::new(),
             coverage_missed: std::sync::atomic::AtomicU8::new(0),
-            #[cfg(test)]
-            line_shapes_off: false,
+            line_shapes_off: source.line_shapes_off,
             precise: std::array::from_fn(|_| None),
             precise_lanes: std::array::from_fn(|_| data_render::LaneVariants::default()),
             ternary_lanes: std::array::from_fn(|_| data_render::LaneVariants::default()),
