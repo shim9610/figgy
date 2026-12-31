@@ -35,6 +35,7 @@ series:
 | `slot_width` | the slot of one row in data units on a numeric position axis (a time axis); `None` on a categorical axis, where the slot is one category |
 | `style` | a `CategoryBarStyle`: material, corner radius (both ends of a floating bar are rounded), outline, texture, gloss and the brightness of a picked bar |
 | `labels` | `CategoryBarSeriesLabels`: the host's strings, one per row (`text`), their placement (`Outside`, `Inside`, `Auto` = outside, `InsideOrBeside`: inside when the label fits with the bar padding, else beside the bar's end, `None`), drag offsets and `contrast_ink: Option<[dark, light]>` (each label pixel in the ink that contrasts more with what lies under it, chosen on every draw: the bar's fill, its unfinished part past a progress split, or the plot background off the bar); `decimals` and `value_suffix` are not read |
+| `errors` | `Option<BarErrors>` ([#902](https://github.com/shim9610/figgy/issues/902)): error bars at each bar's end value, at the bar's middle, from `ErrorRef::Symmetric { column }` or `ErrorRef::Asymmetric { lower, upper }` and a `DataErrorBarStyleConfig` (one style: no per-point table, index column or overrides). Not on a genomic axis (`RuleKind::BarErrorsGenomic`). See [error bars on category bars](CATEGORICAL.md#error-bars) |
 
 Every column holds one value per row of the positions; a column of another
 length is an error naming it. A row with a NaN position, start or end, or

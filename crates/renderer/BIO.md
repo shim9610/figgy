@@ -318,6 +318,31 @@ let id = r.register_chart(chart.config().clone(), series)?;
 | `FluorescenceImage`, `SpatialOmics`, `Trajectory`, `PseudotimeTrends` | Cell images and trajectories | `field`, `polygon` |
 | `Phylogeny`, `PathwayNetwork` | Trees with tip tracks, networks | `hierarchy`, `tile_matrix`, `tracks`, `network` |
 
+**Class columns.** A builder that colours rows by group (`Volcano` and
+`MaPlot`, `Embedding`, the sample strips of `ClusteredHeatmap`, and the other
+builders taking a `classes` list) reads a class column of codes `0, 1, 2, …`
+that the host writes, and a `Vec<Class>`: code `k` draws in `classes[k]`'s
+colour and takes its label in the legend, and the legend lists the classes in
+that order. The pairing is by position only, so build the codes and the list
+from one table:
+
+```rust,ignore
+use renderer::bio::Class;
+
+let names = ["tumor", "normal"]; // the order of the codes and of the legend
+let classes = vec![
+    Class::new("Tumor", tumor_color),   // code 0
+    Class::new("Normal", normal_color), // code 1
+];
+let codes: Vec<u32> = groups.iter()
+    .map(|g| names.iter().position(|n| n == g).unwrap() as u32)
+    .collect();
+r.add_column("strip.group", &codes)?;
+```
+
+A builder with default classes says their codes in its docs: `Volcano` and
+`MaPlot` read 0 as up, 1 as down and 2 as not significant.
+
 The browser page has one call per builder (`page.setVolcano(id, { fold,
 log_p, class })` and the others) behind the web `bio` feature; see the
 [web README](https://github.com/shim9610/figgy/blob/master/crates/web/README.md).
@@ -342,6 +367,13 @@ figgy 0.20은 생물학·유전체 차트에 필요한 부품과, 그 위에서 
 | 다채널 형광·Hi-C·PAE | 채널 이미지, 45° 회전 히트맵 | `field` | `fluorescence_channels`, `hic_contact_map`, `alphafold_pae` |
 | 연결·올가미 선택 | 행 집합(`upsert_row_set`, `highlight_rows`), `select_region` | `region_select` | `linked_selection` |
 | 바이오 빌더 | 등록한 컬럼 id로 차트 한 번에 만들기 | `bio` | 위 표 |
+
+**분류 컬럼.** 행을 무리별로 칠하는 빌더(`Volcano`·`MaPlot`, `Embedding`, `ClusteredHeatmap`의
+샘플 띠, 그 밖에 `classes` 목록을 받는 빌더)는 호스트가 쓴 `0, 1, 2, …` 코드 컬럼과
+`Vec<Class>`를 읽습니다. 코드 `k`는 `classes[k]`의 색으로 그리고 범례에서 그 이름을 쓰며, 범례도 이
+순서로 나열합니다. 둘은 위치로만 짝지어지므로 코드와 목록을 한 표에서 만드세요(위 영문 예제).
+기본 분류가 있는 빌더는 문서에 코드를 적어 둡니다. `Volcano`와 `MaPlot`은 0을 증가, 1을 감소,
+2를 유의하지 않음으로 읽습니다.
 
 빌더는 데이터를 계산하거나 복사하지 않고 셰이더도 더하지 않습니다. `build(&renderer, 너비,
 높이)`가 돌려주는 `(Chart, Vec<SeriesConfig>)`는 다른 차트와 같은 방법으로 등록·그리기·선택·

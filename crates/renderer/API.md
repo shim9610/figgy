@@ -641,6 +641,11 @@ Rows leave and enter charts without a copy kept by the renderer:
    the physical display panel, the display scale and `max_distance_px`. Do not
    mix these coordinate conventions.
 4. Store the target in the model and edit its values/styles or decoration layout.
+   A registered chart's decorations are dragged on its stored document: copy
+   `renderer.chart(id)?.config()`, hit-test it with
+   `HitMap::for_active_layer(&config)`, apply the element's `drag_by` or
+   `resize_by` to the copy, and store it with `ChartMut::set_config`
+   (`examples/winit_simple.rs` drags the same way on a `Chart` it owns).
    For Cartesian charts, refresh the view's changed axes/decorations and rebuild
    affected caller-owned styles as described below, then prepare, draw and submit.
    A radial chart updates its derived resources in `prepare`.
