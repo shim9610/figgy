@@ -931,7 +931,10 @@ impl PrepareContext<'_> {
             }),
         )
     }
+}
 
+// The panel probe borrows the pool for as long as the panel's inputs.
+impl<'c> PrepareContext<'c> {
     /// The data layer of `item` (drawn from `input`) as a
     /// [`ResidentDisplayProbe`], with its data pieces relative to the
     /// panel: `None` for a streamed display, a panel without series, or a
@@ -943,7 +946,10 @@ impl PrepareContext<'_> {
         input: &PanelDraw<'p>,
         item: &PreparedItem,
         max: u32,
-    ) -> Option<(ResidentDisplayProbe<'p>, super::composite::DataPieces)> {
+    ) -> Option<(ResidentDisplayProbe<'p>, super::composite::DataPieces)>
+    where
+        'c: 'p,
+    {
         if item.stream_display.is_some() || item.series.is_empty() {
             return None;
         }
@@ -979,6 +985,7 @@ impl PrepareContext<'_> {
             transform: data_render::scatter_transform_from_config(input.chart_config),
             chart_config: input.chart_config,
             series: input.series,
+            pool: self.pool,
             font_generation: crate::text_render::font_generation(),
             columns: self.panel_columns(item.column_fingerprint, input.series),
             pool_layout_generation: self.pool.layout_generation(),
@@ -989,7 +996,9 @@ impl PrepareContext<'_> {
         };
         Some((probe, pieces))
     }
+}
 
+impl PrepareContext<'_> {
     /// `looked_up` plus the grid columns of the panel's field, contour and
     /// vector series, from the receipts their scratches were built against.
     pub(super) fn panel_columns(&self, looked_up: u64, series: &[Series<'_>]) -> u64 {
@@ -1527,12 +1536,13 @@ impl PrepareContext<'_> {
     }
 
     /// The transforms of each series of `series` drawn beside its data
-    /// (#903, `SeriesConfig::pixel_offset`): the panel's transform, and each
-    /// shifted `Panels` piece's, moved by the offset times the view's display
-    /// or export scale. `None` for a series at its data; an empty list, with
-    /// no allocation, when no series has an offset, so such a panel costs
-    /// nothing more. Validation admits an offset only on an xy series of a
-    /// rectangular panel.
+    /// (#903, `SeriesConfig::pixel_offset`) or dimmed by the selection look
+    /// (#1040, `RowsLook::Dim`): the panel's transform, and each shifted
+    /// `Panels` piece's, moved by the offset times the view's display or
+    /// export scale and carrying the series' fade. `None` for a series at
+    /// its data and full opacity; an empty list, with no allocation, when
+    /// every series is, so such a panel costs nothing more. Validation
+    /// admits an offset only on an xy series of a rectangular panel.
     fn series_transforms(
         &self,
         config: &crate::config::Config,
@@ -1540,7 +1550,13 @@ impl PrepareContext<'_> {
         pieces: &super::composite::DataPieces,
         series: &[Series<'_>],
     ) -> Vec<Option<Arc<super::frame::SeriesTransform>>> {
-        if !series.iter().any(|s| s.config.has_pixel_offset()) {
+        let dim = |s: &Series<'_>| {
+            super::selection_prepare::series_dim_opacity(self.pool, config, s.config)
+        };
+        if !series
+            .iter()
+            .any(|s| s.config.has_pixel_offset() || dim(s).is_some())
+        {
             return Vec::new();
         }
         let base = data_render::scatter_transform_from_config(config);
@@ -1548,15 +1564,35 @@ impl PrepareContext<'_> {
         series
             .iter()
             .map(|s| {
-                if !s.config.has_pixel_offset() {
+                let opacity = dim(s);
+                if !s.config.has_pixel_offset() && opacity.is_none() {
                     return None;
                 }
                 let offset = s.config.pixel_offset.map(|v| v * view.display_scale);
+                let own = |transform: data_render::ScatterTransform| {
+                    let moved = transform.moved_by_px(offset);
+                    match opacity {
+                        Some(opacity) => moved.faded(opacity),
+                        None => moved,
+                    }
+                };
+                // A moved, dimmed series' highlighted rows draw again at
+                // its offset without the fade.
+                let lit = (opacity.is_some() && s.config.has_pixel_offset()).then(|| {
+                    let moved = |t: data_render::ScatterTransform| t.moved_by_px(offset);
+                    Box::new(super::frame::SeriesTransform {
+                        base: self.transform_binding(view, &moved(base)),
+                        pieces: piece_maps.map(|piece| {
+                            piece.map(|piece| self.transform_binding(view, &moved(piece)))
+                        }),
+                        lit: None,
+                    })
+                });
                 Some(Arc::new(super::frame::SeriesTransform {
-                    base: self.transform_binding(view, &base.moved_by_px(offset)),
-                    pieces: piece_maps.map(|piece| {
-                        piece.map(|piece| self.transform_binding(view, &piece.moved_by_px(offset)))
-                    }),
+                    base: self.transform_binding(view, &own(base)),
+                    pieces: piece_maps
+                        .map(|piece| piece.map(|piece| self.transform_binding(view, &own(piece)))),
+                    lit,
                 }))
             })
             .collect()

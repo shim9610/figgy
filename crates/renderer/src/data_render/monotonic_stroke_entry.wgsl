@@ -430,5 +430,5 @@ fn fs_monotonic_stroke(in: MonotonicStrokeIn) -> @location(0) vec4<f32> {
     if (coverage <= 0.0) {
         discard;
     }
-    return style.color_premul * coverage;
+    return faded(style.color_premul * coverage);
 }

@@ -43,7 +43,7 @@ impl PrepareContext<'_> {
          -> Result<_> {
             Ok(ColumnCartoonLayer {
                 pipeline: pipeline(pass)?,
-                transform_bg: s.view.transform_bg.clone(),
+                transform_bg: s.group0(false)?.clone(),
                 style_bg,
                 data_bg: scratch.data_bg.clone(),
                 charge: Arc::clone(&scratch.charge),

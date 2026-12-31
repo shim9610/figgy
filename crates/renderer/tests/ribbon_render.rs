@@ -690,7 +690,31 @@ fn highlighted_rows_outline_as_picked_links() {
             let got = export(&mut r, &Chart::new(hidden.clone()), &highlighted, scale);
             assert!(got.rgba == before.rgba, "{scale}x: a hidden layer hides it");
         }
+        // Dimmed (#1040): the highlighted links redraw as the body draws
+        // them, bands and strokes alike.
+        harness::assert_dim_redraws_rows(
+            &mut r,
+            &Chart::new(bare_config()),
+            &plain,
+            "links",
+            &(0..64).collect::<Vec<u32>>(),
+            &[2, 0],
+        );
     }
+    // A dashed stroke keeps its dash in its lit redraw (#1040): its mark
+    // leaves the dash's lane.
+    let dashed = bands(20.0, 80.0, BLUE)
+        .with_mode(RibbonMode::Stroke)
+        .with_width(4.0)
+        .with_line_style(renderer::line::LineStylePreset::Dash);
+    harness::assert_dim_redraws_rows(
+        &mut r,
+        &Chart::new(bare_config()),
+        &[ribbon_series(dashed)],
+        "links",
+        &(0..64).collect::<Vec<u32>>(),
+        &[2, 0],
+    );
     let id = r
         .register_chart(picked, vec![ribbon_series(bands(20.0, 80.0, BLUE))])
         .unwrap();

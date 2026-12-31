@@ -10,7 +10,6 @@ impl PrepareContext<'_> {
         lookup: impl FnMut(&str) -> Result<ColumnHandle>,
     ) -> Result<Option<data_render::vector::ColumnVectorLayer<'a>>> {
         let SeriesInputs {
-            view,
             pipelines,
             products,
             phase,
@@ -57,7 +56,7 @@ impl PrepareContext<'_> {
             let highlighted = self.edge_highlight(s, scratch, lookup)?;
             Some(data_render::vector::ColumnVectorLayer {
                 pipeline,
-                transform_bg: &view.transform_bg,
+                transform_bg: s.group0(false)?,
                 style_bg: scratch.style_bg.clone(),
                 vector_bg: scratch.vector_bg.clone(),
                 charge: std::borrow::Cow::Owned(Arc::clone(&scratch.charge)),
@@ -89,6 +88,7 @@ impl PrepareContext<'_> {
                     .ok_or(FiggyError::internal(
                         "prepare ensured the path vector pipeline",
                     ))?;
+            let transform_bg = s.group0(false)?;
             products
                 .arcs
                 .get(idx)
@@ -96,7 +96,7 @@ impl PrepareContext<'_> {
                 .and_then(|arc| arc.star.as_ref())
                 .map(|slots| data_render::vector::ColumnVectorLayer {
                     pipeline,
-                    transform_bg: &view.transform_bg,
+                    transform_bg,
                     style_bg: scratch.style_bg.clone(),
                     vector_bg: scratch.vector_bg.clone(),
                     charge: std::borrow::Cow::Owned(Arc::clone(&scratch.charge)),

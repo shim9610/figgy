@@ -9,6 +9,12 @@ use super::*;
 /// takes it.
 pub(crate) const SELECTION_ROWS_SHAPE: u32 = 0xffff_fffe;
 
+/// The `primitive_flags` bit of a lit highlight's style (#1040,
+/// `common/style.wgsl`): a histogram's highlight entry draws its bins as
+/// the body draws them.
+#[cfg(feature = "bar")]
+pub(crate) const SELECTION_LIT: u32 = 0x8000_0000;
+
 /// Per-primitive style uniform. 80 bytes, 16-byte aligned.
 ///
 /// One struct serves all three primitive shaders; each reads its own fields

@@ -1,4 +1,4 @@
-// ── Map feature values, off (SHADER_COMMON.md §5.42, #1041) ─────────────────
+// ── Map feature values, off (SHADER_COMMON.md §5.44, #1041) ─────────────────
 //
 // The plain map and map label modules splice this in place of
 // `map_values.wgsl`: every feature takes its style's fixed colour and

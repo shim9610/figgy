@@ -51,7 +51,13 @@ fn pick_nearest_points(
             if i >= count {
                 break;
             }
-            let candidate = pick_nearest_candidate(i);
+            // Under a draw order (#1040) the position's row, its tie by the
+            // position.
+            let row = pick_order_row(i);
+            if !pick_order_row_drawn(row) {
+                continue;
+            }
+            let candidate = pick_order_tie(pick_nearest_candidate(row), i);
             if pick_candidate_is_better(candidate, local_best) {
                 local_best = candidate;
             }

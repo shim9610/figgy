@@ -172,7 +172,7 @@ impl PrepareContext<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn tree_layer<'a>(
         &'a self,
-        view: &'a ChartView,
+        group0: &'a wgpu::BindGroup,
         chart_config: &'a Config,
         pipelines: &'a TargetPipelines,
         column_buffer: &'a wgpu::Buffer,
@@ -311,7 +311,7 @@ impl PrepareContext<'_> {
                 dots,
                 wedges,
             },
-            transform_bg: &view.transform_bg,
+            transform_bg: group0,
             style_bg: &series.style.line_bg,
             data,
             vertices: crate::line_step::strip_vertex_count(4, mode),
@@ -329,7 +329,6 @@ impl PrepareContext<'_> {
         mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
     ) -> Result<Option<data_render::ColumnParallelLayer<'a>>> {
         let SeriesInputs {
-            view,
             chart_config,
             pipelines,
             column_buffer,
@@ -447,7 +446,7 @@ impl PrepareContext<'_> {
                 pipeline: pipelines.precise(PrecisePipeline::LineParallel).ok_or(
                     FiggyError::internal("prepare ensured the parallel pipeline"),
                 )?,
-                transform_bg: &view.transform_bg,
+                transform_bg: s.group0(false)?,
                 style_bg: &series.style.line_bg,
                 data,
                 selected,

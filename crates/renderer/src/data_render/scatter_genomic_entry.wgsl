@@ -76,12 +76,12 @@ fn vs_pick_ring_genomic_mapped(in: VsGenomicMappedIn, @builtin(instance_index) i
 
 @fragment
 fn fs_genomic(in: VsOut) -> @location(0) vec4<f32> {
-    return marker_fragment(in);
+    return faded(marker_fragment(in));
 }
 
 @fragment
 fn fs_genomic_mapped(in: VsMappedOut) -> @location(0) vec4<f32> {
-    return mapped_marker_fragment(in);
+    return faded(mapped_marker_fragment(in));
 }
 
 @fragment

@@ -229,6 +229,73 @@ pub struct DataSelectionsConfig {
     pub outline_width_px: f32,
     pub point_radius_extra_px: f32,
     pub contour_width_extra_px: f32,
+    /// How a series draws the rows of its row set
+    /// ([`SeriesConfig::highlight_rows`](crate::data_config::SeriesConfig::highlight_rows), #1040):
+    /// ringed in [`Self::highlight_color`] ([`RowsLook::Ring`], the
+    /// default, omitted from JSON), or drawn again in their own style over
+    /// the rest of the series, which fades ([`RowsLook::Dim`]).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "RowsLook::is_ring")
+    )]
+    pub rows_look: RowsLook,
+}
+
+/// How a series draws the rows it highlights
+/// ([`DataSelectionsConfig::rows_look`], #1040). A clicked datum
+/// ([`DataSelectionsConfig::refs`]) keeps its ring either way.
+/// `#[non_exhaustive]`: looks may be added in patch releases.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(tag = "kind", rename_all = "snake_case"))]
+#[non_exhaustive]
+pub enum RowsLook {
+    /// Each highlighted row in the selection look: a point's ring, a bar's
+    /// outline, a stroke in [`DataSelectionsConfig::highlight_color`]. A
+    /// large selection of dense points fills in as one shape.
+    #[default]
+    Ring,
+    /// The rest of the series fades: a series whose row set holds at least
+    /// one row draws its fills, lines, markers, bars, error bars, stems and
+    /// edges at `opacity`, then the highlighted rows again over them in
+    /// their own style (colour, size and shape, mapped ones included) with
+    /// no ring. An empty row set fades nothing. `opacity` lies in `[0, 1]`:
+    /// 0 hides the rest, 1 only brings the rows to the top.
+    Dim { opacity: f32 },
+}
+
+impl RowsLook {
+    /// One value of every variant, in declaration order, with placeholder
+    /// payloads (#551). Not a host API.
+    #[doc(hidden)]
+    pub const ALL: &'static [Self] = &[Self::Ring, Self::Dim { opacity: 0.2 }];
+
+    /// Whether this is [`Self::Ring`], the default: the wire form omits it.
+    pub fn is_ring(&self) -> bool {
+        matches!(self, Self::Ring)
+    }
+
+    /// The opacity the rest of a series that highlights rows is drawn at:
+    /// `Some` for [`Self::Dim`].
+    pub fn dim_opacity(&self) -> Option<f32> {
+        match self {
+            Self::Dim { opacity } => Some(*opacity),
+            Self::Ring => None,
+        }
+    }
+}
+
+/// [`RowsLook::ALL`] lists every variant once, in declaration order (#551).
+#[cfg(test)]
+#[test]
+fn rows_look_all_lists_every_variant() {
+    const ARMS: usize = 2;
+    let position = |value: &RowsLook| match value {
+        RowsLook::Ring => 0,
+        RowsLook::Dim { .. } => 1,
+    };
+    let positions: Vec<usize> = RowsLook::ALL.iter().map(position).collect();
+    assert_eq!(positions, (0..ARMS).collect::<Vec<_>>());
 }
 
 impl DataSelectionsConfig {
@@ -272,6 +339,12 @@ impl DataSelectionsConfig {
     /// Sets [`Self::contour_width_extra_px`], for chained construction.
     pub fn with_contour_width_extra_px(mut self, contour_width_extra_px: f32) -> Self {
         self.contour_width_extra_px = contour_width_extra_px;
+        self
+    }
+
+    /// Sets [`Self::rows_look`], for chained construction.
+    pub fn with_rows_look(mut self, rows_look: RowsLook) -> Self {
+        self.rows_look = rows_look;
         self
     }
 }
@@ -380,6 +453,7 @@ pub(super) mod picked_data_wire {
                 point_radius_extra_px: legacy.radius_extra_px,
                 // The legacy points had no contour to widen.
                 contour_width_extra_px: DataSelectionsConfig::empty().contour_width_extra_px,
+                rows_look: super::RowsLook::Ring,
             },
         }))
     }

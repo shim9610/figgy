@@ -879,6 +879,7 @@ impl Renderer {
                     third: Some(pick.z),
                     view3d: Some(scatter),
                     segments: None,
+                    order: None,
                 },
             );
         }

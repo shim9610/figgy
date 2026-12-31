@@ -26,7 +26,7 @@ fn vs_main(in: VsIn) -> ErrorBarOut {
 // The bar's colour weighed by its width under the one-pixel floor (#765).
 @fragment
 fn fs_main(in: ErrorBarOut) -> @location(0) vec4<f32> {
-    return style.color_premul * in.weight;
+    return faded(style.color_premul * in.weight);
 }
 
 @vertex
@@ -52,7 +52,7 @@ fn vs_mapped(in: VsMappedIn, @builtin(instance_index) inst: u32) -> MappedOut {
 
 @fragment
 fn fs_mapped(in: MappedOut) -> @location(0) vec4<f32> {
-    return in.color_premul;
+    return faded(in.color_premul);
 }
 
 // The sketch errorbar uses the same six-quad construction as vs_main, but each
@@ -118,7 +118,7 @@ fn fs_stem(in: StemOut) -> @location(0) vec4<f32> {
     if (!dash_pattern_on(in.along_px, style.dash, style.dash_len)) {
         discard;
     }
-    return style.color_premul * stroke_floor(style.line_width_px).weight;
+    return faded(style.color_premul * stroke_floor(style.line_width_px).weight);
 }
 
 @vertex

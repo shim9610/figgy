@@ -721,6 +721,13 @@ fn field_pick_contour(cursor_t: vec2<f32>) -> DataPickCandidate {
 /// matrix row; instance `i` outlines cell `rows[i]`, as `y · x_cells + x`.
 const DATA_SELECTION_KIND_CELL_ROWS: u32 = 7u;
 
+/// A dimmed heat map's highlighted cells (#1040): the quads of
+/// `DATA_SELECTION_KIND_CELL_ROWS`, each painting its cell as the body does,
+/// at full opacity. `color_premul` is the body's missing colour and
+/// `metrics.x` an unbounded width, so `selected_cell_coverage` is positive
+/// exactly inside the cell.
+const DATA_SELECTION_KIND_CELL_ROWS_LIT: u32 = 10u;
+
 struct FieldSelectionOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) axis_t: vec2<f32>,
@@ -875,21 +882,6 @@ fn selected_contour_coverage(t: vec2<f32>) -> f32 {
         return 0.0;
     }
     return max(width_px, 0.0) * 0.5 - distance_px + 0.5;
-}
-
-fn data_selection_color(in: FieldSelectionOut) -> vec4<f32> {
-    let kind = data_selection.indices.x;
-    if (kind == DATA_PICK_KIND_MATRIX_CELL || kind == DATA_SELECTION_KIND_CELL_ROWS) {
-        // At the pixel centre, as the fill reads its cell: the full quad
-        // and a row's cell quad interpolate `axis_t` with different
-        // rounding, and the outline must not depend on which one drew it.
-        let t = field_fragment_center_t(in.axis_t);
-        return selection_color(selected_cell_coverage(t, in.cell.x, in.cell.y));
-    }
-    if (kind == DATA_PICK_KIND_CONTOUR_LEVEL) {
-        return selection_color(selected_contour_coverage(in.axis_t));
-    }
-    return vec4<f32>(0.0);
 }
 
 // Bounded streamed field replay. No resident pool/grid binding is reachable.

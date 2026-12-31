@@ -1573,3 +1573,18 @@ fn a_streamed_series_with_highlighted_rows_is_refused() {
         })
     ));
 }
+
+/// A streamed series with a draw order is refused (rule 8, #1040): the
+/// order names rows anywhere in the series, which only the resident pool
+/// holds.
+#[test]
+fn a_streamed_series_with_a_draw_order_is_refused() {
+    let series = declaration("ordered", "x", "y").with_draw_order(Some("order".into()));
+    assert!(matches!(
+        PrepareContext::validate_stream_series(&crate::default::default_config(), &series),
+        Err(FiggyError::InvalidSeriesConfig {
+            kind: crate::RuleKind::StreamedDrawOrder,
+            ..
+        })
+    ));
+}

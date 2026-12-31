@@ -1,4 +1,4 @@
-// ── Map feature values (SHADER_COMMON.md §5.42, #1041) ──────────────────────
+// ── Map feature values (SHADER_COMMON.md §5.44, #1041) ──────────────────────
 //
 // A map layer style may colour its fills, lines or points, or size its
 // points, by one value per feature, read from the column pool by the

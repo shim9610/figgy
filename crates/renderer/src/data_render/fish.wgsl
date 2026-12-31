@@ -294,7 +294,7 @@ fn fs_fish(in: FishOut) -> @location(0) vec4<f32> {
     let fill = own * (band.x * clamp(polygon.look.x, 0.0, 1.0));
     let half = polygon.look.y;
     if (half <= 0.0) {
-        return fill;
+        return faded(fill);
     }
     var stroke = own;
     if (polygon.outline_color.a >= 0.0) {
@@ -306,7 +306,7 @@ fn fs_fish(in: FishOut) -> @location(0) vec4<f32> {
     let cover = clamp(half + 0.5 - band.y, 0.0, 1.0) * clamp(polygon.look.z, 0.0, 1.0)
         * clamp(band.z, 0.0, 1.0);
     let s = stroke * cover;
-    return s + fill * (1.0 - s.a);
+    return faded(s + fill * (1.0 - s.a));
 }
 
 /// The band instance `i` outlines: `i` for the picked clone's bands; for a

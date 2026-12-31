@@ -2363,6 +2363,7 @@ pub(crate) mod tests {
                     break_info,
                     scale_prob,
                     marker_window,
+                    fade,
                 }
             )
             .with(module, wgsl)
@@ -2700,6 +2701,7 @@ pub(crate) mod tests {
                     stem,
                     stem_dash,
                     stem_info,
+                    order,
                 }
             ),
             mirror!(

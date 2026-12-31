@@ -618,6 +618,8 @@ export interface FiggySeriesConfig {
     y_segment_column?: string | null;
     /** A row set column (`registerRowSet`, #651) whose rows this series draws in the chart's selection look. */
     highlight_rows?: string | null;
+    /** A row set column (`registerRowSet`, #1040) whose rows the markers draw, in its order: later rows lie on top. Markers-only xy or ternary series in the Precise style. */
+    draw_order?: string | null;
     /** Draw the series this many logical pixels beside its data, [x right, y down] (#903). Xy series on a rectangular panel only; omitted at [0, 0]. */
     pixel_offset?: [number, number];
     render_type: FiggyDataRenderType;
@@ -653,7 +655,13 @@ export interface FiggyDataSelectionsConfig {
     outline_width_px: number;
     point_radius_extra_px: number;
     contour_width_extra_px: number;
+    /** How a series draws the rows its `highlight_rows` names (#1040): ringed (the default, omitted), or drawn again in their own style over the rest of the series faded to `opacity` in [0, 1]. */
+    rows_look?: FiggyRowsLook;
 }
+
+export type FiggyRowsLook =
+    | { kind: "ring" }
+    | { kind: "dim"; opacity: number };
 
 export interface FiggyRadialChart {
     decorations?: FiggyDecorationLayout;
@@ -3606,6 +3614,8 @@ export interface FiggyBioSampleStrip {
     row?: string;
     class?: string;
     classes?: FiggyBioClass[];
+    /** The strip's name, drawn beside it; empty or absent for none. */
+    name?: string;
 }
 
 /** `values` is row-major: entry row * columns.length + column. */

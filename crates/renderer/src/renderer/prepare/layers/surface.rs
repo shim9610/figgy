@@ -20,6 +20,7 @@ impl PrepareContext<'_> {
     pub(in crate::renderer) fn surface_layers<'a>(
         &'a self,
         view: &'a ChartView,
+        group0: &'a wgpu::BindGroup,
         chart_config: &'a Config,
         series: &Series<'a>,
         pipelines: &'a TargetPipelines,
@@ -67,7 +68,7 @@ impl PrepareContext<'_> {
         )?;
         let surface = mesh::ColumnSurfaceLayer {
             pipeline,
-            transform_bg: &view.transform_bg,
+            transform_bg: group0,
             style_bg: scratch.style_bg.clone(),
             field_bg: scratch.field_bg.clone(),
             surface_bg,
@@ -164,6 +165,7 @@ impl PrepareContext<'_> {
     pub(in crate::renderer) fn mesh_surface_layers<'a>(
         &'a self,
         view: &'a ChartView,
+        group0: &'a wgpu::BindGroup,
         chart_config: &'a Config,
         series: &Series<'a>,
         pipelines: &'a TargetPipelines,
@@ -204,7 +206,7 @@ impl PrepareContext<'_> {
         )?;
         let surface = mesh::ColumnSurfaceLayer {
             pipeline,
-            transform_bg: &view.transform_bg,
+            transform_bg: group0,
             style_bg: scratch.style_bg.clone(),
             field_bg: scratch.field_bg.clone(),
             surface_bg,
@@ -359,6 +361,7 @@ impl PrepareContext<'_> {
     pub(in crate::renderer) fn mesh_floor_layer<'a>(
         &'a self,
         view: &'a ChartView,
+        group0: &'a wgpu::BindGroup,
         chart_config: &'a Config,
         series: &Series<'a>,
         pipelines: &'a TargetPipelines,
@@ -392,7 +395,7 @@ impl PrepareContext<'_> {
         };
         Some(Ok(mesh::ColumnSurfaceLayer {
             pipeline,
-            transform_bg: &view.transform_bg,
+            transform_bg: group0,
             style_bg: scratch.style_bg.clone(),
             field_bg: scratch.field_bg.clone(),
             surface_bg,
@@ -409,6 +412,7 @@ impl PrepareContext<'_> {
     pub(in crate::renderer) fn floor_layer<'a>(
         &'a self,
         view: &'a ChartView,
+        group0: &'a wgpu::BindGroup,
         chart_config: &'a Config,
         series: &Series<'a>,
         pipelines: &'a TargetPipelines,
@@ -442,7 +446,7 @@ impl PrepareContext<'_> {
         };
         Some(Ok(mesh::ColumnSurfaceLayer {
             pipeline,
-            transform_bg: &view.transform_bg,
+            transform_bg: group0,
             style_bg: scratch.style_bg.clone(),
             field_bg: scratch.field_bg.clone(),
             surface_bg,

@@ -226,6 +226,30 @@ impl Config {
     /// the annotations, the line offset layout, the overlay expansion, and
     /// each subplot held to the same rules with its links applied.
     pub fn validate_chart(&self) -> Result<(), ConfigError> {
+        // The dimmed selection look draws the rest of a series at an
+        // opacity (#1040).
+        if let Some(opacity) = self
+            .picked_data
+            .as_ref()
+            .and_then(|picked| picked.rows_look.dim_opacity())
+            && !(opacity.is_finite() && (0.0..=1.0).contains(&opacity))
+        {
+            return Err(ConfigError::chart(
+                "picked_data",
+                crate::RuleKind::RowsLookOpacity,
+            ));
+        }
+        if self
+            .picked_data
+            .as_ref()
+            .is_some_and(|picked| !picked.rows_look.is_ring())
+            && !self.draw_style.is_precise()
+        {
+            return Err(ConfigError::chart(
+                "picked_data",
+                crate::RuleKind::RowsLookDrawStyle,
+            ));
+        }
         // Without the `three_d` feature the renderer draws no 3D chart, so
         // it refuses one by name (#620).
         if cfg!(not(feature = "three_d"))
@@ -585,6 +609,47 @@ impl Config {
                     field: "highlight_rows",
                     kind: crate::RuleKind::HighlightRowsNotDrawn,
                 });
+            }
+            // A draw order orders the markers of an xy or ternary series that
+            // draws markers only, on a flat, polar, ternary or genomic chart,
+            // drawn precisely (#1040). A line, error bar, stem or region is
+            // drawn and picked in row order; a 3D chart decides what is in
+            // front by depth, and a stylized draw seeds its artwork by
+            // instance.
+            if item.draw_order.is_some() {
+                let draws_markers = match &item.render_type {
+                    crate::DataRenderType::Xy(xy) => {
+                        xy.scatter.is_some()
+                            && xy.line.is_none()
+                            && xy.errors.is_none()
+                            && xy.stem.is_none()
+                    }
+                    crate::DataRenderType::Ternary(ternary) => {
+                        ternary.scatter.is_some()
+                            && ternary.line.is_none()
+                            && ternary.region.is_none()
+                    }
+                    _ => false,
+                };
+                let kind = if !draws_markers
+                    || matches!(
+                        self.coordinates,
+                        crate::coordinates::Coordinates::View3d(_)
+                            | crate::coordinates::Coordinates::Parallel(_)
+                    ) {
+                    Some(crate::RuleKind::DrawOrderNotDrawn)
+                } else if !self.draw_style.is_precise() {
+                    Some(crate::RuleKind::DrawOrderDrawStyle)
+                } else {
+                    None
+                };
+                if let Some(kind) = kind {
+                    return Err(ConfigError {
+                        series_id: Some(item.series_id.clone()),
+                        field: "draw_order",
+                        kind,
+                    });
+                }
             }
             // A build without the `bar` feature draws no histogram, category
             // bar, box plot, violin, range bar or range link, so it refuses
@@ -1039,6 +1104,7 @@ mod tests {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            draw_order: None,
             pixel_offset: [0.0, 0.0],
             render_type: DataRenderType::Xy(crate::data_config::XySeries {
                 scatter: Some(DataScatterStyleConfig {
@@ -1546,7 +1612,7 @@ mod error_tests {
     #[test]
     #[cfg(all(feature = "helpers", feature = "energy_levels", feature = "feynman"))]
     fn cpu_drawn_series_refuse_highlighted_rows() {
-        let config = crate::Config::default();
+        let config = crate::Config::new();
         for series in [
             crate::SeriesConfig::energy_levels("e", crate::defaults::energy_level_series()),
             crate::SeriesConfig::feynman("d", crate::defaults::feynman_series()),
@@ -1558,6 +1624,118 @@ mod error_tests {
             assert_eq!(error.field(), "highlight_rows");
             assert_eq!(error.kind(), &RuleKind::HighlightRowsNotDrawn);
         }
+    }
+
+    /// The dimmed look's opacity lies in `[0, 1]` and it draws precisely
+    /// (#1040).
+    #[test]
+    fn the_dimmed_look_checks_its_opacity_and_draw_style() {
+        use crate::config::{DataSelectionsConfig, RowsLook};
+        let with = |opacity: f32| {
+            let mut config = crate::Config::new();
+            config.picked_data =
+                Some(DataSelectionsConfig::new().with_rows_look(RowsLook::Dim { opacity }));
+            config
+        };
+        for opacity in [0.0, 0.5, 1.0] {
+            with(opacity)
+                .validate_chart()
+                .expect("an opacity in [0, 1]");
+        }
+        for opacity in [-0.1, 1.5, f32::NAN, f32::INFINITY] {
+            let error = with(opacity).validate_chart().expect_err("outside [0, 1]");
+            assert_eq!(error.field(), "picked_data");
+            assert_eq!(error.kind(), &RuleKind::RowsLookOpacity);
+        }
+        let mut sketch = with(0.3);
+        sketch.draw_style = crate::config::DrawStyle::Sketch(crate::config::SketchOptions::new());
+        let error = sketch.validate_chart().expect_err("a stylized draw");
+        assert_eq!(error.kind(), &RuleKind::RowsLookDrawStyle);
+        // The ring is every draw style's.
+        let mut ring = crate::Config::new();
+        ring.draw_style = crate::config::DrawStyle::Sketch(crate::config::SketchOptions::new());
+        ring.picked_data = Some(DataSelectionsConfig::new());
+        ring.validate_chart().expect("the ring look");
+    }
+
+    /// A draw order orders the markers of a series that draws markers only,
+    /// on a flat chart, drawn precisely (#1040).
+    #[test]
+    #[cfg(feature = "three_d")]
+    fn a_draw_order_needs_a_markers_only_series() {
+        use crate::data_config::{
+            DataLineStyleConfig, DataRenderType, DataScatterStyleConfig, XySeries,
+        };
+        let series = |xy: XySeries| {
+            crate::SeriesConfig::new("s", "x", "y", DataRenderType::Xy(xy))
+                .with_draw_order(Some("order".into()))
+        };
+        let config = crate::Config::new();
+        config
+            .validate_series(&[series(XySeries::scatter(DataScatterStyleConfig::default()))])
+            .expect("markers only");
+        for refused in [
+            XySeries::line(DataLineStyleConfig::default()),
+            XySeries::new(
+                Some(DataScatterStyleConfig::default()),
+                Some(DataLineStyleConfig::default()),
+            ),
+        ] {
+            let error = config
+                .validate_series(&[series(refused)])
+                .expect_err("a line keeps the row order");
+            assert_eq!(error.field(), "draw_order");
+            assert_eq!(error.kind(), &RuleKind::DrawOrderNotDrawn);
+        }
+        let mut sketch = crate::Config::new();
+        sketch.draw_style = crate::config::DrawStyle::Sketch(crate::config::SketchOptions::new());
+        let error = sketch
+            .validate_series(&[series(XySeries::scatter(DataScatterStyleConfig::default()))])
+            .expect_err("a stylized draw");
+        assert_eq!(error.kind(), &RuleKind::DrawOrderDrawStyle);
+        let mut view = crate::Config::new();
+        view.set_view_3d(Some(crate::view3d::View3d::new()));
+        let error = view
+            .validate_series(&[series(XySeries::scatter(DataScatterStyleConfig::default()))])
+            .expect_err("a 3D chart draws by depth");
+        assert_eq!(error.kind(), &RuleKind::DrawOrderNotDrawn);
+    }
+
+    /// Both fields are omitted from JSON when unset, so older documents
+    /// read and save unchanged, and round-trip when set (#1040).
+    #[test]
+    #[cfg(feature = "serde")]
+    fn the_look_and_the_order_round_trip_and_stay_out_of_json_unset() {
+        use crate::config::{DataSelectionsConfig, RowsLook};
+        use crate::data_config::{DataRenderType, DataScatterStyleConfig, XySeries};
+        let plain = DataSelectionsConfig::new();
+        let text = serde_json::to_string(&plain).unwrap();
+        assert!(!text.contains("rows_look"), "{text}");
+        let dim = DataSelectionsConfig::new().with_rows_look(RowsLook::Dim { opacity: 0.25 });
+        let text = serde_json::to_string(&dim).unwrap();
+        assert!(
+            text.contains(r#""rows_look":{"kind":"dim","opacity":0.25}"#),
+            "{text}"
+        );
+        assert_eq!(
+            serde_json::from_str::<DataSelectionsConfig>(&text).unwrap(),
+            dim
+        );
+        let series = crate::SeriesConfig::new(
+            "s",
+            "x",
+            "y",
+            DataRenderType::Xy(XySeries::scatter(DataScatterStyleConfig::default())),
+        );
+        let text = serde_json::to_string(&series).unwrap();
+        assert!(!text.contains("draw_order"), "{text}");
+        let ordered = series.with_draw_order(Some("order".into()));
+        let text = serde_json::to_string(&ordered).unwrap();
+        assert!(text.contains(r#""draw_order":"order""#), "{text}");
+        assert_eq!(
+            serde_json::from_str::<crate::SeriesConfig>(&text).unwrap(),
+            ordered
+        );
     }
 
     #[test]
