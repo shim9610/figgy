@@ -73,8 +73,10 @@ pub(crate) struct LabelAtlas {
     /// The font generation (`text_render::font_generation`) its cells were
     /// baked under: a font registered later starts a new generation.
     fonts: u64,
-    /// The label pipelines, created by the first frame that places labels.
-    pipelines: Option<super::create::LabelPipelines>,
+    /// The label pipelines, created by the first frame that places labels:
+    /// the plain set, then the value set (#1041), each kept, since the
+    /// renderer's map charts share this atlas and may differ.
+    pipelines: [Option<super::create::LabelPipelines>; 2],
 }
 
 impl std::fmt::Debug for LabelAtlas {
@@ -115,7 +117,7 @@ impl LabelAtlas {
             families: Vec::new(),
             generation: 0,
             fonts: crate::text_render::font_generation(),
-            pipelines: None,
+            pipelines: [None, None],
         })
     }
 
@@ -573,18 +575,18 @@ impl LabelAtlas {
         map: &super::MapPipelines,
         input: LabelInput<'_>,
     ) -> crate::Result<LabelDraw> {
-        let stale = self.pipelines.as_ref().is_none_or(|p| {
-            p.format != map.format || p.sample_count != map.sample_count || p.values != map.values
-        });
+        let slot = &mut self.pipelines[usize::from(map.values)];
+        let stale = slot
+            .as_ref()
+            .is_none_or(|p| p.format != map.format || p.sample_count != map.sample_count);
         if stale {
-            self.pipelines = Some(super::create::LabelPipelines::create(
+            *slot = Some(super::create::LabelPipelines::create(
                 &self.gpu.device(),
                 self.gpu.pipeline_cache(),
                 map,
             ));
         }
-        let pipelines = self
-            .pipelines
+        let pipelines = slot
             .clone()
             .ok_or(crate::FiggyError::internal("map label pipelines"))?;
         let pipelines = &pipelines;

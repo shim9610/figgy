@@ -378,9 +378,6 @@ pub(crate) struct LabelPipelines {
     /// count is that already.
     pub(crate) export: Option<wgpu::RenderPipeline>,
     pub(crate) pick: wgpu::RenderPipeline,
-    /// Whether the label marker maps values (#1041), as the map set it was
-    /// made beside.
-    pub(crate) values: bool,
 }
 
 impl LabelPipelines {
@@ -627,7 +624,6 @@ impl LabelPipelines {
             target,
             export,
             pick,
-            values: map.values,
         }
     }
 
