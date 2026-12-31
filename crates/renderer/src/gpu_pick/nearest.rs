@@ -1343,6 +1343,7 @@ mod tests {
             category_jitter: None,
             ternary_c: None,
             ternary_region: false,
+            draw_order: None,
             stem: None,
         }
     }

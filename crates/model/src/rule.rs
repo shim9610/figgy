@@ -788,7 +788,7 @@ rule_kinds! {
         RowsLookOpacity => "the dimmed selection look's opacity (picked_data.rows_look) is finite and in 0..=1",
         RowsLookDrawStyle => "the dimmed selection look (picked_data.rows_look) is drawn in the Precise style only",
         StreamedDrawOrder => "a draw order (draw_order) requires GPU-resident columns; streamed sources are not supported",
-        DrawOrderNotDrawn => "a draw order (draw_order) orders the markers of an xy or ternary series on a flat, polar, ternary or genomic chart: the series draws markers and the chart is not 3D or parallel",
+        DrawOrderNotDrawn => "a draw order (draw_order) orders the markers of an xy or ternary series that draws markers only (no line, error bars, stem or region), on a chart that is not 3D or parallel",
         DrawOrderDrawStyle => "a draw order (draw_order) is drawn in the Precise style only",
         TreeEmpty => "a tree column needs at least one node",
         TreeParentsOrder => "the tree parent source must write every parent once, in row order",
@@ -3977,7 +3977,7 @@ mod tests {
             ),
             (
                 RuleKind::DrawOrderNotDrawn,
-                "a draw order (draw_order) orders the markers of an xy or ternary series on a flat, polar, ternary or genomic chart: the series draws markers and the chart is not 3D or parallel",
+                "a draw order (draw_order) orders the markers of an xy or ternary series that draws markers only (no line, error bars, stem or region), on a chart that is not 3D or parallel",
             ),
             (
                 RuleKind::DrawOrderDrawStyle,

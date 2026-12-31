@@ -22,6 +22,10 @@ pub(crate) const FLAG_VECTOR: u32 = 64;
 /// the crossings of the cursor's ray with the polygons' edges, and the
 /// per-series reduction turns an odd count into a fill hit.
 pub(crate) const FLAG_REGION: u32 = 128;
+/// A draw order (#1040, `PICK_FLAG_ROW_ORDER`): scan position `k` tests row
+/// `order[k]` of the series' draw order row set, the row the draw paints
+/// at instance `k`, and an exact tie goes to the later position.
+pub(crate) const FLAG_ROW_ORDER: u32 = 256;
 
 /// `PICK_VECTOR_SCALE_PIXELS` in `PickQueryParams.vector.w`.
 pub(crate) const VECTOR_SCALE_PIXELS: u32 = 256;
@@ -312,6 +316,12 @@ pub(crate) struct GpuPickSeriesDescriptor<'a> {
     /// (`TernaryRegionStyle`): the cursor inside one picks the series as a
     /// fill hit. Needs `ternary_c`. Resident series only.
     pub(crate) ternary_region: bool,
+    /// The series' draw order (#1040, `SeriesConfig::draw_order`): the row
+    /// set whose rows the markers draw, in its order. The pick tests those
+    /// rows only, reports each as itself and gives an exact tie to the
+    /// later one. Markers only (no line, error bars, stems or region,
+    /// as validation requires). Resident series only.
+    pub(crate) draw_order: Option<ColumnId>,
 }
 
 /// The error bars of a marker series as the error-bar shader draws them
@@ -897,6 +907,9 @@ pub(crate) struct PickQueryParamsGpu {
     pub(crate) stem_dash: [[f32; 4]; 2],
     /// `(1 with stems, ERRORBAR_HAS_* direction, dash count, base paints 0/1)`.
     pub(crate) stem_info: [u32; 4],
+    /// A draw order (#1040, `PICK_FLAG_ROW_ORDER`): `(order lane base,
+    /// series row count, 0, 0)`; zero without one.
+    pub(crate) order: [u32; 4],
 }
 
 #[repr(C)]
@@ -912,7 +925,7 @@ pub(crate) struct PickCandidateGpu {
     pub(crate) _pad: u32,
 }
 
-const _: () = assert!(std::mem::size_of::<PickQueryParamsGpu>() == 816);
+const _: () = assert!(std::mem::size_of::<PickQueryParamsGpu>() == 832);
 const _: () = assert!(std::mem::size_of::<PickCandidateGpu>() == CANDIDATE_BYTES as usize);
 
 #[derive(Clone)]
@@ -993,10 +1006,24 @@ pub(super) struct PickSeriesGpu {
     /// `FLAG_REGION` in `flags`, the workgroup candidate buffer holds a
     /// region entry per group after the best candidates.
     pub(super) ternary: Option<PickTernaryGpu>,
+    /// [`GpuPickSeriesDescriptor::draw_order`], resolved.
+    pub(super) row_order: Option<PickRowOrderGpu>,
+}
+
+/// A slot's draw order (#1040): the order row set's member column (none
+/// for an empty set, which draws and picks nothing) and the series' own row
+/// count, past which an order row draws nothing (`PickQueryParams.order`).
+/// A new set rebuilds the slot: the plan's resource names the set
+/// (`PickSeriesResource::references_column`).
+#[derive(Clone)]
+pub(super) struct PickRowOrderGpu {
+    pub(super) rows: Option<PickTernaryGpu>,
+    pub(super) series_rows: u32,
 }
 
 /// A slot's ternary third component: the column with its handle and
 /// allocation epoch, and its lane base and length (`PickQueryParams.size_map.zw`).
+/// A draw order's member column too (`PickRowOrderGpu`).
 #[derive(Clone)]
 pub(super) struct PickTernaryGpu {
     pub(super) column: ColumnId,

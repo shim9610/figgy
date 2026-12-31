@@ -574,14 +574,25 @@ impl Config {
                     kind: crate::RuleKind::HighlightRowsNotDrawn,
                 });
             }
-            // A draw order orders an xy or ternary series' markers on a flat,
-            // polar, ternary or genomic chart, drawn precisely (#1040). A 3D
-            // chart decides what is in front by depth, and a stylized draw
-            // seeds its artwork by instance.
+            // A draw order orders the markers of an xy or ternary series that
+            // draws markers only, on a flat, polar, ternary or genomic chart,
+            // drawn precisely (#1040). A line, error bar, stem or region is
+            // drawn and picked in row order; a 3D chart decides what is in
+            // front by depth, and a stylized draw seeds its artwork by
+            // instance.
             if item.draw_order.is_some() {
                 let draws_markers = match &item.render_type {
-                    crate::DataRenderType::Xy(xy) => xy.scatter.is_some(),
-                    crate::DataRenderType::Ternary(ternary) => ternary.scatter.is_some(),
+                    crate::DataRenderType::Xy(xy) => {
+                        xy.scatter.is_some()
+                            && xy.line.is_none()
+                            && xy.errors.is_none()
+                            && xy.stem.is_none()
+                    }
+                    crate::DataRenderType::Ternary(ternary) => {
+                        ternary.scatter.is_some()
+                            && ternary.line.is_none()
+                            && ternary.region.is_none()
+                    }
                     _ => false,
                 };
                 let kind = if !draws_markers

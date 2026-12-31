@@ -20,7 +20,9 @@ fn pick_gate_x(
     let first = word_index * PICK_GATE_WORD_POINTS;
     var scatter_mask = 0u;
     var line_mask = 0u;
-    var x = pick_read_pair(pick_query_params.data.y, first);
+    // Under a draw order (#1040) each position reads its row's value; a line
+    // never has one, so only the scatter mask uses it.
+    var x = pick_read_pair(pick_query_params.data.y, pick_order_row(first));
     for (var bit = 0u; bit < PICK_GATE_WORD_POINTS; bit = bit + 1u) {
         let point_index = first + bit;
         if point_index >= point_count {
@@ -37,7 +39,7 @@ fn pick_gate_x(
         let has_next = point_index + 1u < point_count;
         let load_next = has_next && (line_enabled || bit + 1u < PICK_GATE_WORD_POINTS);
         if load_next {
-            let next_x = pick_read_pair(pick_query_params.data.y, point_index + 1u);
+            let next_x = pick_read_pair(pick_query_params.data.y, pick_order_row(point_index + 1u));
             if line_enabled
                 && point_index < pick_query_params.stream.z
                 && x_valid
@@ -85,7 +87,7 @@ fn pick_gate_y(
         if has_cached_y && cached_index == point_index {
             y = cached_y;
         } else {
-            y = pick_read_pair(pick_query_params.data.z, point_index);
+            y = pick_read_pair(pick_query_params.data.z, pick_order_row(point_index));
         }
         let y_valid = pick_pair_is_valid(y);
         var y_px = 0.0;
@@ -95,7 +97,7 @@ fn pick_gate_y(
         if (scatter_mask & bit_mask) != 0u {
             if !y_valid
                 || !pick_scatter_projected_may_hit(y_px, 1u)
-                || (pick_polar() && !pick_polar_scatter_may_hit(point_index, y))
+                || (pick_polar() && !pick_polar_scatter_may_hit(pick_order_row(point_index), y))
             {
                 scatter_mask = scatter_mask & ~bit_mask;
             }

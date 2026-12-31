@@ -244,6 +244,7 @@ fn scatter_descriptor(
         category_jitter: None,
         ternary_c: None,
         ternary_region: false,
+        draw_order: None,
         stem: None,
     }
 }
@@ -608,6 +609,7 @@ fn streamed_exact_matches_resident_at_seams_with_global_styles_and_ties() {
         category_jitter: None,
         ternary_c: None,
         ternary_region: false,
+        draw_order: None,
         stem: None,
     };
     for logarithmic in [false, true] {
@@ -874,6 +876,7 @@ fn streamed_gates_keep_boundary_segment_and_exclude_unowned_halo() {
             category_jitter: None,
             ternary_c: None,
             ternary_region: false,
+            draw_order: None,
             stem: None,
         };
         let query = test_query(cursor);
@@ -1303,6 +1306,7 @@ fn exact_gpu_scatter_style_mapping_matches_cpu_exhaustive_picker() {
                 category_jitter: None,
                 ternary_c: None,
                 ternary_region: false,
+                draw_order: None,
                 stem: None,
             },
         )
@@ -1418,6 +1422,7 @@ fn size_map_radius_parity_between_cpu_and_gpu_pickers() {
                 category_jitter: None,
                 ternary_c: None,
                 ternary_region: false,
+                draw_order: None,
                 stem: None,
             },
         )
@@ -1534,6 +1539,7 @@ fn display_scale_applies_once_to_pick_geometry_but_not_pick_distance() {
                 category_jitter: None,
                 ternary_c: None,
                 ternary_region: false,
+                draw_order: None,
                 stem: None,
             },
         )
@@ -1576,6 +1582,7 @@ fn display_scale_applies_once_to_pick_geometry_but_not_pick_distance() {
                 category_jitter: None,
                 ternary_c: None,
                 ternary_region: false,
+                draw_order: None,
                 stem: None,
             },
         )
@@ -1601,6 +1608,7 @@ fn display_scale_applies_once_to_pick_geometry_but_not_pick_distance() {
                 category_jitter: None,
                 ternary_c: None,
                 ternary_region: false,
+                draw_order: None,
                 stem: None,
             },
         )
@@ -1781,6 +1789,7 @@ fn exact_gpu_line_boundary_endpoint_matches_cpu_exhaustive_picker() {
                 category_jitter: None,
                 ternary_c: None,
                 ternary_region: false,
+                draw_order: None,
                 stem: None,
             },
         )
@@ -1862,6 +1871,7 @@ fn exact_gpu_line_gate_keeps_a_segment_whose_endpoints_are_both_outside() {
                 category_jitter: None,
                 ternary_c: None,
                 ternary_region: false,
+                draw_order: None,
                 stem: None,
             },
         )
@@ -1938,6 +1948,7 @@ fn two_dimensional_gate_dispatch_returns_the_original_index() {
                 category_jitter: None,
                 ternary_c: None,
                 ternary_region: false,
+                draw_order: None,
                 stem: None,
             },
         )
@@ -2041,6 +2052,7 @@ fn overlapping_tickets_resolve_after_registry_engine_and_pool_drop() {
                 category_jitter: None,
                 ternary_c: None,
                 ternary_region: false,
+                draw_order: None,
                 stem: None,
             },
         )
@@ -2168,6 +2180,7 @@ fn exact_gpu_log_inverted_and_nonfinite_semantics_match_cpu_picker() {
                 category_jitter: None,
                 ternary_c: None,
                 ternary_region: false,
+                draw_order: None,
                 stem: None,
             },
         )
@@ -2314,6 +2327,7 @@ fn exact_gpu_step_lines_match_cpu_picker_on_runs_risers_and_corners() {
                         category_jitter: None,
                         ternary_c: None,
                         ternary_region: false,
+                        draw_order: None,
                         stem: None,
                     },
                 )
@@ -2519,6 +2533,7 @@ fn exact_gpu_equal_distance_ties_match_cpu_series_and_primitive_order() {
                 category_jitter: None,
                 ternary_c: None,
                 ternary_region: false,
+                draw_order: None,
                 stem: None,
             },
         )
@@ -2568,6 +2583,7 @@ fn exact_gpu_equal_distance_ties_match_cpu_series_and_primitive_order() {
                 category_jitter: None,
                 ternary_c: None,
                 ternary_region: false,
+                draw_order: None,
                 stem: None,
             },
         )
@@ -2640,6 +2656,7 @@ fn exact_gpu_f64_residual_selects_point_index() {
                 category_jitter: None,
                 ternary_c: None,
                 ternary_region: false,
+                draw_order: None,
                 stem: None,
             },
         )
@@ -3277,6 +3294,7 @@ fn relocation_rebind_keeps_gate_storage_and_refreshes_all_column_bases() {
                 category_jitter: None,
                 ternary_c: None,
                 ternary_region: false,
+                draw_order: None,
                 stem: None,
             },
         )

@@ -133,6 +133,20 @@ pub(crate) fn check_marks_series(panel: &Config, series: &SeriesConfig) -> Resul
     if !matches!(panel.draw_style, DrawStyle::Precise) {
         return refuse("a draw style other than Precise");
     }
+    // A draw order paints the markers in a row set's order and a dimmed
+    // selection fades the series under its highlighted rows (#1040); the
+    // emit writes every series in row order at full opacity.
+    if series.draw_order.is_some() {
+        return refuse("a draw order (draw_order)");
+    }
+    if series.highlight_rows.is_some()
+        && panel
+            .picked_data
+            .as_ref()
+            .is_some_and(|picked| !picked.rows_look.is_ring())
+    {
+        return refuse("a dimmed selection (RowsLook::Dim)");
+    }
     if panel.polar().is_some() {
         return refuse("a polar chart");
     }

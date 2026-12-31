@@ -274,3 +274,155 @@ fn a_draw_order_draws_as_columns_copied_in_its_order() {
         }
     }
 }
+
+/// A pick of a series with a draw order tests the rows the order draws and
+/// gives a tie to the one drawn last (on top): a row the order leaves out,
+/// or one past the series, is never picked, and an empty order picks
+/// nothing. Rows 0 and 2 lie at the same place, row 1 elsewhere.
+#[test]
+fn a_draw_order_picks_the_rows_it_draws_the_last_on_top() {
+    let mut r = renderer();
+    upload(&mut r, "x", "y", vec![2.0, 8.0, 2.0], vec![3.0, 3.0, 3.0]);
+    let config = fitted(12);
+    let place = |x: f64, y: f64, scale: f32| {
+        let da = config.data_area().expect("data area");
+        let tx = (x - config.bottom_x.min) / (config.bottom_x.max - config.bottom_x.min);
+        let ty = (y - config.left_y.min) / (config.left_y.max - config.left_y.min);
+        (
+            ((f64::from(da.x) + tx * f64::from(da.width)) * f64::from(scale)) as f32,
+            ((f64::from(da.y + da.height) - ty * f64::from(da.height)) * f64::from(scale)) as f32,
+        )
+    };
+    let cases: [(Option<Vec<u32>>, Option<usize>, Option<usize>); 7] = [
+        // No order: the later row is on top.
+        (None, Some(2), Some(1)),
+        (Some(vec![0, 1, 2]), Some(2), Some(1)),
+        (Some(vec![2, 1, 0]), Some(0), Some(1)),
+        (Some(vec![2, 0, 0, 1]), Some(0), Some(1)),
+        (Some(vec![1]), None, Some(1)),
+        (Some(vec![0, 7]), Some(0), None),
+        (Some(Vec::new()), None, None),
+    ];
+    for (order, at_shared, at_alone) in cases {
+        let mut series = markers("a", "x", "y", RED);
+        if let Some(order) = order.as_ref() {
+            r.upsert_row_set("order", &RowSetSource { rows: order })
+                .unwrap();
+            series = series.with_draw_order(Some("order".into()));
+        }
+        for scale in [1.0, 2.0] {
+            let series = std::slice::from_ref(&series);
+            let hit = |r: &mut Renderer, at| {
+                harness::pick_at(r, &config, series, at, scale).map(|(id, row)| {
+                    assert_eq!(id, "a");
+                    row
+                })
+            };
+            assert_eq!(
+                hit(&mut r, place(2.0, 3.0, scale)),
+                at_shared,
+                "{order:?} at the shared place, {scale}x"
+            );
+            assert_eq!(
+                hit(&mut r, place(8.0, 3.0, scale)),
+                at_alone,
+                "{order:?} at row 1, {scale}x"
+            );
+        }
+    }
+}
+
+/// The same past the direct scan, where the per-axis gates run first: each
+/// position's gates read its row. 100 000 rows over 70 places, so every
+/// place holds many rows.
+#[test]
+fn a_draw_order_picks_through_the_gates() {
+    let mut r = renderer();
+    let n = 100_000u32;
+    let place_of = |i: u32| (f64::from(i % 10), f64::from(i / 10 % 7));
+    upload(
+        &mut r,
+        "x",
+        "y",
+        (0..n).map(|i| place_of(i).0).collect(),
+        (0..n).map(|i| place_of(i).1).collect(),
+    );
+    let config = fitted(12);
+    let da = config.data_area().expect("data area");
+    let at = |(x, y): (f64, f64)| {
+        let tx = (x - config.bottom_x.min) / (config.bottom_x.max - config.bottom_x.min);
+        let ty = (y - config.left_y.min) / (config.left_y.max - config.left_y.min);
+        (
+            (f64::from(da.x) + tx * f64::from(da.width)) as f32,
+            (f64::from(da.y + da.height) - ty * f64::from(da.height)) as f32,
+        )
+    };
+    let shared = at(place_of(0));
+    let last_at_shared = (0..n)
+        .filter(|&i| place_of(i) == place_of(0))
+        .max()
+        .unwrap();
+    let plain = markers("a", "x", "y", RED);
+    assert_eq!(
+        harness::pick_at(&mut r, &config, std::slice::from_ref(&plain), shared, 1.0),
+        Some(("a".into(), last_at_shared as usize))
+    );
+    let ordered = plain.clone().with_draw_order(Some("order".into()));
+    let series = std::slice::from_ref(&ordered);
+    // Reversed: row 0 is drawn last of its place.
+    let reversed: Vec<u32> = (0..n).rev().collect();
+    r.upsert_row_set("order", &RowSetSource { rows: &reversed })
+        .unwrap();
+    assert_eq!(
+        harness::pick_at(&mut r, &config, series, shared, 1.0),
+        Some(("a".into(), 0))
+    );
+    // Every row but those at row 0's place: nothing there picks.
+    let elsewhere: Vec<u32> = (0..n).filter(|&i| place_of(i) != place_of(0)).collect();
+    r.upsert_row_set("order", &RowSetSource { rows: &elsewhere })
+        .unwrap();
+    assert_eq!(harness::pick_at(&mut r, &config, series, shared, 1.0), None);
+    let other = at(place_of(1));
+    let last_at_other = *elsewhere
+        .iter()
+        .filter(|&&i| place_of(i) == place_of(1))
+        .max()
+        .unwrap();
+    assert_eq!(
+        harness::pick_at(&mut r, &config, series, other, 1.0),
+        Some(("a".into(), last_at_other as usize))
+    );
+}
+
+/// A vector export with data marks refuses a series it cannot write as
+/// drawn: one with a draw order, and one a dimmed selection fades. The
+/// default image export draws both (the tests above).
+#[test]
+fn vector_marks_refuse_a_draw_order_and_a_dimmed_selection() {
+    use test_gpu::BlockOn;
+    let mut r = renderer();
+    upload(&mut r, "x", "y", vec![1.0, 2.0], vec![1.0, 2.0]);
+    r.upsert_row_set(
+        "rows",
+        &RowSetSource {
+            rows: &vec![1u32, 0],
+        },
+    )
+    .unwrap();
+    let ordered = markers("a", "x", "y", RED).with_draw_order(Some("rows".into()));
+    let dimmed_series = markers("a", "x", "y", RED).with_highlight_rows(Some("rows".into()));
+    for (config, series) in [(fitted(12), ordered), (dimmed(0.3), dimmed_series)] {
+        let chart = renderer::Chart::new(config);
+        let refused = r
+            .export_svg(
+                renderer::ExportSource::chart(&chart, std::slice::from_ref(&series)),
+                renderer::ExportOptions::document(1.0)
+                    .with_vector_data(renderer::VectorData::Marks),
+            )
+            .block_on();
+        assert!(
+            matches!(&refused, Err(renderer::FiggyError::VectorDataUnsupported { series_id, .. }) if series_id == "a"),
+            "{refused:?}"
+        );
+    }
+}
