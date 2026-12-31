@@ -13,6 +13,11 @@ fn vs_violin(@builtin(vertex_index) vi: u32, @builtin(instance_index) inst: u32)
     if (!seg0.valid) {
         return violin_vs_empty();
     }
+    // A lit highlight (#1040) keeps the segments of the groups its row set
+    // holds, as the highlight's outline does.
+    if (selection_rows_on() && !selection_rows_hold(seg0.group)) {
+        return violin_vs_empty();
+    }
     let resolved = violin_style(at.x, seg0.group);
     let seg = violin_segment(at.x, at.y, resolved);
     if (!seg.valid) {
@@ -35,7 +40,7 @@ fn fs_violin(in: ViolinVsOut) -> @location(0) vec4<f32> {
     }
     let fill = body * max(cover.x - cover.y, 0.0);
     let ring = in.outline_color + body * (1.0 - in.outline_color.a);
-    return fill + ring * cover.y;
+    return faded(fill + ring * cover.y);
 }
 
 @vertex
@@ -106,7 +111,7 @@ fn fs_box_points(in: BoxPointVsOut) -> @location(0) vec4<f32> {
     if (alpha <= 0.0) {
         discard;
     }
-    return in.fill * alpha;
+    return faded(in.fill * alpha);
 }
 
 @vertex

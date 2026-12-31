@@ -175,6 +175,11 @@ pub(in crate::renderer) struct SeriesTransform {
     pub(in crate::renderer) base: PieceTransform,
     /// `Some` exactly where the panel's `piece_transforms` entry is.
     pub(in crate::renderer) pieces: [Option<PieceTransform>; super::composite::MAX_DATA_PIECES],
+    /// The same transforms without the fade, for a series both moved and
+    /// dimmed (#1040): its highlighted rows draw again through them at full
+    /// opacity. `None` otherwise: a dimmed series that is not moved draws
+    /// them at the panel's own transforms.
+    pub(in crate::renderer) lit: Option<Box<SeriesTransform>>,
 }
 
 impl PieceTransform {
@@ -198,6 +203,21 @@ impl PreparedSeries {
         let panel = panel?;
         match &self.shift {
             Some(shift) => shift.pieces.get(k)?.as_ref().map(PieceTransform::binding),
+            None => Some(panel),
+        }
+    }
+
+    /// The group 0 this series' lit highlight (#1040) draws piece `k`
+    /// with: its unfaded moved transform when it is moved, else the
+    /// panel's.
+    pub(in crate::renderer) fn lit_piece_binding<'a>(
+        &'a self,
+        k: usize,
+        panel: Option<PieceBinding<'a>>,
+    ) -> Option<PieceBinding<'a>> {
+        let panel = panel?;
+        match self.shift.as_ref().and_then(|shift| shift.lit.as_ref()) {
+            Some(lit) => lit.pieces.get(k)?.as_ref().map(PieceTransform::binding),
             None => Some(panel),
         }
     }
@@ -245,7 +265,10 @@ impl PreparedItem {
                 self.series
                     .iter()
                     .map(|series| {
-                        series.layers_with(series.piece_binding(k, Some(transform.binding())))
+                        series.layers_with(
+                            series.piece_binding(k, Some(transform.binding())),
+                            series.lit_piece_binding(k, Some(transform.binding())),
+                        )
                     })
                     .collect(),
             )
@@ -484,7 +507,7 @@ impl PreparedSeries {
     }
 
     pub(in crate::renderer) fn layers(&self) -> data_render::SeriesLayers<'_> {
-        self.layers_with(None)
+        self.layers_with(None, None)
     }
 
     /// [`Self::layers`] with `transform` in place of every 2D layer's own
@@ -494,6 +517,7 @@ impl PreparedSeries {
     pub(in crate::renderer) fn layers_with<'a>(
         &'a self,
         piece: Option<PieceBinding<'a>>,
+        lit_piece: Option<PieceBinding<'a>>,
     ) -> data_render::SeriesLayers<'a> {
         let transform = piece.map(|piece| piece.plain);
         data_render::SeriesLayers {
@@ -553,15 +577,18 @@ impl PreparedSeries {
                 edges: layer.edges,
                 values: layer.values,
             }),
-            violin: self.violin.as_ref().map(|layer| layer.layer_with(piece)),
+            violin: self
+                .violin
+                .as_ref()
+                .map(|layer| layer.layer_with(piece, lit_piece)),
             category_bars: self
                 .category_bars
                 .as_ref()
-                .map(|layer| layer.layer_with(piece)),
+                .map(|layer| layer.layer_with(piece, lit_piece)),
             box_points: self
                 .box_points
                 .as_ref()
-                .map(|layer| layer.layer_with(piece)),
+                .map(|layer| layer.layer_with(piece, lit_piece)),
             vector: self
                 .vector
                 .as_ref()

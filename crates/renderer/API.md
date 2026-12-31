@@ -593,7 +593,7 @@ only (a streamed id is refused), and refused by a build without its feature:
 | `upsert_tree(id, &TreeSource { parent })` | One row per node in pre-order, its parent's row or `TREE_ROOT` | Tree series (`hierarchy`) |
 | `upsert_fish(id, &FishSource { rows, times })` | One row per clone: its parent and its fraction at each time | Fish series (`hierarchy`) |
 | `upsert_flow(id, &FlowSource { from, to, weight })` | One link per row | Sankey and chord ribbons (`ribbon`) |
-| `upsert_row_set(id, &RowSetSource { rows })` / `remove_row_set(id)` | Row indices of a series, any order | `SeriesConfig::highlight_rows` |
+| `upsert_row_set(id, &RowSetSource { rows })` / `remove_row_set(id)` | Row indices of a series, any order | `SeriesConfig::highlight_rows`, `SeriesConfig::draw_order` |
 
 Each call reads its sources once, in row order, and keeps on the CPU only
 what its rustdoc names (a tree's and a flow's layout record live in the

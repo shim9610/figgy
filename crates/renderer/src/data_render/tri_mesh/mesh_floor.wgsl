@@ -103,7 +103,7 @@ fn fs_tri_floor(in: MeshOut) -> @location(0) vec4<f32> {
     if (!mesh_floor_visible(in.floor_t)) {
         discard;
     }
-    return mesh_contour_paint(in).color;
+    return faded(mesh_contour_paint(in).color);
 }
 
 /// The floor contours' ID pick: the series (`view3d.flags.w`, its pick slot

@@ -23,6 +23,16 @@ pub(crate) const DATA_SELECTION_KIND_TRIANGLE_ROWS: u32 = 8;
 /// base in the pool. One instance per row.
 pub(crate) const DATA_SELECTION_KIND_POLYGON_ROWS: u32 = 9;
 
+/// A dimmed heat map's highlighted cells (#1040): the cells of
+/// [`DATA_SELECTION_KIND_CELL_ROWS`] painted as the body paints them;
+/// `color_premul` is the body's missing colour, `metrics[0]` unbounded.
+pub(crate) const DATA_SELECTION_KIND_CELL_ROWS_LIT: u32 = 10;
+
+/// A dimmed mesh's highlighted triangles (#1040): the triangles of
+/// [`DATA_SELECTION_KIND_TRIANGLE_ROWS`] filled as the body fills them;
+/// `color_premul` is the body's missing colour.
+pub(crate) const DATA_SELECTION_KIND_TRIANGLE_ROWS_LIT: u32 = 11;
+
 /// Small typed-selection uniform of the field overlay entries (a selected
 /// cell or contour level). A selected histogram bin uses its bar `Style`
 /// instead (`bar_columnar.wgsl`).

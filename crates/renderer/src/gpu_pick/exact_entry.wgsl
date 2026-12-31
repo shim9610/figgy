@@ -66,7 +66,13 @@ fn pick_exact_candidates(
             if ((masks.x | masks.y) & bit_mask) == 0u {
                 continue;
             }
-            let point_index = first + bit;
+            // Under a draw order (#1040) the position's row, which every
+            // test below reads; a line never has one.
+            let k = first + bit;
+            let point_index = pick_order_row(k);
+            if !pick_order_row_drawn(point_index) {
+                continue;
+            }
             var x = vec2<f32>(0.0);
             var y = vec2<f32>(0.0);
             if has_cached_point && cached_index == point_index {
@@ -77,7 +83,7 @@ fn pick_exact_candidates(
                 y = pick_read_pair(pick_query_params.data.z, point_index);
             }
             if (masks.x & bit_mask) != 0u {
-                let candidate = pick_scatter_candidate(point_index, x, y);
+                let candidate = pick_order_tie(pick_scatter_candidate(point_index, x, y), k);
                 if pick_candidate_is_better(candidate, local_best) {
                     local_best = candidate;
                 }

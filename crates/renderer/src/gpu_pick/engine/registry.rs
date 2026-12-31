@@ -161,6 +161,14 @@ impl GpuPickEngine {
             Some(c) => Some(relocated(&c.column, c.handle, c.epoch)?),
             None => None,
         };
+        let order_handle = match series
+            .row_order
+            .as_ref()
+            .and_then(|order| order.rows.as_ref())
+        {
+            Some(rows) => Some(relocated(&rows.column, rows.handle, rows.epoch)?),
+            None => None,
+        };
 
         let storage_unchanged = pool.layout_generation() == series.pool_layout_generation
             && same_storage(x_handle, series.x_handle)
@@ -187,7 +195,15 @@ impl GpuPickEngine {
                 .area
                 .as_ref()
                 .is_none_or(|fill| same_optional_storage(area_handle, fill.handle))
-            && same_optional_storage(ternary_handle, series.ternary.as_ref().map(|c| c.handle));
+            && same_optional_storage(ternary_handle, series.ternary.as_ref().map(|c| c.handle))
+            && same_optional_storage(
+                order_handle,
+                series
+                    .row_order
+                    .as_ref()
+                    .and_then(|order| order.rows.as_ref())
+                    .map(|rows| rows.handle),
+            );
         if storage_unchanged {
             return Ok(series.clone());
         }
@@ -243,6 +259,16 @@ impl GpuPickEngine {
             c.base = lane_base(handle, next_series_id)?;
             c.len = u32::try_from(handle.len_values).unwrap_or(u32::MAX);
             c.handle = handle;
+        }
+        if let Some(rows) = rebound
+            .row_order
+            .as_mut()
+            .and_then(|order| order.rows.as_mut())
+            && let Some(handle) = order_handle
+        {
+            rows.base = lane_base(handle, next_series_id)?;
+            rows.len = u32::try_from(handle.len_values).unwrap_or(u32::MAX);
+            rows.handle = handle;
         }
         rebound.query_data_bg = query_data_bg;
         Ok(rebound)
@@ -571,6 +597,12 @@ impl GpuPickEngine {
             series
                 .ternary
                 .iter()
+                .chain(
+                    series
+                        .row_order
+                        .iter()
+                        .filter_map(|order| order.rows.as_ref()),
+                )
                 .map(|c| (Some(&c.column), Some(c.handle), Some(c.epoch))),
         )
         .filter_map(|(id, expected, epoch)| Some((id?, expected?, epoch?)))

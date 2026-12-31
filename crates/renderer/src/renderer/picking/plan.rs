@@ -472,6 +472,9 @@ impl PickChartPlan {
                     // their third component too.
                     ternary_c: series.render_type.ternary_c_column().map(ColumnId::from),
                     ternary_region,
+                    // The markers' draw order (#1040): the pick tests the
+                    // rows the draw paints, in its order.
+                    draw_order: series.draw_order.clone(),
                     molecule_bonds: false,
                 },
             });
@@ -560,6 +563,7 @@ fn molecule_pick_descriptor(
             category_jitter: None,
             ternary_c: None,
             ternary_region: false,
+            draw_order: None,
             molecule_bonds: bonds,
         },
     }

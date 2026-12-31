@@ -644,7 +644,16 @@ fn create_vector_pipeline_entry(
         label,
         layout: &layout,
         shader,
-        entries: (vs_entry, "fs_main"),
+        // The picked and highlighted edges draw at full opacity over a
+        // dimmed series' edges (#1040): `fs_edge_lit` never fades.
+        entries: (
+            vs_entry,
+            if vs_entry == "vs_edge_selected" {
+                "fs_edge_lit"
+            } else {
+                "fs_main"
+            },
+        ),
         buffers: &[],
         topology: wgpu::PrimitiveTopology::TriangleList,
         depth_stencil: None,

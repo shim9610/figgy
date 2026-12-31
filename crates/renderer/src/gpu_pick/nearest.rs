@@ -1295,6 +1295,7 @@ mod tests {
             break_info: crate::data_render::NO_BREAK_INFO,
             scale_prob: crate::data_render::NO_PROBABILITY,
             marker_window: crate::data_render::NO_MARKER_WINDOW,
+            fade: crate::data_render::NO_FADE,
         }
     }
 
@@ -1342,6 +1343,7 @@ mod tests {
             category_jitter: None,
             ternary_c: None,
             ternary_region: false,
+            draw_order: None,
             stem: None,
         }
     }

@@ -4,6 +4,7 @@
 mod bars;
 mod fields;
 mod rings;
+pub(in crate::renderer) use rings::row_set_params;
 
 use super::*;
 #[cfg(feature = "bar")]
@@ -29,6 +30,26 @@ pub(crate) fn selection_look(
             look
         }
     }
+}
+
+/// The opacity a series' bodies are drawn at under the dimmed selection
+/// look (#1040, `RowsLook::Dim`): `Some` when the chart's selection look
+/// dims and is shown, and the series highlights a row set
+/// (`SeriesConfig::highlight_rows`) that holds at least one row. An empty,
+/// missing or other-kind set dims nothing (a missing one fails where the
+/// highlight layer reads it).
+pub(in crate::renderer) fn series_dim_opacity(
+    pool: &ColumnPool,
+    chart_config: &Config,
+    cfg: &SeriesConfig,
+) -> Option<f32> {
+    let look = chart_config.picked_data.as_ref()?;
+    let opacity = look.rows_look.dim_opacity()?;
+    if !look.visible {
+        return None;
+    }
+    let rows = pool.row_set(cfg.highlight_rows.as_deref()?)?.rows()?;
+    (rows.len_values > 0).then_some(opacity)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -358,9 +379,17 @@ impl PrepareContext<'_> {
         let Some((base, count, visual)) = self.highlighted_row_lanes(s, lookup)? else {
             return Ok(());
         };
-        let look = crate::DataSelectionsConfig::new()
+        let mut look = crate::DataSelectionsConfig::new()
             .with_highlight_color(visual.color)
             .with_outline_width_px(visual.width_px);
+        // A dimmed heat map or mesh (#1040) paints its highlighted cells or
+        // triangles as its body does, over its faded body; a grid vector's
+        // cells keep their outline, its arrows being its body.
+        if !matches!(s.rt, DataRenderType::Vector(_))
+            && let Some(opacity) = series_dim_opacity(self.pool, s.chart_config, s.cfg)
+        {
+            look = look.with_rows_look(crate::config::RowsLook::Dim { opacity });
+        }
         if mesh {
             return self.mesh_triangle_selection(
                 s,
@@ -416,6 +445,16 @@ impl PrepareContext<'_> {
         let look = crate::DataSelectionsConfig::new()
             .with_highlight_color(visual.color)
             .with_outline_width_px(visual.width_px);
+        // A dimmed series (#1040) draws its highlighted rows again over its
+        // faded body, in their own style (`category_lit`; a histogram's
+        // through its highlight entry, lit): no outline.
+        if let Some(opacity) = series_dim_opacity(self.pool, s.chart_config, s.cfg) {
+            if primitives.bar {
+                let look = look.with_rows_look(crate::config::RowsLook::Dim { opacity });
+                self.histogram_highlight_layer(s, &look, base, count, selected_bars)?;
+            }
+            return Ok(());
+        }
         if primitives.box_plot {
             self.box_selection(s, &look, rows, &None, selected_bars)?;
         }

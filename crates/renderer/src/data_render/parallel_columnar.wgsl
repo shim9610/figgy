@@ -209,8 +209,7 @@ fn vs_parallel_selected(@builtin(vertex_index) vid: u32, @builtin(instance_index
     return parallel_out(stroke, style.color_premul);
 }
 
-@fragment
-fn fs_parallel(in: ParallelVsOut) -> @location(0) vec4<f32> {
+fn parallel_stroke_color(in: ParallelVsOut) -> vec4<f32> {
     if (!polar_fragment_visible(in.polar_px, in.polar_limits, in.polar_sector)) {
         discard;
     }
@@ -223,7 +222,19 @@ fn fs_parallel(in: ParallelVsOut) -> @location(0) vec4<f32> {
     stroke.polar_px = in.polar_px;
     stroke.polar_limits = in.polar_limits;
     stroke.polar_sector = in.polar_sector;
-    return line_fragment_color(stroke, in.color_premul);
+    return (line_fragment_color(stroke, in.color_premul));
+}
+
+@fragment
+fn fs_parallel(in: ParallelVsOut) -> @location(0) vec4<f32> {
+    return faded(parallel_stroke_color(in));
+}
+
+/// `fs_parallel` at full opacity, for the picked and highlighted rows,
+/// which a dimmed series (#1040) draws over its faded rows.
+@fragment
+fn fs_parallel_lit(in: ParallelVsOut) -> @location(0) vec4<f32> {
+    return parallel_stroke_color(in);
 }
 
 // ───── Typed data pick (compute entry) ─────

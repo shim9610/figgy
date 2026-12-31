@@ -617,6 +617,14 @@ impl GpuPickEngine {
         if slot.view3d.is_some() || slot.bonds.is_some() {
             return Err(unsupported("a 3D series is not region-selectable"));
         }
+        // The selection's mask is one bit per row, written a word at a
+        // time; a draw order (#1040) paints its rows in another order and
+        // may leave rows out.
+        if self.registry.slots[index].gpu.row_order.is_some() {
+            return Err(unsupported(
+                "a series drawn in a draw order (draw_order) is not region-selectable",
+            ));
+        }
         #[cfg(not(feature = "genomic"))]
         if slot.genomic.is_some() {
             return Err(unsupported(

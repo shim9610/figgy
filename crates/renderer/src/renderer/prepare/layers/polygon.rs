@@ -213,6 +213,7 @@ impl PrepareContext<'_> {
     pub(super) fn polygon_layers<'a>(
         &'a self,
         view: &'a ChartView,
+        group0: &'a wgpu::BindGroup,
         chart_config: &Config,
         series: &Series<'a>,
         pipelines: &'a TargetPipelines,
@@ -393,7 +394,7 @@ impl PrepareContext<'_> {
         Ok(data_render::SeriesLayers {
             polygon: Some(data_render::polygon::ColumnPolygonLayer {
                 pipeline: pipeline(fill)?,
-                transform_bg: &view.transform_bg,
+                transform_bg: group0,
                 polygon_bg,
                 charge: std::borrow::Cow::Owned(charge),
                 polygons,

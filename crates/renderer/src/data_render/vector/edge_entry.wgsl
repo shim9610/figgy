@@ -215,8 +215,7 @@ fn vs_edge_selected(@builtin(vertex_index) vertex_index: u32, @builtin(instance_
     return out;
 }
 
-@fragment
-fn fs_main(in: EdgeVsOut) -> @location(0) vec4<f32> {
+fn edge_fragment_color(in: EdgeVsOut) -> vec4<f32> {
     var piece: EdgePiece;
     piece.tail = in.tail;
     piece.tip = in.tip;
@@ -230,7 +229,19 @@ fn fs_main(in: EdgeVsOut) -> @location(0) vec4<f32> {
     if (coverage <= 0.0) {
         discard;
     }
-    return in.color * coverage;
+    return (in.color * coverage);
+}
+
+@fragment
+fn fs_main(in: EdgeVsOut) -> @location(0) vec4<f32> {
+    return faded(edge_fragment_color(in));
+}
+
+/// `fs_main` at full opacity, for the picked and highlighted edges, which
+/// a dimmed series (#1040) draws over its faded edges.
+@fragment
+fn fs_edge_lit(in: EdgeVsOut) -> @location(0) vec4<f32> {
+    return edge_fragment_color(in);
 }
 
 // ───── Edge pick (compute entries, typed data pick) ─────

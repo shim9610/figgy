@@ -90,7 +90,7 @@ impl GpuPickEngine {
     pub(in crate::gpu_pick) fn prepare_series_buffer(
         &self,
         buffer: &wgpu::Buffer,
-        descriptor: GpuPickSeriesDescriptor<'_>,
+        mut descriptor: GpuPickSeriesDescriptor<'_>,
         columns: GpuStreamPickColumns,
         resident: Option<&ColumnPool>,
     ) -> Result<PickSeriesSlot, GpuPickError> {
@@ -132,6 +132,19 @@ impl GpuPickEngine {
             series_id: descriptor.series_id.clone(),
             count: paired_len,
         })?;
+        // A draw order (#1040): the scan runs over the order's positions,
+        // each testing its row. An empty order scans one position and
+        // tests nothing (its row count is zero).
+        let row_order = Self::prepare_row_order(
+            descriptor.draw_order.take(),
+            resident,
+            buffer,
+            point_count,
+            &descriptor.series_id,
+        )?;
+        let point_count = row_order.as_ref().map_or(point_count, |order| {
+            order.rows.as_ref().map_or(1, |rows| rows.len.max(1))
+        });
 
         let mut flags = 0u32;
         let mut base_radius_px = 0.0;
@@ -243,6 +256,9 @@ impl GpuPickEngine {
         let region = descriptor.ternary_region && ternary.is_some();
         if region {
             flags |= FLAG_REGION;
+        }
+        if row_order.is_some() {
+            flags |= FLAG_ROW_ORDER;
         }
         if flags & (FLAG_SCATTER | FLAG_LINE | FLAG_REGION) == 0 {
             return Err(GpuPickError::NoPickPrimitive(descriptor.series_id));
@@ -406,8 +422,49 @@ impl GpuPickEngine {
                     .category_jitter
                     .filter(|_| descriptor.scatter.is_some()),
                 ternary,
+                row_order,
             },
         })
+    }
+
+    /// [`Self::prepare_series_buffer`]'s draw order (#1040): the order row
+    /// set's member column, read in place. Resident series only.
+    fn prepare_row_order(
+        set: Option<ColumnId>,
+        resident: Option<&ColumnPool>,
+        buffer: &wgpu::Buffer,
+        series_rows: u32,
+        series_id: &str,
+    ) -> Result<Option<PickRowOrderGpu>, GpuPickError> {
+        let Some(set) = set else {
+            return Ok(None);
+        };
+        let pool = resident.ok_or_else(|| GpuPickError::ColumnNotResident(set.clone()))?;
+        let row_set = pool
+            .row_set(&set)
+            .ok_or_else(|| GpuPickError::MissingColumn(set.clone()))?;
+        let rows = match row_set.slot().rows.clone() {
+            Some(member) => {
+                let handle = pool
+                    .handle_for(&member)
+                    .ok_or_else(|| GpuPickError::MissingColumn(member.clone()))?;
+                validate_stream_handle(buffer, handle)?;
+                Some(PickTernaryGpu {
+                    base: lane_base(handle, series_id)?,
+                    len: u32::try_from(handle.len_values).map_err(|_| {
+                        GpuPickError::TooManyValues {
+                            series_id: series_id.to_owned(),
+                            count: handle.len_values,
+                        }
+                    })?,
+                    epoch: pool.allocation_epoch(&member).unwrap_or(0),
+                    column: member,
+                    handle,
+                })
+            }
+            None => None,
+        };
+        Ok(Some(PickRowOrderGpu { rows, series_rows }))
     }
 
     /// [`Self::prepare_series_buffer`]'s point vector arrows.

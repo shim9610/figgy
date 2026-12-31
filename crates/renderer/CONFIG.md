@@ -879,6 +879,27 @@ A point's ring follows the picked scatter marker radius, including per-point
 style mapping; for a line-only pick it is drawn `point_radius_extra_px` around
 the snapped vertex.
 
+`rows_look` (#1040) sets how a series draws the rows its
+`highlight_rows` row set names. `{"kind": "ring"}`, the default and omitted
+from JSON, rings them as a picked datum is ringed; a large selection of dense
+points then fills in as one shape. `{"kind": "dim", "opacity": 0.2}` draws
+the whole series at `opacity` (in `[0, 1]`, `RuleKind::RowsLookOpacity`
+otherwise) and the highlighted rows again over it at full opacity, in their
+own colour, size and shape (mapped ones included) and with no ring. A
+series whose row set is empty fades nothing; a clicked datum keeps its ring.
+Nothing is copied: the fade is a uniform and the rows are read from the row
+set in place. Precise draw style only (`RuleKind::RowsLookDrawStyle`).
+Markers, category bars and letter bars, boxes, violins, range bars (also
+genomic and polar) and range links, ribbons, tile matrix entries, bar error
+bars, histogram bins and heat map cells and mesh triangles draw their rows
+again in their own style; a tile matrix's background cells and a mesh's
+contour lines stay as they are (faded for contours). Polygons, trees,
+parallel rows, edges, surfaces, molecules, cartoons, grid vectors, a
+line's vertices and a value label keep their usual highlight over the
+faded series. The SVG and PDF exports with `VectorData::Marks` refuse a
+dimmed series (`FiggyError::VectorDataUnsupported`); the default image
+export draws it.
+
 A document written before 0.19 may carry `picked_points`, the former
 point-only selection (`visible`, `refs` of `series_id` / `source_id` /
 `point_index`, `ring_color`, `ring_width_px`, `radius_extra_px`). It is read
@@ -1063,7 +1084,7 @@ Series are declared via `data_config::SeriesConfig`. Its `render_type` decides w
 
 | Type | Fields | Role |
 |---|---|---|
-| `SeriesConfig` | `series_id, source_id?, label, x_column: ColumnId, y_column: ColumnId, z_column?, x_segment_column?, y_segment_column?, highlight_rows?, pixel_offset, render_type` | Full series declaration. `z_column` is the height read on `right_y` on a 3D chart ([`View3d`](#view3d-configview_3d)), kept and unused on a flat chart. `source_id` is optional host provenance for picking; `x_column / y_column` are renderer-registered ids, resident in the pool or backed by a replayable nonresident source. In the web editing flow, `legend.content` is the live label authority; ordinary series edits update recognized legend symbols only and preserve user text. `SeriesConfig.label` becomes authoritative only for an explicit `resetLegendFromSeriesLabels()` rebuild. `x_segment_column` / `y_segment_column` name the segment of each row on a [genomic axis](#axisoptions-top_x--bottom_x--left_y--right_y) (#645); `highlight_rows` names a row set (`Renderer::upsert_row_set`) drawn as the picked selection draws (#651); `pixel_offset` draws an xy series that many logical pixels beside its data, `[x right, y down]` (#903). Each is omitted from JSON while unset |
+| `SeriesConfig` | `series_id, source_id?, label, x_column: ColumnId, y_column: ColumnId, z_column?, x_segment_column?, y_segment_column?, highlight_rows?, draw_order?, pixel_offset, render_type` | Full series declaration. `z_column` is the height read on `right_y` on a 3D chart ([`View3d`](#view3d-configview_3d)), kept and unused on a flat chart. `source_id` is optional host provenance for picking; `x_column / y_column` are renderer-registered ids, resident in the pool or backed by a replayable nonresident source. In the web editing flow, `legend.content` is the live label authority; ordinary series edits update recognized legend symbols only and preserve user text. `SeriesConfig.label` becomes authoritative only for an explicit `resetLegendFromSeriesLabels()` rebuild. `x_segment_column` / `y_segment_column` name the segment of each row on a [genomic axis](#axisoptions-top_x--bottom_x--left_y--right_y) (#645); `highlight_rows` names a row set (`Renderer::upsert_row_set`) drawn as the picked selection draws (#651); `draw_order` names a row set whose rows the markers draw in its order, later rows on top, with no sorted copy of the columns (#1040: a row listed twice draws twice, one not listed draws nothing and is never picked, an exact pick tie goes to the row drawn later; markers-only xy or ternary series in the Precise style, not on a 3D or parallel chart; a region selection and a vector export with data marks refuse it); `pixel_offset` draws an xy series that many logical pixels beside its data, `[x right, y down]` (#903). Each is omitted from JSON while unset |
 | `DataRenderType` | enum, 26 variants | What the series draws; each variant carries exactly the sub-styles it uses. Markers, a line, error bars and stems are one variant, `Xy(XySeries { scatter, line, errors, stem })` with `ErrorBars { x, y, style }`; a fill, contours and a surface look over a matrix are `Field(FieldSeries { matrix, fill, contour, surface })`. JSON writes one key per combination, listed below |
 | `ErrorRef` | `Symmetric { column }` or `Asymmetric { lower, upper }` | Errorbar column reference. Symmetric = ±σ, Asymmetric = lower/upper split |
 | `DataLineStyleConfig` | `line_style, line_color, line_width, fill?, fill_color?, fill_pattern?, interpolation` | Line appearance. `fill` adds an area under the line (`ToBaseline(y)`) or between this line and another series (`ToSeries(series_id)`); `fill_color` defaults to `line_color` at a quarter of its alpha; `fill_pattern` draws a `FillPattern` over the fill (#901, omitted while unset); `interpolation` is `Linear` (default), `StepPre`, `StepPost` or `StepMid`. See [Area fill and step lines](#area-fill-and-step-lines) |
@@ -2272,6 +2293,8 @@ pub struct Config {
 표시 모양은 `highlight_color`, `outline_width_px`, `point_radius_extra_px`, `contour_width_extra_px`로 설정한다. 참조에는 인덱스만 있고 좌표·막대 경계·등고선 선분은 없다. 강조 표시는 시리즈의 현재 데이터로 그리며, 오래되었거나 범위를 벗어난 인덱스는 그리지 않는다. JSON `null`은 선택 표시를 해제하고, `{}`는 선택 대상이 없는 금색 기본 설정을 만든다.
 점의 강조 테두리 크기는 점별 스타일을 포함한 산점도 기호의 반지름을 따른다. 선만 있는 시리즈에서는 선택된 꼭짓점 주위에 `point_radius_extra_px`만큼의 반지름으로 그린다.
 
+`rows_look`(#1040)은 시리즈가 `highlight_rows` 행 집합의 행을 어떻게 그릴지 정한다. 기본값 `{"kind": "ring"}`(JSON에서 생략)은 클릭한 데이터처럼 테두리를 그리며, 촘촘한 점을 많이 선택하면 한 덩어리로 보인다. `{"kind": "dim", "opacity": 0.2}`는 시리즈 전체를 `opacity`(0~1, 벗어나면 `RuleKind::RowsLookOpacity`)로 흐리게 그리고, 강조한 행을 자기 색·크기·모양(매핑 포함) 그대로 불투명하게 테두리 없이 위에 다시 그린다. 행 집합이 비어 있으면 흐려지지 않고, 클릭한 데이터의 테두리는 그대로다. 복사본은 없다. 흐림은 uniform 값이고 행은 행 집합에서 바로 읽는다. Precise 그리기 스타일에서만 쓴다(`RuleKind::RowsLookDrawStyle`). 점, 카테고리·글자 막대, 상자, 바이올린, 범위 막대(유전체·극좌표 포함)와 범위 연결선, 리본, 타일 행렬 항목, 막대 오차 막대, 히스토그램 막대, 히트맵 셀, 메시 삼각형은 강조한 행을 자기 스타일로 다시 그린다. 타일 행렬의 배경 셀은 그대로이고 메시의 등고선은 흐려진 채로 남는다. 다각형, 트리, 평행 좌표, 간선, 곡면, 분자, 카툰, 격자 벡터, 선의 꼭짓점, 값 라벨은 흐려진 시리즈 위에 기존 강조를 그린다. `VectorData::Marks`로 내보내는 SVG·PDF는 흐린 시리즈를 거부하며(`FiggyError::VectorDataUnsupported`), 기본 이미지 내보내기는 그대로 그린다.
+
 0.19 이전 문서에는 점 전용 선택인 `picked_points`(`visible`, `series_id`·`source_id`·`point_index`로 된 `refs`, `ring_color`, `ring_width_px`, `radius_extra_px`)가 있을 수 있다. 이 키는 읽을 때 `picked_data`로 옮긴다. 참조는 기존 참조 뒤에 `point` 참조로 붙고, `picked_data`가 없으면 테두리 모양이 강조 모양이 된다. 저장할 때는 `picked_data`만 쓴다.
 
 ### `ColorBarOptions`
@@ -2407,7 +2430,7 @@ pub struct Config {
 
 | 타입 | 필드 | 역할 |
 |---|---|---|
-| `SeriesConfig` | `series_id, source_id?, label, x_column: ColumnId, y_column: ColumnId, z_column?, x_segment_column?, y_segment_column?, highlight_rows?, pixel_offset, render_type` | 시리즈 설정. `z_column`은 3D 차트에서 `right_y`로 읽는 높이이며 평면 차트에서는 보관만 하고 쓰지 않는다. `source_id`는 생략할 수 있으며, 피킹·선택 결과에서 호스트가 데이터 출처를 구분하는 데 쓴다. 컬럼 ID는 상주 풀 또는 재공급 가능한 비상주 소스를 가리킨다. 웹 편집 중 표시할 라벨은 `legend.content`를 기준으로 하며 일반 시리즈 편집은 기호만 갱신한다. `SeriesConfig.label`은 `resetLegendFromSeriesLabels()`로 범례를 다시 만들 때 사용한다. `x_segment_column` / `y_segment_column`은 유전체 축에서 행마다 구간을 지정하고(#645), `highlight_rows`는 선택처럼 강조할 행 집합(`Renderer::upsert_row_set`)을 지정하며(#651), `pixel_offset`은 xy 시리즈를 데이터 옆으로 그만큼의 논리 픽셀 옮겨 그린다(`[오른쪽 x, 아래 y]`, #903). 설정하지 않으면 JSON에서 생략한다. |
+| `SeriesConfig` | `series_id, source_id?, label, x_column: ColumnId, y_column: ColumnId, z_column?, x_segment_column?, y_segment_column?, highlight_rows?, draw_order?, pixel_offset, render_type` | 시리즈 설정. `z_column`은 3D 차트에서 `right_y`로 읽는 높이이며 평면 차트에서는 보관만 하고 쓰지 않는다. `source_id`는 생략할 수 있으며, 피킹·선택 결과에서 호스트가 데이터 출처를 구분하는 데 쓴다. 컬럼 ID는 상주 풀 또는 재공급 가능한 비상주 소스를 가리킨다. 웹 편집 중 표시할 라벨은 `legend.content`를 기준으로 하며 일반 시리즈 편집은 기호만 갱신한다. `SeriesConfig.label`은 `resetLegendFromSeriesLabels()`로 범례를 다시 만들 때 사용한다. `x_segment_column` / `y_segment_column`은 유전체 축에서 행마다 구간을 지정하고(#645), `highlight_rows`는 선택처럼 강조할 행 집합(`Renderer::upsert_row_set`)을 지정하며(#651), `draw_order`는 마커를 그 행 집합의 순서대로 그릴 행 집합을 지정해 나중 행이 위에 오게 하고 정렬한 컬럼 사본은 만들지 않으며(#1040: 두 번 넣은 행은 두 번 그리고, 없는 행은 그리지도 피킹하지도 않으며, 피킹 동점은 나중에 그린 행이 이긴다. 마커만 그리는 xy·삼각 시리즈, Precise 스타일, 3D·평행 좌표 차트 제외. 영역 선택과 데이터 마크 벡터 내보내기는 거부한다), `pixel_offset`은 xy 시리즈를 데이터 옆으로 그만큼의 논리 픽셀 옮겨 그린다(`[오른쪽 x, 아래 y]`, #903). 설정하지 않으면 JSON에서 생략한다. |
 | `DataRenderType` | 26종 열거형 | 시리즈가 그리는 것. 종류마다 쓰는 스타일만 가진다. 마커·선·오차 막대·스템은 한 종류 `Xy(XySeries { scatter, line, errors, stem })`(`ErrorBars { x, y, style }`)이고, 행렬 위의 채움·등고선·곡면 모양은 `Field(FieldSeries { matrix, fill, contour, surface })`다. JSON에는 조합마다 키 하나를 쓰며 아래 표에 있다. |
 | `ErrorRef` | `Symmetric { column }` 또는 `Asymmetric { lower, upper }` | 오차 막대 컬럼 참조. Symmetric은 ±σ, Asymmetric은 아래·위 값을 별도 지정 |
 | `DataLineStyleConfig` | `line_style, line_color, line_width, fill?, fill_color?, fill_pattern?, interpolation` | 선 모양. `fill`은 선 아래(`ToBaseline(y)`) 또는 다른 시리즈까지(`ToSeries(series_id)`) 면을 채우고, `fill_color`는 생략 시 `line_color`의 알파를 1/4로 줄인 색이며, `fill_pattern`은 채움 위에 `FillPattern`을 그리고(#901, 없으면 생략), `interpolation`은 `Linear`(기본)·`StepPre`·`StepPost`·`StepMid`다. [면 채움과 계단선](#면-채움과-계단선) 참고 |

@@ -255,6 +255,15 @@ pub(in crate::gpu_pick) fn query_params(
                 jitter.seed,
             ]
         }),
+        // An empty order reads no row: its row count is zero.
+        order: series.row_order.as_ref().map_or([0; 4], |order| {
+            [
+                order.rows.as_ref().map_or(0, |rows| rows.base),
+                order.rows.as_ref().map_or(0, |_| order.series_rows),
+                0,
+                0,
+            ]
+        }),
     }
 }
 

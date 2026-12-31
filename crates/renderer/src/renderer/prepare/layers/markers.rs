@@ -157,6 +157,29 @@ impl PrepareContext<'_> {
                         .pipeline
                 }
             };
+            // A draw order (#1040): the series' markers in the order's row
+            // order, through the draw order entry its markers take, every
+            // column read from the pool. A 3D chart and a stylized one
+            // refuse a draw order.
+            if let Some(id) = cfg.draw_order.as_deref()
+                && scatter_3d.is_none()
+                && styled.is_none()
+            {
+                return self.ordered_scatter_layer(
+                    s,
+                    id,
+                    OrderedMarkers {
+                        third: ternary_c,
+                        segments,
+                        style_map_bg: precise_style_map.map(|m| &m.bind_group),
+                        value_map_bg,
+                        style_index,
+                        color_value,
+                        size_value,
+                    },
+                    &mut lookup,
+                );
+            }
             let layer = ColumnScatterLayer {
                 pipeline: pipeline.pairs,
                 third: scatter_3d.as_ref().map(|(z, _)| *z).or(ternary_c),
@@ -177,6 +200,7 @@ impl PrepareContext<'_> {
                 // A 3D marker draws through its 3D entry only, so a 3D chart
                 // compiles no planar scatter pipeline (#453).
                 texture_bg: scatter_pick.and_then(|pick| pick.texture_bg),
+                order: None,
             };
             with_lanes(layer, pipeline, ColumnScatterLayer::lanes, |l, p| {
                 l.pipeline = p;
@@ -185,6 +209,100 @@ impl PrepareContext<'_> {
             None
         };
         Ok(scatter)
+    }
+
+    /// A series' markers in its draw order (#1040,
+    /// `SeriesConfig::draw_order`): one instance per entry of the order's
+    /// row set, instance `i` drawing row `order[i]` through the draw order
+    /// entry (`vs_rows_marker*`) that reads every column from the pool. The
+    /// order is the host's row set, read in place: nothing per row is
+    /// copied. An empty order draws no marker.
+    fn ordered_scatter_layer<'a>(
+        &'a self,
+        s: &SeriesInputs<'a, '_>,
+        id: &str,
+        markers: OrderedMarkers<'a>,
+        mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
+    ) -> Result<Option<ColumnScatterLayer<'a>>> {
+        let cfg = s.cfg;
+        let series = &s.series;
+        // A missing column fails as any missing column does, one of
+        // another kind is named as such.
+        if self.pool.row_set(id).is_none() {
+            lookup(id)?;
+            return Err(FiggyError::InvalidSeriesConfig {
+                series_id: cfg.series_id.clone(),
+                kind: crate::RuleKind::DrawOrderNotRowSet {
+                    column: id.to_string(),
+                },
+            });
+        }
+        // The order's member column, through the lookup: the frame and the
+        // resident display record its allocation, so a new order draws.
+        let Some(member) = self
+            .pool
+            .row_set(id)
+            .and_then(|set| set.slot().rows.as_deref())
+        else {
+            // An empty order draws no marker.
+            return Ok(None);
+        };
+        let rows = lookup(member)?;
+        let count = u32::try_from(rows.len_values).map_err(|_| FiggyError::GpuResourceLimit {
+            resource: "figgy draw order instance count",
+            requested: rows.len_values as u64,
+            limit: u64::from(u32::MAX),
+        })?;
+        let ring = crate::renderer::device::HighlightPipeline::of(
+            markers.style_map_bg.is_some(),
+            markers.segments.is_none() && markers.third.is_some(),
+            false,
+            markers.segments.is_some(),
+        );
+        let kind = crate::renderer::device::HighlightPipeline::marker(ring, true).ok_or(
+            FiggyError::internal("a flat point ring kind has a draw order kind"),
+        )?;
+        let pipeline =
+            s.pipelines.highlight[kind as usize]
+                .as_ref()
+                .ok_or(FiggyError::internal(
+                    "prepare ensured the draw order pipeline",
+                ))?;
+        let params = crate::renderer::selection_prepare::row_set_params(
+            rows,
+            count,
+            [s.x_h, s.y_h],
+            markers.third,
+            [markers.style_index, markers.color_value, markers.size_value],
+            markers.segments,
+        )?;
+        let params_buf = data_render::create_highlight_params_buffer(&self.device, &params);
+        let rows_bg = data_render::create_highlight_bind_group(
+            &self.device,
+            &series.style.scatter_buf,
+            s.column_buffer,
+            &params_buf,
+        );
+        Ok(Some(ColumnScatterLayer {
+            pipeline,
+            third: markers.third,
+            view3d: None,
+            transform_bg: s.group0(markers.segments.is_some())?,
+            segments: markers.segments,
+            style_bg: &series.style.scatter_bg,
+            style_map_bg: markers.style_map_bg,
+            value_map_bg: markers.value_map_bg,
+            value_map: self.scatter_value_map_buffers(cfg, markers.style_map_bg.is_some()),
+            quad_vb: &self.quad_vb,
+            pool_buffer: s.column_buffer,
+            x: s.x_h,
+            y: s.y_h,
+            style_index: markers.style_index,
+            color_value: markers.color_value,
+            size_value: markers.size_value,
+            texture_bg: None,
+            order: Some((rows_bg, count)),
+        }))
     }
 
     /// A series' error bars, symmetric or asymmetric on either axis.
@@ -372,4 +490,16 @@ impl PrepareContext<'_> {
         };
         Ok(stem)
     }
+}
+
+/// The columns a series' ordered markers read (#1040), as its plain
+/// markers bind them.
+struct OrderedMarkers<'a> {
+    third: Option<ColumnHandle>,
+    segments: Option<[ColumnHandle; 2]>,
+    style_map_bg: Option<&'a wgpu::BindGroup>,
+    value_map_bg: Option<&'a wgpu::BindGroup>,
+    style_index: Option<ColumnHandle>,
+    color_value: Option<ColumnHandle>,
+    size_value: Option<ColumnHandle>,
 }

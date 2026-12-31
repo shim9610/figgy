@@ -8,7 +8,13 @@
 // up (SHADER_COMMON.md §5.13).
 
 @vertex
-fn vs_category_bar_letter(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> CategoryVsOut {
+fn vs_category_bar_letter(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> CategoryVsOut {
+    // A lit highlight's row (#1040), as `vs_category_bars`.
+    let row = category_selection_row(i);
+    if (row >= category_params.count) {
+        var none: CategoryVsOut;
+        return none;
+    }
     return category_vertex(vi, row, resolve_bar_style(category_base_style(), row));
 }
 
@@ -40,5 +46,5 @@ fn fs_category_bar_letter(in: CategoryVsOut) -> @location(0) vec4<f32> {
     if (cover <= 0.0 || in.fill.a <= 0.0) {
         discard;
     }
-    return in.fill * cover;
+    return faded(in.fill * cover);
 }

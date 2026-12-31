@@ -1223,6 +1223,10 @@ pub struct ChartStyle {
     /// the series' line declares a fill.
     pub(super) area_bg: Option<wgpu::BindGroup>,
     pub(super) scatter_bg: wgpu::BindGroup,
+    /// The buffer `scatter_bg` binds: a handle, which the markers of a row
+    /// set (#1040, a dimmed series' highlighted rows and a draw order) bind
+    /// again in the highlight group beside the pool and the rows.
+    pub(super) scatter_buf: wgpu::Buffer,
     pub(super) errorbar_bg: wgpu::BindGroup,
     /// A stem series' `Style` (stem colour, width, dash, direction and
     /// baseline, #206), only when the series declares stems.
@@ -1576,6 +1580,7 @@ impl Renderer {
             y_segment_column: _,
             // The highlight draws with the chart's selection look (#651).
             highlight_rows: _,
+            draw_order: _,
             // Where the series is drawn, not how (#903): its own transform
             // (`PrepareContext::series_transforms`).
             pixel_offset: _,
@@ -1740,38 +1745,7 @@ impl Renderer {
         // A range bar series' lanes are a category bar's: its look is a
         // `CategoryBarStyle` (§5.18); its part colours are its bar style
         // map's slots.
-        let bar = match (
-            extract_bar(render_type),
-            render_type.category_bars(),
-            render_type.box_plot(),
-            render_type.range_bars(),
-        ) {
-            (Some(b), _, _, _) => PrimitiveStyle::from_bar(b, scale),
-            (None, Some(bars), _, _) => {
-                PrimitiveStyle::from_category_bars(bars.color, &bars.style, scale)
-            }
-            (None, None, Some(boxes), _) => {
-                PrimitiveStyle::from_box_plot(boxes.color, &boxes.style, scale)
-            }
-            (None, None, None, Some(ranges)) => {
-                PrimitiveStyle::from_category_bars(ranges.color, &ranges.style, scale)
-            }
-            (None, None, None, None) => match (render_type.range_links(), render_type.ribbon()) {
-                // A range link series' colour (#357, SHADER_COMMON.md §5.18);
-                // its width, head and inset are lanes of its group 3.
-                (Some(links), _) => PrimitiveStyle::from_color(links.color),
-                // A ribbon's colour and its stroke's dash pattern in render
-                // pixels (#649, §5.36); its widths are lanes of its group 3,
-                // which the pick reads too.
-                (None, Some(ribbon)) => {
-                    let mut s =
-                        PrimitiveStyle::from_color_with_width(ribbon.color, ribbon.width * scale);
-                    s.pack_dash_pattern(ribbon.line_style.pattern(), scale);
-                    s
-                }
-                (None, None) => PrimitiveStyle::from_color(Color::BLACK),
-            },
-        };
+        let bar = series_bar_style(render_type, scale);
         let (mut line, mut scatter, mut bar) = (line, scatter, bar);
         line.series_salt = series_salt;
         scatter.series_salt = series_salt;
@@ -1942,6 +1916,7 @@ impl Renderer {
                 .as_ref()
                 .map(|buf| data_render::create_style_bind_group(dev, &self.style_bgl, buf)),
             scatter_bg: data_render::create_style_bind_group(dev, &self.style_bgl, &sc_buf),
+            scatter_buf: sc_buf,
             errorbar_bg: data_render::create_style_bind_group(dev, &self.style_bgl, &eb_buf),
             stem_bg: stem_buf
                 .as_ref()
@@ -2147,5 +2122,49 @@ fn box_override_row(
             .iter()
             .position(|c| c.id == o.target.category_id)
             .and_then(|row| u32::try_from(row).ok()),
+    }
+}
+
+/// The style a series' bar-like body draws with (`ChartStyle::bar_bg`),
+/// without its series salt: a histogram's bar, a category bar, box plot or
+/// range bar series' look, a range link's colour or a ribbon's colour and
+/// dash. A dimmed series' highlighted rows (#1040) draw again with it,
+/// marked with their row set (`selection_rows.wgsl`), so the style is built
+/// from the configuration each time and never stored.
+pub(in crate::renderer) fn series_bar_style(
+    render_type: &DataRenderType,
+    scale: f32,
+) -> PrimitiveStyle {
+    match (
+        extract_bar(render_type),
+        render_type.category_bars(),
+        render_type.box_plot(),
+        render_type.range_bars(),
+    ) {
+        (Some(b), _, _, _) => PrimitiveStyle::from_bar(b, scale),
+        (None, Some(bars), _, _) => {
+            PrimitiveStyle::from_category_bars(bars.color, &bars.style, scale)
+        }
+        (None, None, Some(boxes), _) => {
+            PrimitiveStyle::from_box_plot(boxes.color, &boxes.style, scale)
+        }
+        (None, None, None, Some(ranges)) => {
+            PrimitiveStyle::from_category_bars(ranges.color, &ranges.style, scale)
+        }
+        (None, None, None, None) => match (render_type.range_links(), render_type.ribbon()) {
+            // A range link series' colour (#357, SHADER_COMMON.md §5.18);
+            // its width, head and inset are lanes of its group 3.
+            (Some(links), _) => PrimitiveStyle::from_color(links.color),
+            // A ribbon's colour and its stroke's dash pattern in render
+            // pixels (#649, §5.36); its widths are lanes of its group 3,
+            // which the pick reads too.
+            (None, Some(ribbon)) => {
+                let mut s =
+                    PrimitiveStyle::from_color_with_width(ribbon.color, ribbon.width * scale);
+                s.pack_dash_pattern(ribbon.line_style.pattern(), scale);
+                s
+            }
+            (None, None) => PrimitiveStyle::from_color(Color::BLACK),
+        },
     }
 }

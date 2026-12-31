@@ -3,7 +3,14 @@
 // emit (`bar_emit.wgsl`) assembles the same functions without them.
 
 @vertex
-fn vs_category_bars(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> CategoryVsOut {
+fn vs_category_bars(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> CategoryVsOut {
+    // A lit highlight (#1040) draws instance `i` at row `rows[i]` of its
+    // row set (`selection_rows.wgsl`); a row past the series draws nothing.
+    let row = category_selection_row(i);
+    if (row >= category_params.count) {
+        var none: CategoryVsOut;
+        return none;
+    }
     return category_vertex(vi, row, resolve_bar_style(category_base_style(), row));
 }
 
@@ -34,7 +41,7 @@ fn fs_category_bars(in: CategoryVsOut) -> @location(0) vec4<f32> {
         vec4<f32>(0.0, category_params.scale, in.metrics.w, 0.0),
     );
     let surface = fill_pattern_apply(bar_surface(p, shaded), in.fill.a, p, category_params.scale, in.pattern, in.pattern_color);
-    return category_body_color(surface.rgb, surface.a, in.outline_color, cover);
+    return faded(category_body_color(surface.rgb, surface.a, in.outline_color, cover));
 }
 
 @vertex
