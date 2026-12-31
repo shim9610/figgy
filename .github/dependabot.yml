@@ -1,11 +1,18 @@
 # Version updates for the Rust workspace, the standalone crates and the
 # pinned GitHub Actions (#160).
 # Security alerts are a repository setting; see SECURITY.md.
+# Each entry groups its minor and patch updates into one weekly PR (a
+# multi-directory entry groups across its folders); a major update still
+# comes alone, since it needs its own review.
 version: 2
 updates:
   - package-ecosystem: cargo
     directory: /
     target-branch: integration/0.20
+    groups:
+      cargo-workspace:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
@@ -21,12 +28,20 @@ updates:
     ignore:
       - dependency-name: wgpu
         update-types: ["version-update:semver-major"]
+    groups:
+      cargo-standalone:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
   - package-ecosystem: github-actions
     directory: /
     target-branch: integration/0.20
+    groups:
+      github-actions:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
