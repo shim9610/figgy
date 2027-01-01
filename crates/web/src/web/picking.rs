@@ -889,7 +889,8 @@ impl ChartCtx<'_> {
     }
 
     pub(crate) fn set_picked_data(&mut self, picked: JsValue) -> Result<(), JsValue> {
-        let picked: Option<renderer::DataSelectionsConfig> = from_js(&picked, "picked")?;
+        let picked = crate::picked_data_from_json(&json_text(&picked, "picked")?)
+            .map_err(|error| web_error("json", error))?;
         let mut config = self.chart_config()?.clone();
         config.picked_data = picked;
         self.replace_chart_config(config)

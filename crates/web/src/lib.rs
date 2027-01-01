@@ -738,6 +738,103 @@ fn picked_label_json_string(
     }))
 }
 
+/// The fields of a `DataSelectionsConfig` object, as `setPickedData`
+/// reads it. Pinned against the model by a test.
+#[cfg(any(target_arch = "wasm32", test))]
+const DATA_SELECTIONS_FIELDS: [&str; 7] = [
+    "visible",
+    "refs",
+    "highlight_color",
+    "outline_width_px",
+    "point_radius_extra_px",
+    "contour_width_extra_px",
+    "rows_look",
+];
+
+/// The fields a `pickData` hit of `kind` carries besides its selection
+/// ref ([`picked_data_json_string`]): a hit put into `refs` as it is keeps
+/// working, and these are not part of the selection.
+#[cfg(any(target_arch = "wasm32", test))]
+fn pick_hit_only_fields(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "histogram_bin" => &["distance_px", "extent_px"],
+        "value_label" => &["distance_px", "label_id"],
+        "mesh_triangle" => &["distance_px", "vertex_index"],
+        _ => &["distance_px"],
+    }
+}
+
+/// The selection `setPickedData` takes: a `DataSelectionsConfig` object,
+/// or `null` to clear it. Every field of the object may be left out, so a
+/// field the object does not have is refused rather than dropped: an
+/// object of another shape (a `pickData` hit passed as the whole
+/// selection, a misspelt field) would otherwise read as an empty
+/// selection. A ref in `refs` takes its own fields and the ones its
+/// `pickData` hit carries (`distance_px`, ...), so a hit goes into `refs`
+/// as it is. A field whose value is `null` is an absent optional field.
+/// Documents (`Config.picked_data` in `setConfig`) read as before.
+#[cfg(any(target_arch = "wasm32", test))]
+fn picked_data_from_json(json: &str) -> Result<Option<renderer::DataSelectionsConfig>, String> {
+    use serde_json::Value;
+    let value: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let fields = match &value {
+        Value::Null => return Ok(None),
+        Value::Object(fields) => fields,
+        _ => {
+            return Err("the selection is not a DataSelectionsConfig object or null".to_owned());
+        }
+    };
+    let mut unknown = String::new();
+    for key in fields
+        .keys()
+        .filter(|key| !DATA_SELECTIONS_FIELDS.contains(&key.as_str()))
+    {
+        if !unknown.is_empty() {
+            unknown.push_str(", ");
+        }
+        unknown.push('`');
+        unknown.push_str(key);
+        unknown.push('`');
+    }
+    if !unknown.is_empty() {
+        let hint = if fields.contains_key("kind") || fields.contains_key("series_id") {
+            "; this looks like one selected item (a pickData hit): pass { refs: [hit] }"
+        } else {
+            ""
+        };
+        return Err(format!(
+            "unknown DataSelectionsConfig field {unknown}; the fields are {}{hint}",
+            DATA_SELECTIONS_FIELDS.join(", ")
+        ));
+    }
+    if let Some(Value::Array(refs)) = fields.get("refs") {
+        for (index, entry) in refs.iter().enumerate() {
+            let Value::Object(entry_fields) = entry else {
+                return Err(format!("refs[{index}] is not a selection ref object"));
+            };
+            let read = <renderer::PickedDataRef as serde::Deserialize>::deserialize(entry)
+                .map_err(|e| format!("refs[{index}]: {e}"))?;
+            let Value::Object(kept) = serde_json::to_value(&read).map_err(|e| e.to_string())?
+            else {
+                return Err(format!("refs[{index}] is not a selection ref object"));
+            };
+            let kind = kept.get("kind").and_then(Value::as_str).unwrap_or_default();
+            if let Some((unknown, _)) = entry_fields.iter().find(|(key, value)| {
+                !value.is_null()
+                    && !kept.contains_key(key.as_str())
+                    && !pick_hit_only_fields(kind).contains(&key.as_str())
+            }) {
+                return Err(format!(
+                    "refs[{index}]: unknown field `{unknown}` for a `{kind}` ref"
+                ));
+            }
+        }
+    }
+    serde_json::from_value(value)
+        .map(Some)
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(any(target_arch = "wasm32", test))]
 fn picked_data_json_string(picked: &renderer::PickedData) -> serde_json::Result<String> {
     let value = match picked {
@@ -3065,6 +3162,141 @@ mod tests {
             renderer::data_config::parse_value_label_id(point["label_id"].as_str().unwrap()),
             Some(("bars:a", 2))
         );
+    }
+
+    /// `setPickedData` refuses an object it cannot read as a selection
+    /// instead of reading it as an empty one: the blind test passed a
+    /// `pickData` hit as the whole selection and got none, with no error.
+    #[test]
+    fn set_picked_data_refuses_a_field_a_selection_does_not_have() {
+        use super::picked_data_from_json as read;
+        let hit = r#"{"kind":"point","source_id":null,"series_id":"s","point_index":3,"distance_px":1.5}"#;
+        let error = read(hit).unwrap_err();
+        assert!(
+            error.contains(
+                "unknown DataSelectionsConfig field `distance_px`, `kind`, `point_index`"
+            ),
+            "{error}"
+        );
+        assert!(error.contains("pass { refs: [hit] }"), "{error}");
+        let error = read(r#"{"ref":[]}"#).unwrap_err();
+        assert!(error.contains("`ref`"), "{error}");
+        assert!(read("[]").is_err());
+        assert!(read(r#""text""#).is_err());
+        let error =
+            read(r#"{"refs":[{"kind":"point","series_id":"s","point_indx":3,"point_index":3}]}"#)
+                .unwrap_err();
+        assert!(
+            error.contains("refs[0]: unknown field `point_indx`"),
+            "{error}"
+        );
+        let error =
+            read(r#"{"refs":[{"kind":"point","series_id":"s","point_index":3,"sourceId":"a"}]}"#)
+                .unwrap_err();
+        assert!(error.contains("`sourceId`"), "{error}");
+        assert!(read(r#"{"refs":[7]}"#).is_err());
+        assert!(read(r#"{"refs":[{"kind":"point","series_id":"s","point_index":3,"distance_px":1.5,"vertex_index":1}]}"#).is_err());
+    }
+
+    /// What `setPickedData` read before it checked fields, it still reads
+    /// the same: `null`, `{}` and whole selections, and `pickData` hits put
+    /// into `refs` as they are.
+    #[test]
+    fn set_picked_data_reads_selections_and_hits_in_refs() {
+        use super::picked_data_from_json as read;
+        use renderer::DataSelectionsConfig;
+        assert_eq!(read("null").unwrap(), None);
+        assert_eq!(read("{}").unwrap(), Some(DataSelectionsConfig::new()));
+        let full = DataSelectionsConfig::new()
+            .with_rows_look(renderer::config::RowsLook::Dim { opacity: 0.25 });
+        let text = serde_json::to_string(&full).unwrap();
+        assert_eq!(read(&text).unwrap(), Some(full));
+        let hits = [
+            renderer::PickedData::Point {
+                source_id: Some("src".into()),
+                series_id: "s".into(),
+                point_index: 3,
+                distance_px: 1.5,
+            },
+            renderer::PickedData::HistogramBin {
+                source_id: None,
+                series_id: "h".into(),
+                bin_index: 2,
+                half: Some(renderer::data_config::ViolinSide::Low),
+                extent_px: Some(4.0),
+                distance_px: 0.0,
+            },
+            renderer::PickedData::MatrixCell {
+                source_id: None,
+                series_id: "m".into(),
+                x_index: 1,
+                y_index: 2,
+                distance_px: 0.0,
+            },
+            renderer::PickedData::ContourLevel {
+                source_id: None,
+                series_id: "c".into(),
+                level_index: 4,
+                x_index: 2,
+                y_index: 3,
+                distance_px: 0.75,
+            },
+            renderer::PickedData::ValueLabel {
+                source_id: None,
+                series_id: "bars:a".into(),
+                category_index: 2,
+                part: None,
+                distance_px: 0.0,
+            },
+            renderer::PickedData::MeshTriangle {
+                source_id: None,
+                series_id: "mesh".into(),
+                triangle_index: 5,
+                vertex_index: 1,
+                distance_px: 0.0,
+            },
+            renderer::PickedData::MoleculeBond {
+                source_id: None,
+                series_id: "mol".into(),
+                bond_index: 6,
+                distance_px: 0.0,
+            },
+            renderer::PickedData::Polygon {
+                source_id: None,
+                series_id: "poly".into(),
+                polygon_index: 7,
+                distance_px: 0.0,
+            },
+            renderer::PickedData::Edge {
+                source_id: None,
+                series_id: "net".into(),
+                edge_index: 8,
+                distance_px: 0.0,
+            },
+        ];
+        for hit in &hits {
+            let json = picked_data_json_string(hit).unwrap();
+            let read = read(&format!(r#"{{"refs":[{json}]}}"#))
+                .unwrap_or_else(|e| panic!("{json}: {e}"))
+                .unwrap();
+            assert_eq!(read.refs, vec![hit.to_ref()], "{json}");
+        }
+    }
+
+    /// The field list `setPickedData` checks is the model's: a field added
+    /// to `DataSelectionsConfig` fails here until the list names it.
+    #[test]
+    fn set_picked_data_fields_are_the_models() {
+        let full = renderer::DataSelectionsConfig::new()
+            .with_rows_look(renderer::config::RowsLook::Dim { opacity: 0.25 });
+        let serde_json::Value::Object(fields) = serde_json::to_value(full).unwrap() else {
+            panic!("a selection writes an object");
+        };
+        let mut written: Vec<&str> = fields.keys().map(String::as_str).collect();
+        let mut listed = super::DATA_SELECTIONS_FIELDS.to_vec();
+        written.sort_unstable();
+        listed.sort_unstable();
+        assert_eq!(written, listed);
     }
 
     #[test]
