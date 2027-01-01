@@ -1121,6 +1121,8 @@ export interface FiggyRichSegment {
     swatch_ground?: FiggyColor | null;
     /** A swatch drawn this many em wide instead of square, 0.1 to 8 (#924). */
     swatch_width_em?: number | null;
+    /** A swatch drawn this many em high, centred on the capitals, 0.1 to 4 (#1054). */
+    swatch_height_em?: number | null;
 }
 
 export interface FiggySwatchOutline {

@@ -974,6 +974,11 @@ fn emit_inside(
     }
 }
 
+/// The gap, in logical pixels, between the end of an outside label's
+/// leader line and the edge its text is aligned to (#1053), so the line
+/// does not run into the letters. The text keeps its place.
+const LEADER_GAP: f32 = 3.0;
+
 /// The outside labels of circle `g` on one side, in stacking order: each
 /// label's leader anchor (physical pixels) and slice index, sorted by the
 /// anchor's height, ties in slice order. At most [`MAX_RADIAL_SLICES`].
@@ -1131,7 +1136,13 @@ fn emit_outside(
         let (ox, oy) = (offset[0] * scale, offset[1] * scale);
         let elbow = logical(elbow + ox, y + oy);
         sink.stroke(Slot::Above, logical(anchor.0, anchor.1), elbow, &leader);
-        sink.stroke(Slot::Above, elbow, logical(tx + ox, y + oy), &leader);
+        let end = tx
+            + if left_side {
+                LEADER_GAP * scale
+            } else {
+                -LEADER_GAP * scale
+            };
+        sink.stroke(Slot::Above, elbow, logical(end + ox, y + oy), &leader);
         for (i, line) in text_lines(slice).enumerate() {
             let x = if left_side {
                 tx - width(chart, line, fs)
@@ -1934,6 +1945,72 @@ mod title_tests {
             .unwrap();
             assert!(bounds(&hidden, &c, true).is_none());
             c = saved;
+        }
+    }
+
+    // An outside label's leader line stops short of its text (#1053): it
+    // ends LEADER_GAP before the edge the text is aligned to, on both sides
+    // of the circle, at 1x and 2x, and for labels of two lines. Before the
+    // fix the stroke ended exactly at that edge and ran into the letters.
+    #[test]
+    fn outside_leader_lines_stop_short_of_their_text() {
+        let colors = [
+            Color::from_rgb8(31, 119, 180),
+            Color::from_rgb8(255, 127, 14),
+            Color::from_rgb8(44, 160, 44),
+            Color::from_rgb8(214, 39, 40),
+            Color::from_rgb8(148, 103, 189),
+        ];
+        let mut c = RadialChart::new()
+            .with_labels(RadialLabels::Outside)
+            .with_slices(
+                ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"]
+                    .iter()
+                    .zip(colors)
+                    .enumerate()
+                    .map(|(i, (name, color))| RadialSlice::new(*name, 10.0 + 7.0 * i as f64, color))
+                    .collect(),
+            );
+        c.format_labels();
+        for scale in [1., 2.] {
+            let l = layout(&c, (800, 520), scale, Labels::None).unwrap();
+            let (mut left, mut right) = (0, 0);
+            for index in 0..c.slices.len() {
+                let id = DecorationId::RadialLabel(RadialTarget::main(index));
+                let element = l
+                    .decorations
+                    .get(l.decorations.find(&id.element_id()).unwrap())
+                    .unwrap();
+                let mut text: Option<RectF> = None;
+                let mut lines = 0;
+                let mut end: Option<[f32; 2]> = None;
+                element.emit(
+                    &c,
+                    &crate::CpuTextMeasure::default(),
+                    &mut Parts(&mut |part| match part {
+                        DrawnPart::Text(r) => {
+                            lines += 1;
+                            text = Some(text.map_or(r, |u| model::internal::sink::union(u, r)));
+                        }
+                        DrawnPart::Segment { b, .. } => end = Some(b),
+                        _ => {}
+                    }),
+                );
+                let (text, end) = (text.unwrap(), end.unwrap());
+                assert!(lines >= 2, "{scale}x: name and value lines");
+                let gap = if end[0] <= text.x {
+                    right += 1;
+                    text.x - end[0]
+                } else {
+                    left += 1;
+                    end[0] - (text.x + text.width)
+                };
+                assert!(
+                    (gap - LEADER_GAP).abs() < 1e-3,
+                    "{scale}x: slice {index} leader ends {gap} px from its text"
+                );
+            }
+            assert!(left > 0 && right > 0, "{scale}x: labels on both sides");
         }
     }
 }
