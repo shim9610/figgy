@@ -543,3 +543,91 @@ fn a_radar_chart_hides_or_thins_its_category_labels() {
         "every 2nd keeps about half: {kept} of {labels}"
     );
 }
+
+// ---- hover pick during a wheel zoom ----
+
+#[derive(Default)]
+struct Zooming {
+    hovered: Option<DataIndex>,
+    plot_rect: Option<egui::Rect>,
+    bounds: Option<egui_figure::PlotBounds>,
+    id: Option<egui::Id>,
+}
+
+fn show_dense_line(ui: &mut egui::Ui, s: &mut Zooming) {
+    let x: Vec<f64> = (0..2_000).map(f64::from).collect();
+    // A diagonal: the plot's centre lies on it before and after a zoom
+    // about that centre.
+    let y = x.clone();
+    let response = Plot::new("zooming").show(ui, |plot| {
+        plot.line(Line::new("wave", &x[..], &y[..]).color(RED));
+    });
+    s.hovered = response.hovered_data.clone();
+    s.plot_rect = response.plot_rect;
+    s.bounds = response.bounds;
+    s.id = Some(response.id);
+}
+
+/// A Ctrl + wheel zoom under a still pointer asks no hover pick while the
+/// wheel turns: each notch moves the view again, so a pick per notch reads
+/// data the next notch has already moved. One pick follows once the view
+/// holds still. (Each notch used to ask one: 0.7-2 s a notch for a
+/// 2M-point line on lavapipe, where a submit waits for the pick's work.)
+#[test]
+fn wheel_zoom_picks_once_the_view_holds_still() {
+    let render_state = render_state();
+    let mut h = harness(
+        &render_state,
+        FiggyOptions::default(),
+        show_dense_line,
+        Zooming::default(),
+    );
+    h.run_steps(3);
+    let id = h.state().id.expect("id");
+    let rect = h.state().plot_rect.expect("plot rect");
+    h.hover_at(rect.center());
+    h.run_steps(4);
+    assert!(h.state().hovered.is_some(), "the still pointer picks");
+    let before = picks(&h, id);
+    let bounds = h.state().bounds.clone().expect("bounds");
+
+    for _ in 0..10 {
+        h.event_modifiers(
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, 12.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: egui::Modifiers::CTRL,
+            },
+            egui::Modifiers::CTRL,
+        );
+        h.step();
+    }
+    let zoomed = h.state().bounds.clone().expect("bounds");
+    assert!(
+        zoomed.max[0] - zoomed.min[0] < 0.9 * (bounds.max[0] - bounds.min[0]),
+        "the wheel zoomed in: {bounds:?} -> {zoomed:?}"
+    );
+    // The first notch's frame may still submit the pick the view change
+    // before it left stale; none after it.
+    assert!(
+        picks(&h, id) <= before + 1,
+        "no hover pick per notch: {} picks over 10 notches",
+        picks(&h, id) - before
+    );
+    let during = picks(&h, id);
+
+    // The wheel stops: egui spends the last turn over a fraction of a
+    // second of frames, then one pick reads the view it left.
+    h.run_steps(60);
+    assert_eq!(
+        picks(&h, id),
+        during + 1,
+        "one pick once the view holds still"
+    );
+    assert!(
+        h.state().hovered.is_some(),
+        "the pick after the zoom hits the line"
+    );
+}
