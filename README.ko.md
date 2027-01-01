@@ -22,7 +22,7 @@
 고정했습니다.
 
 crates.io의 최신 릴리스는 figgy-renderer 0.19.8(figgy-model 0.13.4)입니다. 이 문서와 안내 문서는
-`master` 브랜치의 0.20.0-beta.1(figgy-model 0.14.0-beta.1)을 설명하며, 0.20은 아직 crates.io에
+`master` 브랜치의 0.20.0-beta.2(figgy-model 0.14.0-beta.2)을 설명하며, 0.20은 아직 crates.io에
 올라가지 않았습니다. 애플리케이션의 `Cargo.toml`에 다음 의존성을 추가합니다.
 
 ```toml

@@ -290,7 +290,7 @@ Use **Rust 1.99 or later** and a working GPU driver. The repository pins Rust 1.
 The latest release on crates.io is
 [figgy-renderer](https://crates.io/crates/figgy-renderer) 0.19.8 with
 figgy-model 0.13.4. This README and the guides describe the repository's
-`master`, 0.20.0-beta.1 (figgy-model 0.14.0-beta.1), which is not published
+`master`, 0.20.0-beta.2 (figgy-model 0.14.0-beta.2), which is not published
 yet: what is new in 0.20 (the biology charts and builders, genomic axes,
 trees, tile matrices, ribbons, polygons, networks, linked and lasso
 selection) needs a `git` or `path` dependency, shown below. Add the release
@@ -323,7 +323,7 @@ to the default face, as any unknown family does:
 renderer = { package = "figgy-renderer", version = "0.19", features = ["font-dashboard"] }
 ```
 
-To build against the repository's default branch, `master` (0.20.0-beta.1),
+To build against the repository's default branch, `master` (0.20.0-beta.2),
 replace `version` with `git = "https://github.com/shim9610/figgy"`; with a
 local checkout, use `path = "../figgy/crates/renderer"` (relative to your
 application). In 0.20 the series kinds are Cargo features, on by default: with
@@ -331,7 +331,7 @@ application). In 0.20 the series kinds are Cargo features, on by default: with
 ...; see [Cargo features](crates/renderer/API.md#cargo-features)). Code
 written for 0.18 needs the changes listed in the 0.19 entry of the
 [changelog](CHANGELOG.md), and code written for 0.19 those of the
-0.20.0-beta.1 entry; each breaking change there names its migration.
+0.20.0-beta.2 entry; each breaking change there names its migration.
 
 Copy this into `src/main.rs`, then run `cargo run`. It writes `line.png` without
 opening a window. `renderer` is the Rust import name of the `figgy-renderer` package.

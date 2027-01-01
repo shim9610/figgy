@@ -1,6 +1,6 @@
 {
   "name": "figgyplot",
-  "version": "0.20.0-beta.1",
+  "version": "0.20.0-beta.2",
   "description": "Scientific charts for the browser: the figgy WebGPU renderer compiled to WebAssembly, with the <figgy-chart> element.",
   "keywords": [
     "chart",
