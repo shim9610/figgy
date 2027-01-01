@@ -755,6 +755,17 @@ impl ExportFrame {
 }
 
 impl Renderer {
+    /// Test support (#1028): draw every line through its pieces' own
+    /// blending, as before lines were drawn as one shape, on screen and in
+    /// PNG exports. The SVG and PDF exports write a line's pieces as separate
+    /// paths, so a test compares a translucent line's vector picture with the
+    /// PNG drawn this way.
+    #[cfg(any(test, feature = "test-internals"))]
+    #[doc(hidden)]
+    pub fn draw_lines_as_pieces_for_test(&mut self, pieces: bool) {
+        self.pipelines.line_shapes_off = pieces;
+    }
+
     /// Render `source` offscreen and read it back as straight-alpha RGBA8
     /// (#160): the panel or the document by `options.scope`, at
     /// `options.scale × ` its logical size, over `options.clear`.
@@ -887,9 +898,17 @@ impl Renderer {
                 return Ok(Some(readiness));
             }
         }
+        // Options asking for marks are a vector export's, which draws no
+        // line coverage (#1028).
         let prepare = |renderer: &mut Self| {
             renderer
-                .prepare_export_frame(chart, series, options.scale, options.scope)
+                .prepare_export_frame_with(
+                    chart,
+                    series,
+                    options.scale,
+                    options.scope,
+                    options.vector_data == VectorData::Marks,
+                )
                 .map(drop)
         };
         #[cfg(target_arch = "wasm32")]
@@ -1189,11 +1208,12 @@ impl Renderer {
         };
         let prepare = |renderer: &mut Self| {
             renderer.export_begin(&series)?;
-            let frame = renderer.prepare_export_frame(
+            let frame = renderer.prepare_export_frame_with(
                 &chart,
                 &series,
                 options.scale,
                 ExportScope::Document,
+                options.vector_data == VectorData::Marks,
             )?;
             let marks = check_vector_data(&frame, &series, options)?;
             let buffers = match marks {
@@ -1531,8 +1551,13 @@ impl Renderer {
         let result = native_export_scoped_blocking(
             &device,
             || {
-                let mut frame =
-                    self.prepare_export_frame(chart, series, options.scale, ExportScope::Document)?;
+                let mut frame = self.prepare_export_frame_with(
+                    chart,
+                    series,
+                    options.scale,
+                    ExportScope::Document,
+                    options.vector_data == VectorData::Marks,
+                )?;
                 let marks = check_vector_data(&frame, series, options)?;
                 if marks {
                     self.ensure_vector_emit(super::vector_marks::EmitFamilies::of(&frame))?;
@@ -1684,8 +1709,13 @@ impl Renderer {
             ))
             .await;
         }
-        let mut frame =
-            self.prepare_export_frame(chart, series, options.scale, ExportScope::Document)?;
+        let mut frame = self.prepare_export_frame_with(
+            chart,
+            series,
+            options.scale,
+            ExportScope::Document,
+            options.vector_data == VectorData::Marks,
+        )?;
         let marks = check_vector_data(&frame, series, options)?;
         if marks {
             // After the prepare, which picks the shader set the emit uses.
@@ -1770,6 +1800,21 @@ impl Renderer {
         series: &[SeriesConfig],
         scale: f32,
         scope: ExportScope,
+    ) -> Result<ExportFrame> {
+        self.prepare_export_frame_with(chart, series, scale, scope, false)
+    }
+
+    /// [`Self::prepare_export_frame`] for a vector export: with
+    /// `data_as_marks` (the export asked for [`VectorData::Marks`], so it
+    /// writes every series as marks or fails), its lines are resolved
+    /// without the coverage pass, which only a drawn image needs (#1028).
+    fn prepare_export_frame_with(
+        &mut self,
+        chart: &Chart,
+        series: &[SeriesConfig],
+        scale: f32,
+        scope: ExportScope,
+        data_as_marks: bool,
     ) -> Result<ExportFrame> {
         #[cfg(target_arch = "wasm32")]
         let browser_scopes = BrowserErrorScopes::push(&self.device, "figgy export target")?;
@@ -1959,6 +2004,9 @@ impl Renderer {
                 &mut |_| {},
             ),
         };
+        // A vector export that writes its data as marks never draws its
+        // lines: no coverage pass for them (#1028).
+        export_target_pipelines.line_shapes_off = data_as_marks || self.pipelines.line_shapes_off;
         self.ensure_contour_label_pipelines(items);
         export_target_pipelines.ensure_surface_pipelines(
             &self.device,
@@ -2153,7 +2201,10 @@ impl Renderer {
     /// colour and depth-stencil targets in the export's format and sample
     /// count, the surfaces drawn into them with the depth test, blitted in
     /// the data slot as the screen blits its resident composite. Transient:
-    /// charged for the export and dropped with it. Flat panels draw
+    /// charged for the export and dropped with it. A flat panel with a
+    /// line drawn as one shape (#1028) takes the same path, without the
+    /// depth-stencil attachment unless it needs one, so its coverage passes
+    /// run between its draws as on the screen. Other flat panels draw
     /// directly, as before.
     fn attach_export_composites(
         &self,
@@ -2170,7 +2221,21 @@ impl Renderer {
             let (w, h) = (panel.width, panel.height);
             let needs_attachment = input.chart_config.view_3d().is_some()
                 || super::prepare::panel_stencil(input.chart_config, input.series);
-            if !needs_attachment || item.series.is_empty() || w == 0 || h == 0 || w > max || h > max
+            // A flat panel with a line drawn as one shape (#1028) draws its
+            // composite too, as the screen's resident display does, with
+            // no depth-stencil attachment unless it needs one.
+            let shapes = item.series.iter().any(|series| {
+                series
+                    .line
+                    .as_ref()
+                    .is_some_and(|line| line.coverage.is_some())
+            });
+            if !(needs_attachment || shapes)
+                || item.series.is_empty()
+                || w == 0
+                || h == 0
+                || w > max
+                || h > max
             {
                 continue;
             }
@@ -2219,18 +2284,22 @@ impl Renderer {
                     )
                 }),
             );
-            let depth = super::prepare::create_composite_depth(
-                &self.device,
-                &self.gpu_ledger,
-                (w, h),
-                sample_count,
-                lighting.is_some(),
-            );
+            let depth = needs_attachment.then(|| {
+                super::prepare::create_composite_depth(
+                    &self.device,
+                    &self.gpu_ledger,
+                    (w, h),
+                    sample_count,
+                    lighting.is_some(),
+                )
+            });
             let view = texture.create_view(&Default::default());
             let msaa_view = msaa
                 .as_ref()
                 .map(|texture| texture.create_view(&Default::default()));
-            let depth_view = depth.create_view(&Default::default());
+            let depth_view = depth
+                .as_ref()
+                .map(|depth| depth.create_view(&Default::default()));
             let series_list: Vec<_> = item.series.iter().map(PreparedSeries::layers).collect();
             let own = item.own_piece_layers();
             let encoder = encoder.get_or_insert_with(|| {
@@ -2244,10 +2313,16 @@ impl Renderer {
                 super::prepare::PanelCompositeTargets {
                     color: msaa_view.as_ref().unwrap_or(&view),
                     resolve: msaa_view.as_ref().map(|_| &view),
-                    depth: Some(&depth_view),
+                    depth: depth_view.as_ref(),
                     depth_carried: None,
                     post: lighting.is_some(),
                     clip: None,
+                    pass: None,
+                    coverage: Some(super::prepare::LineCoverageTargets {
+                        device: &self.device,
+                        ledger: &self.gpu_ledger,
+                        sample_count,
+                    }),
                 },
                 (w, h),
                 &item
@@ -2263,15 +2338,21 @@ impl Renderer {
                     }),
                 super::composite::PieceSeries::of(&series_list, &own),
                 super::prepare::CompositeSteps::All,
+                super::prepare::StrokeSplit::of(
+                    &self.caps,
+                    &self.device,
+                    &self.queue,
+                    msaa_view.is_some(),
+                ),
             );
-            if let Some((pipeline, params)) = &lighting {
+            if let (Some((pipeline, params)), Some(depth)) = (&lighting, &depth) {
                 pipeline.record(
                     &self.device,
                     &self.gpu_ledger,
                     encoder,
                     msaa_view.as_ref().unwrap_or(&view),
                     msaa_view.as_ref().map(|_| &view),
-                    &depth,
+                    depth,
                     params,
                     super::prepare::lighting_scissor(
                         Rect {
@@ -2438,31 +2519,118 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("figgy export encoder"),
             });
+        let clear_color = wgpu::Color {
+            r: clear.r as f64,
+            g: clear.g as f64,
+            b: clear.b as f64,
+            a: clear.a as f64,
+        };
+
+        // An Apple GPU splits the export pass when the flat panels' line
+        // strokes hold more segments than the budget (#978), as the resident
+        // display splits its composite: the same draw sequence cut into
+        // windows of `budget` stroke segments, each window its own pass and
+        // command buffer, the multisampled target stored between them and
+        // resolved only by the last. Every other GPU, and an export under
+        // the budget, paints in one pass as before.
+        let split = super::prepare::StrokeSplit::of(
+            &self.caps,
+            &self.device,
+            &self.queue,
+            frame.msaa.is_some(),
+        )
+        .and_then(|split| {
+            let total = export_line_segments(prepared_items, (w, h).into(), steps);
+            (total > split.budget).then_some((split, total))
+        });
 
         // 6) Render pass — configured clear + a single paint.
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("figgy export pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: render_view,
-                    depth_slice: None,
-                    resolve_target,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: clear.r as f64,
-                            g: clear.g as f64,
-                            b: clear.b as f64,
-                            a: clear.a as f64,
-                        }),
-                        store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            self.paint_prepared_items(&mut pass, (w, h).into(), prepared_items, chrome, steps)?;
+        match split {
+            None => {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("figgy export pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: render_view,
+                        depth_slice: None,
+                        resolve_target,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(clear_color),
+                            store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                self.paint_prepared_items(
+                    &mut pass,
+                    (w, h).into(),
+                    prepared_items,
+                    chrome,
+                    steps,
+                    &mut data_render::DrawCursor::all(),
+                )?;
+            }
+            Some((split, total)) => {
+                // The count only decides where the windows fall: the last
+                // window is open-ended, so every draw lands in one pass
+                // whatever the walk passes.
+                let passes = total.div_ceil(split.budget);
+                for k in 0..passes {
+                    let last = k + 1 == passes;
+                    let mut cursor = data_render::DrawCursor::window(
+                        k * split.budget,
+                        if last {
+                            u64::MAX
+                        } else {
+                            (k + 1) * split.budget
+                        },
+                    );
+                    {
+                        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("figgy export pass split"),
+                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                view: render_view,
+                                depth_slice: None,
+                                resolve_target: if last { resolve_target } else { None },
+                                ops: wgpu::Operations {
+                                    load: if k == 0 {
+                                        wgpu::LoadOp::Clear(clear_color)
+                                    } else {
+                                        wgpu::LoadOp::Load
+                                    },
+                                    store: if last { store } else { wgpu::StoreOp::Store },
+                                },
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        self.paint_prepared_items(
+                            &mut pass,
+                            (w, h).into(),
+                            prepared_items,
+                            chrome,
+                            steps,
+                            &mut cursor,
+                        )?;
+                    }
+                    #[cfg(test)]
+                    EXPORT_SPLIT_PASSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if !last {
+                        let full = std::mem::replace(
+                            &mut encoder,
+                            self.device
+                                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                    label: Some("figgy export encoder split"),
+                                }),
+                        );
+                        self.queue.submit(std::iter::once(full.finish()));
+                    }
+                }
+            }
         }
         self.queue.submit(std::iter::once(encoder.finish()));
 
@@ -3169,4 +3337,43 @@ impl Renderer {
             fit: None,
         })
     }
+}
+
+/// The split export passes drawn so far in this process (#978): a test
+/// reads that an export it forces to split did split.
+#[cfg(test)]
+pub(crate) static EXPORT_SPLIT_PASSES: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// The line stroke segments an export's paint passes through its draw
+/// cursor (#978): every series of each flat panel it draws directly, once
+/// per piece of its data area on the target. It decides only how many
+/// windows a split export has; a count that differs from the walk moves
+/// window edges, never a draw out of the image.
+fn export_line_segments(
+    items: &[super::frame::PreparedItem],
+    target: data_render::PaintTarget,
+    steps: &dyn Fn(usize) -> super::composite::DataSteps,
+) -> u64 {
+    items
+        .iter()
+        .enumerate()
+        .filter(|(index, item)| {
+            item.stream_display.is_none() && item.resident_display.is_none() && steps(*index).gpu
+        })
+        .map(|(_, item)| {
+            let per_piece: u64 = item
+                .series
+                .iter()
+                .map(|s| data_render::series_line_segments(std::slice::from_ref(&s.layers())))
+                .sum();
+            let pieces = item
+                .data_pieces
+                .rects()
+                .iter()
+                .filter(|piece| target.clamp(**piece).is_some())
+                .count() as u64;
+            per_piece.saturating_mul(pieces)
+        })
+        .sum()
 }

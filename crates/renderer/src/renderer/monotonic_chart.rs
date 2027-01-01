@@ -71,6 +71,27 @@ impl Renderer {
         self.reported(result)
     }
 
+    /// Sets the most threads a monotonic full call reduces on (#962): the
+    /// full calls ([`MonotonicChart::set_monotonic`], `resize`, `fit_layout`
+    /// and the exports that read a source) split the samples in view into
+    /// whole pixel columns, one share per thread. A share holds at least
+    /// 2M samples (the core's `MIN_SAMPLES_PER_THREAD`), so a view below 4M
+    /// stays on the calling thread. 1 reduces on
+    /// the calling thread only; 0 counts as 1. The threads live for the call
+    /// only and write disjoint columns: no lock and no copy of the samples,
+    /// and the kept points are the same for any count. Appends reduce on the
+    /// calling thread. The default is the machine's threads, at most 4. In
+    /// wasm every call runs on the calling thread, whatever is set.
+    pub fn set_monotonic_threads(&mut self, threads: usize) {
+        self.monotonic.threads = threads.max(1);
+    }
+
+    /// The most threads a monotonic full call reduces on
+    /// ([`Self::set_monotonic_threads`]).
+    pub fn monotonic_threads(&self) -> usize {
+        self.monotonic.threads
+    }
+
     /// The calls of monotonic chart `id`.
     pub fn monotonic_chart(&mut self, id: MonotonicChartId) -> Result<MonotonicChart<'_>> {
         if !self.chart_states.contains_key(&id.0) {
@@ -116,7 +137,8 @@ impl Renderer {
                     view: &mut *item.view,
                 }));
                 self.prepare_registered_items_unreported(&mut registered)
-            });
+            })
+            .and_then(|frame| self.with_offscreen(frame));
         self.reported(result)
     }
 }
@@ -253,10 +275,13 @@ impl MonotonicChart<'_> {
 
     /// Replaces the series: a style, a channel, a group, series added or
     /// removed. A Feynman series is refused (`RuleKind::MonotonicFeynman`). A series of a group never supplied draws nothing until its
-    /// first [`Self::set_monotonic`].
+    /// first [`Self::set_monotonic`]. A group whose series fit their y
+    /// range to the view (`MonotonicLineSeries::fit_y`) is fitted at once,
+    /// from the envelope it holds: turning the fit on needs no source.
     pub fn set_series(&mut self, series: Vec<SeriesConfig>) -> Result<()> {
         let result = super::registry::refuse_feynman_series(&series)
-            .and_then(|()| self.renderer.set_chart_series_unreported(self.id, series));
+            .and_then(|()| self.renderer.set_chart_series_unreported(self.id, series))
+            .and_then(|()| self.renderer.fit_monotonic_y_to_view(self.id));
         self.renderer.reported(result)
     }
 

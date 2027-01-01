@@ -67,6 +67,15 @@ fn chart_id(sequence: u64) -> ChartId {
     ChartId::for_test(sequence)
 }
 
+/// A column pool with no column: what a map that reads none binds.
+fn empty_pool(gpu: &RendererDevice) -> crate::data_render::column_pool::ColumnPool {
+    crate::data_render::column_pool::ColumnPool::new(
+        crate::data_render::GpuAllocCtx::new(gpu.device(), gpu.queue(), gpu.ledger()),
+        64 * 1024,
+    )
+    .unwrap()
+}
+
 fn setup(samples: u32) -> (MapCache, MapArena) {
     let (device, queue) = crate::test_gpu::device();
     let pipelines =
@@ -192,6 +201,7 @@ fn buffered_geometry_draws_once_on_a_single_sample_target() {
                 chart_id(1),
                 &config,
                 &archive,
+                &empty_pool(cache.gpu()),
                 (300, 300),
                 scale,
                 1.0,
@@ -224,6 +234,7 @@ fn a_region_draw_matches_the_whole_draw_and_touches_nothing_else() {
             chart_id(1),
             &config,
             &archive,
+            &empty_pool(cache.gpu()),
             (200, 150),
             1.0,
             1.0,
@@ -347,6 +358,7 @@ fn a_small_arena_evicts_and_grows_but_never_drops_a_live_frame_tile() {
             chart_id(1),
             &style(-157.5),
             &archive,
+            &empty_pool(cache.gpu()),
             (512, 512),
             1.0,
             1.0,
@@ -354,6 +366,9 @@ fn a_small_arena_evicts_and_grows_but_never_drops_a_live_frame_tile() {
         )
         .unwrap();
     assert!(arena.stats().1 >= 2);
+    // A map without value mappings never compiles the value pipelines
+    // (#1041).
+    assert!(!cache.has_value_pipelines());
     drop(a);
     // Panning far away, with the earlier frame gone, reuses the space.
     for step in 0..6 {
@@ -364,6 +379,7 @@ fn a_small_arena_evicts_and_grows_but_never_drops_a_live_frame_tile() {
                 chart_id(1),
                 &style(lon),
                 &archive,
+                &empty_pool(cache.gpu()),
                 (256, 256),
                 1.0,
                 1.0,
@@ -381,6 +397,7 @@ fn a_small_arena_evicts_and_grows_but_never_drops_a_live_frame_tile() {
             chart_id(1),
             &style(0.0),
             &archive,
+            &empty_pool(cache.gpu()),
             (512, 512),
             1.0,
             1.0,
@@ -394,6 +411,7 @@ fn a_small_arena_evicts_and_grows_but_never_drops_a_live_frame_tile() {
             chart_id(1),
             &style(135.0),
             &archive,
+            &empty_pool(cache.gpu()),
             (512, 512),
             1.0,
             1.0,
@@ -417,6 +435,7 @@ fn selection_style_and_camera_edits_copy_no_resident_tile_again() {
                 chart_id(1),
                 config,
                 &archive,
+                &empty_pool(cache.gpu()),
                 (300, 300),
                 1.0,
                 1.0,
@@ -481,6 +500,7 @@ fn an_evicted_tile_the_host_dropped_is_asked_for_again() {
                 chart_id(1),
                 &style(lon),
                 source,
+                &empty_pool(cache.gpu()),
                 (256, 256),
                 1.0,
                 1.0,
@@ -598,4 +618,202 @@ fn a_labelled_tile_copies_only_the_bytes_before_its_text() {
         .unwrap();
     assert_eq!(arena.stats(), (needed, 1), "no growth: the text stayed out");
     assert_eq!(arena.copies, 1);
+}
+
+/// A tile filled over `[x0, y0, x1, y1]` (tile-local) in layer 0, as
+/// feature `feature`.
+fn feature_tile([x0, y0, x1, y1]: [f64; 4], feature: u32) -> Vec<u8> {
+    let vertices = [v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1)];
+    let mut out = Vec::new();
+    fgm::write_tile(
+        &[SectionData {
+            layer: 0,
+            kind: SectionKind::Fill,
+            vertices: &vertices,
+            indices: &[0, 1, 2, 0, 2, 3],
+            item_starts: &[0, 4],
+            item_features: &[feature],
+            edge_flags: &[],
+            labels: &[],
+            strings: &[],
+        }],
+        fgm::DEFAULT_BUFFER,
+        &mut out,
+    )
+    .unwrap();
+    out
+}
+
+/// On a browser that refuses viewports past the attachment (#987), a map
+/// frame is drawn offscreen at its prepare, through the target's samples,
+/// and a draw pastes the part on the target: the map keeps its place and
+/// size and is cut by the target and the clip (rule 11), within the
+/// rounding of one 8-bit store. A pick then draws into a target of the
+/// frame's size, cut to the pointer's pixel, and answers as the direct
+/// pick does. A frame drawn directly before is drawn again.
+#[test]
+fn an_offscreen_map_frame_is_cut_where_the_target_cuts_it_and_picks_alike() {
+    let mut tiles = HashMap::new();
+    tiles.insert(
+        TileId { z: 1, x: 0, y: 0 },
+        feature_tile([0.0, 0.0, 1.0, 1.0], 3),
+    );
+    tiles.insert(
+        TileId { z: 1, x: 1, y: 1 },
+        feature_tile([0.1, 0.1, 0.6, 0.5], 7),
+    );
+    let archive = Archive {
+        tiles,
+        pending: HashSet::new(),
+        max_level: 1,
+    };
+    let config = MapConfig::new(MapCamera::new(0.0, 0.0, 1.0), crate::Color::WHITE)
+        .with_layer(MapLayerStyle::new(0).with_fill(crate::Color::new(0.1, 0.2, 0.7, 0.6)));
+    let size = (240, 180);
+    let clip = Rect {
+        x: 30,
+        y: 20,
+        width: 120,
+        height: 90,
+    };
+    let placements = [
+        crate::PaintTarget::new(size),
+        crate::PaintTarget::new(size).with_offset([-40, -26]),
+        crate::PaintTarget::new(size).with_offset([60, 30]),
+        crate::PaintTarget::new((180, 120)).with_offset([-16, 10]),
+        crate::PaintTarget::new(size)
+            .with_offset([-16, 10])
+            .with_clip(clip),
+    ];
+    let area = Rect {
+        x: 0,
+        y: 0,
+        width: size.0,
+        height: size.1,
+    };
+    for samples in [1, 4] {
+        let (mut cache, mut arena) = setup(samples);
+        let prepare = |cache: &mut MapCache, arena: &mut MapArena| {
+            cache
+                .prepare(
+                    arena,
+                    chart_id(1),
+                    &config,
+                    &archive,
+                    &empty_pool(cache.gpu()),
+                    size,
+                    1.0,
+                    1.0,
+                    crate::layout::SnapGuides::NONE,
+                )
+                .unwrap()
+        };
+        let draw = |cache: &MapCache, frame: &MapFrame, target: crate::PaintTarget| {
+            pixels(cache.gpu(), target.size(), samples, |pass| {
+                frame.draw_to(pass, target, area).unwrap()
+            })
+        };
+        let picks = |frame: &Arc<MapFrame>| -> Vec<Option<MapPick>> {
+            (0..size.1)
+                .step_by(7)
+                .flat_map(|y| (0..size.0).step_by(7).map(move |x| [x as f32, y as f32]))
+                .map(|at| frame.pick(at).unwrap().resolve_blocking().unwrap())
+                .collect()
+        };
+        let frame = prepare(&mut cache, &mut arena);
+        assert!(frame.offscreen.is_none());
+        let direct: Vec<_> = placements
+            .iter()
+            .map(|&t| draw(&cache, &frame, t))
+            .collect();
+        let want = picks(&frame);
+        let features: HashSet<_> = want.iter().flatten().map(|p| p.feature).collect();
+        assert_eq!(features.len(), 2, "{samples}x: both features answer");
+        assert!(want.contains(&None), "{samples}x: the background answers");
+        let device = cache.gpu().device().clone();
+        cache.offscreen = Some(crate::renderer::OffscreenBlit::new(
+            &device,
+            None,
+            wgpu::TextureFormat::Rgba8Unorm,
+            samples,
+        ));
+        let frame = prepare(&mut cache, &mut arena);
+        assert!(
+            frame.offscreen.is_some(),
+            "{samples}x: drawn again offscreen"
+        );
+        // On a driver whose 4x draws leak one pixel past a scissor's top
+        // and left edges, the direct draw tints the pixels just outside the
+        // host's clip: they are not compared there, and the pasted draw must
+        // leave them untouched as everywhere outside the clip (rule 11).
+        let leaks = samples > 1
+            && crate::test_driver_quirks::msaa_scissor_leaks(
+                cache.gpu().device(),
+                cache.gpu().queue(),
+            );
+        for (k, (&target, want)) in placements.iter().zip(&direct).enumerate() {
+            let got = draw(&cache, &frame, target);
+            let width = target.size().0;
+            let skipped: HashSet<usize> = target
+                .clip()
+                .filter(|_| leaks)
+                .into_iter()
+                .flat_map(crate::test_driver_quirks::msaa_scissor_leak_pixels)
+                .map(|(x, y)| (y * width + x) as usize)
+                .collect();
+            if let Some(clip) = target.clip() {
+                for (i, p) in got.iter().enumerate() {
+                    let (x, y) = (i as u32 % width, i as u32 / width);
+                    let inside = (clip.x..clip.x + clip.width).contains(&x)
+                        && (clip.y..clip.y + clip.height).contains(&y);
+                    assert!(
+                        inside || *p == [0, 255, 0, 255],
+                        "{samples}x placement {k}: ({x}, {y}) outside the clip is drawn"
+                    );
+                }
+            }
+            let worst = got
+                .iter()
+                .zip(want)
+                .enumerate()
+                .filter(|(i, _)| !skipped.contains(i))
+                .flat_map(|(_, (a, b))| (0..4).map(move |c| a[c].abs_diff(b[c])))
+                .max()
+                .unwrap();
+            assert!(worst <= 1, "{samples}x placement {k}: {worst} levels");
+            let ink = want.iter().filter(|p| **p != [255, 255, 255, 255]).count();
+            assert!(ink > 200, "{samples}x placement {k}: {ink} pixels of map");
+        }
+        assert_eq!(picks(&frame), want, "{samples}x: picks");
+    }
+}
+
+/// Every map pipeline, plain and with value mappings (#1041), and the label
+/// pipelines beside each, fit WebGPU's default limits: a browser that
+/// grants only those (eight storage buffers per shader stage) still draws
+/// maps and their labels. The other map tests open the adapter's limits,
+/// which hid a ninth storage buffer in the label draw's vertex stage.
+#[test]
+fn every_map_pipeline_fits_the_default_limits() {
+    let instance = crate::test_gpu::instance();
+    let adapter = crate::test_gpu::adapter(&instance);
+    let (device, _queue) = crate::test_gpu::request_device(
+        &adapter,
+        &wgpu::DeviceDescriptor {
+            label: Some("map default limits"),
+            required_limits: wgpu::Limits::default(),
+            ..Default::default()
+        },
+    );
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    for samples in [1, 4] {
+        let plain =
+            MapPipelines::create(&device, None, wgpu::TextureFormat::Rgba8Unorm, samples).unwrap();
+        let values = plain.with_values(&device, None);
+        for set in [&plain, &values] {
+            LabelPipelines::create(&device, None, set);
+        }
+    }
+    let error = crate::test_gpu::block_on(scope.pop());
+    assert!(error.is_none(), "{error:?}");
 }

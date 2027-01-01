@@ -23,6 +23,9 @@ pub(crate) use export::{EXPORT_FORMAT, EXPORT_TEXEL_BYTES, straight_rgba8};
 mod picking;
 pub use picking::*;
 mod device;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use device::browser_device_is_apple;
+pub(crate) use device::four_pass_wgsl;
 pub use device::*;
 mod streaming;
 use streaming::*;
@@ -43,6 +46,8 @@ pub(crate) use composite::DataSteps;
 #[cfg(feature = "test-internals")]
 pub use composite::draw_chart_panel_columnar;
 mod frame;
+#[cfg(any(feature = "radial", feature = "map"))]
+pub(crate) use frame::offscreen::{DrawnOffscreen, OffscreenBlit};
 pub(crate) use frame::series_panel_index;
 pub use frame::*;
 mod prepare;
@@ -91,7 +96,7 @@ mod surface_pick;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "shader_compile_tests.rs"]
-mod shader_compile_tests;
+pub(crate) mod shader_compile_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod value_label_kind_tests;
 
@@ -403,6 +408,9 @@ pub struct Renderer {
     /// The bundle's pipeline cache (#478), which every pipeline this
     /// renderer creates goes through, streaming's excepted.
     pipeline_cache: Option<wgpu::PipelineCache>,
+    /// The bundle's DX12 shader pack (#975), held so it stays loaded while
+    /// this renderer creates pipelines.
+    dxil_pack: device::DxilPackHold,
     /// Lost-device and uncaptured-error record shared with the
     /// [`RendererDevice`] this renderer was built from (#152).
     health: DeviceHealth,
@@ -429,7 +437,16 @@ pub struct Renderer {
     pending_defrag: bool,
     picker: RendererPicker,
     errorbar_extent_engine: Option<crate::gpu_extent::GpuErrorbarExtentEngine>,
+    /// The sample count the render pipelines draw at
+    /// ([`device::pipeline_sample_count`], #986): the host's pass count
+    /// when that is multisampled, the device's preferred count for a
+    /// 1-sample host, whose charts are then drawn offscreen at this count
+    /// and blitted into its pass.
     target_sample_count: u32,
+    /// The sample count of the host's pass, which
+    /// [`Self::target_sample_count`] reports and every draw recorded into
+    /// the host's pass (the offscreen blit, radial and map frames) uses.
+    host_sample_count: u32,
     target_pipeline_generation: u64,
 
     // Bind group layouts (exposed so callers can build per-panel bind groups).
@@ -527,6 +544,25 @@ pub struct Renderer {
     /// The pass that writes an [`InkMask`]: compiled by the prewarm, or by
     /// the first pick that draws one.
     ink_mask_pipeline: Option<InkMaskPipeline>,
+    /// The four 1-sample passes of a flat panel on an Apple GPU (#978):
+    /// their one-sample pipelines and the average, created by the first
+    /// panel drawn that way. Every other device never creates it.
+    four_pass: Option<FourPass>,
+    /// The blit of charts drawn offscreen (#987), created by the first
+    /// prepare that draws one: only on a browser that refuses viewports
+    /// past the attachment.
+    offscreen_blit: Option<OffscreenBlit>,
+    /// The one-sample textures charts were drawn offscreen into (#987):
+    /// those a prepared frame may still hold, or a command buffer the host
+    /// recorded from one and has not submitted yet.
+    offscreen_textures: Vec<Arc<frame::OffscreenTexture>>,
+    /// Those no prepared frame held at the last submission boundary
+    /// ([`Self::end_gpu_frame`]), which a prepare may draw into again; the
+    /// ones still here at the next boundary are released (#986).
+    offscreen_free: Vec<Arc<frame::OffscreenTexture>>,
+    /// The multisampled targets of those draws, most recent first, at most
+    /// [`SCRATCH_KEPT`].
+    offscreen_scratches: Vec<(TrackedTexture, wgpu::TextureView)>,
     /// The hexagonal lattice check's pipeline (#692).
     hex_lattice_pipeline: Option<data_render::hex_lattice::HexLatticePipeline>,
     /// How many panels' ink masks have been drawn. Test support.

@@ -58,9 +58,10 @@ fn range_polar_bar(row: u32, resolved: ResolvedBarStyle) -> RangePolar {
     for (var k = 0u; k < 2u; k = k + 1u) {
         let edge = category_slot_edge(position, select(-1.0, 1.0, k == 1u));
         let v = select(v0, v1, k == 1u);
-        radial[k] = category_radius_px(select(v, edge, horizontal));
+        let at_k = vec2<bool>(k == 0u, k == 1u);
+        radial = select(radial, vec2<f32>(category_radius_px(select(v, edge, horizontal))), at_k);
         let a = select(edge, v, horizontal);
-        angular[k] = ring * (p.y + p.z * (a.x + a.y));
+        angular = select(angular, vec2<f32>(ring * (p.y + p.z * (a.x + a.y))), at_k);
     }
     let slot = select(angular, radial, horizontal);
     let along = select(radial, angular, horizontal);

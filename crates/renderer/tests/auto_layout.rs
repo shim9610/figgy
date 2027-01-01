@@ -286,6 +286,86 @@ fn auto_layout_is_a_fixed_point_on_every_themed_scene_at_1x_and_2x() {
     assert!(checked >= documents.len() * 2, "{checked}");
 }
 
+/// The blind test's A4 figure (0.20): four cells on a 794 x 720 page, the
+/// first a bar chart of five named regions, its neighbour in the row a heat
+/// map with a colourbar, so lining the row up narrows the bar chart's plot.
+fn category_grid_document() -> Config {
+    use renderer::{Category, Chart, Subplot};
+    let cell = |x: u32, y: u32, title: &str, x_title: &str, y_title: &str| {
+        Chart::placed(x, y, 397, 360)
+            .with_title(title)
+            .with_x_title(x_title)
+            .with_y_title(y_title)
+    };
+    let mut doc = cell(0, 0, "(a) Revenue", "Region", "Revenue (MUSD)")
+        .config()
+        .clone();
+    doc.bottom_x.categories = Some(
+        ["North", "South", "East", "West", "Online"]
+            .iter()
+            .map(|c| Category::new(*c, *c))
+            .collect::<Vec<_>>()
+            .into(),
+    );
+    let heat = cell(397, 0, "(b) Correlation", "Variable", "Variable")
+        .with_colorbar_title("r")
+        .config()
+        .clone();
+    let mut rain = cell(
+        0,
+        360,
+        "(c) Reaction time",
+        "Condition",
+        "Reaction time (ms)",
+    )
+    .config()
+    .clone();
+    rain.bottom_x.categories = Some(
+        ["Control", "Caffeine", "Sleep dep."]
+            .iter()
+            .map(|c| Category::new(*c, *c))
+            .collect::<Vec<_>>()
+            .into(),
+    );
+    let line = cell(397, 360, "(d) Vibration, 10 s", "Time (s)", "Vibration (g)")
+        .config()
+        .clone();
+    doc.subplots = vec![
+        Subplot::new(heat, &[]),
+        Subplot::new(rain, &[]),
+        Subplot::new(line, &[]),
+    ];
+    doc
+}
+
+// No cell of a laid-out grid draws a tick label into its axis titles, at
+// 1x and 2x: every cell is checked as drawn, at the plot size lining the
+// cells up gave it, not only the document's own chart. The blind test's
+// figure staggered its region names into "Region" because the band was
+// measured before the row was lined up.
+#[test]
+fn every_cell_of_a_laid_out_grid_keeps_its_labels_off_its_titles() {
+    let mut documents: Vec<(String, Config)> = gallery_subplot_documents()
+        .into_iter()
+        .map(|(name, config, _)| (name.to_string(), config))
+        .collect();
+    documents.push(("blind test figure".into(), category_grid_document()));
+    for (name, config) in documents {
+        for scale in [1.0, 2.0] {
+            let doc = laid_out(&config.scaled(scale));
+            let cells = std::iter::once(doc.clone())
+                .chain((0..doc.subplots.len()).filter_map(|i| doc.subplot_config(i)));
+            for (index, cell) in cells.enumerate() {
+                assert_eq!(
+                    title_overlaps(&cell),
+                    0,
+                    "{name} at {scale}x: cell {index} draws labels into its titles"
+                );
+            }
+        }
+    }
+}
+
 // Only display parameters move: ranges, ticks, scales, categories, series
 // membership, links, annotations, picks and every style but the formats are
 // the input's.

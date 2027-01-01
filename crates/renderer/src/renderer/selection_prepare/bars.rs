@@ -110,15 +110,23 @@ impl PrepareContext<'_> {
             .ok_or(FiggyError::internal("bar primitive has selection columns"))?;
         let bar_cfg =
             extract_bar(rt).ok_or(FiggyError::internal("histogram selection has a bar config"))?;
-        // The picked bin's outline style (`histogram_bin_selection`).
+        // The picked bin's outline style (`histogram_bin_selection`); a
+        // dimmed histogram's (#1040) is the body's, its bins drawn as the
+        // body draws them.
+        let lit = !selection_cfg.rows_look.is_ring();
         let mut outline_style = PrimitiveStyle::from_bar(bar_cfg, series.style.display_scale);
-        outline_style.color_premul =
-            PrimitiveStyle::from_color(selection_cfg.highlight_color).color_premul;
-        outline_style.line_width_px = selection_cfg.outline_width_px;
+        if lit {
+            outline_style.series_salt = crate::sketch::fnv1a(&s.cfg.series_id);
+        } else {
+            outline_style.color_premul =
+                PrimitiveStyle::from_color(selection_cfg.highlight_color).color_premul;
+            outline_style.line_width_px = selection_cfg.outline_width_px;
+        }
         let outline_buffer = data_render::create_style_uniform_buffer(&self.device, &outline_style);
         let kind = device::bar_highlight_kind(chart_config, series).ok_or(FiggyError::internal(
             "a histogram highlight has a bar primitive",
         ))?;
+        let kind = if lit { kind.lit() } else { kind };
         let pipeline = pipelines.highlight[kind as usize]
             .as_ref()
             .ok_or(FiggyError::internal(
@@ -177,7 +185,11 @@ impl PrepareContext<'_> {
             category: None,
             emit_styles: None,
             emit_rows: Some(emit_rows),
-            vertices: data_render::BAR_SELECTION_VERTICES,
+            vertices: if lit {
+                data_render::BAR_VERTICES_PER_INSTANCE
+            } else {
+                data_render::BAR_SELECTION_VERTICES
+            },
         });
         Ok(())
     }

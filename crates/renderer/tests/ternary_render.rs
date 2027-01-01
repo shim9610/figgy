@@ -1791,3 +1791,32 @@ fn a_root_colorbar_does_not_satisfy_a_subplot_scatter_without_one() {
     assert_eq!(r.chart(id).unwrap().config(), &before);
     r.chart_mut(id).unwrap().remove().unwrap();
 }
+
+/// A translucent ternary line is drawn as one shape (#1028), through the
+/// ternary coverage stroke: where it crosses itself it is not darker, so
+/// no pixel holds more than the line's own alpha.
+#[test]
+fn a_translucent_line_is_one_shape() {
+    let mut r = renderer();
+    // Back and forth across the triangle, drifting less than the width:
+    // every leg overlaps its neighbours, and they cross at their ends.
+    let rows: Vec<[f64; 3]> = (0..60)
+        .map(|i| {
+            let a = 5.0 + 80.0 * (i % 2) as f64;
+            let b = 5.0 + 10.0 * i as f64 / 60.0;
+            [a, b, 100.0 - a - b]
+        })
+        .collect();
+    upload(&mut r, &rows);
+    let config = bare_config();
+    let style = line_style(4.0, LineStylePreset::Solid).with_line_color(Color { a: 0.5, ..RED });
+    let series = [ternary("glass", None, Some(style))];
+    for scale in [1.0f32, 2.0] {
+        let img = export(&mut r, &config, &series, scale);
+        let most = img.rgba.chunks_exact(4).map(|p| p[3]).max().unwrap_or(0);
+        assert!(
+            (120..=129).contains(&most),
+            "{scale}x: the line reads alpha up to {most}, its own is 128"
+        );
+    }
+}

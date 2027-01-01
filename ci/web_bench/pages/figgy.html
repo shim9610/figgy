@@ -1,0 +1,160 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>figgy web bench</title>
+<canvas id="chart" width="1200" height="700" style="width:1200px;height:700px"></canvas>
+<script type="module">
+import { sizeChart, params, makeData, viewAt, stats, jsHeapMiB, run } from "./common.js";
+
+// The major spacing figgy's own range helpers write for a linear axis
+// (`figgy_model::tick::axis_major_spacing`: a 1, 2, 5 x 10^k step for about
+// ten ticks). `setConfig` replaces the whole config, so a host that edits
+// only `min`/`max` keeps the old spacing (SCHEMA.md): a pan or zoom sets
+// both, like the other libraries' automatic ticks.
+function axisMajorSpacing(min, max) {
+  const span = max - min;
+  if (!(Number.isFinite(span) && span > 0)) return 1;
+  const parts = (range, round) => {
+    const scale = Math.pow(10, Math.floor(Math.log10(range)));
+    const frac = range / scale;
+    const nice = round
+      ? (frac < 1.5 ? 1 : frac < 3 ? 2 : frac < 7 ? 5 : 10)
+      : (frac < 2 ? 2 : frac < 5 ? 5 : 10);
+    return nice * scale;
+  };
+  return parts(parts(span, false) / 9, true);
+}
+
+const { n, dtype, variant, frames, draw } = params();
+run(async () => {
+  sizeChart(document.getElementById("chart"));
+  const base = `../v/${variant}`;
+  const { FiggyPage } = await import(`${base}/figgy-chart.js`);
+  const { default: init } = await import(`${base}/pkg/figgy.js`);
+  const createAt = performance.now();
+  const page = await FiggyPage.create();
+  // The module's exports, once: the wasm memory is read from them.
+  const wasm = await init();
+  const wasmMiB = () => wasm.memory.buffer.byteLength / 2 ** 20;
+  const lineSeries = (x, y) => [{
+    series_id: "s", label: null, x_column: x, y_column: y,
+    render_type: { Line: { line: {
+      line_color: { r: 0.12, g: 0.47, b: 0.71, a: 1 }, line_style: "Solid", line_width: 1,
+    } } },
+  }];
+  // Start-up, outside every timer below: the renderer's own compiles
+  // queued at create, and with drawing a chart with a two-point line
+  // drawn once, so its pipelines exist, as the ChartGPU page draws an
+  // empty line series before its timer. Reported as `startup_ms`.
+  if (draw) {
+    page.addChart("c", document.getElementById("chart"));
+    page.registerColumnF32("warm_x", new Float32Array([0, 1]));
+    page.registerColumnF32("warm_y", new Float32Array([0, 1]));
+    page.setSeries("c", lineSeries("warm_x", "warm_y"));
+    await page.firstFrameReady("c");
+  }
+  await page._submittedWork();
+  const startupMs = performance.now() - createAt;
+
+  const data = makeData(n, dtype);
+  const register = dtype === "f32" ? "registerColumnF32" : "registerColumnF64";
+  const wasmBefore = wasmMiB();
+  const heapBefore = jsHeapMiB();
+
+  // Upload: the two register calls (CPU side, synchronous), then the
+  // GPU's copy into the pool.
+  const t0 = performance.now();
+  page[register]("x", data.x);
+  const t1 = performance.now();
+  page[register]("y", data.y);
+  const t2 = performance.now();
+  await page._submittedWork();
+  const t3 = performance.now();
+  const wasmAfterUpload = wasmMiB();
+  const upload = {
+    library: "figgy", variant, n, dtype,
+    startup_ms: startupMs,
+    upload_x_ms: t1 - t0,
+    upload_y_ms: t2 - t1,
+    upload_cpu_ms: t2 - t0,
+    upload_total_ms: t3 - t0,
+    wasm_mib_before: wasmBefore,
+    wasm_mib_after_upload: wasmAfterUpload,
+    js_heap_mib_before: heapBefore,
+  };
+  if (!draw) return { ...upload, wasm_mib_end: wasmMiB(), js_heap_mib_end: jsHeapMiB() };
+
+  // First frame: the series on the new columns and the ranges, drawn
+  // whole and finished on the GPU (any compile left included).
+  page.setSeries("c", lineSeries("x", "y"));
+  const config = page.getConfig("c");
+  config.bottom_x.min = data.xMin; config.bottom_x.max = data.xMax;
+  config.bottom_x.major_spacing = axisMajorSpacing(data.xMin, data.xMax);
+  config.left_y.min = data.yMin; config.left_y.max = data.yMax;
+  const t4 = performance.now();
+  page.setConfig("c", config);
+  await page.firstFrameReady("c");
+  const t5 = performance.now();
+
+  // Pan/zoom: each frame sets the x range, draws and waits for the GPU,
+  // the steps of `firstFrameReady` taken one by one so each frame splits
+  // into the config edit, the draw calls (CPU: prepare, encode, submit),
+  // waits for pipeline compiles, and the wait for the GPU.
+  const raw = page.raw;
+  const frameMs = [], configMs = [], drawMs = [], compileMs = [], gpuMs = [], steps = [];
+  // `settle=<ms>`: an idle pause before each frame (outside its timer),
+  // to tell CPU cost from waits on the browser's GPU process.
+  const settle = Number(new URLSearchParams(location.search).get("settle") || 0);
+  // `quiet=1`: wait for the renderer's background compiles of the rest of
+  // its shader set (#299) before the pans, outside every timer, to tell
+  // their competition for the GPU process from the frames' own cost.
+  let backgroundCompileMs = null;
+  if (new URLSearchParams(location.search).get("quiet") === "1") {
+    const q0 = performance.now();
+    await page.raw.pipelinesReady().catch(() => {});
+    backgroundCompileMs = performance.now() - q0;
+  }
+  for (let k = 0; k < frames; k++) {
+    if (settle > 0) await new Promise((r) => setTimeout(r, settle));
+    const [lo, hi] = viewAt(k, frames, data.xMin, data.xMax);
+    config.bottom_x.min = lo; config.bottom_x.max = hi;
+    config.bottom_x.major_spacing = axisMajorSpacing(lo, hi);
+    const a = performance.now();
+    raw.setConfig("c", config);
+    const b = performance.now();
+    let draw = 0, compile = 0, n = 0, again = false;
+    for (;;) {
+      const d0 = performance.now();
+      const done = raw._drawStep("c", again);
+      draw += performance.now() - d0;
+      n++;
+      if (done) break;
+      const c0 = performance.now();
+      await raw.readiness().seriesReady().catch(() => {});
+      compile += performance.now() - c0;
+      again = true;
+    }
+    const g0 = performance.now();
+    await raw._submittedWork();
+    const end = performance.now();
+    frameMs.push(end - a); configMs.push(b - a); drawMs.push(draw);
+    compileMs.push(compile); gpuMs.push(end - g0); steps.push(n);
+  }
+  return {
+    ...upload,
+    first_frame_ms: t5 - t4,
+    background_compile_wait_ms: backgroundCompileMs,
+    // The upload and the first frame together: the figure every page
+    // reports, whatever a library does at handoff and what it defers.
+    handoff_to_frame_ms: (t3 - t0) + (t5 - t4),
+    frame_ms: stats(frameMs),
+    frame_split_ms: {
+      config: stats(configMs), draw: stats(drawMs), compile_wait: stats(compileMs), gpu_wait: stats(gpuMs),
+    },
+    // Per frame, in order, for finding the slow ones: [total, config, draw,
+    // compile wait, GPU wait, draw steps].
+    frames: frameMs.map((t, i) => [t, configMs[i], drawMs[i], compileMs[i], gpuMs[i], steps[i]].map((v) => +v.toFixed(2))),
+    wasm_mib_end: wasmMiB(),
+    js_heap_mib_end: jsHeapMiB(),
+  };
+});
+</script>

@@ -1044,3 +1044,68 @@ fn dense_labels_thin_by_cell_and_nest() {
         .unwrap();
     assert_eq!(top, 0, "rank 0 wins every cell at level 0");
 }
+
+/// An archive attribute lent to the renderer as a column (#1041) colours
+/// its features: `pop` by value through the colour bar, `name` by its
+/// category index. Nothing is listed between the archive and the pool.
+#[cfg(feature = "columns")]
+#[test]
+fn an_attribute_column_colours_the_map() {
+    use renderer::{
+        Color, ColorBarOptions, ColorMap, ColumnLanes, ColumnSource, ExportOptions, MapCamera,
+        MapConfig, MapLayerStyle, PolygonColor,
+    };
+    let mut importer = Importer::new(ImportOptions {
+        max_zoom: Some(12),
+        ..ImportOptions::default()
+    });
+    importer.add_geojson("city", GEOJSON.as_bytes()).unwrap();
+    let mut archive = Cursor::new(Vec::new());
+    importer.write_pmtiles(&mut archive).unwrap();
+    let source = figgy_geo::PmTilesSource::from_bytes(archive.into_inner()).unwrap();
+    let pop = source.attribute_column(0, "pop").unwrap();
+    let name = source.attribute_column(0, "name").unwrap();
+    assert_eq!((ColumnSource::len(&pop), pop.is_category()), (3, false));
+    assert_eq!(pop.lanes(), ColumnLanes::Pair, "numbers stay exact");
+    assert_eq!((ColumnSource::len(&name), name.is_category()), (3, true));
+    assert_eq!(name.lanes(), ColumnLanes::Single, "indices fit one lane");
+    assert!(source.attribute_column(0, "missing").is_none());
+    assert!(source.attribute_column(7, "pop").is_none());
+
+    let mut renderer =
+        renderer::Renderer::headless_blocking(renderer::HeadlessOptions::new()).unwrap();
+    renderer.add_column("pop", &pop).unwrap();
+    renderer.add_column("name", &name).unwrap();
+    let mut bar = ColorBarOptions::new();
+    bar.visible = false;
+    bar.colormap = ColorMap::Custom {
+        stops: vec![
+            Color::new(1.0, 0.0, 0.0, 1.0),
+            Color::new(0.0, 0.0, 1.0, 1.0),
+        ],
+    };
+    bar.axis.min = 0.0;
+    bar.axis.max = 12.5;
+    // The park's fill, away from its hole and the river.
+    let camera = MapCamera::new(127.05, 37.575, 12.0);
+    let map = renderer
+        .register_map_chart(
+            MapConfig::new(camera, Color::WHITE)
+                .with_layer(MapLayerStyle::new(0).with_fill_by(PolygonColor::Value {
+                    column: "pop".into(),
+                }))
+                .with_colorbar(Some(bar)),
+        )
+        .unwrap();
+    let image = renderer
+        .map_chart(map)
+        .unwrap()
+        .export_rgba_blocking(&source, (200, 200), ExportOptions::panel(1.0))
+        .unwrap();
+    let centre = ((100 * 200 + 100) * 4) as usize;
+    assert_eq!(
+        &image.rgba[centre..centre + 4],
+        &[0, 0, 255, 255],
+        "pop 12.5"
+    );
+}

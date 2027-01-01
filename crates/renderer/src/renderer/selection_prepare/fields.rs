@@ -23,10 +23,24 @@ impl PrepareContext<'_> {
             .ok_or(FiggyError::internal(
                 "prepare ensured selected field scratch",
             ))?;
-        let mut selection =
-            data_render::DataSelectionGpu::from_color(selection_cfg.highlight_color);
-        selection.metrics[0] = selection_cfg.outline_width_px;
+        // A dimmed heat map's highlighted cells (#1040) are painted as the
+        // body paints them: the body's missing colour, and a width past
+        // every cell so the coverage test is the cell's extent.
+        let lit = !selection_cfg.rows_look.is_ring();
+        let mut selection = data_render::DataSelectionGpu::from_color(if lit {
+            missing_color(scratch.signature.nan_color)
+        } else {
+            selection_cfg.highlight_color
+        });
+        selection.metrics[0] = if lit {
+            f32::MAX
+        } else {
+            selection_cfg.outline_width_px
+        };
         selection.indices = rows.indices();
+        if lit {
+            selection.indices[0] = data_render::DATA_SELECTION_KIND_CELL_ROWS_LIT;
+        }
         let (selection_bg, selection_charge) = data_render::create_data_selection_bind_group(
             &self.gpu_ledger,
             &self.device,
@@ -34,9 +48,15 @@ impl PrepareContext<'_> {
             &selection,
         )?;
         selected_fields.push(ColumnFieldSelectionLayer {
-            pipeline: pipelines.precise(PrecisePipeline::FieldSelection).ok_or(
-                FiggyError::internal("prepare ensured field selection pipeline"),
-            )?,
+            pipeline: pipelines
+                .precise(if lit {
+                    PrecisePipeline::FieldSelectionLit
+                } else {
+                    PrecisePipeline::FieldSelection
+                })
+                .ok_or(FiggyError::internal(
+                    "prepare ensured field selection pipeline",
+                ))?,
             transform_bg: &view.transform_bg,
             selection_bg,
             selection_charge,
@@ -47,7 +67,7 @@ impl PrepareContext<'_> {
             instances: 0..rows.count(),
             // The field emit writes a picked cell's outline, or each cell
             // of a highlighted row set (#651, #792).
-            emit_cell: Some(selection),
+            emit_cell: (!lit).then_some(selection),
         });
         Ok(())
     }
@@ -202,10 +222,19 @@ impl PrepareContext<'_> {
         let Some((indices, instances)) = rows.draw(scratch.signature.params.rows) else {
             return Ok(());
         };
-        let mut selection =
-            data_render::DataSelectionGpu::from_color(selection_cfg.highlight_color);
+        // A dimmed mesh's highlighted triangles (#1040) are filled as the
+        // body fills them, in its missing colour where a value is missing.
+        let lit = !selection_cfg.rows_look.is_ring();
+        let mut selection = data_render::DataSelectionGpu::from_color(if lit {
+            missing_color(scratch.signature.nan_color)
+        } else {
+            selection_cfg.highlight_color
+        });
         selection.metrics[0] = selection_cfg.outline_width_px;
         selection.indices = indices;
+        if lit {
+            selection.indices[0] = data_render::DATA_SELECTION_KIND_TRIANGLE_ROWS_LIT;
+        }
         let (selection_bg, selection_charge) = data_render::create_data_selection_bind_group(
             &self.gpu_ledger,
             &self.device,
@@ -295,6 +324,17 @@ impl PrepareContext<'_> {
         });
         Ok(())
     }
+}
+
+/// A field's missing colour from its scratch signature's bits, as the
+/// body's style holds it.
+fn missing_color([r, g, b, a]: [u32; 4]) -> crate::Color {
+    crate::Color::new(
+        f32::from_bits(r),
+        f32::from_bits(g),
+        f32::from_bits(b),
+        f32::from_bits(a),
+    )
 }
 
 /// The cells a field selection layer outlines: a picked cell, or the cells

@@ -7,6 +7,7 @@ use std::ops::Range;
 
 use super::element::sealed::Sealed;
 use super::*;
+use crate::internal::monotonic::MIN_SAMPLES_PER_THREAD;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1693,4 +1694,203 @@ fn a_slide_by_a_distance_keeps_groups_of_other_intervals_on_one_mapping() {
             Err(MonotonicError::InvalidMapping { .. })
         ));
     }
+}
+
+// ---------------------------------------------------------------------------
+// #960: the wider scan blocks find the same points as the old ones
+
+/// The scan of 64-sample blocks in 8 lanes that the reduction used before
+/// #960, as the reference.
+fn old_scan<T: MonotonicElement>(s: &[T]) -> Option<(usize, usize)> {
+    reduce::scan_blocks::<T, 64, 8>(s)
+}
+
+/// Runs of `n` values from `value(i)`, scanned both ways, for lengths
+/// around every block and lane edge of both scans.
+fn scans_agree<T: MonotonicElement + std::fmt::Debug>(name: &str, value: impl Fn(usize) -> T) {
+    let lengths = [
+        0, 1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 1023, 1024, 1025,
+        2047, 2048, 2049, 5000,
+    ];
+    for &n in &lengths {
+        let s: Vec<T> = (0..n).map(&value).collect();
+        assert_eq!(
+            reduce::scan_contiguous(&s),
+            old_scan(&s),
+            "{name}: {n} samples"
+        );
+        // The same run from every offset into a longer one, so that each
+        // value meets a block and lane edge in both scans.
+        for start in [1, 7, 31, 63, 1000] {
+            let t: Vec<T> = (0..n + start).map(&value).collect();
+            assert_eq!(
+                reduce::scan_contiguous(&t[start..]),
+                old_scan(&t[start..]),
+                "{name}: {n} samples from offset {start}"
+            );
+        }
+    }
+}
+
+#[test]
+fn wider_scan_blocks_keep_the_same_points_960() {
+    // Noise, plateaus (ties decide first lowest / last highest) and a
+    // constant run, for every element type.
+    let noise = |seed: u64| {
+        move |i: usize| {
+            let mut r = Rng(seed ^ (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            r.unit()
+        }
+    };
+    scans_agree("i16 noise", |i| (noise(1)(i) * 30000.0) as i16);
+    scans_agree("i16 ties", |i| (noise(2)(i) * 3.0) as i16);
+    scans_agree("i16 constant", |_| 7i16);
+    scans_agree("i16 full scale", |i| {
+        if i % 97 == 50 {
+            i16::MIN
+        } else if i % 89 == 3 {
+            i16::MAX
+        } else {
+            0
+        }
+    });
+    scans_agree("u16 noise", |i| ((noise(3)(i) + 1.0) * 30000.0) as u16);
+    scans_agree("u8 ties", |i| ((noise(4)(i) + 1.0) * 2.0) as u8);
+    scans_agree("i32 noise", |i| (noise(5)(i) * 1e9) as i32);
+    scans_agree("f32 noise", |i| noise(6)(i) as f32);
+    scans_agree("f32 ties", |i| (noise(7)(i) * 3.0).round() as f32);
+    scans_agree("f64 noise", noise(8));
+    scans_agree("f64 ties", |i| (noise(9)(i) * 3.0).round());
+    // Signed zeros compare equal: the first lowest is the first of them.
+    scans_agree(
+        "f32 signed zeros",
+        |i| if i % 3 == 0 { -0.0f32 } else { 0.0 },
+    );
+    scans_agree(
+        "f64 signed zeros",
+        |i| if i % 5 == 2 { -0.0f64 } else { 0.0 },
+    );
+    // Gaps anywhere, at block and lane edges included, refuse the scan in
+    // both: NaN, +inf and -inf.
+    for (name, gap) in [
+        ("NaN", f64::NAN),
+        ("+inf", f64::INFINITY),
+        ("-inf", f64::NEG_INFINITY),
+    ] {
+        for at in [0usize, 7, 8, 63, 64, 65, 1023, 1024, 1025, 4999] {
+            scans_agree(&format!("f64 {name} at {at}"), move |i| {
+                if i == at { gap } else { noise(10)(i) }
+            });
+            scans_agree(&format!("f32 {name} at {at}"), move |i| {
+                if i == at {
+                    gap as f32
+                } else {
+                    noise(11)(i) as f32
+                }
+            });
+        }
+    }
+}
+
+/// A full call on `threads` threads, split down to a few samples per
+/// thread.
+fn full_on_threads<S: MonotonicSource + ?Sized>(
+    source: &S,
+    mapping: &MonotonicMapping,
+    threads: usize,
+) -> MonotonicEnvelope {
+    let mut envelope = MonotonicEnvelope::with_threads(threads).with_min_share(3);
+    envelope.set_monotonic(source, mapping).expect("set");
+    envelope
+}
+
+#[test]
+fn threads_keep_the_same_points_962() {
+    // Dense, sparse and mixed views; gaps; one to five channels; every
+    // layout (a ring lends two runs); thread counts that split unevenly.
+    let n = 20_011;
+    let mut data: Vec<Vec<f64>> = (0..5).map(|c| walk(n, 960 + c as u64)).collect();
+    data[1][700..2300].fill(f64::NAN);
+    data[2][5000] = f64::INFINITY;
+    data[3] = gappy(n, 77);
+    let mappings = [
+        MonotonicMapping::linear(10.5, 19_900.0, 113),
+        MonotonicMapping::linear(-500.0, 30_000.0, 7),
+        MonotonicMapping::linear(0.0, 20_010.0, 1),
+        MonotonicMapping::linear(100.0, 2_000.0, 1_500),
+        MonotonicMapping::linear(5_000.0, 5_040.0, 300),
+    ];
+    for channels in [1, 2, 5] {
+        for layout in LAYOUTS {
+            for (m, mapping) in mappings.iter().enumerate() {
+                with_source(&data[..channels], 0..n, layout, |source| {
+                    let one = full_on_threads(source, mapping, 1);
+                    for threads in [2, 3, 4, 7, 16, 64] {
+                        let many = full_on_threads(source, mapping, threads);
+                        let what = format!("{channels} ch, {layout:?}, mapping {m}, {threads}");
+                        assert_eq!(bits(&one), bits(&many), "{what}");
+                        assert_same(&one, &many);
+                    }
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn threads_keep_the_same_points_for_every_element_type_962() {
+    fn check<T: MonotonicElement>(name: &str, value: impl Fn(usize) -> T) {
+        let n = 50_000;
+        let data: Vec<T> = (0..n).map(&value).collect();
+        let channels: &[&[T]] = &[&data];
+        let source = MonotonicSlices::new(0.0, 1.0, channels);
+        for mapping in [
+            MonotonicMapping::linear(0.0, 49_999.0, 640),
+            MonotonicMapping::linear(1_000.0, 1_200.0, 640),
+        ] {
+            let one = full_on_threads(&source, &mapping, 1);
+            for threads in [2, 5, 8] {
+                let many = full_on_threads(&source, &mapping, threads);
+                assert_eq!(bits(&one), bits(&many), "{name}, {threads} threads");
+            }
+        }
+    }
+    let noise = |seed: u64| {
+        move |i: usize| {
+            let mut r = Rng(seed ^ (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            r.unit()
+        }
+    };
+    check("i16", |i| (noise(1)(i) * 30000.0) as i16);
+    check("i16 ties", |i| (noise(2)(i) * 3.0) as i16);
+    check("u16", |i| ((noise(3)(i) + 1.0) * 30000.0) as u16);
+    check("u8", |i| ((noise(4)(i) + 1.0) * 2.0) as u8);
+    check("i32", |i| (noise(5)(i) * 1e9) as i32);
+    check("f32", |i| {
+        if i % 4099 == 7 {
+            f32::NAN
+        } else {
+            noise(6)(i) as f32
+        }
+    });
+    check("f64", noise(8));
+}
+
+#[test]
+fn threads_at_the_real_threshold_962() {
+    // Past twice the real threshold the call does split; the points match.
+    let n = 3 * MIN_SAMPLES_PER_THREAD + 12_345;
+    let data: Vec<i16> = (0..n)
+        .map(|i| ((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 50) as i16)
+        .collect();
+    let channels: &[&[i16]] = &[&data];
+    let source = MonotonicSlices::new(0.0, 1.0, channels);
+    let mapping = MonotonicMapping::linear(0.0, n as f64, 1_214);
+    let mut one = MonotonicEnvelope::empty();
+    one.set_monotonic(&source, &mapping).expect("set");
+    let mut many = MonotonicEnvelope::with_threads(4);
+    many.set_monotonic(&source, &mapping).expect("set");
+    assert_eq!(many.threads(), 4);
+    assert_eq!(MonotonicEnvelope::with_threads(0).threads(), 1);
+    assert_same(&one, &many);
 }

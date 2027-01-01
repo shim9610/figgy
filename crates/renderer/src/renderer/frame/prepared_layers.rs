@@ -247,7 +247,20 @@ pub(in crate::renderer) struct PreparedLineLayer {
     pub(in crate::renderer) third: Option<ColumnHandle>,
     pub(in crate::renderer) view3d: Option<data_render::surface_mesh::View3dBinding>,
     pub(in crate::renderer) genomic: bool,
+    /// A monotonic stroke's group 1, unit quad and slot count (#999).
+    pub(in crate::renderer) monotonic: Option<data_render::MonotonicStroke>,
+    /// The coverage stroke and composite of a line drawn as one shape
+    /// (#1028): the strokes by channel, the composite, and whether the
+    /// strokes are the ternary ones.
+    pub(in crate::renderer) coverage: Option<CoverageOwned>,
 }
+
+/// [`data_render::LineCoverage`], owned.
+pub(in crate::renderer) type CoverageOwned = (
+    [Option<wgpu::RenderPipeline>; 4],
+    wgpu::RenderPipeline,
+    bool,
+);
 
 impl PreparedLineLayer {
     pub(super) fn own(layer: ColumnLineLayer<'_>) -> Self {
@@ -268,6 +281,14 @@ impl PreparedLineLayer {
             third: layer.third,
             view3d: layer.view3d,
             genomic: layer.genomic,
+            monotonic: layer.monotonic,
+            coverage: layer.coverage.map(|c| {
+                (
+                    c.strokes.map(|s| s.cloned()),
+                    c.composite.clone(),
+                    c.ternary,
+                )
+            }),
         }
     }
 
@@ -304,6 +325,14 @@ impl PreparedLineLayer {
             third: self.third,
             view3d: self.view3d.clone(),
             genomic: self.genomic,
+            monotonic: self.monotonic.clone(),
+            coverage: self.coverage.as_ref().map(|(strokes, composite, ternary)| {
+                data_render::LineCoverage {
+                    strokes: strokes.each_ref().map(Option::as_ref),
+                    composite,
+                    ternary: *ternary,
+                }
+            }),
         }
     }
 }
@@ -326,6 +355,7 @@ pub(in crate::renderer) struct PreparedScatterLayer {
     pub(in crate::renderer) third: Option<ColumnHandle>,
     pub(in crate::renderer) view3d: Option<data_render::surface_mesh::View3dBinding>,
     pub(in crate::renderer) segments: Option<[ColumnHandle; 2]>,
+    pub(in crate::renderer) order: Option<(wgpu::BindGroup, u32)>,
 }
 
 impl PreparedScatterLayer {
@@ -348,6 +378,7 @@ impl PreparedScatterLayer {
             third: layer.third,
             view3d: layer.view3d,
             segments: layer.segments,
+            order: layer.order,
         }
     }
 
@@ -381,6 +412,7 @@ impl PreparedScatterLayer {
             third: self.third,
             view3d: self.view3d.clone(),
             segments: self.segments,
+            order: self.order.clone(),
         }
     }
 }
@@ -743,6 +775,9 @@ pub(in crate::renderer) struct PreparedCategoryBarLayer {
     pub(in crate::renderer) data: data_render::CategoryBarData,
     pub(in crate::renderer) count: u32,
     pub(in crate::renderer) vertices: u32,
+    /// A dimmed series' highlighted rows (#1040): their group 0, marked
+    /// style and instance count.
+    pub(in crate::renderer) lit: Option<(wgpu::BindGroup, wgpu::BindGroup, u32)>,
 }
 
 impl PreparedCategoryBarLayer {
@@ -757,6 +792,9 @@ impl PreparedCategoryBarLayer {
             data: layer.data,
             count: layer.count,
             vertices: layer.vertices,
+            lit: layer
+                .lit
+                .map(|lit| (lit.transform_bg.clone(), lit.style_bg, lit.instances)),
         }
     }
 
@@ -766,6 +804,7 @@ impl PreparedCategoryBarLayer {
     pub(super) fn layer_with<'a>(
         &'a self,
         piece: Option<super::prepared::PieceBinding<'a>>,
+        lit_piece: Option<super::prepared::PieceBinding<'a>>,
     ) -> data_render::ColumnCategoryBarLayer<'a> {
         data_render::ColumnCategoryBarLayer {
             kind: self.kind,
@@ -778,6 +817,17 @@ impl PreparedCategoryBarLayer {
             data: self.data.clone(),
             count: self.count,
             vertices: self.vertices,
+            lit: self
+                .lit
+                .as_ref()
+                .map(
+                    |(transform_bg, style_bg, instances)| data_render::CategoryBarLit {
+                        transform_bg: super::prepared::piece_transform(lit_piece, self.genomic)
+                            .unwrap_or(transform_bg),
+                        style_bg: style_bg.clone(),
+                        instances: *instances,
+                    },
+                ),
         }
     }
 }

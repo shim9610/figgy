@@ -148,6 +148,28 @@ load them in the next run ([pipeline cache](API.md#pipeline-cache-native)).
 the [budget contract](API.md#gpu-memory-accounting-and-budget-scope) lists its
 initial-pool behavior, tracked lifetime and exclusions.
 
+### Windows (DX12) shader compiler
+
+wgpu compiles shaders on DX12 with DXC when it can: with its `static-dxc`
+feature, or with `dxcompiler.dll` (1.8.2502 or later, from the
+[DirectXShaderCompiler releases](https://github.com/microsoft/DirectXShaderCompiler/releases))
+beside the executable or on the DLL search path. Without either it falls back
+to FXC, the old compiler, which draws the same charts but compiles several
+times slower: on a GitHub `windows-2025` runner the renderer's full pipeline
+set took 1,465 s with FXC against 352 s with DXC, and some field and box plot
+pipelines take 6 to 24 s each on first use
+([measurements](https://github.com/shim9610/figgy/blob/master/ci/shader-compilation.md#fxc-on-native-dx12-974)).
+The easiest choice is the feature in the host's own wgpu dependency,
+`wgpu = { version = "30", features = ["static-dxc"] }`; a host that ships the
+DLL can name it with `wgpu::Dx12Compiler::DynamicDxc` in its
+`InstanceDescriptor`'s `backend_options.dx12.shader_compiler`. The `helpers`
+feature's `Renderer::headless` reads `WGPU_DX12_COMPILER` (`dxc`,
+`staticdxc` or `fxc`) from the environment. The
+[pipeline cache](API.md#pipeline-cache-native) does nothing on DX12, so
+every run compiles again; prewarm the pipelines a host needs
+([constructor/prewarm table](API.md#construction-and-prewarming)) off the
+first frame.
+
 ### Standalone setup and drawing (winit + figgy)
 
 The following initialization/draw fragment belongs in a winit
@@ -1148,6 +1170,29 @@ The [radial chart guide](RADIAL.md) covers the API with an example,
 [option defaults and ranges](RADIAL.md#style-option-defaults-and-ranges),
 [per-slice editing](RADIAL.md#editing-the-model-and-selection), and
 [host update order](RADIAL.md#host-update-order), including frame ownership and export.
+
+### Biology and genomics charts
+
+Genomic coordinate axes, trees and dendrograms, tracks docked beside a plot,
+tile matrices, ribbons and Sankey or chord diagrams, polygon, fish and edge
+series, multichannel fluorescence images and linked, lasso and box selection
+are parts of the same `Renderer` (0.20). Their per-point data enters through
+`ColumnSource`, with a column kind of its own where the data is not a plain
+column (`upsert_tree`, `upsert_flow`, `upsert_fish`, `upsert_ragged`,
+`upsert_row_set`). The host computes every value; the renderer places and
+colours it. On top of these parts, `renderer::bio` builds the common
+biology charts in one call from registered column ids:
+
+```rust,ignore
+let (chart, series) = renderer::bio::Volcano::new("fold", "logp")
+    .with_class("class")
+    .build(&renderer, 1000, 800)?;
+let id = renderer.register_chart(chart.config().clone(), series)?;
+```
+
+The [biology guide](BIO.md) covers each part, its Cargo feature and its
+example, and the builders; the pictures are in the
+[science gallery](https://github.com/shim9610/figgy/blob/master/crates/renderer/gallery/science.md).
 
 ### Headless renderer and saving by format
 
@@ -2524,6 +2569,16 @@ x에서 픽셀로의 매핑(x 범위, 장치 픽셀 단위 플롯 너비, x 방�
 [사용법과 예제](RADIAL.md#한국어-사용법)에서 [옵션 기본값과 범위](RADIAL.md#스타일-옵션-기본값과-범위),
 [조각별 편집과 상속](RADIAL.md#모델-편집과-선택), 프레임 수명과 내보내기를 포함한
 [호스트 갱신 순서](RADIAL.md#호스트의-갱신-순서)를 확인할 수 있다.
+
+### 생물학·유전체 차트
+
+유전체 좌표축, 계통수·덴드로그램, 플롯 옆에 붙는 트랙, 타일 행렬, 리본과 생키·코드 도표,
+다각형·피시·간선 시리즈, 다채널 형광 이미지, 연결·올가미·상자 선택은 같은 `Renderer`의
+부품이다(0.20). 점마다의 데이터는 `ColumnSource`로 들어오며, 일반 컬럼이 아닌 데이터는
+전용 컬럼 종류로 등록한다(`upsert_tree`, `upsert_flow`, `upsert_fish`, `upsert_ragged`,
+`upsert_row_set`). 값은 모두 호스트가 계산하고 렌더러는 놓고 칠하기만 한다. 이 부품 위에서
+`renderer::bio`의 빌더가 등록한 컬럼 id로 자주 쓰는 생물학 차트를 한 번에 만든다.
+부품별 설명과 Cargo 기능, 예제, 빌더 목록은 [바이오 안내서](BIO.md#한국어-사용법)에 있다.
 
 <a id="png-export-메모리-only--저장은-caller"></a>
 

@@ -186,9 +186,10 @@ impl ChartCtx<'_> {
     pub(crate) fn selected_rows(&self, series_id: &str) -> Result<js_sys::Uint32Array, JsValue> {
         let read = |fill: Option<&js_sys::Uint32Array>| -> Result<u32, JsValue> {
             let mut count = 0u32;
+            let mut writer = fill.map(crate::borrowed_column::js_u32_writer);
             let mut visit = |row: u32| {
-                if let Some(array) = fill {
-                    array.set_index(count, row);
+                if let Some(writer) = writer.as_mut() {
+                    writer.push(row);
                 }
                 count += 1;
             };
@@ -208,6 +209,9 @@ impl ChartCtx<'_> {
                         .map_err(js_err)?
                         .for_each(&mut visit);
                 }
+            }
+            if let Some(writer) = writer {
+                writer.finish();
             }
             Ok(count)
         };

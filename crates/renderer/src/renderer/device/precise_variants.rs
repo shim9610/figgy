@@ -46,7 +46,10 @@ impl PreciseNeeds {
         // selection, which compiles with its labelled twin.
         let mut field_selection = false;
         let mut contour_label = false;
+        let mut field_selection_lit = false;
         for (item_index, item) in items.iter().enumerate() {
+            // This item's field selection alone, for its lit twin below.
+            let outer_field_selection = std::mem::take(&mut field_selection);
             let typed_picks = item
                 .chart_config
                 .picked_data
@@ -103,10 +106,41 @@ impl PreciseNeeds {
                     }
                     if let Some(kind) = bar_highlight_kind(item.chart_config, series) {
                         needs.highlight[kind as usize] = true;
+                        // A dimmed chart's highlighted bins (#1040) draw
+                        // through the lit twin; whether a series is dimmed
+                        // also depends on its set, so both are ready.
+                        if item
+                            .chart_config
+                            .picked_data
+                            .as_ref()
+                            .is_some_and(|picked| !picked.rows_look.is_ring())
+                        {
+                            needs.highlight[kind.lit() as usize] = true;
+                        }
                     }
+                    // A dimmed series redraws its highlighted markers in
+                    // their own style (#1040).
+                    if item
+                        .chart_config
+                        .picked_data
+                        .as_ref()
+                        .is_some_and(|look| !look.rows_look.is_ring())
+                        && let Some(kind) = rows_marker_kind(item.chart_config, series, false)
+                    {
+                        needs.highlight[kind as usize] = true;
+                    }
+                }
+                // A draw order draws the markers through its own entry
+                // (#1040).
+                if series.config.draw_order.is_some()
+                    && let Some(kind) = rows_marker_kind(item.chart_config, series, true)
+                {
+                    needs.highlight[kind as usize] = true;
                 }
             }
             if style_variant(&item.chart_config.draw_style).is_some() {
+                // A stylized chart is never dimmed (`RowsLookDrawStyle`).
+                field_selection |= outer_field_selection;
                 continue;
             }
             // Whether the panel has the camera its 3D entries draw with.
@@ -177,7 +211,15 @@ impl PreciseNeeds {
                 // A genomic series' stroke draws through its genomic entry
                 // (#645).
                 let genomic_series = series_on_genomic_axis(series.config);
-                needs.add(K::Line, primitives.line && planar_series && !genomic_series);
+                // A solid monotonic line strokes through the monotonic
+                // column stroke (#999), not the precise line.
+                let column_stroke = monotonic_column_stroke(item.chart_config, series.config);
+                needs.highlight[HighlightPipeline::MonotonicStroke as usize] |=
+                    primitives.line && column_stroke;
+                needs.add(
+                    K::Line,
+                    primitives.line && planar_series && !genomic_series && !column_stroke,
+                );
                 // Streamline arrowheads draw through the path vector pipeline.
                 needs.add(
                     K::VectorPath,
@@ -446,8 +488,18 @@ impl PreciseNeeds {
                     needs.view3d[View3dPipeline::Ring as usize] |= primitives.vector && typed_point;
                 }
             }
+            // A dimmed chart's highlighted cells (#1040) are painted
+            // through their own entry.
+            field_selection_lit |= item
+                .chart_config
+                .picked_data
+                .as_ref()
+                .is_some_and(|picked| !picked.rows_look.is_ring())
+                && field_selection;
+            field_selection |= outer_field_selection;
         }
         needs.add(K::FieldSelection, field_selection);
+        needs.add(K::FieldSelectionLit, field_selection_lit);
         needs.add(K::FieldSelectionLabelled, field_selection);
         needs.add(K::ContourLabelled, contour_label);
         needs.add(K::ContourLabel, contour_label);
@@ -485,6 +537,72 @@ pub(in crate::renderer) fn highlight_kind(
         view3d,
         !view3d && series_on_genomic_axis(series.config),
     ))
+}
+
+/// The row-set marker pipeline (#1040) `series` draws its markers through:
+/// a dimmed series' highlighted rows, or with `order` its draw order. The
+/// kind of its point ring ([`highlight_kind`]) with the marker entries;
+/// `None` for a series without markers or on a stylized chart, which
+/// refuses both.
+pub(in crate::renderer) fn rows_marker_kind(
+    config: &Config,
+    series: &Series<'_>,
+    order: bool,
+) -> Option<HighlightPipeline> {
+    let rt = &series.config.render_type;
+    if !config.draw_style.is_precise()
+        || !effective_series_primitives(&config.draw_style, rt).scatter
+        || extract_scatter(rt).is_none()
+        || series.config.monotonic().is_some()
+    {
+        return None;
+    }
+    HighlightPipeline::marker(highlight_kind(config, series, false)?, order)
+}
+
+/// Whether `series` strokes through the monotonic column stroke (#999,
+/// `monotonic_stroke_entry.wgsl`): a monotonic line, solid, on a chart
+/// drawn in the precise style. A dashed monotonic line keeps the precise
+/// stroke's segments, whose dash phase runs along each of them, and a
+/// styled chart its style's own stroke.
+pub(in crate::renderer) fn monotonic_column_stroke(
+    config: &Config,
+    series: &crate::data_config::SeriesConfig,
+) -> bool {
+    cfg!(feature = "monotonic")
+        && config.draw_style.is_precise()
+        && series.monotonic().is_some_and(|monotonic| {
+            matches!(
+                monotonic.line.line_style,
+                crate::line::LineStylePreset::Solid
+            )
+        })
+}
+
+/// Whether a line stroke draws as one shape (#1028): its pieces' coverage
+/// gathered with `max`, then its colour blended once. A translucent line
+/// always does, so where it crosses itself or its pieces overlap it is not
+/// darker; an opaque one once its pieces overlap: when it has at least a
+/// quarter as many segments as the plot area's width and height in logical
+/// pixels together. The count is the series' own, not the part in view,
+/// so zooming never changes the choice; only the data's length, the
+/// layout or the colour does.
+pub(in crate::renderer) fn line_drawn_as_shape(
+    config: &Config,
+    opacity: f32,
+    points: usize,
+) -> bool {
+    if !(opacity > 0.0) || points < 2 {
+        return false;
+    }
+    if opacity < 1.0 {
+        return true;
+    }
+    let Ok(area) = config.data_area() else {
+        return false;
+    };
+    let reach = u64::from(area.0.width) + u64::from(area.0.height);
+    (points as u64 - 1).saturating_mul(4) >= reach
 }
 
 /// The highlight entry a histogram's highlighted bins take (#651), as

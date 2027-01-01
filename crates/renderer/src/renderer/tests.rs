@@ -940,6 +940,9 @@ fn caps_with_limits(storage_binding: u64, buffer_size: u64) -> RendererDeviceCap
         max_storage_buffer_binding_size: storage_binding,
         max_compute_workgroups_per_dimension: 65_535,
         max_compute_invocations_per_workgroup: 256,
+        stroke_split: None,
+        four_pass: false,
+        offscreen_paint: false,
     }
 }
 
@@ -12852,17 +12855,29 @@ fn prepared_view_keeps_panel_charges_after_chart_view_drop() {
     };
     drop(view);
 
+    // A 1-sample renderer (this one) draws the prepared chart into an
+    // offscreen texture of the chart's size (#986), also a panel texture.
+    // The renderer keeps it for the next prepare once the frame is gone,
+    // so it stays live; the view's own panels are what this test follows.
+    let offscreen = if renderer.paints_offscreen() {
+        320 * 240 * 4
+    } else {
+        0
+    };
     let held = renderer.gpu_memory_usage();
     assert_eq!(
         held.live_bytes_of(GpuResourceKind::PanelTexture),
-        panel_bytes,
+        panel_bytes + offscreen,
         "the prepared bind groups and their accounting lifetime must agree"
     );
     assert_eq!(held.retired_bytes_of(GpuResourceKind::PanelTexture), 0);
 
     drop(prepared);
     let retired = renderer.gpu_memory_usage();
-    assert_eq!(retired.live_bytes_of(GpuResourceKind::PanelTexture), 0);
+    assert_eq!(
+        retired.live_bytes_of(GpuResourceKind::PanelTexture),
+        offscreen
+    );
     assert_eq!(
         retired.retired_bytes_of(GpuResourceKind::PanelTexture),
         panel_bytes
@@ -12880,7 +12895,7 @@ fn prepared_view_keeps_panel_charges_after_chart_view_drop() {
         renderer
             .gpu_memory_usage()
             .bytes_of(GpuResourceKind::PanelTexture),
-        0
+        offscreen
     );
 }
 
@@ -18668,6 +18683,36 @@ fn a_basic_preparation_creates_the_stacked_fit_reduction_a_chart_needs() {
         .unwrap();
     let fitted = renderer.chart_config(id).unwrap();
     assert_eq!((fitted.left_y.min, fitted.left_y.max), (0.0, 101.0));
+}
+
+/// The basic preparation job creates a solid monotonic line's stroke
+/// (#999): before it, a monotonic line drew through the precise line,
+/// which that group prepares, so a host that prepares (or records for a
+/// DXIL pack) the basic group still covers its first monotonic frame.
+#[cfg(feature = "monotonic")]
+#[test]
+fn a_basic_preparation_creates_the_monotonic_stroke() {
+    use crate::renderer::device::HighlightPipeline;
+    let Some(mut renderer) = state_test_renderer() else {
+        return;
+    };
+    let stroke = HighlightPipeline::MonotonicStroke as usize;
+    assert!(renderer.pipelines.highlight[stroke].is_none());
+    assert!(!renderer.preparation_ready(crate::PreparationFeature::Basic));
+    while let Some(job) = renderer.begin_preparation(crate::PreparationFeature::Basic) {
+        let prepared = job.compile_blocking(&mut |_| {}).unwrap();
+        renderer.install_preparation(prepared).unwrap();
+    }
+    assert!(renderer.pipelines.highlight[stroke].is_some());
+    // Only the stroke: the other highlight entries are never prewarmed.
+    let others = renderer
+        .pipelines
+        .highlight
+        .iter()
+        .enumerate()
+        .filter(|(i, p)| *i != stroke && p.is_some())
+        .count();
+    assert_eq!(others, 0);
 }
 
 /// The stacked fit's reduction (#466) is created lazily by the first fit

@@ -117,6 +117,44 @@ fn flat(points: &[[f32; 2]]) -> Vec<f32> {
     points.iter().flatten().copied().collect()
 }
 
+/// A base and a result of more rows than one typed array transfer block
+/// (4096 values) reach the page and come back whole: 10 000 markers on a
+/// 100 x 100 grid, a base of the lower half (5 000 rows) and a box over
+/// x 1..9 (8 000 rows), added.
+#[wasm_bindgen_test(async)]
+async fn a_base_and_a_result_past_one_transfer_block_are_read_and_written_whole() {
+    const BIG: u32 = 10_000;
+    let point = |row: u32| {
+        (
+            f64::from(row % 100) * 0.1 + 0.04,
+            f64::from(row / 100) + 0.4,
+        )
+    };
+    let rows_where = |rule: &dyn Fn(f64, f64) -> bool| -> Vec<u32> {
+        (0..BIG)
+            .filter(|&row| {
+                let (x, y) = point(row);
+                rule(x, y)
+            })
+            .collect()
+    };
+    let (mut chart, px) = chart(480, 320, None).await;
+    let (xs, ys): (Vec<f64>, Vec<f64>) = (0..BIG).map(point).unzip();
+    chart.update_register_column_f64("x", &xs).unwrap();
+    chart.update_register_column_f64("y", &ys).unwrap();
+    chart.series_ready().await.unwrap();
+    let base = rows_where(&|_, y| y < 50.0);
+    assert!(base.len() > 4096);
+    let corners = flat(&[px(1.0, 0.0), px(9.0, 100.0)]);
+    let rows = chart
+        .select_region("g", &corners, "add", Some(&base), None)
+        .await
+        .unwrap();
+    let expected = rows_where(&|x, y| (1.0..9.0).contains(&x) || y < 50.0);
+    assert!(expected.len() > 2 * 4096);
+    assert_eq!(rows, expected);
+}
+
 #[wasm_bindgen_test(async)]
 async fn a_box_and_a_lasso_select_the_rows_drawn_inside_them_at_1x_and_2x() {
     for (width, height) in [(480, 320), (960, 640)] {

@@ -22,23 +22,29 @@
 use super::RenderPipelineSpec;
 
 /// The molecule module: sphere and cylinder impostors.
-pub const MOLECULE_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
-    "data_render/common/transform.wgsl",
-    "data_render/common/style.wgsl",
-    set,
-    "data_render/common/projection.wgsl",
-    "data_render/common/sample_validity.wgsl",
-    "data_render/common/ramp.wgsl",
-    "data_render/common/material.wgsl",
-    "data_render/common/project_3d.wgsl",
-    "data_render/common/view_depth.wgsl",
-    "data_render/common/depth_cue.wgsl",
-    "data_render/molecule/molecule_element.wgsl",
-    "data_render/molecule/molecule_shared.wgsl",
-    "data_render/common/column_lanes.wgsl",
-    "data_render/molecule/molecule_input.wgsl",
-    "data_render/molecule/molecule_entry.wgsl",
-);
+pub const MOLECULE_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
+    // Left out without `molecule` (#620).
+    if cfg!(feature = "molecule") {
+            crate::shader_assembly::assembled_by_set!(
+                "data_render/common/transform.wgsl",
+                "data_render/common/style.wgsl",
+                set,
+                "data_render/common/projection.wgsl",
+                "data_render/common/sample_validity.wgsl",
+                "data_render/common/ramp.wgsl",
+                "data_render/common/material.wgsl",
+                "data_render/common/project_3d.wgsl",
+                "data_render/common/view_depth.wgsl",
+                "data_render/common/depth_cue.wgsl",
+                "data_render/molecule/molecule_element.wgsl",
+                "data_render/molecule/molecule_shared.wgsl",
+                "data_render/common/column_lanes.wgsl",
+                "data_render/molecule/molecule_input.wgsl",
+                "data_render/molecule/molecule_entry.wgsl",
+            )
+        } else {
+            crate::shader_assembly::AssembledBySet::COMPILED_OUT
+        };
 
 /// The full assembly of [`MOLECULE_SHADER_BY_SET`].
 #[cfg(any(test, feature = "test-internals"))]
@@ -510,6 +516,11 @@ mod tests {
 
     #[test]
     fn the_passes_name_their_entries() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         let source = MOLECULE_SHADER.source();
         for pass in MoleculePass::ALL {
             let (vs, fs) = pass.entries();

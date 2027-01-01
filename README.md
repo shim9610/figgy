@@ -83,6 +83,8 @@ images are actual native renderer output. GIFs show exported animation frames.
 <td align="center" width="20%"><a href="crates/renderer/gallery/3d.md#3d-surface"><img src="crates/renderer/assets/thumbs/gallery-surface.png" alt="3D terrain surface with a trail" width="160"></a><br><sub>3D surface</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/3d.md#3d-triangle-surface"><img src="crates/renderer/assets/thumbs/gallery-trisurf.png" alt="Drum vibration mode as a 3D triangle surface" width="160"></a><br><sub>3D triangle surface</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/3d.md#3d-vector-field"><img src="crates/renderer/assets/thumbs/gallery-quiver3d.png" alt="3D vector field of a vortex" width="160"></a><br><sub>3D vector field</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/3d.md#molecule"><img src="crates/renderer/assets/thumbs/gallery-molecule.png" alt="B-DNA as ball-and-stick" width="160"></a><br><sub>Molecule</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/3d.md#cartoon"><img src="crates/renderer/assets/thumbs/gallery-cartoon.png" alt="U1A–RNA complex 1URN as a cartoon" width="160"></a><br><sub>Cartoon</sub></td>
 </tr>
 </table>
 
@@ -167,6 +169,19 @@ images are actual native renderer output. GIFs show exported animation frames.
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#spatial-omics-cells-by-type"><img src="crates/renderer/assets/thumbs/gallery-spatial-cells.png" alt="A synthetic tissue section with segmented cells coloured by cell type" width="160"></a><br><sub>Spatial omics cells</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#spatial-omics-transcripts"><img src="crates/renderer/assets/thumbs/gallery-spatial-transcripts.png" alt="Transcripts coloured by gene over the cell outlines" width="160"></a><br><sub>Spatial omics transcripts</sub></td>
 <td align="center" width="20%"><a href="crates/renderer/gallery/science.md#karyotype-ideogram"><img src="crates/renderer/assets/thumbs/gallery-karyotype.png" alt="The 24 human chromosomes with their cytogenetic bands" width="160"></a><br><sub>Karyotype ideogram</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#multichannel-fluorescence-image"><img src="crates/renderer/assets/thumbs/gallery-fluorescence.png" alt="Cultured cells in three fluorescence channels" width="160"></a><br><sub>Fluorescence channels</sub></td>
+</tr>
+<tr>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#hi-c-contact-map"><img src="crates/renderer/assets/thumbs/gallery-hic.png" alt="Hi-C contact map of a 2 Mb region" width="160"></a><br><sub>Hi-C contact map</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#hi-c-contact-map-turned-45"><img src="crates/renderer/assets/thumbs/gallery-hic-triangle.png" alt="The same Hi-C matrix turned 45 degrees" width="160"></a><br><sub>Hi-C triangle</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#predicted-aligned-error-pae"><img src="crates/renderer/assets/thumbs/gallery-pae-matrix.png" alt="Predicted aligned error matrix of the U1A protein" width="160"></a><br><sub>PAE matrix</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#structure-coloured-by-plddt"><img src="crates/renderer/assets/thumbs/gallery-pae-structure.png" alt="The U1A protein as a cartoon coloured by pLDDT" width="160"></a><br><sub>pLDDT structure</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#pathway-network"><img src="crates/renderer/assets/thumbs/gallery-pathway.png" alt="EGFR signalling pathway coloured by fold change" width="160"></a><br><sub>Pathway network</sub></td>
+</tr>
+<tr>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#interactome"><img src="crates/renderer/assets/thumbs/gallery-interactome.png" alt="A synthetic interactome of 19,700 proteins and 283,000 interactions" width="160"></a><br><sub>Interactome</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#linked-selection-cell-embedding"><img src="crates/renderer/assets/thumbs/gallery-linked-embedding.png" alt="Cells in an embedding with one cluster selected" width="160"></a><br><sub>Linked selection</sub></td>
+<td align="center" width="20%"><a href="crates/renderer/gallery/science.md#linked-selection-quality-metrics"><img src="crates/renderer/assets/thumbs/gallery-linked-qc.png" alt="The same cells as quality metrics, the selected cells highlighted" width="160"></a><br><sub>Linked highlight</sub></td>
 </tr>
 </table>
 
@@ -229,8 +244,8 @@ give the reproduction commands.
 | Polar plots | (angle, radius) columns and `Config.polar`; heatmaps and contours draw as annular cells | [Polar](crates/renderer/POLAR.md) · [Heatmaps](crates/renderer/POLAR.md#heatmaps-and-contours) |
 | Ternary plots | Three component columns per `Ternary` series and `Config.ternary`; region fills of the polygons a series outlines | [Ternary](crates/renderer/TERNARY.md) |
 | Triangle meshes (tripcolor, tricontour, trisurf) | Vertex coordinate and value columns and a triangle index column (`TriMesh`, `Renderer::upsert_triangles`): the host's triangulation, a colour field and contour lines over it; with `Config.view_3d` and a `z_column` a surface in the box | [Triangle meshes](crates/renderer/TRIMESH.md) |
-| Filled polygons (cell boundaries, regions) | A ragged vertex x column and a y column (`Polygons`, `Renderer::upsert_ragged`): many polygons with holes (even-odd), in painter's order, coloured singly, by value through the colourbar or by category, with an optional outline | [Polygon series](crates/model/src/polygon.rs) |
-| Networks (pathways, interaction maps) | Edges between the rows of a scatter series (`Edges`): source and target row columns, cut at the node markers, with arrow or bar heads, bends, and colour and width columns | [Edge series](crates/model/src/network.rs) · [Example](crates/renderer/examples/pathway_network.rs) |
+| Filled polygons (cell boundaries, regions) | A ragged vertex x column and a y column (`Polygons`, `Renderer::upsert_ragged`): many polygons with holes (even-odd), in painter's order, coloured singly, by value through the colourbar or by category, with an optional outline | [Polygon series](crates/renderer/BIO.md#polygons-fish-and-muller-plots) · [spatial_omics.rs](crates/renderer/examples/spatial_omics.rs) |
+| Networks (pathways, interaction maps) | Edges between the rows of a scatter series (`Edges`): source and target row columns, cut at the node markers, with arrow or bar heads, bends, and colour and width columns | [Networks](crates/renderer/BIO.md#networks) · [pathway_network.rs](crates/renderer/examples/pathway_network.rs) |
 | 3D surfaces | A heatmap's grid or a triangle mesh drawn as a surface in a box with `Config.view_3d`, with points and trajectories from a `z_column`, and vector fields as arrows along `(u, v, w)` | [Surface](crates/renderer/SURFACE.md) |
 | Molecules (ball-and-stick, spacefill, licorice) | Atom coordinate, element and optional radius, chain, residue and value columns, and the host's bonds as two atom index columns (`Molecule`), in the box of a 3D chart; atoms and bonds are ray-cast sphere and cylinder impostors | [Molecules](crates/renderer/MOLECULE.md) · [molecule_dna.rs](crates/renderer/examples/molecule_dna.rs) |
 | Cartoons (coil, helices, strands, nucleic acids) | One trace atom per residue, the host's secondary-structure codes and an optional chain column (`Cartoon`), in the box of a 3D chart; tubes, ribbons, cylinders and arrows built in the vertex shader from the trace | [Cartoons](crates/renderer/MOLECULE.md#cartoon) · [cartoon_complex.rs](crates/renderer/examples/cartoon_complex.rs) |
@@ -240,19 +255,31 @@ give the reproduction commands.
 | Radar charts | A categorical angle axis on a polar chart, category positions and one value column per radar series (`Radar`); legacy `RadarChart` documents open through `Config::from_radar` | [Radar](crates/renderer/RADAR.md) |
 | Energy-level (Grotrian) diagrams | `EnergyLevels` records in the document: levels in term columns of a categorical axis and the transitions the host lists, parsed by the host from NIST Atomic Spectra Database exports; labels are placed automatically, and an inset can magnify the fine structure | [Energy levels](crates/renderer/CONFIG.md#energy-levels-datarendertypeenergylevels) · [nist_grotrian.rs](crates/renderer/examples/nist_grotrian.rs) |
 | Feynman diagrams | `Feynman` records in the document: vertices and the propagators joining them, each stroke naming its particle (fermion, photon, gluon, scalar and more); a vertex without a position is laid out automatically | [Feynman diagrams](crates/renderer/FEYNMAN.md) |
+| Genomic coordinate axes (Manhattan plots, genome tracks) | A segment table on the axis (`AxisOptions::genomic`) and, per series, a segment column beside each position column | [Genomic axes](crates/renderer/BIO.md#genomic-coordinate-axes) · [manhattan_qq.rs](crates/renderer/examples/manhattan_qq.rs) |
+| Trees and dendrograms | A tree column (`Renderer::upsert_tree`: each node's parent row, in pre-order) and a distance column (`Tree`) | [Trees](crates/renderer/BIO.md#trees-and-dendrograms) · [phylo_tree.rs](crates/renderer/examples/phylo_tree.rs) |
+| Tracks docked beside a plot | A subplot with `dock: TrackDock`: annotation strips, bar tracks and dendrograms that follow the parent's plot; rings round a polar chart | [Tracks](crates/renderer/BIO.md#tracks-docked-beside-a-plot) |
+| Tile matrices (oncoprints, clustered heatmaps, dot plots, UpSet, alignments) | Category index columns and a glyph code column over a glyph table (`TileMatrix`) | [Tile matrices](crates/renderer/BIO.md#tile-matrices) · [bio_matrices.rs](crates/renderer/examples/bio_matrices.rs) |
+| Ribbons, arcs, Sankey and chord diagrams | Two intervals per row (`Ribbon`), or a flow column of links (`Renderer::upsert_flow`) | [Ribbons](crates/renderer/BIO.md#ribbons-arcs-sankey-and-chord-diagrams) · [flow_charts.rs](crates/renderer/examples/flow_charts.rs) |
+| Fish and Muller plots | A fish column: each clone's parent and its fractions over time (`Fish`, `Renderer::upsert_fish`) | [fish_plot.rs](crates/renderer/examples/fish_plot.rs) |
+| Multichannel fluorescence images | One grayscale matrix per channel, each through its window, colour and gamma (`ChannelImage`) | [Channel images](crates/renderer/CONFIG.md#channel-images-fluorescence) · [fluorescence_channels.rs](crates/renderer/examples/fluorescence_channels.rs) |
+| Linked, lasso and box selection | Row sets (`upsert_row_set`, `highlight_rows`) and `ChartMut::select_region` | [Selection](crates/renderer/BIO.md#linked-lasso-and-box-selection) · [linked_selection.rs](crates/renderer/examples/linked_selection.rs) |
+| Biology charts in one call | Registered column ids passed to a `renderer::bio` builder | [Builders](crates/renderer/BIO.md#one-call-per-chart-figgy_rendererbio) |
+| Map charts (off by default, `map` feature) | Vector tiles in the FGM format, lent through a `MapSource` (`Renderer::register_map_chart`) | [MAP.md](crates/model/MAP.md) |
 | Pies and donuts | `RadialChart` values | [Radial](crates/renderer/RADIAL.md) |
 | Sunbursts | `RadialChart` slices with `children`: nested rings over their parents' spans | [Radial](crates/renderer/RADIAL.md#sunbursts-nested-rings) |
 
 Every row above pies and donuts is drawn by `Renderer`. Their per-point data
 enters through `ColumnSource`, except that monotonic-x lines lend their samples
-through a `MonotonicSource`, and energy-level and Feynman diagrams are records
-in the chart's configuration. Overlay axes and subplots work with these charts,
+through a `MonotonicSource`, map charts read their tiles through a `MapSource`,
+and energy-level and Feynman diagrams are records in the chart's configuration.
+The 0.20 biology parts (genomic axes, trees, tile matrices, ribbons, polygons,
+fish, networks, channel images) refuse streamed sources with an explicit error. Overlay axes and subplots work with these charts,
 except that a polar chart takes no overlay axes. Streamed, non-resident
 sources draw lines, scatter, error bars and heatmaps in a single-panel
 document. Contours, fills and step lines, vector fields, colour and size maps,
 polar plots, and documents with overlays or subplots reject streamed sources
 with an explicit error, and so do histograms, categorical bars, box plots,
-range bars and radar series. Pies and donuts keep their values in their own model
+range bars and radar series. Streaming is an experimental feature: a streamed line is still drawn segment by segment, so where its pieces overlap a dense line looks thicker and a translucent line darker than the same data uploaded as columns, which draws each line as one shape ([#1028](https://github.com/shim9610/figgy/issues/1028)). Pies and donuts keep their values in their own model
 (`RadialChart`), with no `ColumnSource`, and are a chart kind of the same
 `Renderer` (`register_radial_chart`). The annotation layer works with both.
 
@@ -260,9 +287,14 @@ range bars and radar series. Pies and donuts keep their values in their own mode
 
 Use **Rust 1.99 or later** and a working GPU driver. The repository pins Rust 1.99.0.
 
-This README and the guides describe figgy 0.19:
-[figgy-renderer](https://crates.io/crates/figgy-renderer) 0.19 with
-figgy-model 0.13. Add this to your application's `Cargo.toml`:
+The latest release on crates.io is
+[figgy-renderer](https://crates.io/crates/figgy-renderer) 0.19.8 with
+figgy-model 0.13.4. This README and the guides describe the repository's
+`master`, 0.20.0-beta.2 (figgy-model 0.14.0-beta.2), which is not published
+yet: what is new in 0.20 (the biology charts and builders, genomic axes,
+trees, tile matrices, ribbons, polygons, networks, linked and lasso
+selection) needs a `git` or `path` dependency, shown below. Add the release
+to your application's `Cargo.toml`:
 
 ```toml
 [dependencies]
@@ -291,11 +323,15 @@ to the default face, as any unknown family does:
 renderer = { package = "figgy-renderer", version = "0.19", features = ["font-dashboard"] }
 ```
 
-To build against the repository's default branch, `master`, replace `version`
-with `git = "https://github.com/shim9610/figgy"`; with a local checkout, use
-`path = "../figgy/crates/renderer"` (relative to your application). Code written for 0.18 needs the changes listed in
-the 0.19 entry of the [changelog](CHANGELOG.md); each breaking change there
-names its migration.
+To build against the repository's default branch, `master` (0.20.0-beta.2),
+replace `version` with `git = "https://github.com/shim9610/figgy"`; with a
+local checkout, use `path = "../figgy/crates/renderer"` (relative to your
+application). In 0.20 the series kinds are Cargo features, on by default: with
+`default-features = false`, also enable the kinds you draw (`bar`, `field`,
+...; see [Cargo features](crates/renderer/API.md#cargo-features)). Code
+written for 0.18 needs the changes listed in the 0.19 entry of the
+[changelog](CHANGELOG.md), and code written for 0.19 those of the
+0.20.0-beta.2 entry; each breaking change there names its migration.
 
 Copy this into `src/main.rs`, then run `cargo run`. It writes `line.png` without
 opening a window. `renderer` is the Rust import name of the `figgy-renderer` package.
@@ -347,7 +383,10 @@ A host that also wants the bytes or pixels calls `export_png_blocking` or
 `export_rgba_blocking` instead. A host that embeds figgy in its own window adds a
 `wgpu = "30"` dependency and shares its device through `RendererDevice`; on
 Vulkan the bundle can also save and reload its
-[pipeline cache](crates/renderer/API.md#pipeline-cache-native).
+[pipeline cache](crates/renderer/API.md#pipeline-cache-native). On Windows,
+give wgpu DXC (its `static-dxc` feature or `dxcompiler.dll`): without it wgpu
+falls back to FXC, which compiles several times slower
+([Windows (DX12) shader compiler](crates/renderer/USAGE.md#windows-dx12-shader-compiler)).
 For your own data, replace the `x`/`y` vectors or implement
 [`ColumnSource`](crates/renderer/USAGE.md#columnsource--the-data-adapter-trait).
 
@@ -357,7 +396,12 @@ With the default `bio` feature, `figgy_renderer::bio` builds the common
 biology charts from columns you have registered: volcano and MA plots,
 Manhattan and QQ plots, PAE and pLDDT, Kaplan-Meier, forest, swimmer and
 spider plots, embeddings, ridgelines, PCA biplots, mutation lollipops, MS/MS
-mirror spectra, SBS96 and sequence logos. You compute the values (p values,
+mirror spectra, SBS96 and sequence logos, oncoprints, UpSet plots, single-cell
+dot plots, clustered heat maps, sequence alignments, genome browser tracks
+and sashimi plots, karyotypes, linear and circular synteny, genome dot plots,
+Circos plots, Hi-C contact maps, multichannel fluorescence images, spatial
+omics sections, single-cell trajectories and pseudotime trends, phylogenies
+with tip tracks and pathway networks. You compute the values (p values,
 densities, survival steps); the builder only lays them out.
 
 ```rust,ignore
@@ -501,9 +545,13 @@ part of the `figgy-renderer` crate or the browser product.
 | Topic | Guide |
 |---|---|
 | Native setup, data adapters, embedding and export | [Usage](crates/renderer/USAGE.md) |
+| Browser JSON document format | [JSON schema](crates/web/SCHEMA.md) |
+| Selection, dragging and resizing | [Interaction](crates/renderer/INTERACTION.md) |
 | Axes, labels, legends, series and color maps | [Configuration reference](crates/renderer/CONFIG.md) |
 | Pies/donuts · categorical bars · box plots · range bars · radar · polar · histograms | [Radial](crates/renderer/RADIAL.md) · [Bars](crates/renderer/CATEGORICAL.md) · [Boxes](crates/renderer/BOXPLOT.md) · [Range bars](crates/renderer/RANGEBARS.md) · [Radar](crates/renderer/RADAR.md) · [Polar](crates/renderer/POLAR.md) · [Histograms](crates/renderer/HISTOGRAM.md) |
 | Ternary plots · 3D surfaces · triangle meshes · molecules · Feynman diagrams · monotonic-x lines | [Ternary](crates/renderer/TERNARY.md) · [Surface](crates/renderer/SURFACE.md) · [Triangle meshes](crates/renderer/TRIMESH.md) · [Molecules and cartoons](crates/renderer/MOLECULE.md) · [Feynman](crates/renderer/FEYNMAN.md) · [Monotonic-x lines](crates/model/MONOTONIC.md) |
+| Biology and genomics charts, the `bio` builders | [Biology guide](crates/renderer/BIO.md) |
+| Maps (off by default) | [Map format and renderer](crates/model/MAP.md) |
 | Ownership, prepared frames and API compatibility | [API contracts](crates/renderer/API.md) |
 | Memory flow, caching, streaming and shader details | [Architecture](crates/renderer/ARCHITECTURE.md) |
 | Source versions and migration notes | [Changelog](CHANGELOG.md) |

@@ -4,53 +4,65 @@
 use super::*;
 
 /// The assembled field (heatmap and contour) module.
-pub(crate) const FIELD_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
-    "data_render/common/transform.wgsl",
-    "data_render/common/style.wgsl",
-    set,
-    "data_render/common/projection.wgsl",
-    "data_render/common/contour_label_box.wgsl",
-    "data_render/common/grid_pair.wgsl",
-    "data_render/common/column_lanes.wgsl",
-    "data_render/common/field_grid.wgsl",
-    field_polar,
-    "data_render/common/ramp.wgsl",
-    "data_render/common/field_paint.wgsl",
-    "data_render/common/data_pick.wgsl",
-    "data_render/common/sample_validity.wgsl",
-    "data_render/common/project_3d.wgsl",
-    "data_render/common/material.wgsl",
-    "data_render/common/radial_sector.wgsl",
-    "data_render/field_columnar.wgsl",
-    "data_render/field_entry.wgsl",
-);
+pub(crate) const FIELD_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
+    // Left out without `field` (#620).
+    if cfg!(feature = "field") {
+            crate::shader_assembly::assembled_by_set!(
+                "data_render/common/transform.wgsl",
+                "data_render/common/style.wgsl",
+                set,
+                "data_render/common/projection.wgsl",
+                "data_render/common/contour_label_box.wgsl",
+                "data_render/common/grid_pair.wgsl",
+                "data_render/common/column_lanes.wgsl",
+                "data_render/common/field_grid.wgsl",
+                field_polar,
+                "data_render/common/ramp.wgsl",
+                "data_render/common/field_paint.wgsl",
+                "data_render/common/data_pick.wgsl",
+                "data_render/common/sample_validity.wgsl",
+                "data_render/common/project_3d.wgsl",
+                "data_render/common/material.wgsl",
+                "data_render/common/radial_sector.wgsl",
+                "data_render/field_columnar.wgsl",
+                "data_render/field_entry.wgsl",
+            )
+        } else {
+            crate::shader_assembly::AssembledBySet::COMPILED_OUT
+        };
 /// The field module with the vector export's cell emit (#792,
 /// `field_emit.wgsl`): heat map cells placed and coloured by the field's
 /// own functions.
-pub(crate) const FIELD_EMIT_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
-    "data_render/common/transform.wgsl",
-    "data_render/common/style.wgsl",
-    set,
-    "data_render/common/projection.wgsl",
-    "data_render/common/contour_label_box.wgsl",
-    "data_render/common/grid_pair.wgsl",
-    "data_render/common/column_lanes.wgsl",
-    "data_render/common/field_grid.wgsl",
-    field_polar,
-    "data_render/common/ramp.wgsl",
-    "data_render/common/field_paint.wgsl",
-    "data_render/common/data_pick.wgsl",
-    "data_render/common/sample_validity.wgsl",
-    "data_render/common/project_3d.wgsl",
-    "data_render/common/material.wgsl",
-    "data_render/common/radial_sector.wgsl",
-    "data_render/field_columnar.wgsl",
-    "data_render/common/vector_emit.wgsl",
-    "data_render/field_emit.wgsl",
-);
+pub(crate) const FIELD_EMIT_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
+    // Left out without `field` (#620).
+    if cfg!(feature = "field") {
+            crate::shader_assembly::assembled_by_set!(
+                "data_render/common/transform.wgsl",
+                "data_render/common/style.wgsl",
+                set,
+                "data_render/common/projection.wgsl",
+                "data_render/common/contour_label_box.wgsl",
+                "data_render/common/grid_pair.wgsl",
+                "data_render/common/column_lanes.wgsl",
+                "data_render/common/field_grid.wgsl",
+                field_polar,
+                "data_render/common/ramp.wgsl",
+                "data_render/common/field_paint.wgsl",
+                "data_render/common/data_pick.wgsl",
+                "data_render/common/sample_validity.wgsl",
+                "data_render/common/project_3d.wgsl",
+                "data_render/common/material.wgsl",
+                "data_render/common/radial_sector.wgsl",
+                "data_render/field_columnar.wgsl",
+                "data_render/common/vector_emit.wgsl",
+                "data_render/field_emit.wgsl",
+            )
+        } else {
+            crate::shader_assembly::AssembledBySet::COMPILED_OUT
+        };
 /// The full assembly of [`FIELD_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
-#[cfg(any(test, feature = "test-internals"))]
+#[cfg(any(test, all(feature = "test-internals", feature = "field")))]
 pub(crate) const FIELD_SHADER: crate::shader_assembly::Assembled = FIELD_SHADER_BY_SET.mercator;
 
 /// Vertices per field draw. The field is **one** quad for the whole grid, not

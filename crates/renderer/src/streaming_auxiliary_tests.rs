@@ -190,6 +190,9 @@ fn streamed_export_replays_document_resolution_and_preserves_display() {
         16384,
     )
     .unwrap();
+    // Streamed lines keep their pieces' own blending (#1028); the resident
+    // reference draws its lines the same way.
+    resident.draw_lines_as_pieces_for_test(true);
     resident.add_column("x", &x).unwrap();
     resident.add_column("y", &y).unwrap();
     for scale in [1.0, 2.0] {
@@ -250,6 +253,9 @@ fn completed_stream_export_uses_latest_decoration_without_restarting_data() {
         16384,
     )
     .unwrap();
+    // Streamed lines keep their pieces' own blending (#1028); the resident
+    // reference draws its lines the same way.
+    resident.draw_lines_as_pieces_for_test(true);
     resident.add_column("x", &x).unwrap();
     resident.add_column("y", &y).unwrap();
     let old_expected = resident
@@ -471,6 +477,9 @@ fn stream_export_budget_rejection_is_preallocation_and_replay_survives_screen_re
         16384,
     )
     .unwrap();
+    // Streamed lines keep their pieces' own blending (#1028); the resident
+    // reference draws its lines the same way.
+    resident.draw_lines_as_pieces_for_test(true);
     resident.add_column("x", &x).unwrap();
     resident.add_column("y", &y).unwrap();
     let expected = crate::test_gpu::block_on(resident.export_rgba(

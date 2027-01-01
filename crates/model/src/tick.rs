@@ -1792,7 +1792,57 @@ enum MinorWalk {
 
 /// The minor tick values of an axis, from `minor_ticks`.
 #[derive(Debug, Clone)]
-pub struct MinorTicks(MinorWalk, Option<AxisUnit>);
+pub struct MinorTicks(MinorWalk, Option<AxisUnit>, Option<PieceGate>);
+
+/// Which pieces of a broken logarithmic axis draw minors (#938): a log
+/// axis' minors come from the decade, not from a count, so a piece's count
+/// only turns them on (above 0) or off. `cuts` holds, for each cut inside
+/// the range, its upper edge in data units and whether the piece above it
+/// draws; `lowest` is the piece below every cut. Fixed size, as the cuts.
+#[derive(Debug, Clone, Copy)]
+struct PieceGate {
+    lowest: bool,
+    cuts: [(f64, bool); crate::config::MAX_AXIS_BREAKS],
+    count: usize,
+    tolerance: f64,
+}
+
+impl PieceGate {
+    /// The gate of `axis`, or `None` when no cut sets a count (every piece
+    /// then draws as the axis does).
+    fn of(axis: &AxisOptions, cuts: &[crate::config::AxisBreak]) -> Option<Self> {
+        if !cuts.iter().any(|cut| cut.minor_count_after.is_some()) {
+            return None;
+        }
+        let floor = axis.min.min(axis.max);
+        let mut gate = Self {
+            lowest: axis.minor_count > 0,
+            cuts: [(0.0, false); crate::config::MAX_AXIS_BREAKS],
+            count: 0,
+            tolerance: 1e-9 * (axis.max - axis.min).abs().max(f64::MIN_POSITIVE),
+        };
+        for cut in cuts.iter().take(crate::config::MAX_AXIS_BREAKS) {
+            let top = cut.from.max(cut.to);
+            if top > floor {
+                let count = cut.minor_count_after.unwrap_or(axis.minor_count);
+                gate.cuts[gate.count] = (top, count > 0);
+                gate.count += 1;
+            }
+        }
+        Some(gate)
+    }
+
+    /// Whether the piece holding `value` (data units) draws minors: that of
+    /// the highest cut whose upper edge is at or below it, as
+    /// [`cut_below`] pairs a piece with its cut.
+    fn draws(&self, value: f64) -> bool {
+        self.cuts[..self.count]
+            .iter()
+            .filter(|(top, _)| *top <= value + self.tolerance)
+            .max_by(|x, y| x.0.total_cmp(&y.0))
+            .map_or(self.lowest, |(_, on)| *on)
+    }
+}
 
 impl Iterator for MinorTicks {
     type Item = f64;
@@ -1802,14 +1852,12 @@ impl Iterator for MinorTicks {
         // data positions (#273).
         loop {
             let shown = self.0.next()?;
-            match self.1 {
-                None => return Some(shown),
-                Some(unit) => {
-                    let value = unit.value(shown);
-                    if value.is_finite() {
-                        return Some(value);
-                    }
-                }
+            let value = match self.1 {
+                None => shown,
+                Some(unit) => unit.value(shown),
+            };
+            if value.is_finite() && self.2.is_none_or(|gate| gate.draws(value)) {
+                return Some(value);
             }
         }
     }
@@ -1853,7 +1901,10 @@ impl MinorWalk {
 /// absolute grid the majors use, including the partial intervals before the
 /// first and after the last major.
 ///
-/// None when `minor_count` is 0 and on a categorical axis. Linear: [`drawn_minor_count`] subdivisions
+/// None when `minor_count` is 0 and no cut sets a count, and on a
+/// categorical axis. On a broken axis whose cuts set counts (#938), each
+/// piece draws by its own count: on a linear axis as below, on a
+/// logarithmic one the decade's minors when the count is above 0. Linear: [`drawn_minor_count`] subdivisions
 /// of each [`effective_major_spacing`] interval, the majors left out.
 /// Logarithmic, whatever the count: the multiples 2 to 9 of every decade that
 /// are not [`log_ladder`] majors, over the
@@ -1865,7 +1916,7 @@ pub(crate) fn minor_ticks(axis: &AxisOptions) -> MinorTicks {
     let piece_counts = cuts.iter().any(|cut| cut.minor_count_after.is_some());
     let any = axis.minor_count > 0 || cuts.iter().any(|cut| cut.minor_count_after > Some(0));
     if !any || axis.categories.is_some() || axis.genomic.is_some() {
-        return MinorTicks(MinorWalk::Empty, None);
+        return MinorTicks(MinorWalk::Empty, None, None);
     }
     let unit = axis.effective_unit();
     let descending = unit.is_some_and(|unit| unit.scale < 0.0);
@@ -1901,10 +1952,16 @@ pub(crate) fn minor_ticks(axis: &AxisOptions) -> MinorTicks {
                 subdivisions,
             },
             unit,
+            None,
         );
     }
-    if axis.minor_count == 0 {
-        return MinorTicks(MinorWalk::Empty, None);
+    // A broken logarithmic axis whose cuts set counts draws the decade's
+    // minors in the pieces whose count is above 0 (#938).
+    let gate = (axis.scale == AxisScale::Logarithmic)
+        .then(|| PieceGate::of(axis, cuts))
+        .flatten();
+    if axis.minor_count == 0 && gate.is_none() {
+        return MinorTicks(MinorWalk::Empty, None, None);
     }
     let walk = match axis.scale {
         AxisScale::Linear | AxisScale::WebMercator => {
@@ -1953,7 +2010,7 @@ pub(crate) fn minor_ticks(axis: &AxisOptions) -> MinorTicks {
             }
         }
     };
-    MinorTicks(walk, unit)
+    MinorTicks(walk, unit, gate)
 }
 
 // Invariant tests.

@@ -88,21 +88,27 @@ impl VectorInput {
 }
 
 /// The assembled vector module for [`VectorInput::Points`].
-pub const VECTOR_POINTS_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
-    "data_render/common/transform.wgsl",
-    "data_render/common/style.wgsl",
-    set,
-    "data_render/common/projection.wgsl",
-    "data_render/common/sample_validity.wgsl",
-    "data_render/common/ramp.wgsl",
-    "data_render/common/grid_pair.wgsl",
-    "data_render/common/arrow.wgsl",
-    "data_render/vector/project_cartesian2d.wgsl",
-    "data_render/common/column_lanes.wgsl",
-    "data_render/vector/vector_input_common.wgsl",
-    "data_render/vector/vector_input_points.wgsl",
-    "data_render/vector/vector_entry.wgsl",
-);
+pub const VECTOR_POINTS_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
+    // Left out without `vector` (#620).
+    if cfg!(feature = "vector") {
+            crate::shader_assembly::assembled_by_set!(
+                "data_render/common/transform.wgsl",
+                "data_render/common/style.wgsl",
+                set,
+                "data_render/common/projection.wgsl",
+                "data_render/common/sample_validity.wgsl",
+                "data_render/common/ramp.wgsl",
+                "data_render/common/grid_pair.wgsl",
+                "data_render/common/arrow.wgsl",
+                "data_render/vector/project_cartesian2d.wgsl",
+                "data_render/common/column_lanes.wgsl",
+                "data_render/vector/vector_input_common.wgsl",
+                "data_render/vector/vector_input_points.wgsl",
+                "data_render/vector/vector_entry.wgsl",
+            )
+        } else {
+            crate::shader_assembly::AssembledBySet::COMPILED_OUT
+        };
 /// The full assembly of [`VECTOR_POINTS_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
@@ -110,22 +116,28 @@ pub const VECTOR_POINTS_SHADER: crate::shader_assembly::Assembled =
     VECTOR_POINTS_SHADER_BY_SET.mercator;
 
 /// The assembled vector module for [`VectorInput::Grid`].
-pub const VECTOR_GRID_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
-    "data_render/common/transform.wgsl",
-    "data_render/common/style.wgsl",
-    set,
-    "data_render/common/projection.wgsl",
-    "data_render/common/sample_validity.wgsl",
-    "data_render/common/grid_pair.wgsl",
-    "data_render/common/ramp.wgsl",
-    "data_render/common/arrow.wgsl",
-    "data_render/common/data_pick.wgsl",
-    "data_render/vector/project_cartesian2d.wgsl",
-    "data_render/common/column_lanes.wgsl",
-    "data_render/vector/vector_input_common.wgsl",
-    "data_render/vector/vector_input_grid.wgsl",
-    "data_render/vector/vector_entry.wgsl",
-);
+pub const VECTOR_GRID_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
+    // Left out without `vector` (#620).
+    if cfg!(feature = "vector") {
+            crate::shader_assembly::assembled_by_set!(
+                "data_render/common/transform.wgsl",
+                "data_render/common/style.wgsl",
+                set,
+                "data_render/common/projection.wgsl",
+                "data_render/common/sample_validity.wgsl",
+                "data_render/common/grid_pair.wgsl",
+                "data_render/common/ramp.wgsl",
+                "data_render/common/arrow.wgsl",
+                "data_render/common/data_pick.wgsl",
+                "data_render/vector/project_cartesian2d.wgsl",
+                "data_render/common/column_lanes.wgsl",
+                "data_render/vector/vector_input_common.wgsl",
+                "data_render/vector/vector_input_grid.wgsl",
+                "data_render/vector/vector_entry.wgsl",
+            )
+        } else {
+            crate::shader_assembly::AssembledBySet::COMPILED_OUT
+        };
 /// The full assembly of [`VECTOR_GRID_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
@@ -134,24 +146,30 @@ pub const VECTOR_GRID_SHADER: crate::shader_assembly::Assembled =
 
 /// The assembled vector module for [`VectorInput::Path`]: the streamline
 /// arrowheads. The glyph and projection fragments are the point form's.
-pub const VECTOR_PATH_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
-    "data_render/common/transform.wgsl",
-    "data_render/common/style.wgsl",
-    set,
-    "data_render/common/projection.wgsl",
-    "data_render/common/sample_validity.wgsl",
-    "data_render/common/ramp.wgsl",
-    "data_render/common/grid_pair.wgsl",
-    "data_render/common/arrow.wgsl",
-    "data_render/common/arc_pair.wgsl",
-    "data_render/common/column_lanes.wgsl",
-    "data_render/common/arc_walk.wgsl",
-    "data_render/common/path_arrow.wgsl",
-    "data_render/vector/project_cartesian2d.wgsl",
-    "data_render/vector/vector_input_common.wgsl",
-    "data_render/vector/vector_input_path.wgsl",
-    "data_render/vector/vector_entry.wgsl",
-);
+pub const VECTOR_PATH_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
+    // Left out without `vector` (#620).
+    if cfg!(feature = "vector") {
+            crate::shader_assembly::assembled_by_set!(
+                "data_render/common/transform.wgsl",
+                "data_render/common/style.wgsl",
+                set,
+                "data_render/common/projection.wgsl",
+                "data_render/common/sample_validity.wgsl",
+                "data_render/common/ramp.wgsl",
+                "data_render/common/grid_pair.wgsl",
+                "data_render/common/arrow.wgsl",
+                "data_render/common/arc_pair.wgsl",
+                "data_render/common/column_lanes.wgsl",
+                "data_render/common/arc_walk.wgsl",
+                "data_render/common/path_arrow.wgsl",
+                "data_render/vector/project_cartesian2d.wgsl",
+                "data_render/vector/vector_input_common.wgsl",
+                "data_render/vector/vector_input_path.wgsl",
+                "data_render/vector/vector_entry.wgsl",
+            )
+        } else {
+            crate::shader_assembly::AssembledBySet::COMPILED_OUT
+        };
 /// The full assembly of [`VECTOR_PATH_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
@@ -163,25 +181,31 @@ pub const VECTOR_PATH_SHADER: crate::shader_assembly::Assembled =
 /// (`common/project_3d.wgsl`, `vector/project_box3d.wgsl`) and the 3D ID
 /// pick entries after the entry. The glyph, the input and the entry are the
 /// point form's.
-pub const VECTOR_POINTS_3D_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
-    "data_render/common/transform.wgsl",
-    "data_render/common/style.wgsl",
-    set,
-    "data_render/common/projection.wgsl",
-    "data_render/common/sample_validity.wgsl",
-    "data_render/common/ramp.wgsl",
-    "data_render/common/grid_pair.wgsl",
-    "data_render/common/arrow.wgsl",
-    "data_render/common/project_3d.wgsl",
-    "data_render/common/view_depth.wgsl",
-    "data_render/common/depth_cue.wgsl",
-    "data_render/vector/project_box3d.wgsl",
-    "data_render/common/column_lanes.wgsl",
-    "data_render/vector/vector_input_common.wgsl",
-    "data_render/vector/vector_input_points.wgsl",
-    "data_render/vector/vector_entry.wgsl",
-    "data_render/vector/vector_entry_3d.wgsl",
-);
+pub const VECTOR_POINTS_3D_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
+    // Left out without `vector` or `three_d` (#620).
+    if cfg!(all(feature = "vector", feature = "three_d")) {
+            crate::shader_assembly::assembled_by_set!(
+                "data_render/common/transform.wgsl",
+                "data_render/common/style.wgsl",
+                set,
+                "data_render/common/projection.wgsl",
+                "data_render/common/sample_validity.wgsl",
+                "data_render/common/ramp.wgsl",
+                "data_render/common/grid_pair.wgsl",
+                "data_render/common/arrow.wgsl",
+                "data_render/common/project_3d.wgsl",
+                "data_render/common/view_depth.wgsl",
+                "data_render/common/depth_cue.wgsl",
+                "data_render/vector/project_box3d.wgsl",
+                "data_render/common/column_lanes.wgsl",
+                "data_render/vector/vector_input_common.wgsl",
+                "data_render/vector/vector_input_points.wgsl",
+                "data_render/vector/vector_entry.wgsl",
+                "data_render/vector/vector_entry_3d.wgsl",
+            )
+        } else {
+            crate::shader_assembly::AssembledBySet::COMPILED_OUT
+        };
 /// The full assembly of [`VECTOR_POINTS_3D_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
 #[cfg(any(test, feature = "test-internals"))]
@@ -203,6 +227,7 @@ pub const VECTOR_EDGES_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = c
     "data_render/common/ramp.wgsl",
     "data_render/common/sketch_noise.wgsl",
     "data_render/common/marker.wgsl",
+    "data_render/common/size_map.wgsl",
     "data_render/common/grid_pair.wgsl",
     "data_render/common/arrow.wgsl",
     "data_render/common/data_pick.wgsl",
@@ -620,7 +645,16 @@ fn create_vector_pipeline_entry(
         label,
         layout: &layout,
         shader,
-        entries: (vs_entry, "fs_main"),
+        // The picked and highlighted edges draw at full opacity over a
+        // dimmed series' edges (#1040): `fs_edge_lit` never fades.
+        entries: (
+            vs_entry,
+            if vs_entry == "vs_edge_selected" {
+                "fs_edge_lit"
+            } else {
+                "fs_main"
+            },
+        ),
         buffers: &[],
         topology: wgpu::PrimitiveTopology::TriangleList,
         depth_stencil: None,
@@ -744,6 +778,11 @@ mod tests {
 
     #[test]
     fn assembled_vector_shaders_end_in_the_entry_and_differ_by_input() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         for input in VectorInput::ALL {
             // The entry is last: the interfaces the other layers declare are
             // in place before the entry calls them. The 3D form's pick
@@ -773,6 +812,11 @@ mod tests {
     /// slot fragments the input reads.
     #[test]
     fn the_path_form_reuses_the_glyph_projection_and_entry() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         let path = fragments(VectorInput::Path);
         let points = fragments(VectorInput::Points);
         for fragment in points {
@@ -797,6 +841,11 @@ mod tests {
     /// and the entry are the same fragments.
     #[test]
     fn the_3d_form_replaces_only_the_projection() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         let three_d = fragments(VectorInput::Points3d);
         let points = fragments(VectorInput::Points);
         let missing: Vec<_> = points.iter().filter(|f| !three_d.contains(f)).collect();
@@ -837,6 +886,7 @@ mod tests {
             [
                 &"data_render/common/sketch_noise.wgsl",
                 &"data_render/common/marker.wgsl",
+                &"data_render/common/size_map.wgsl",
                 &"data_render/common/data_pick.wgsl",
                 &"data_render/vector/vector_input_edges.wgsl",
                 &"data_render/vector/edge_entry.wgsl",

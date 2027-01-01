@@ -7,7 +7,9 @@ use crate::color::Color;
 use super::mercator;
 
 /// Where the map looks: the longitude and latitude at the centre of the
-/// chart and the fractional zoom level. At zoom `z` the world is
+/// chart's data area (the canvas below the title band, the whole canvas
+/// without a title, or wherever the data area was moved or resized) and
+/// the fractional zoom level. At zoom `z` the world is
 /// `512 × 2^z` logical pixels wide (512-pixel tiles).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -30,10 +32,53 @@ impl MapCamera {
     pub fn center_world(&self) -> [f64; 2] {
         mercator::lon_lat_to_world(self.lon, self.lat)
     }
+
+    /// The world's width in logical pixels at this zoom.
+    pub fn world_px(&self) -> f64 {
+        world_px(self.zoom)
+    }
+
+    /// The camera after the map moved by `dx`, `dy` logical pixels: the
+    /// map follows the pointer, so the centre moves the other way. The
+    /// longitude wraps; the latitude stops at the Mercator limit.
+    pub fn panned(&self, dx: f64, dy: f64) -> Self {
+        let world = self.world_px();
+        let [x, y] = self.center_world();
+        Self::at_world(x - dx / world, (y - dy / world).clamp(0.0, 1.0), self.zoom)
+    }
+
+    /// The camera after zooming by `factor` (2 is one level in) about the
+    /// point `offset` logical pixels from the centre of the map's area,
+    /// which keeps showing the same place. The zoom stays within
+    /// `0..=tile::MAX_LEVEL`.
+    pub fn zoomed_at(&self, offset: [f64; 2], factor: f64) -> Self {
+        let before = self.world_px();
+        let [cx, cy] = self.center_world();
+        let at = [cx + offset[0] / before, cy + offset[1] / before];
+        let zoom = (self.zoom + factor.log2()).clamp(0.0, f64::from(super::tile::MAX_LEVEL));
+        let after = world_px(zoom);
+        Self::at_world(
+            at[0] - offset[0] / after,
+            (at[1] - offset[1] / after).clamp(0.0, 1.0),
+            zoom,
+        )
+    }
+
+    /// The camera whose centre is world point (`x`, `y`), `x` wrapped.
+    fn at_world(x: f64, y: f64, zoom: f64) -> Self {
+        let [lon, lat] = mercator::world_to_lon_lat(x.rem_euclid(1.0), y);
+        Self::new(lon, lat, zoom)
+    }
+}
+
+/// The world's width in logical pixels at `zoom` (512-pixel tiles).
+fn world_px(zoom: f64) -> f64 {
+    512.0 * zoom.exp2()
 }
 
 /// How one layer of the archive is drawn. Each kind of geometry in the
-/// layer draws when its colour is set.
+/// layer draws when its colour is set or it is coloured by a column
+/// (`fill_by`, `line_by`, `point_by`, #1041).
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MapLayerStyle {
@@ -78,6 +123,43 @@ pub struct MapLayerStyle {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub name: Option<String>,
+    /// Where each feature's fill colour comes from (#1041): `Single` (the
+    /// default) is [`Self::fill`]; `Value` reads row `f` of its column for
+    /// feature `f` (the layer-wide feature id) through
+    /// [`MapConfig::colorbar`], which owns the range, scale, ramp and
+    /// `nan_color` (a feature without a value); `Category` reads row `f` as
+    /// a category index into its table, and a feature whose index has no
+    /// entry takes [`Self::fill`] (nothing without one). A feature at or
+    /// past the column's rows has no value. The column is an ordinary pool
+    /// column (`add_column`), one value per feature, never geometry.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "crate::PolygonColor::is_single")
+    )]
+    pub fill_by: crate::PolygonColor,
+    /// Where each feature's line colour comes from, as [`Self::fill_by`]
+    /// does for fills; a fill's outline takes it too.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "crate::PolygonColor::is_single")
+    )]
+    pub line_by: crate::PolygonColor,
+    /// Where each feature's point colour comes from, as [`Self::fill_by`]
+    /// does for fills.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "crate::PolygonColor::is_single")
+    )]
+    pub point_by: crate::PolygonColor,
+    /// Each point's radius by a value of feature `f` (#1041): row `f` of the
+    /// map's column, its domain mapped onto `min_px..max_px` logical pixels
+    /// as a bubble chart's; `None` draws every point at
+    /// [`Self::point_radius`]. A feature without a value draws no point.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub point_size_map: Option<crate::PointSizeMap>,
     /// The layer's labels, drawn from the label sections of its tiles
     /// (#699 phase 5); `None` draws none.
     #[cfg_attr(
@@ -178,10 +260,77 @@ impl MapLayerStyle {
             point: None,
             point_radius: 3.0,
             name: None,
+            fill_by: crate::PolygonColor::Single,
+            line_by: crate::PolygonColor::Single,
+            point_by: crate::PolygonColor::Single,
+            point_size_map: None,
             label: None,
         }
     }
 
+    /// With fills coloured by `by` (#1041).
+    pub fn with_fill_by(mut self, by: crate::PolygonColor) -> Self {
+        self.fill_by = by;
+        self
+    }
+
+    /// With lines coloured by `by` (#1041).
+    pub fn with_line_by(mut self, by: crate::PolygonColor) -> Self {
+        self.line_by = by;
+        self
+    }
+
+    /// With points coloured by `by` (#1041).
+    pub fn with_point_by(mut self, by: crate::PolygonColor) -> Self {
+        self.point_by = by;
+        self
+    }
+
+    /// With points sized by `map` (#1041).
+    pub fn with_point_size_map(mut self, map: Option<crate::PointSizeMap>) -> Self {
+        self.point_size_map = map;
+        self
+    }
+
+    /// Whether the layer's fills draw: a colour is set or they are coloured
+    /// by a column.
+    pub fn draws_fill(&self) -> bool {
+        self.fill.is_some() || !self.fill_by.is_single()
+    }
+
+    /// Whether the layer's lines draw.
+    pub fn draws_line(&self) -> bool {
+        self.line.is_some() || !self.line_by.is_single()
+    }
+
+    /// Whether the layer's points draw.
+    pub fn draws_point(&self) -> bool {
+        self.point.is_some() || !self.point_by.is_single()
+    }
+
+    /// The columns the style reads, each with what reads it: fill, line
+    /// and point colour, then point size.
+    pub fn columns(&self) -> [Option<&crate::ColumnId>; 4] {
+        [
+            colored_column(&self.fill_by),
+            colored_column(&self.line_by),
+            colored_column(&self.point_by),
+            self.point_size_map.as_ref().map(|m| &m.column),
+        ]
+    }
+}
+
+/// The column a colouring reads, when it reads one.
+pub fn colored_column(by: &crate::PolygonColor) -> Option<&crate::ColumnId> {
+    match by {
+        crate::PolygonColor::Value { column } | crate::PolygonColor::Category { column, .. } => {
+            Some(column)
+        }
+        _ => None,
+    }
+}
+
+impl MapLayerStyle {
     /// With a name for the legend.
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
@@ -343,7 +492,7 @@ impl MapScaleBar {
     pub fn length(camera: &MapCamera, max_px: f32) -> (f32, f64) {
         let metres_per_px =
             2.0 * std::f64::consts::PI * mercator::EARTH_RADIUS_M * camera.lat.to_radians().cos()
-                / (512.0 * camera.zoom.exp2());
+                / camera.world_px();
         let most = metres_per_px * f64::from(max_px);
         let power = 10f64.powf(most.log10().floor());
         let step = [5.0, 2.0, 1.0]
@@ -433,6 +582,27 @@ pub struct MapConfig {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub scale_bar: Option<MapScaleBar>,
+    /// The map's colour bar and, with it, its one z scale (#1041): the
+    /// range, scale, ramp and `nan_color` every layer style coloured by
+    /// `Value` reads, as `Config::colorbar` is for a general chart. It is
+    /// drawn inside the map along `side`, `length_frac` of the map's side
+    /// long; `visible: false` keeps the scale and draws no bar. `None`
+    /// draws none, and a style coloured by value is refused without it.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub colorbar: Option<crate::config::ColorBarOptions>,
+    /// The size legend (#1041): sample markers of a layer style's
+    /// `point_size_map`. `series_id` names the style by its `name`; empty,
+    /// it explains the first visible style with a size map. It stands in
+    /// its `corner` of the map, below (or above) the map's legend when they
+    /// share the top right (bottom right) corner. `None` draws none.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub size_legend: Option<crate::size_legend::SizeLegend>,
     /// The dedicated annotation layer, shared with every chart family; its
     /// items are placed in pixels of the canvas, ratios of the map, or at
     /// data coordinates read as (longitude, latitude).
@@ -474,6 +644,8 @@ impl MapConfig {
             chart_title: None,
             legend: None,
             scale_bar: None,
+            colorbar: None,
+            size_legend: None,
             annotations: crate::AnnotationLayer::new(),
             active_layer: crate::LayerRef::Base,
         }
@@ -501,6 +673,35 @@ impl MapConfig {
     pub fn with_scale_bar(mut self, scale_bar: Option<MapScaleBar>) -> Self {
         self.scale_bar = scale_bar;
         self
+    }
+
+    /// With `colorbar` (#1041).
+    pub fn with_colorbar(mut self, colorbar: Option<crate::config::ColorBarOptions>) -> Self {
+        self.colorbar = colorbar;
+        self
+    }
+
+    /// With `size_legend` (#1041).
+    pub fn with_size_legend(mut self, size_legend: Option<crate::size_legend::SizeLegend>) -> Self {
+        self.size_legend = size_legend;
+        self
+    }
+
+    /// The style whose `point_size_map` the size legend explains: the
+    /// visible style named by its `series_id`, or the first visible one
+    /// with a size map when that is empty (#1041).
+    pub fn size_legend_style(&self) -> Option<&MapLayerStyle> {
+        let legend = self.size_legend.as_ref().filter(|l| l.visible)?;
+        let sized = || {
+            self.layers
+                .iter()
+                .filter(|s| s.visible && s.point_size_map.is_some())
+        };
+        if legend.series_id.is_empty() {
+            sized().next()
+        } else {
+            sized().find(|s| s.name.as_deref() == Some(legend.series_id.as_str()))
+        }
     }
 
     /// With `annotations`.
@@ -577,6 +778,15 @@ impl MapConfig {
                 return Err(MapConfigError::TitleOffsets);
             }
         }
+        if let Some(bar) = &self.colorbar {
+            bar.validate_bar_rule().map_err(MapConfigError::Colorbar)?;
+            if !color_ok(&bar.nan_color) || !color_ok(&bar.border_color) {
+                return Err(MapConfigError::Color);
+            }
+        }
+        if let Some(legend) = &self.size_legend {
+            legend.validate_rule().map_err(MapConfigError::SizeLegend)?;
+        }
         for style in &self.layers {
             if !(style.line_width.is_finite() && style.line_width >= 0.0) {
                 return Err(MapConfigError::Width);
@@ -600,6 +810,35 @@ impl MapConfig {
             }
             if !(style.point_radius.is_finite() && style.point_radius >= 0.0) {
                 return Err(MapConfigError::Width);
+            }
+            for by in [&style.fill_by, &style.line_by, &style.point_by] {
+                match by {
+                    crate::PolygonColor::Value { column } => {
+                        if column.is_empty() {
+                            return Err(MapConfigError::Mapping(crate::RuleKind::MapColorColumn));
+                        }
+                        if self.colorbar.is_none() {
+                            return Err(MapConfigError::Mapping(
+                                crate::RuleKind::MapColorNeedsColorbar,
+                            ));
+                        }
+                    }
+                    crate::PolygonColor::Category { column, categories } => {
+                        if column.is_empty() {
+                            return Err(MapConfigError::Mapping(crate::RuleKind::MapColorColumn));
+                        }
+                        if !categories.iter().all(|c| color_ok(&c.color)) {
+                            return Err(MapConfigError::Color);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(map) = &style.point_size_map {
+                if map.column.is_empty() {
+                    return Err(MapConfigError::Mapping(crate::RuleKind::MapColorColumn));
+                }
+                map.validate_rule().map_err(MapConfigError::Mapping)?;
             }
             if [style.fill, style.line, style.point]
                 .iter()
@@ -633,6 +872,12 @@ pub enum MapConfigError {
     Decoration(crate::RuleKind),
     /// A label offset is not finite, or a feature has two.
     LabelOffsets,
+    /// The colour bar broke a rule (#1041).
+    Colorbar(crate::RuleKind),
+    /// The size legend broke a rule (#1041).
+    SizeLegend(crate::RuleKind),
+    /// A layer style's colour or size mapping broke a rule (#1041).
+    Mapping(crate::RuleKind),
 }
 
 impl core::fmt::Display for MapConfigError {
@@ -651,6 +896,9 @@ impl core::fmt::Display for MapConfigError {
             Self::LabelOffsets => {
                 f.write_str("map label offsets must be finite, sorted by feature, one per feature")
             }
+            Self::Colorbar(kind) => write!(f, "map colour bar: {kind}"),
+            Self::SizeLegend(kind) => write!(f, "map size legend: {kind}"),
+            Self::Mapping(kind) => write!(f, "map layer style: {kind}"),
         }
     }
 }
@@ -660,6 +908,39 @@ impl std::error::Error for MapConfigError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pan_follows_the_pointer_and_a_zoom_keeps_its_point() {
+        let camera = MapCamera::new(127.0, 37.5, 4.0);
+        // A pan right by a quarter of the world moves the centre 90° west.
+        let quarter = camera.world_px() / 4.0;
+        let panned = camera.panned(quarter, 0.0);
+        assert!((panned.lon - 37.0).abs() < 1e-9, "{panned:?}");
+        assert!((panned.lat - camera.lat).abs() < 1e-9);
+        assert_eq!(panned.zoom, camera.zoom);
+        // Past the antimeridian the longitude wraps.
+        let wrapped = camera.panned(-quarter, 0.0);
+        assert!((wrapped.lon - -143.0).abs() < 1e-9, "{wrapped:?}");
+        // Dragging down shows the north, up to the Mercator limit.
+        let north = camera.panned(0.0, 1e9);
+        assert!(north.lat > mercator::MAX_LATITUDE - 1e-9, "{north:?}");
+        // A zoom about a point keeps that point's world position.
+        let offset = [100.0, -40.0];
+        let world_at = |c: &MapCamera| {
+            let [x, y] = c.center_world();
+            [x + offset[0] / c.world_px(), y + offset[1] / c.world_px()]
+        };
+        let zoomed = camera.zoomed_at(offset, 2.0);
+        assert!((zoomed.zoom - 5.0).abs() < 1e-12);
+        let (a, b) = (world_at(&camera), world_at(&zoomed));
+        assert!((a[0] - b[0]).abs() < 1e-12 && (a[1] - b[1]).abs() < 1e-12);
+        // The zoom stays within the levels.
+        assert_eq!(camera.zoomed_at([0.0, 0.0], 1e-30).zoom, 0.0);
+        assert_eq!(
+            camera.zoomed_at([0.0, 0.0], 1e30).zoom,
+            f64::from(super::super::tile::MAX_LEVEL)
+        );
+    }
 
     #[test]
     fn validates() {
@@ -680,6 +961,120 @@ mod tests {
             a: 1.0,
         });
         assert_eq!(bad.validate(), Err(MapConfigError::Color));
+    }
+
+    #[test]
+    fn value_mappings_validate() {
+        let by_value = |column: &str| crate::PolygonColor::Value {
+            column: column.into(),
+        };
+        let base = MapConfig::new(MapCamera::new(0.0, 0.0, 1.0), Color::WHITE)
+            .with_colorbar(Some(crate::config::ColorBarOptions::new()));
+        let ok = base
+            .clone()
+            .with_layer(MapLayerStyle::new(0).with_fill_by(by_value("v")))
+            .with_layer(
+                MapLayerStyle::new(1)
+                    .with_point_size_map(Some(crate::PointSizeMap::new("s", 0.0, 10.0, 2.0, 12.0))),
+            )
+            .with_size_legend(Some(crate::size_legend::SizeLegend::new("")));
+        assert_eq!(ok.validate(), Ok(()));
+        assert!(ok.layers[0].draws_fill() && !ok.layers[0].draws_line());
+        assert_eq!(
+            ok.layers[1]
+                .columns()
+                .map(|c| c.map(|c| c.as_str().to_owned())),
+            [None, None, None, Some("s".to_owned())]
+        );
+        assert_eq!(ok.size_legend_style(), Some(&ok.layers[1]));
+        // Colour by value needs the colour bar, which is the map's z scale.
+        let mut bad = ok.clone();
+        bad.colorbar = None;
+        assert_eq!(
+            bad.validate(),
+            Err(MapConfigError::Mapping(
+                crate::RuleKind::MapColorNeedsColorbar
+            ))
+        );
+        // A mapping names its column.
+        let bad = base
+            .clone()
+            .with_layer(MapLayerStyle::new(0).with_line_by(by_value("")));
+        assert_eq!(
+            bad.validate(),
+            Err(MapConfigError::Mapping(crate::RuleKind::MapColorColumn))
+        );
+        let mut bad = ok.clone();
+        bad.layers[1].point_size_map.as_mut().unwrap().column = "".into();
+        assert_eq!(
+            bad.validate(),
+            Err(MapConfigError::Mapping(crate::RuleKind::MapColorColumn))
+        );
+        // The size map's own rule.
+        let mut bad = ok.clone();
+        bad.layers[1].point_size_map.as_mut().unwrap().domain_max = f64::NAN;
+        assert!(matches!(bad.validate(), Err(MapConfigError::Mapping(_))));
+        // A category colour out of range.
+        let bad = base.with_layer(
+            MapLayerStyle::new(0).with_point_by(crate::PolygonColor::Category {
+                column: "k".into(),
+                categories: vec![crate::PolygonCategory::new(
+                    "a",
+                    Color::new(2.0, 0.0, 0.0, 1.0),
+                )]
+                .into(),
+            }),
+        );
+        assert_eq!(bad.validate(), Err(MapConfigError::Color));
+    }
+
+    #[test]
+    fn the_colour_bar_and_size_legend_drag_by_their_own_offsets() {
+        use crate::drag::DragConfig;
+        let mut config = MapConfig::new(MapCamera::new(0.0, 0.0, 1.0), Color::WHITE)
+            .with_colorbar(Some(crate::config::ColorBarOptions::new()))
+            .with_size_legend(Some(crate::size_legend::SizeLegend::new("")));
+        let canvas = (400, 300);
+        let element = |id: crate::DecorationId| {
+            crate::DecorationElement::new(
+                id,
+                crate::layout::RectF {
+                    x: 100.0,
+                    y: 100.0,
+                    width: 40.0,
+                    height: 40.0,
+                },
+                canvas,
+            )
+        };
+        let measure = crate::select::tests::FixedMeasure;
+        for (id, want) in [
+            (crate::DecorationId::ColorBar, [5.0, -3.0]),
+            (crate::DecorationId::ColorBarTitle, [5.0, -3.0]),
+            (crate::DecorationId::SizeLegend, [5.0, -3.0]),
+            (crate::DecorationId::SizeLegendTitle, [5.0, -3.0]),
+        ] {
+            assert_eq!(
+                config.nudge(element(id.clone()), &measure, 5.0, -3.0),
+                crate::layout::NudgeResult::Moved,
+                "{id:?}"
+            );
+            assert_eq!(config.decoration_offset(&id), want, "{id:?}");
+        }
+        // Nothing went to the decorations' own offsets.
+        assert_eq!(
+            config
+                .decorations
+                .effective_offset(&crate::DecorationId::ColorBar),
+            [0.0, 0.0]
+        );
+        // Off the canvas is refused.
+        let before = config.clone();
+        assert!(matches!(
+            config.nudge(element(crate::DecorationId::ColorBar), &measure, 900.0, 0.0),
+            crate::layout::NudgeResult::Rejected(_)
+        ));
+        assert_eq!(config, before);
     }
 
     #[cfg(feature = "serde")]
@@ -776,6 +1171,69 @@ impl crate::drag::DragConfig for MapConfig {
         dx: f32,
         dy: f32,
     ) -> crate::layout::NudgeResult {
-        self.decorations.nudge(element, measure, dx, dy)
+        use crate::layout::{NudgeReject, NudgeResult};
+        let reject = NudgeResult::Rejected(NudgeReject::OutOfBounds);
+        // The colour bar and the size legend keep their offsets in their
+        // own options, as in a general chart (#1041); the same containment
+        // rule as the other decorations: the moved box stays on the canvas.
+        let Some(offset) = self.own_offset_mut(&element.id) else {
+            return self.decorations.nudge(element, measure, dx, dy);
+        };
+        if !(dx.is_finite() && dy.is_finite()) {
+            return reject;
+        }
+        let r = element
+            .base_bounds
+            .translated(*offset.0 + dx, *offset.1 + dy);
+        let (w, h) = (element.canvas_size.0 as f32, element.canvas_size.1 as f32);
+        if r.x < 0.0 || r.y < 0.0 || r.x + r.width > w || r.y + r.height > h {
+            return reject;
+        }
+        *offset.0 += dx;
+        *offset.1 += dy;
+        NudgeResult::Moved
+    }
+}
+
+impl MapConfig {
+    /// The offset of decoration `id` from its place, logical pixels: the
+    /// colour bar's and the size legend's (and their titles') are their
+    /// own options' (#1041), the others' are in [`Self::decorations`].
+    pub fn decoration_offset(&self, id: &crate::DecorationId) -> [f32; 2] {
+        use crate::DecorationId as D;
+        let bar = self.colorbar.as_ref();
+        let legend = self.size_legend.as_ref();
+        match id {
+            D::ColorBar => bar.map_or([0.0; 2], |b| [b.offset_x, b.offset_y]),
+            D::ColorBarTitle => bar.map_or([0.0; 2], |b| {
+                [b.axis.title_option.offset_x, b.axis.title_option.offset_y]
+            }),
+            D::SizeLegend => legend.map_or([0.0; 2], |l| [l.offset_x, l.offset_y]),
+            D::SizeLegendTitle => legend.map_or([0.0; 2], |l| [l.title_offset_x, l.title_offset_y]),
+            _ => self.decorations.effective_offset(id),
+        }
+    }
+
+    fn own_offset_mut(&mut self, id: &crate::DecorationId) -> Option<(&mut f32, &mut f32)> {
+        use crate::DecorationId as D;
+        match id {
+            D::ColorBar => self
+                .colorbar
+                .as_mut()
+                .map(|b| (&mut b.offset_x, &mut b.offset_y)),
+            D::ColorBarTitle => self.colorbar.as_mut().map(|b| {
+                let t = &mut b.axis.title_option;
+                (&mut t.offset_x, &mut t.offset_y)
+            }),
+            D::SizeLegend => self
+                .size_legend
+                .as_mut()
+                .map(|l| (&mut l.offset_x, &mut l.offset_y)),
+            D::SizeLegendTitle => self
+                .size_legend
+                .as_mut()
+                .map(|l| (&mut l.title_offset_x, &mut l.title_offset_y)),
+            _ => None,
+        }
     }
 }

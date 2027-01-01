@@ -10,8 +10,16 @@
 //! once  --samples N [--reps R]                full call of N samples, then one frame, R times
 //! slide --window N --step N --frames F        full call of N samples, then F sliding appends
 //! check --samples N --type i16                1x export: the line covers each column's data range
+//! zoom  --samples N [--views V,V,..] [--frames F]
+//!                                             full call of N samples, then F frames at each view
+//!                                             width: every frame a `set_monotonic` of that many
+//!                                             samples in view, as a host that zooms and pans
 //!
-//! --type f64|i16   f64: a random walk (default); i16: ADC counts on a y axis printed in volts
+//! --type f64|f32|i16
+//!                  f64: a random walk (default); i16: ADC counts on a y axis printed in volts;
+//!                  f32: the same counts as f32
+//! --views V,V,..   zoom: samples in view, widest first (default 1e9,3e8,1e8,5e7,3e7,1e7,1e6,96;
+//!                  views wider than the data are skipped)
 //! --scale S        display scale of the 1280x720 chart (default 1)
 //! --no-grid        grid lines off
 //! --sine A --noise B --spike-every K
@@ -19,12 +27,19 @@
 //!                  and every K samples a one-sample spike to +32767 / -32768
 //! --y-pad P        i16 y range widened by P counts on each side, so that full-scale
 //!                  spikes stay clear of the plot frame in `check`
+//! --threads T      the renderer's monotonic threads (`set_monotonic_threads`, #962;
+//!                  default: the machine's threads, at most 4)
 //! ```
 //!
 //! The data is generated before the timed calls; an append lends only its
 //! new samples, as a host that drops old data would. The frame times are
 //! serial (prepare, record, submit, wait), not a display rate: a window adds
 //! MSAA, presentation and vsync.
+//!
+//! `zoom` prints one `ZOOM {...}` JSON line per view and a `MEMORY {...}`
+//! line, which `ci/monotonic_zoom_bench.py` collects. In a frame,
+//! `set_monotonic` is the CPU reduction on the calling thread; prepare,
+//! record+submit and the GPU wait are the draw.
 
 use std::time::Instant;
 
@@ -45,13 +60,24 @@ struct Options {
     window: usize,
     step: usize,
     frames: usize,
-    i16: bool,
+    kind: Kind,
+    views: Vec<usize>,
     scale: f32,
     grid: bool,
     sine: f64,
     noise: i64,
     spike_every: usize,
     y_pad: f64,
+    /// `--threads`: the renderer's monotonic threads; `None` keeps its
+    /// default (#962).
+    threads: Option<usize>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    F64,
+    F32,
+    I16,
 }
 
 fn parse(args: &[String]) -> Options {
@@ -61,13 +87,24 @@ fn parse(args: &[String]) -> Options {
         window: 50_000_000,
         step: 250_000,
         frames: 400,
-        i16: false,
+        kind: Kind::F64,
+        views: vec![
+            1_000_000_000,
+            300_000_000,
+            100_000_000,
+            50_000_000,
+            30_000_000,
+            10_000_000,
+            1_000_000,
+            96,
+        ],
         scale: 1.0,
         grid: true,
         sine: 20_000.0,
         noise: 512,
         spike_every: 0,
         y_pad: 0.0,
+        threads: None,
     };
     let mut i = 0;
     while i < args.len() {
@@ -89,17 +126,25 @@ fn parse(args: &[String]) -> Options {
             "--step" => o.step = number(i) as usize,
             "--frames" => o.frames = number(i) as usize,
             "--type" => {
-                o.i16 = match value(i) {
-                    "i16" => true,
-                    "f64" => false,
-                    other => panic!("--type takes f64 or i16, not {other}"),
+                o.kind = match value(i) {
+                    "i16" => Kind::I16,
+                    "f32" => Kind::F32,
+                    "f64" => Kind::F64,
+                    other => panic!("--type takes f64, f32 or i16, not {other}"),
                 }
+            }
+            "--views" => {
+                o.views = value(i)
+                    .split(',')
+                    .map(|v| v.trim().parse::<f64>().expect("a view width") as usize)
+                    .collect()
             }
             "--scale" => o.scale = number(i) as f32,
             "--sine" => o.sine = number(i),
             "--noise" => o.noise = number(i) as i64,
             "--spike-every" => o.spike_every = number(i) as usize,
             "--y-pad" => o.y_pad = number(i),
+            "--threads" => o.threads = Some(number(i) as usize),
             other => panic!("unknown option {other}"),
         }
         i += 2;
@@ -123,6 +168,12 @@ fn walk(n: usize, seed: u64) -> Vec<f64> {
 /// ADC-like counts: a slow sine plus uniform noise, and optional
 /// one-sample spikes to full scale, alternating in sign.
 fn counts(n: usize, seed: u64, o: &Options) -> Vec<i16> {
+    counts_as(n, seed, o, |c| c)
+}
+
+/// [`counts`] converted to another element type sample by sample, so that
+/// a billion f32 samples never sit next to an i16 copy.
+fn counts_as<T>(n: usize, seed: u64, o: &Options, to: impl Fn(i16) -> T) -> Vec<T> {
     let mut s = seed | 1;
     (0..n)
         .map(|i| {
@@ -136,7 +187,7 @@ fn counts(n: usize, seed: u64, o: &Options) -> Vec<i16> {
                     -32768
                 };
             }
-            c.clamp(-32768, 32767) as i16
+            to(c.clamp(-32768, 32767) as i16)
         })
         .collect()
 }
@@ -183,6 +234,10 @@ impl Bench {
         let (device, queue) = renderer::gpu::request_device_blocking(&adapter).expect("device");
         let gpu = RendererDevice::new(device.clone(), queue).expect("figgy poll thread");
         let mut r = Renderer::try_new(gpu, FORMAT, 64 * 1024 * 1024).expect("renderer");
+        if let Some(threads) = o.threads {
+            r.set_monotonic_threads(threads);
+        }
+        println!("monotonic threads: {}", r.monotonic_threads());
         let mut config = renderer::default::default_config();
         config.chart_area = ChartArea(Rect {
             x: 0,
@@ -192,7 +247,7 @@ impl Bench {
         });
         config.grid.show_major_x = o.grid;
         config.grid.show_major_y = o.grid;
-        if o.i16 {
+        if o.kind != Kind::F64 {
             // The data stays in counts; the y axis prints volts (#273).
             let mut chart = Chart::new(config);
             chart.set_y_range(-32768.0 - o.y_pad, 32767.0 + o.y_pad);
@@ -246,10 +301,10 @@ impl Bench {
             surface.0,
             surface.1,
             if o.grid { "on" } else { "off" },
-            if o.i16 {
-                "i16 counts, y axis in volts"
-            } else {
-                "f64, autoscaled"
+            match o.kind {
+                Kind::I16 => "i16 counts, y axis in volts",
+                Kind::F32 => "f32 counts, y axis in volts",
+                Kind::F64 => "f64, autoscaled",
             }
         );
         Self {
@@ -258,7 +313,7 @@ impl Bench {
             view,
             target,
             surface,
-            volts: o.i16,
+            volts: o.kind != Kind::F64,
         }
     }
 
@@ -484,6 +539,104 @@ fn check(data: &[i16], o: &Options) {
     }
 }
 
+/// The p-th quantile of `v` (sorted in place).
+fn quantile(v: &mut [f64], p: f64) -> f64 {
+    v.sort_by(f64::total_cmp);
+    v[((v.len() - 1) as f64 * p).round() as usize]
+}
+
+/// Peak resident memory of this process in bytes, where the OS tells it
+/// without a dependency (Linux); the harness measures it from outside
+/// everywhere.
+fn peak_rss() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find(|l| l.starts_with("VmHWM:"))?;
+    let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kb * 1024)
+}
+
+/// The full view once (the first call of the process, pipelines included),
+/// then `frames` frames at every view width: each a `set_monotonic` of a
+/// centred range of that many samples, panned a little every frame, and a
+/// frame waited for. One warm-up frame per view is not counted.
+fn zoom<T: MonotonicElement>(data: &[T], o: &Options) {
+    let n = data.len();
+    let mut b = Bench::new(o);
+    let set_x = |b: &mut Bench, min: f64, max: f64| {
+        let channels = [data];
+        b.r.monotonic_chart(b.id)
+            .and_then(|mut chart| {
+                chart.set_monotonic(
+                    "g",
+                    &MonotonicSlices::new(0.0, 1.0, &channels),
+                    MonotonicRange::X { min, max },
+                )
+            })
+            .expect("set_monotonic")
+    };
+    let t0 = Instant::now();
+    set_x(&mut b, 0.0, (n - 1) as f64);
+    let first_set = ms(t0);
+    let (prepare, record, gpu) = b.frame();
+    println!(
+        "FIRST {{\"samples\":{n},\"set_ms\":{first_set:.3},\"prepare_ms\":{prepare:.3},\"record_ms\":{record:.3},\"gpu_ms\":{gpu:.3},\"total_ms\":{:.3}}}",
+        ms(t0)
+    );
+    let frames = o.frames.max(1);
+    for &view in o.views.iter().filter(|&&v| v >= 2 && v <= n) {
+        let span = (view - 1) as f64;
+        // Pan by 1/200 of the view, back and forth, inside the data.
+        let room = (n - view) as f64;
+        let step = (span / 200.0).min(room / 4.0);
+        let centre = room / 2.0;
+        let mut t: [Vec<f64>; 5] = Default::default();
+        for k in 0..=frames {
+            let offset = [0.0, step, 0.0, -step][k % 4];
+            let min = (centre + offset).clamp(0.0, room).floor();
+            let t0 = Instant::now();
+            let update = set_x(&mut b, min, min + span);
+            let set = ms(t0);
+            let (prepare, record, gpu) = b.frame();
+            if k == 0 {
+                assert!(update.len == n, "the update reports the source length");
+                continue;
+            }
+            for (v, x) in t.iter_mut().zip([set, prepare, record, gpu, ms(t0)]) {
+                v.push(x);
+            }
+        }
+        let [set, prepare, record, gpu, total] = &mut t;
+        println!(
+            "ZOOM {{\"view\":{view},\"frames\":{frames},\"set_p50_ms\":{:.3},\"set_p95_ms\":{:.3},\"prepare_p50_ms\":{:.3},\"record_p50_ms\":{:.3},\"gpu_p50_ms\":{:.3},\"gpu_p95_ms\":{:.3},\"frame_p50_ms\":{:.3},\"frame_p95_ms\":{:.3},\"fps\":{:.2}}}",
+            quantile(set, 0.5),
+            quantile(set, 0.95),
+            quantile(prepare, 0.5),
+            quantile(record, 0.5),
+            quantile(gpu, 0.5),
+            quantile(gpu, 0.95),
+            quantile(total, 0.5),
+            quantile(total, 0.95),
+            frames as f64 / (total.iter().sum::<f64>() / 1e3),
+        );
+    }
+    let usage = b.r.gpu_memory_usage();
+    let allocator = b.r.device().generate_allocator_report();
+    println!(
+        "MEMORY {{\"data_bytes\":{},\"figgy_gpu_bytes\":{},\"figgy_gpu_peak_bytes\":{},\"figgy_pool_bytes\":{},\"allocator_reserved_bytes\":{},\"allocator_allocated_bytes\":{},\"peak_rss_bytes\":{}}}",
+        std::mem::size_of_val(data),
+        usage.total_bytes(),
+        usage.peak_bytes(),
+        usage.pool_bytes(),
+        allocator
+            .as_ref()
+            .map_or("null".to_owned(), |a| a.total_reserved_bytes.to_string()),
+        allocator
+            .as_ref()
+            .map_or("null".to_owned(), |a| a.total_allocated_bytes.to_string()),
+        peak_rss().map_or("null".to_owned(), |b| b.to_string()),
+    );
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mode = args.first().map(String::as_str).unwrap_or("once");
@@ -493,12 +646,23 @@ fn main() {
         _ => o.samples,
     };
     let t = Instant::now();
-    if o.i16 {
+    if o.kind == Kind::F32 {
+        let data = counts_as(n, 3, &o, f32::from);
+        println!("{n} f32 samples generated in {:.0} ms", ms(t));
+        match mode {
+            "once" => once(&data, &o),
+            "slide" => slide(&data, &o),
+            "zoom" => zoom(&data, &o),
+            "check" => panic!("check takes --type i16"),
+            other => panic!("unknown mode {other}"),
+        }
+    } else if o.kind == Kind::I16 {
         let data = counts(n, 3, &o);
         println!("{n} i16 samples generated in {:.0} ms", ms(t));
         match mode {
             "once" => once(&data, &o),
             "slide" => slide(&data, &o),
+            "zoom" => zoom(&data, &o),
             "check" => check(&data, &o),
             other => panic!("unknown mode {other}"),
         }
@@ -508,6 +672,7 @@ fn main() {
         match mode {
             "once" => once(&data, &o),
             "slide" => slide(&data, &o),
+            "zoom" => zoom(&data, &o),
             "check" => panic!("check takes --type i16"),
             other => panic!("unknown mode {other}"),
         }

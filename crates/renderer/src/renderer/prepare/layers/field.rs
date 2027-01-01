@@ -46,7 +46,7 @@ impl PrepareContext<'_> {
                         },
                     )
                     .ok_or(FiggyError::internal("prepare ensured field pipeline"))?,
-                transform_bg: &view.transform_bg,
+                transform_bg: s.group0(false)?,
                 style_bg: scratch.style_bg.clone(),
                 field_bg: scratch.field_bg.clone(),
                 charge: std::borrow::Cow::Owned(Arc::clone(&scratch.charge)),
@@ -84,6 +84,7 @@ impl PrepareContext<'_> {
                 if primitives.mesh {
                     let (surface, selected, highlighted) = self.mesh_surface_layers(
                         view,
+                        s.group0(false)?,
                         chart_config,
                         series,
                         pipelines,
@@ -96,7 +97,15 @@ impl PrepareContext<'_> {
                 }
                 if primitives.mesh_contour {
                     mesh_floor = self
-                        .mesh_floor_layer(view, chart_config, series, pipelines, scratch, idx)
+                        .mesh_floor_layer(
+                            view,
+                            s.group0(false)?,
+                            chart_config,
+                            series,
+                            pipelines,
+                            scratch,
+                            idx,
+                        )
                         .transpose()?;
                 }
             }
@@ -119,7 +128,7 @@ impl PrepareContext<'_> {
                     pipeline: pipelines.tri_mesh[pass as usize]
                         .as_ref()
                         .ok_or(FiggyError::internal("prepare ensured the mesh pipeline"))?,
-                    transform_bg: &view.transform_bg,
+                    transform_bg: s.group0(false)?,
                     style_bg: scratch.style_bg.clone(),
                     field_bg: scratch.field_bg.clone(),
                     charge: std::borrow::Cow::Owned(Arc::clone(&scratch.charge)),
@@ -135,7 +144,15 @@ impl PrepareContext<'_> {
                 .field_cache
                 .get(cfg.series_id.as_str())
                 .ok_or(FiggyError::internal("prepare ensured this field's scratch"))?;
-            self.surface_layers(view, chart_config, series, pipelines, scratch, idx)?
+            self.surface_layers(
+                view,
+                s.group0(false)?,
+                chart_config,
+                series,
+                pipelines,
+                scratch,
+                idx,
+            )?
         } else {
             (None, None, None)
         };
@@ -161,8 +178,16 @@ impl PrepareContext<'_> {
                 .ok_or(FiggyError::internal(
                     "prepare captured this contour occurrence",
                 ))?;
-            self.floor_layer(view, chart_config, series, pipelines, scratch, idx)
-                .transpose()?
+            self.floor_layer(
+                view,
+                s.group0(false)?,
+                chart_config,
+                series,
+                pipelines,
+                scratch,
+                idx,
+            )
+            .transpose()?
         } else {
             None
         };
@@ -196,7 +221,7 @@ impl PrepareContext<'_> {
                 };
             Some(data_render::ColumnContourLayer {
                 pipeline,
-                transform_bg: &view.transform_bg,
+                transform_bg: s.group0(false)?,
                 style_bg: scratch.style_bg.clone(),
                 field_bg: scratch.field_bg.clone(),
                 charge: std::borrow::Cow::Owned(Arc::clone(&scratch.charge)),

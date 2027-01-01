@@ -97,6 +97,7 @@ impl SeriesConfig {
             x_segment_column: None,
             y_segment_column: None,
             highlight_rows: None,
+            draw_order: None,
             pixel_offset: [0.0, 0.0],
             render_type,
         }
@@ -669,6 +670,7 @@ impl SeriesConfig {
                 channel,
                 line: DataLineStyleConfig::default(),
                 follow: None,
+                fit_y: false,
             }),
         )
         .color(SERIES_INK)

@@ -478,3 +478,63 @@ fn picking_enables_itself_and_refuses_a_pick_before_the_first_prepare() {
         assert_eq!(bin(&result), Some(("bars", 1)), "scale {scale}");
     }
 }
+
+/// A typed pick over several staged series on a device that binds uniforms
+/// at 32 or 64 byte offsets (#982): each series' query sits at a stride the
+/// device accepts. The shared test device has the WebGPU default alignment
+/// of 256, which every query stride below it rounds up to, so only a device
+/// opened with the adapter's own limits, as Bevy opens it, showed the
+/// misaligned offset of 80. At the adapter's alignment and at 32 and 64,
+/// for both uniform and storage offsets.
+#[test]
+fn several_series_pick_at_every_offset_alignment() {
+    let instance = test_gpu::instance();
+    let adapter = test_gpu::adapter(&instance);
+    let own = adapter.limits();
+    let mut alignments = vec![own.min_uniform_buffer_offset_alignment, 32, 64];
+    alignments.dedup();
+    for alignment in alignments {
+        let mut limits = own.clone();
+        limits.min_uniform_buffer_offset_alignment =
+            alignment.max(own.min_uniform_buffer_offset_alignment);
+        limits.min_storage_buffer_offset_alignment =
+            alignment.max(own.min_storage_buffer_offset_alignment);
+        let (device, queue) = test_gpu::request_device(
+            &adapter,
+            &wgpu::DeviceDescriptor {
+                required_limits: limits.clone(),
+                ..Default::default()
+            },
+        );
+        let mut r = Renderer::try_new(
+            RendererDevice::new(device, queue).expect("figgy poll thread"),
+            wgpu::TextureFormat::Rgba8Unorm,
+            4 * 1024 * 1024,
+        )
+        .expect("renderer init");
+        r.enable_gpu_picking_blocking(renderer::PickingOptions::new())
+            .unwrap();
+        bars_and_line(&mut r);
+        upload(&mut r, "low", vec![10.0, 20.0, 10.0, 20.0, 10.0]);
+        let series = [
+            bars("hist", "edges", "heights"),
+            bars("low", "edges", "low"),
+            line("line", "lx", "ly", 2.0),
+        ];
+        let id = register(&mut r, &bare(480, 360), &series, 1.0);
+        draw(&mut r, id);
+        let what = format!(
+            "uniform alignment {}, storage alignment {}",
+            limits.min_uniform_buffer_offset_alignment, limits.min_storage_buffer_offset_alignment
+        );
+        // Inside the third bar, above the low bars and below the line.
+        let result = pick(&mut r, id, (5.0, 25.0), 2.0);
+        assert_eq!(bin(&result), Some(("hist", 2)), "{what}");
+        // Inside the low bars, drawn over the first bars.
+        let result = pick(&mut r, id, (3.0, 5.0), 0.0);
+        assert_eq!(bin(&result), Some(("low", 1)), "{what}");
+        // The line's third point.
+        let result = pick(&mut r, id, (5.0, 90.0), 2.0);
+        assert_eq!(point(&result), Some(("line", 2)), "{what}");
+    }
+}

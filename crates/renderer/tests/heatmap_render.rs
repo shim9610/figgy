@@ -1085,6 +1085,15 @@ fn highlighted_rows_outline_as_picked_cells() {
         &[4, 0, 2, 99],
         harness::RowRefs::Cells { x_cells: 3 },
     );
+    // Dimmed (#1040): the highlighted rows redraw as the body draws them.
+    harness::assert_dim_redraws_rows(
+        &mut renderer,
+        &chart,
+        &series,
+        "field",
+        &(0..4096).collect::<Vec<u32>>(),
+        &[4, 0, 2, 99],
+    );
 }
 
 /// A picked cell's outline is as wide in logical pixels in a 2x export as

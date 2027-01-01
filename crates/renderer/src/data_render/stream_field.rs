@@ -1084,6 +1084,10 @@ mod tests {
 
     #[test]
     fn production_helper_matches_bounded_proof_fixtures() {
+        // The field module's WGSL is left out without the field feature (#620).
+        if cfg!(not(feature = "field")) {
+            return;
+        }
         let (device, queue) = gpu();
         let shader = crate::gpu_compile::shader_module(
             &device,
@@ -1344,6 +1348,10 @@ mod tests {
 
     #[test]
     fn tile_budget_and_recorded_ownership_fail_closed() {
+        // The field module's WGSL is left out without the field feature (#620).
+        if cfg!(not(feature = "field")) {
+            return;
+        }
         let (device, queue) = gpu();
         let shader = crate::gpu_compile::shader_module(
             &device,

@@ -28,13 +28,10 @@ fn fullscreen_textured_builder_compiles_only_its_shader() {
     assert_eq!(captured.pipelines.len(), 1);
 }
 
-/// Exercise real constructors rather than a second, approximate list of GPU
-/// descriptors. Exporting the capture also drives the WebGPU timing test.
-#[test]
-fn all_shader_compilation_times_and_entry_coverage() {
-    let (device, queue) = crate::data_render::shared_device().expect("required GPU adapter");
-    let gpu = RendererDevice::new(device.clone(), queue.clone()).expect("figgy poll thread");
-    let session = capture::Session::begin();
+/// Create every module and pipeline figgy has, through the real
+/// constructors: what the shader capture measures and the DX12 shader pack
+/// equality test (#975) records.
+pub(crate) fn create_every_pipeline(device: &wgpu::Device, gpu: &RendererDevice) {
     // Both shader sets (#299): a new renderer's basic modules, and
     // the full modules of one that has been handed a chart that needs them. The
     // same constructors run for each, so every entry of every module is
@@ -52,6 +49,13 @@ fn all_shader_compilation_times_and_entry_coverage() {
             samples,
         )
         .unwrap();
+        // A 1-sample host draws offscreen at the preferred count (#986);
+        // 1-sample pipelines remain for devices that cannot multisample
+        // and for a streaming runtime, and are measured here.
+        if samples == 1 {
+            renderer.draw_at_host_sample_count().unwrap();
+        }
+        assert_eq!(renderer.target_sample_count, samples);
         assert_eq!(renderer.pipelines.shaders.set, AssemblySet::Basic);
         renderer.admit_shaders(set);
         assert_eq!(renderer.pipelines.shaders.set, set);
@@ -257,11 +261,40 @@ fn all_shader_compilation_times_and_entry_coverage() {
         // The label pipelines (#699 phase 5), created by the first frame
         // that places labels.
         crate::map::LabelPipelines::create(&device, gpu.pipeline_cache(), &map);
+        // The value variants (#1041), created by the first frame of a chart
+        // whose styles map a value.
+        let values = map.with_values(&device, gpu.pipeline_cache());
+        crate::map::LabelPipelines::create(&device, gpu.pipeline_cache(), &values);
     }
     // The hexagonal lattice check (#692), created by the first hexagonal
     // grid a renderer prepares.
     crate::data_render::hex_lattice::HexLatticePipeline::new(&device, gpu.pipeline_cache())
         .unwrap();
+    // The average of the four 1-sample passes (#978), created by an Apple
+    // GPU's first flat panel drawn that way.
+    super::frame::FourPassAverage::new(
+        &device,
+        gpu.pipeline_cache(),
+        wgpu::TextureFormat::Rgba8Unorm,
+    );
+    // The blit of a chart drawn offscreen (#987), created by the first
+    // prepare on a browser that refuses viewports past the attachment.
+    super::frame::OffscreenBlit::new(
+        &device,
+        gpu.pipeline_cache(),
+        wgpu::TextureFormat::Rgba8Unorm,
+        1,
+    );
+}
+
+/// Exercise real constructors rather than a second, approximate list of GPU
+/// descriptors. Exporting the capture also drives the WebGPU timing test.
+#[test]
+fn all_shader_compilation_times_and_entry_coverage() {
+    let (device, queue) = crate::data_render::shared_device().expect("required GPU adapter");
+    let gpu = RendererDevice::new(device.clone(), queue.clone()).expect("figgy poll thread");
+    let session = capture::Session::begin();
+    create_every_pipeline(&device, &gpu);
     let capture = session.finish();
     if let Some(path) = std::env::var_os("FIGGY_SHADER_COMPILE_REPORT") {
         std::fs::write(path, serde_json::to_vec_pretty(&capture.json()).unwrap()).unwrap();
@@ -290,7 +323,7 @@ fn all_shader_compilation_times_and_entry_coverage() {
             capture
                 .sources
                 .iter()
-                .any(|s| s["code"].as_str().unwrap().contains(&source)),
+                .any(|s| capture::plain_source(s).contains(&source)),
             "Shader missing from compilation test: {}",
             file.display()
         );
@@ -358,6 +391,18 @@ fn all_shader_compilation_times_and_entry_coverage() {
         }
     }
     assert!(missing.is_empty(), "Unmeasured entries: {missing:?}");
+    // No compiled module, assembled or built at run time (the vector
+    // layers, #25), writes a vector component through a run-time index,
+    // which FXC cannot compile (#974).
+    let mut unaddressable = Vec::new();
+    for source in &capture.sources {
+        let label = source["label"].to_string();
+        let code = source["code"].as_str().unwrap();
+        for store in crate::shader_assembly::tests::fxc_unaddressable_stores(&label, code) {
+            unaddressable.push(format!("{label}: {store}"));
+        }
+    }
+    assert!(unaddressable.is_empty(), "{unaddressable:#?}");
     // Both assemblies of every module by cuts were compiled.
     for (name, by_set) in crate::shader_assembly::MODULES_BY_SET {
         for (which, assembled) in [("basic", by_set.basic), ("mercator", by_set.mercator)] {
@@ -365,7 +410,7 @@ fn all_shader_compilation_times_and_entry_coverage() {
                 capture
                     .sources
                     .iter()
-                    .any(|s| s["code"].as_str().unwrap() == assembled.source()),
+                    .any(|s| capture::plain_source(s) == assembled.source()),
                 "{name} ({which}) was not compiled"
             );
         }

@@ -25,7 +25,31 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> FieldOut {
 
 @fragment
 fn fs_main(in: FieldOut) -> @location(0) vec4<f32> {
-    let lookup = field_lookup(field_fragment_center_t(in.axis_t), LATTICE_QUADS);
+    return faded(field_plain_color(in.axis_t, style.color_premul));
+}
+
+/// The body's colour at chart-area `axis_t`, `missing` for a missing
+/// value: `fs_main`'s, and a dimmed heat map's highlighted cells' (#1040)
+/// with its cell style.
+fn field_body_color(axis_t: vec2<f32>, missing: vec4<f32>) -> vec4<f32> {
+    if (!field_flag(FIELD_CELL_STYLE)) {
+        return field_plain_color(axis_t, missing);
+    }
+    let lookup = field_lookup(field_fragment_center_t(axis_t), LATTICE_QUADS);
+    if (!lookup.hit) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+    let s = field_cell_sample(lookup.t);
+    if (!s.hit) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+    let fill = field_fill_color(s.z00, s.z10, s.z01, s.z11, s.fc, s.fr, missing);
+    return field_cell_style(lookup.t, field_cell_box(lookup.t), fill);
+}
+
+/// `fs_main`'s colour before the fade.
+fn field_plain_color(axis_t: vec2<f32>, missing: vec4<f32>) -> vec4<f32> {
+    let lookup = field_lookup(field_fragment_center_t(axis_t), LATTICE_QUADS);
     if (!lookup.hit) {
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
@@ -37,7 +61,7 @@ fn fs_main(in: FieldOut) -> @location(0) vec4<f32> {
     if (field_flag(FIELD_RGB)) {
         return field_image_color(s.c, s.r, s.fc, s.fr);
     }
-    return field_fill_color(s.z00, s.z10, s.z01, s.z11, s.fc, s.fr, style.color_premul);
+    return field_fill_color(s.z00, s.z10, s.z01, s.z11, s.fc, s.fr, missing);
 }
 
 /// `fs_main` for a heat map with a cell style (#827): its own pipeline
@@ -47,14 +71,14 @@ fn fs_main(in: FieldOut) -> @location(0) vec4<f32> {
 fn fs_field_cell_style(in: FieldOut) -> @location(0) vec4<f32> {
     let lookup = field_lookup(field_fragment_center_t(in.axis_t), LATTICE_QUADS);
     if (!lookup.hit) {
-        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+        return faded(vec4<f32>(0.0, 0.0, 0.0, 0.0));
     }
     let s = field_cell_sample(lookup.t);
     if (!s.hit) {
-        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+        return faded(vec4<f32>(0.0, 0.0, 0.0, 0.0));
     }
     let fill = field_fill_color(s.z00, s.z10, s.z01, s.z11, s.fc, s.fr, style.color_premul);
-    return field_cell_style(lookup.t, field_cell_box(lookup.t), fill);
+    return faded(field_cell_style(lookup.t, field_cell_box(lookup.t), fill));
 }
 
 /// The rectangular cell at axis `t` for the cell style (#827): its index
@@ -223,7 +247,7 @@ fn fs_floor_contour(in: FieldOut) -> @location(0) vec4<f32> {
     floor_contour_on_screen = true;
     floor_dt_dx = dpdx(in.axis_t);
     floor_dt_dy = dpdy(in.axis_t);
-    return contour_color(in);
+    return faded(contour_color(in));
 }
 
 /// The floor contours' ID pick: the series (`view3d.flags.w`, its pick
@@ -246,7 +270,7 @@ fn fs_floor_contour_pick(in: FieldOut) -> @location(0) vec4<u32> {
 
 @fragment
 fn fs_contour(in: FieldOut) -> @location(0) vec4<f32> {
-    return contour_color(in);
+    return faded(contour_color(in));
 }
 
 @fragment
@@ -255,9 +279,9 @@ fn fs_contour_labelled(in: FieldOut) -> @location(0) vec4<f32> {
     // The anchor scan is paid only on pixels where a contour actually has
     // coverage, not across the field's whole rectangle.
     if (color.a > 0.0 && contour_label_gap_contains(in.axis_t)) {
-        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+        return faded(vec4<f32>(0.0, 0.0, 0.0, 0.0));
     }
-    return color;
+    return faded(color);
 }
 
 // A field series picks in two dispatches of one pass, this entry and then
@@ -318,7 +342,8 @@ fn vs_field_selection(
     out.pos = vec4<f32>(corner, 0.0, 1.0);
     out.axis_t = (corner + vec2<f32>(1.0, 1.0)) * 0.5;
     out.cell = data_selection.indices.zw;
-    if (data_selection.indices.x != DATA_SELECTION_KIND_CELL_ROWS) {
+    if (data_selection.indices.x != DATA_SELECTION_KIND_CELL_ROWS
+        && data_selection.indices.x != DATA_SELECTION_KIND_CELL_ROWS_LIT) {
         return out;
     }
     let x_cells = data_selection.indices.z;
@@ -392,11 +417,44 @@ fn pick_field_cell_style() {
     data_pick_output = candidate;
 }
 
+/// A selection's colour (`data_selection.indices.x` its kind). A dimmed
+/// series' lit cells (`DATA_SELECTION_KIND_CELL_ROWS_LIT`, #1040) draw
+/// through `fs_data_selection_lit` instead, so the outlines do not compile
+/// the body's cell style.
+fn data_selection_color(in: FieldSelectionOut) -> vec4<f32> {
+    let kind = data_selection.indices.x;
+    if (kind == DATA_PICK_KIND_MATRIX_CELL || kind == DATA_SELECTION_KIND_CELL_ROWS) {
+        // At the pixel centre, as the fill reads its cell: the full quad
+        // and a row's cell quad interpolate `axis_t` with different
+        // rounding, and the outline must not depend on which one drew it.
+        let t = field_fragment_center_t(in.axis_t);
+        return selection_color(selected_cell_coverage(t, in.cell.x, in.cell.y));
+    }
+    if (kind == DATA_PICK_KIND_CONTOUR_LEVEL) {
+        return selection_color(selected_contour_coverage(in.axis_t));
+    }
+    return vec4<f32>(0.0);
+}
+
 /// Cell outlines and whole-level contour highlights from the same grid,
 /// lattice and implicit-contour functions as the normal field draw.
 @fragment
 fn fs_data_selection(in: FieldSelectionOut) -> @location(0) vec4<f32> {
     return data_selection_color(in);
+}
+
+/// A dimmed heat map's highlighted cells (#1040,
+/// `DATA_SELECTION_KIND_CELL_ROWS_LIT`): each cell of the row set painted
+/// as the body paints it, cell style included, at full opacity. Its own
+/// entry and pipeline (`PrecisePipeline::FieldSelectionLit`), created only
+/// for a dimmed chart, so the outline entries above stay as small as before.
+@fragment
+fn fs_data_selection_lit(in: FieldSelectionOut) -> @location(0) vec4<f32> {
+    let t = field_fragment_center_t(in.axis_t);
+    if (!(selected_cell_coverage(t, in.cell.x, in.cell.y) > 0.0)) {
+        return vec4<f32>(0.0);
+    }
+    return field_body_color(in.axis_t, data_selection.color_premul);
 }
 
 /// `fs_data_selection` for a labelled contour: the selected level's highlight

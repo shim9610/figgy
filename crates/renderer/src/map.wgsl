@@ -56,10 +56,11 @@ fn vs_fill(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
         return out;
     }
     let s = map_section(d);
-    let p = map_vertex(d, s, map_narrow(s.indices, s.index_width, vi));
+    let i = map_narrow(s.indices, s.index_width, vi);
+    let p = map_vertex(d, s, i);
     out.position = map_clip(p);
     out.local = p;
-    out.color = map_styles[d.style].fill;
+    out.color = map_mapped_color(MAP_KIND_FILL, d.style, map_feature(d, s, i), map_styles[d.style].fill);
     return out;
 }
 
@@ -180,7 +181,7 @@ fn map_line_vertex(vi: u32, ii: u32, joins: bool, widen: f32) -> MapOut {
     let p = a + u * along + n * across;
     out.position = map_clip(p);
     out.local = p;
-    out.color = style.line;
+    out.color = map_mapped_color(MAP_KIND_LINE, d.style, map_feature(d, s, g.a), style.line);
     out.shape = vec4<f32>(a, b);
     out.extent = half;
     if joins {
@@ -273,22 +274,30 @@ fn fs_line_joined_clipped(in: MapOut) -> @location(0) vec4<f32> {
 // The quad's margin past a point's radius, for its antialiasing.
 const MAP_POINT_MARGIN_PX: f32 = 2.0;
 
-// Six vertices per point: a round marker, `widen` pixels past its style's
-// radius (a highlight's or a pick's).
+// Six vertices per point: a round marker, `widen` pixels past its radius
+// (a highlight's or a pick's): its style's, or its feature's value through
+// the size map (#1041). A point without a value draws nothing.
 fn map_point_vertex(vi: u32, ii: u32, widen: f32) -> MapLineOut {
     var out: MapLineOut;
     let d = map_draws[ii];
     out.clip = d.clip;
     let s = map_section(d);
     let style = map_styles[d.style];
-    let center = map_vertex(d, s, vi / 6u);
-    let radius = style.sizes.y + widen;
+    let k = vi / 6u;
+    let f = map_feature(d, s, k);
+    let base = map_point_radius(d.style, f, style.sizes.y);
+    if base < 0.0 {
+        out.position = MAP_SKIPPED;
+        return out;
+    }
+    let center = map_vertex(d, s, k);
+    let radius = base + widen;
     let reach = radius + MAP_POINT_MARGIN_PX;
     let c = map_quad_corner(vi % 6u) * 2.0 - vec2<f32>(1.0, 1.0);
     let p = center + c * reach;
     out.position = map_clip(p);
     out.local = p;
-    out.color = style.point;
+    out.color = map_mapped_color(MAP_KIND_POINT, d.style, f, style.point);
     out.shape = vec4<f32>(center, 0.0, 0.0);
     out.extent = radius;
     return out;

@@ -13,11 +13,11 @@ use crate::interaction::{Consumed, DragAction, Interaction, Propagation};
 use crate::options::Options;
 use crate::paint::FiggyPaint;
 use crate::response::{DataIndex, PlotBounds, PlotResponse};
-use crate::slot::{Target, WidgetSlot};
+use crate::slot::{Gesture, Target, WidgetSlot};
 use crate::{Error, FiggyContext, FiggyStyle};
 
 /// How far from drawn ink a hover or click still picks it, in egui points.
-const PICK_REACH_POINTS: f32 = 6.0;
+pub(crate) const PICK_REACH_POINTS: f32 = 6.0;
 
 /// What one plot type does in the shared `show`.
 pub(crate) trait PlotKind {
@@ -94,7 +94,12 @@ pub(crate) trait PlotKind {
 
     /// The hovered datum's values for the tooltip, read from the sources
     /// lent this frame; `None` where the kind has none to read.
-    fn readout(&self, _hovered: &DataIndex) -> Option<String> {
+    fn readout(
+        &self,
+        _renderer: &Renderer,
+        _target: Target,
+        _hovered: &DataIndex,
+    ) -> Option<String> {
         None
     }
 
@@ -240,6 +245,9 @@ struct PlotMemory {
     following: Option<bool>,
     /// The plot area last shown, in points: its axis strips zoom one axis.
     plot_rect: Option<egui::Rect>,
+    /// The chart's own area last shown, in points: the axis strips end at
+    /// its edge (a figure's docked panel beyond it is a plot of its own).
+    chart_rect: Option<egui::Rect>,
     /// The primary drag action chosen at run time (the toolbox or
     /// `set_primary_drag`); `None` keeps the builder's.
     tool: Option<DragAction>,
@@ -375,6 +383,8 @@ struct Shown {
     repaint: bool,
     /// The data area in egui points, for the overlays.
     plot_rect: Option<egui::Rect>,
+    /// The chart's own area in egui points.
+    chart_rect: Option<egui::Rect>,
     following: Option<bool>,
     selected_in_view: Option<bool>,
     /// The automatic bounds were fitted this frame (a reset, new data).
@@ -695,7 +705,6 @@ pub(crate) fn show<R, K: PlotKind>(
         slot.backdrop = visuals_ink.background;
         slot.keep_alive = options.keep_alive;
         slot.pixels_per_point = pixels_per_point;
-        slot.panel_px = panel;
         slot.offset_px = offset;
         let error = slot.prepare_error.take().map(Error::from);
         let fits_before = slot.fits;
@@ -736,6 +745,7 @@ pub(crate) fn show<R, K: PlotKind>(
         let plot_rect = config
             .and_then(|config| config.data_area().ok())
             .map(|area| space.points(area.0));
+        let chart_rect = config.map(|config| space.points(config.chart_area.0));
         let pointer = events
             .hover
             .zip(config.and_then(|config| config.data_area().ok()))
@@ -743,7 +753,7 @@ pub(crate) fn show<R, K: PlotKind>(
             .and_then(
                 |((at, area), bounds)| match config.and_then(Config::polar) {
                     Some(_) => config.and_then(|config| polar_to_data(config, at)),
-                    None => Some(px_to_data(at, area.0, bounds)),
+                    None => config.and_then(|config| px_to_data(config, at, area.0, bounds, false)),
                 },
             );
         let hovered = slot
@@ -754,7 +764,9 @@ pub(crate) fn show<R, K: PlotKind>(
         let tooltip = options
             .show_tooltip
             .then(|| {
-                let values = hovered.as_ref().and_then(|hovered| kind.readout(hovered));
+                let values = hovered
+                    .as_ref()
+                    .and_then(|hovered| kind.readout(renderer, target, hovered));
                 // The pointer's coordinates read as the plot's axes: angle
                 // and radius on a polar plot; a 3D plot's screen position
                 // is no data coordinate, so it shows none.
@@ -804,6 +816,7 @@ pub(crate) fn show<R, K: PlotKind>(
             tooltip,
             repaint,
             plot_rect,
+            chart_rect,
             following: live.map(|_| following),
             selected_in_view,
             fitted: slot.fits != fits_before || nav.reset,
@@ -901,6 +914,7 @@ pub(crate) fn show<R, K: PlotKind>(
             (shared, axes)
         });
     memory.plot_rect = shown.plot_rect;
+    memory.chart_rect = shown.chart_rect;
     memory.shown = shown.bounds;
     ui.ctx()
         .data_mut(|data| data.insert_temp(id, memory.clone()));
@@ -1059,6 +1073,7 @@ fn failed(error: Error) -> Shown {
         tooltip: None,
         repaint: false,
         plot_rect: None,
+        chart_rect: None,
         following: None,
         selected_in_view: None,
         fitted: false,
@@ -1275,12 +1290,22 @@ fn update<K: PlotKind>(
                     next.max[1] = next.min[1] + (next.max[1] - next.min[1]) / f;
                 }
             }
+        } else if let Some(at) = nav.zoom.map(|(_, at)| at).or(match slot.pointer.gesture {
+            Gesture::Pan { from } if pan != [0.0, 0.0] => Some(from),
+            _ => None,
+        }) && let Some((index, panel)) = subplot_at(target.config(renderer)?, at)
+        {
+            // A subplot panel under the pointer (a figure's docked track or
+            // second panel) pans and zooms its own axes; an axis it links
+            // moves the axis it links to, which the link carries back.
+            *moved = move_subplot(renderer, target, index, panel, pan, nav.zoom)?;
         } else {
+            let config = target.config(renderer)?;
             if pan != [0.0, 0.0] {
-                next = panned(next, area, pan);
+                next = panned(config, next, area, pan);
             }
             if let Some((factor, at)) = nav.zoom {
-                next = zoomed(next, area, factor, at);
+                next = zoomed(config, next, area, factor, at);
             }
         }
         if let Some([x0, y0, x1, y1]) = nav.boxed {
@@ -1293,8 +1318,15 @@ fn update<K: PlotKind>(
             } else {
                 (x0, x1)
             };
-            let a = px_to_data([x0, y0], area, current);
-            let b = px_to_data([x1, y1], area, current);
+            let config = target.config(renderer)?;
+            let corner = |at| px_to_data(config, at, area, current, true);
+            let (a, b) = match (corner([x0, y0]), corner([x1, y1])) {
+                (Some(a), Some(b)) => (a, b),
+                _ => (
+                    [current.min[0], current.min[1]],
+                    [current.max[0], current.max[1]],
+                ),
+            };
             // A box zooms the axes its tool names; the others keep theirs.
             let [x, y] = nav.boxed_axes;
             next = PlotBounds::from_ranges(
@@ -1614,15 +1646,11 @@ fn navigation(
         let at = space.px(pos);
         // Over an axis's tick labels, beside the plot area, a zoom moves
         // only that axis.
-        let under = memory.plot_rect.map_or([true, true], |plot| {
-            if pos.x < plot.left() && plot.y_range().contains(pos.y) {
-                [false, true]
-            } else if pos.y > plot.bottom() && plot.x_range().contains(pos.x) {
-                [true, false]
-            } else {
-                [true, true]
-            }
-        });
+        let under = match axis_strip(memory, pos) {
+            Some(0) => [true, false],
+            Some(_) => [false, true],
+            None => [true, true],
+        };
         let strip = match memory.zoom_strip {
             Some((strip, until)) if now < until => strip,
             _ => under,
@@ -1682,14 +1710,8 @@ fn navigation(
         let primary_button = egui::PointerButton::Primary;
         if response.drag_started_by(primary_button) {
             let origin = ui.input(|state| state.pointer.press_origin());
-            memory.axis_drag = origin.zip(memory.plot_rect).and_then(|(at, plot)| {
-                let axis = if at.y > plot.bottom() && plot.x_range().contains(at.x) {
-                    Some(0)
-                } else if at.x < plot.left() && plot.y_range().contains(at.y) {
-                    Some(1)
-                } else {
-                    None
-                };
+            memory.axis_drag = origin.and_then(|at| {
+                let axis = axis_strip(memory, at);
                 // Where the axis cannot zoom, the drag is a drag on the
                 // plot: the primary action.
                 axis.filter(|&axis| options.allow_axis_zoom_drag[axis] && options.allow_zoom[axis])
@@ -2047,6 +2069,20 @@ pub(crate) fn bounds_of(config: &Config) -> PlotBounds {
 }
 
 /// Fitted bounds with the builders' default bounds and included values.
+/// The axis whose tick-label strip holds `pos` (0 x, 1 y): beside the
+/// plot area last shown and inside the chart's own area.
+fn axis_strip(memory: &PlotMemory, pos: egui::Pos2) -> Option<usize> {
+    let plot = memory.plot_rect?;
+    let chart = memory.chart_rect.unwrap_or(egui::Rect::EVERYTHING);
+    if pos.y > plot.bottom() && pos.y <= chart.bottom() && plot.x_range().contains(pos.x) {
+        Some(0)
+    } else if pos.x < plot.left() && pos.x >= chart.left() && plot.y_range().contains(pos.y) {
+        Some(1)
+    } else {
+        None
+    }
+}
+
 /// The zoom factor of a scale or tick-label drag moved `delta` points this
 /// frame: exponential, so a fast drag keeps zooming the way a slow one
 /// does (`1 + 0.02 delta` reached zero at 50 points and was dropped).
@@ -2091,36 +2127,238 @@ fn polar_to_data(config: &Config, at: [f32; 2]) -> Option<[f64; 2]> {
     Some([degrees / 360.0 * turn, r0 + fraction * (r1 - r0)])
 }
 
-/// A physical pixel in data coordinates.
-fn px_to_data(at: [f32; 2], area: Rect, bounds: PlotBounds) -> [f64; 2] {
+/// A physical pixel in data coordinates, through the document's axes: their
+/// scale (linear, logarithmic, probability) and their cuts (#200).
+/// `across_gaps` reads a pixel inside a broken axis' gap as the cut it stands
+/// for, mapped linearly across the gap (navigation); without it such a pixel
+/// has no value (the pointer's readout). An axis without values (a polar or
+/// 3D document) reads linearly between `bounds`.
+fn px_to_data(
+    config: &Config,
+    at: [f32; 2],
+    area: Rect,
+    bounds: PlotBounds,
+    across_gaps: bool,
+) -> Option<[f64; 2]> {
+    let [fx, fy] = px_fraction(at, area);
+    let space = renderer::pixel_space_for_config(config);
+    let x = match axis_value(&space.x, fx, across_gaps) {
+        Value::At(x) => x,
+        Value::InGap => return None,
+        Value::NoAxis => bounds.min[0] + fx * (bounds.max[0] - bounds.min[0]),
+    };
+    let y = match axis_value(&space.y, fy, across_gaps) {
+        Value::At(y) => y,
+        Value::InGap => return None,
+        Value::NoAxis => bounds.min[1] + fy * (bounds.max[1] - bounds.min[1]),
+    };
+    Some([x, y])
+}
+
+/// A physical pixel as fractions of the data area, from its left and its
+/// bottom edge. Not clamped.
+fn px_fraction(at: [f32; 2], area: Rect) -> [f64; 2] {
     let tx = f64::from(at[0] - area.x as f32) / f64::from(area.width.max(1));
     let ty = f64::from(at[1] - area.y as f32) / f64::from(area.height.max(1));
-    [
-        bounds.min[0] + tx * (bounds.max[0] - bounds.min[0]),
-        bounds.max[1] - ty * (bounds.max[1] - bounds.min[1]),
-    ]
+    [tx, 1.0 - ty]
 }
 
-fn panned(bounds: PlotBounds, area: Rect, pan: [f32; 2]) -> PlotBounds {
-    let dx = f64::from(pan[0]) / f64::from(area.width.max(1)) * (bounds.max[0] - bounds.min[0]);
-    let dy = f64::from(pan[1]) / f64::from(area.height.max(1)) * (bounds.max[1] - bounds.min[1]);
-    PlotBounds {
-        min: [bounds.min[0] - dx, bounds.min[1] + dy],
-        max: [bounds.max[0] - dx, bounds.max[1] + dy],
+/// What [`axis_value`] found.
+enum Value {
+    At(f64),
+    /// Inside a broken axis' gap, read without `across_gaps`.
+    InGap,
+    /// The axis has no values, or no value there (beyond a probability
+    /// scale's ends).
+    NoAxis,
+}
+
+/// The value at visual `fraction` of `axis` (from its left or bottom
+/// edge, not clamped), through its scale and cuts (#200).
+fn axis_value(axis: &renderer::AxisSpace, fraction: f64, across_gaps: bool) -> Value {
+    if !axis.has_values() || !fraction.is_finite() {
+        return Value::NoAxis;
     }
+    if let Some(value) = axis.value(fraction) {
+        return Value::At(value);
+    }
+    if !across_gaps {
+        // `value` refuses only a gap's fraction on a scale that holds the
+        // fraction; a scale that holds none has no value there at all.
+        return match unbroken_value(axis, fraction) {
+            Some(_) => Value::InGap,
+            None => Value::NoAxis,
+        };
+    }
+    unbroken_value(axis, fraction).map_or(Value::NoAxis, Value::At)
 }
 
-fn zoomed(bounds: PlotBounds, area: Rect, factor: [f32; 2], at: [f32; 2]) -> PlotBounds {
-    let center = px_to_data(at, area, bounds);
-    let mut next = bounds;
-    for axis in 0..2 {
-        let f = f64::from(factor[axis]);
-        if f > 0.0 && f.is_finite() {
-            next.min[axis] = center[axis] - (center[axis] - bounds.min[axis]) / f;
-            next.max[axis] = center[axis] + (bounds.max[axis] - center[axis]) / f;
+/// The value at visual `fraction` of `axis` with its gaps read as the cuts
+/// they stand for: the raw position whose drawn place is `fraction`,
+/// found on the break map's remap (monotonic and continuous; outside `0..1`
+/// its end pieces extend), then read on the unbroken scale.
+fn unbroken_value(axis: &renderer::AxisSpace, fraction: f64) -> Option<f64> {
+    let drawn = if axis.inverted {
+        1.0 - fraction
+    } else {
+        fraction
+    };
+    let raw = axis.breaks.unmap(drawn).unwrap_or_else(|| {
+        // Inside a gap, which lies inside 0..1: halve the raw span until
+        // its drawn place is the fraction's to within f64.
+        let (mut low, mut high) = (0.0_f64, 1.0_f64);
+        for _ in 0..64 {
+            let mid = 0.5 * (low + high);
+            if axis.breaks.remap(mid) < drawn {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        0.5 * (low + high)
+    });
+    let unbroken = renderer::AxisSpace {
+        breaks: renderer::AxisSpace::NONE.breaks,
+        ..*axis
+    };
+    unbroken.value(if axis.inverted { 1.0 - raw } else { raw })
+}
+
+/// The bounds shown between visual fractions `x` and `y` of the data area
+/// (from its left and bottom edges): `current` moved or scaled through the
+/// document's axes, so a pan and a zoom keep the data under the pointer on
+/// a logarithmic or broken axis as on a linear one. An axis that reads no
+/// value at an end keeps its current range.
+fn bounds_between(config: &Config, current: PlotBounds, x: [f64; 2], y: [f64; 2]) -> PlotBounds {
+    let space = renderer::pixel_space_for_config(config);
+    let mut next = current;
+    for (axis, (space, [from, to])) in [(space.x, x), (space.y, y)].into_iter().enumerate() {
+        // An axis the move leaves alone keeps its range to the bit: read
+        // back through the map, its far end could round.
+        if from == 0.0 && to == 1.0 {
+            continue;
+        }
+        let linear = |f: f64| current.min[axis] + f * (current.max[axis] - current.min[axis]);
+        let read = |f: f64| match axis_value(&space, f, true) {
+            Value::At(value) => Some(value),
+            Value::InGap => None,
+            Value::NoAxis if space.has_values() => None,
+            Value::NoAxis => Some(linear(f)),
+        };
+        if let (Some(a), Some(b)) = (read(from), read(to)) {
+            next.min[axis] = a.min(b);
+            next.max[axis] = a.max(b);
         }
     }
     next
+}
+
+/// `bounds` panned by `pan` physical pixels: the content follows the drag.
+/// The subplot whose data area holds `at` (panel pixels), with that area;
+/// the last drawn wins where panels overlap.
+fn subplot_at(config: &Config, at: [f32; 2]) -> Option<(usize, Rect)> {
+    config
+        .subplots
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(index, subplot)| {
+            let area = subplot.config.data_area().ok()?.0;
+            let inside = at[0] >= area.x as f32
+                && at[0] <= (area.x + area.width) as f32
+                && at[1] >= area.y as f32
+                && at[1] <= (area.y + area.height) as f32;
+            inside.then_some((index, area))
+        })
+}
+
+/// Pans by `pan` and zooms by `zoom` subplot `index`'s axes, drawn in
+/// `area`, through the view state; each axis writes the root of its link
+/// group. The axes that moved.
+fn move_subplot(
+    renderer: &mut Renderer,
+    target: Target,
+    index: usize,
+    area: Rect,
+    pan: [f32; 2],
+    zoom: Option<([f32; 2], [f32; 2])>,
+) -> Result<[bool; 2], Error> {
+    let Target::Chart(id) = target else {
+        return Ok([false, false]);
+    };
+    let config = renderer.chart(id)?.config();
+    let Some(subplot) = config.subplots.get(index) else {
+        return Ok([false, false]);
+    };
+    let shown = bounds_of(&subplot.config);
+    let mut next = shown;
+    if pan != [0.0, 0.0] {
+        next = panned(&subplot.config, next, area, pan);
+    }
+    if let Some((factor, at)) = zoom {
+        next = zoomed(&subplot.config, next, area, factor, at);
+    }
+    if next == shown || !next.is_valid() {
+        return Ok([false, false]);
+    }
+    let roots = [
+        config.subplot_link_root(index, true),
+        config.subplot_link_root(index, false),
+    ];
+    let mut view = renderer.chart(id)?.view_state();
+    let moved = [next.x() != shown.x(), next.y() != shown.y()];
+    for (axis, root) in roots.into_iter().enumerate() {
+        if !moved[axis] {
+            continue;
+        }
+        let cell = match root {
+            renderer::CellRef::Subplot(at) => match view.subplots.get_mut(at) {
+                Some(cell) => cell,
+                None => continue,
+            },
+            _ => &mut view,
+        };
+        let state = if axis == 0 {
+            &mut cell.bottom_x
+        } else {
+            &mut cell.left_y
+        };
+        state.min = next.min[axis];
+        state.max = next.max[axis];
+    }
+    renderer.chart_mut(id)?.set_view_state(view)?;
+    Ok(moved)
+}
+
+fn panned(config: &Config, bounds: PlotBounds, area: Rect, pan: [f32; 2]) -> PlotBounds {
+    let dx = f64::from(pan[0]) / f64::from(area.width.max(1));
+    let dy = f64::from(pan[1]) / f64::from(area.height.max(1));
+    bounds_between(config, bounds, [-dx, 1.0 - dx], [dy, 1.0 + dy])
+}
+
+/// `bounds` zoomed by `factor` about the physical pixel `at`, which keeps
+/// its data.
+fn zoomed(
+    config: &Config,
+    bounds: PlotBounds,
+    area: Rect,
+    factor: [f32; 2],
+    at: [f32; 2],
+) -> PlotBounds {
+    let anchor = px_fraction(at, area);
+    let span = |axis: usize| {
+        let f = f64::from(factor[axis]);
+        // A factor of 1 leaves the axis alone (`bounds_between`).
+        if f > 0.0 && f.is_finite() && f != 1.0 {
+            [
+                anchor[axis] - anchor[axis] / f,
+                anchor[axis] + (1.0 - anchor[axis]) / f,
+            ]
+        } else {
+            [0.0, 1.0]
+        }
+    };
+    bounds_between(config, bounds, span(0), span(1))
 }
 
 fn px_to_points(rect: Rect, pixels_per_point: f32) -> egui::Rect {
@@ -2421,7 +2659,7 @@ pub(crate) fn selected(renderer: &Renderer, target: Target) -> Result<Option<Dat
 
 /// The hover readout: the picked datum (with a monotonic sample's kept
 /// `(x, y)`) and the pointer's data coordinates, with their axes' names.
-fn tooltip_text(
+pub(crate) fn tooltip_text(
     renderer: &Renderer,
     target: Target,
     hovered: Option<&DataIndex>,
@@ -2456,9 +2694,12 @@ fn tooltip_text(
                 format!("{name} #{index}\nx = {x:.6}\ny = {y:.6}")
             }
             // A plot item's values, from the host's sources this frame.
-            (DataIndex::Point { index, .. } | DataIndex::Bin { index, .. }, None)
-                if values.is_some() =>
-            {
+            (
+                DataIndex::Point { index, .. }
+                | DataIndex::Bin { index, .. }
+                | DataIndex::ViolinHalf { index, .. },
+                None,
+            ) if values.is_some() => {
                 format!("{name} #{index}\n{}", values.as_deref().unwrap_or_default())
             }
             (DataIndex::Cell { x, y, .. }, _) if values.is_some() => {
@@ -2467,7 +2708,12 @@ fn tooltip_text(
                     values.as_deref().unwrap_or_default()
                 )
             }
-            (DataIndex::Point { index, .. } | DataIndex::Bin { index, .. }, None)
+            (
+                DataIndex::Point { index, .. }
+                | DataIndex::Bin { index, .. }
+                | DataIndex::ViolinHalf { index, .. },
+                None,
+            )
             | (DataIndex::ValueLabel { index, .. }, _) => format!("{name} #{index}"),
             (DataIndex::Cell { x, y, .. }, _) => format!("{name} [{x}, {y}]"),
             (DataIndex::Range { first, last, .. }, _) => format!("{name} #{first}..={last}"),

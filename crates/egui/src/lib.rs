@@ -58,10 +58,13 @@ mod buffer;
 mod context;
 mod error;
 mod export;
+mod figure;
 mod input;
 mod interaction;
 mod items;
 mod limits;
+#[cfg(feature = "map")]
+mod map;
 mod monotonic;
 mod options;
 mod paint;
@@ -83,21 +86,31 @@ pub use context::PlotStats;
 pub use context::{FiggyContext, FiggyOptions};
 pub use error::{Error, RendererError};
 pub use export::ExportScale;
+pub use figure::{Figure, FigureDocument, FigureUi};
 pub use interaction::{Consumed, DragAction, InputPolicy, Interaction, Propagation, ZoomModifiers};
 pub use items::{
     Band, BarChart, BoxPlot, Candles, Heatmap, Histogram, HostColumn, IdSource, Line, LineStyle,
-    MarkerShape, PlotColumn, PlotData, Points, RadarPolygon,
+    MarkerShape, PlotColumn, PlotData, Points, RadarPolygon, Violin, ViolinCurve,
 };
 pub use limits::{Capacity, raise_data_limits};
+#[cfg(feature = "map")]
+pub use map::{MapPlot, MapUi};
 pub use monotonic::{MonotonicGroup, MonotonicLine, MonotonicPlot, MonotonicPlotUi};
 pub use options::{AutoFit, Corner, Legend};
 pub use pie::{PieChart, PieLabelFormat, PieLabels, PieUi, Slice};
-pub use plot::{Plot, PlotUi, export_png};
+pub use plot::{Plot, PlotUi, export_pdf, export_png, export_svg};
 pub use plot3d::{Line3D, Plot3D, Plot3DUi, Points3D, Surface};
 pub use polar::{AngleLabels, PolarPlot, PolarPlotUi, RadarChart, RadarUi};
 pub use response::{DataIndex, PlotBounds, PlotResponse};
 pub use style::{FiggyStyle, VisualsStyle};
 
+/// The figgy renderer the widgets draw with: the document types the
+/// widgets' and items' `configure` edit ([`Config`](renderer::Config),
+/// [`SeriesConfig`](renderer::SeriesConfig),
+/// [`RadialChart`](renderer::RadialChart)) and the export options of
+/// [`export_svg`] and [`export_pdf`]. Its version is the one this crate
+/// was built against.
+pub use renderer;
 /// figgy's colour, the stops of a [`ColorMap::Custom`] map. From an
 /// [`egui::Color32`] `c`: `let [r, g, b, a] = c.to_srgba_unmultiplied();
 /// Color::from_rgba8(r, g, b, a)`.

@@ -3204,6 +3204,15 @@ fn highlighted_rows_outline_as_picked_rows() {
             &[2, 0],
             harness::RowRefs::Bins,
         );
+        // Dimmed (#1040): the highlighted rows redraw as the body draws them.
+        harness::assert_dim_redraws_rows(
+            &mut r,
+            &chart,
+            &series,
+            "bars",
+            &(0..64).collect::<Vec<u32>>(),
+            &[2, 0],
+        );
     }
     let chart = chart(CategoryBarDirection::Horizontal);
     let series = [ranges("bars", GREEN), links_series()];
@@ -3214,5 +3223,14 @@ fn highlighted_rows_outline_as_picked_rows() {
         "links",
         &[1, 0],
         harness::RowRefs::Bins,
+    );
+    // Dimmed (#1040): the highlighted rows redraw as the body draws them.
+    harness::assert_dim_redraws_rows(
+        &mut r,
+        &chart,
+        &series,
+        "links",
+        &(0..64).collect::<Vec<u32>>(),
+        &[1],
     );
 }

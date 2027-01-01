@@ -4971,7 +4971,7 @@ RichText::new(rich_segments_from_text("10³"), Color::BLACK, 18.0, String::new()
 /// Quadratic and cubic outline pieces are flattened into this many
 /// straight segments each: at a 64 px letter the chord of a piece's arc
 /// stays well under a tenth of a pixel from it.
-#[cfg(feature = "sequence")]
+#[cfg(all(feature = "bar", feature = "sequence"))]
 const LETTER_CURVE_STEPS: usize = 8;
 
 /// The outline of `ch` in the bundled bold sans face (#671, #672),
@@ -4981,7 +4981,7 @@ const LETTER_CURVE_STEPS: usize = 8;
 /// (width / height), or `None` when the face has no outline for `ch`.
 /// Nothing is kept: a caller that sizes a buffer first calls it with a sink
 /// that only counts, then again to write.
-#[cfg(feature = "sequence")]
+#[cfg(all(feature = "bar", feature = "sequence"))]
 pub(crate) fn letter_outline(ch: char, sink: &mut dyn FnMut([f32; 4])) -> Option<(usize, f32)> {
     use swash::zeno::Verb;
     let font = embedded_font(true, false)?;

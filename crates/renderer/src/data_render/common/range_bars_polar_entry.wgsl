@@ -6,8 +6,10 @@
 // in modules and pipelines of their own.
 
 @vertex
-fn vs_range_bars_polar(@builtin(vertex_index) vi: u32, @builtin(instance_index) row: u32) -> RangeVsOut {
-    if (vi / BOX_PLOT_QUAD_VERTICES != RANGE_QUAD_BODY) {
+fn vs_range_bars_polar(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> RangeVsOut {
+    // A lit highlight's row (#1040), as `vs_category_bars`.
+    let row = category_selection_row(i);
+    if (vi / BOX_PLOT_QUAD_VERTICES != RANGE_QUAD_BODY || row >= category_params.count) {
         return range_vs_empty();
     }
     let resolved = resolve_bar_style(category_base_style(), row);
@@ -24,7 +26,7 @@ fn fs_range_bars_polar(in: RangeVsOut) -> @location(0) vec4<f32> {
     if (c.a <= 0.0) {
         discard;
     }
-    return c;
+    return faded(c);
 }
 
 @vertex

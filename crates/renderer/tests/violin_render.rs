@@ -1601,6 +1601,15 @@ fn highlighted_rows_outline_violins_as_picked_boxes() {
             &[1, 0],
             harness::RowRefs::Bins,
         );
+        // Dimmed (#1040): the highlighted rows redraw as the body draws them.
+        harness::assert_dim_redraws_rows(
+            &mut r,
+            &chart,
+            &series,
+            "v",
+            &(0..64).collect::<Vec<u32>>(),
+            &[1, 0],
+        );
     }
 }
 

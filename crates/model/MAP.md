@@ -325,6 +325,57 @@ through its `MapChartId`; no general chart call takes it.
   its tiles (`keepTiles`); see
   [WASM.md](https://github.com/shim9610/figgy/blob/master/crates/renderer/WASM.md#9-map-charts).
 
+### Values by feature (#1041)
+
+A layer style colours its fills, lines or points, or sizes its points, by
+one value per layer-wide feature id: `fill_by`, `line_by` and `point_by`
+take a `PolygonColor` (`Single`, `Value { column }` or `Category { column,
+categories }`, as a polygon series does), and `point_size_map` a
+`PointSizeMap`. The column is an ordinary pool column the host adds with
+`Renderer::add_column`, value `i` being feature `i`'s (rule 5, G1). External
+data (results per district, say) is joined by feature id on the host;
+`figgy-geo`'s `columns` feature lends an archive attribute as a
+`ColumnSource` without a list in between (`PmTilesSource::attribute_column`,
+`PmTilesRanges::attribute_column`: numbers as exact pairs, 8 bytes per
+feature; categories as their index, 4 bytes per feature). A host's own
+`f32` column takes 4 bytes per feature.
+
+- **Colour by value** reads `MapConfig::colorbar`, the map's one z scale:
+  its range, log scale, ramp and `nan_color`. A feature without a value
+  (past the column's rows, NaN, or outside a log bar's domain) takes
+  `nan_color`. A style coloured by value without a colour bar is refused
+  (`MapColorNeedsColorbar`).
+- **Colour by category** paints value `i` (rounded) in category `i`'s
+  colour; a value outside the table keeps the style's fixed colour, or
+  nothing when it has none.
+- **Size** maps the value onto a radius as a scatter's size map does; a
+  feature without a value draws no point. The highlight and the pick
+  widen the mapped radius, and a label marker draws at it; a label is
+  placed past the size map's largest radius.
+- **The shader** reads the value where the vertex finds its feature id
+  (the highlight's path): the pool is bound in place (binding 4), with one
+  112-byte record per style followed by the ramp and category colours in
+  one buffer (binding 5, so the label draw's vertex stage stays within
+  WebGPU's eight storage buffers). Nothing per feature is copied or stored (rule 2, G3). That
+  code compiles only into the value pipelines, a variant created by a
+  chart's first frame that maps a value; maps without value mappings keep
+  the plain pipelines and their compile time.
+- **Staleness.** A frame of a document that names a column is drawn again
+  when the pool's public, layout or allocation generation moves (any
+  upload, removal or move). A name the pool lacks refuses the frame with
+  `UnknownColumn`; a streamed column with `StreamedMapColumn` (rule 8, G5).
+- **Decorations.** `MapConfig::colorbar` draws inside the data area along
+  its side, in a box with its labels and title, with the general chart's
+  colour bar code; `MapConfig::size_legend` draws the general chart's size
+  legend (#798) for the first visible style with a size map, or the one
+  whose name its `series_id` gives. The map's legend and the size legend
+  take their corners in the area the colour bar leaves; the size legend
+  stands below the legend when both are in the top right corner. Each
+  (`colorbar`, `colorbar_title`, `size_legend`, `size_legend_title`) is
+  hit, selected and dragged like the legend, its offsets kept in its own
+  options; the colour bar's axis and its length do not drag or resize
+  apart from the bar.
+
 ### Labels
 
 A layer style with `MapLayerStyle::label` (a `MapLabelStyle`: font family
@@ -412,13 +463,35 @@ and size, colour, halo colour and width, `hide_unplaced_points`, dragged
   (bottom left: the longest 1, 2 or 5 x 10^k metres within 100 px at the
   camera's latitude) are drawn on the CPU into one texture over the
   tiles, with the selected decoration's selection box. They are
-  `DecorationId::ChartTitle`, `Legend` and `ScaleBar` in a
+  `DecorationId::ChartTitle`, `Legend` and `ScaleBar` (and the colour
+  bar and size legend, `ColorBar`, `ColorBarTitle`, `SizeLegend`,
+  `SizeLegendTitle`, #1041) in a
   `HitMap<MapConfig>` (`MapFrame::decorations`), with the data area
   (`DecorationId::DataArea`, the map's own rectangle) behind them:
   hit-tested, dragged (with snapping) and, for the data area, resized
   through the common contract. The map draws inside the data area and is
   cut by it. Without a title, legend or scale bar nothing is rasterized
   and the map fills the canvas, as before.
+- **Placing a point.** The camera's longitude and latitude sit at the
+  centre of the data area, not of the canvas: the data area is the canvas
+  below the title band (the whole canvas without a title) unless it was
+  moved or resized. The legend and the scale bar lie over the map and take
+  no room. At zoom `z`
+  the world is `512 × 2^z` logical pixels wide, so a host that places its
+  own marks or turns a pointer into a place reads the data area from the
+  frame and maps world units around its centre:
+
+  ```rust,ignore
+  let id = frame.decoration(&DecorationId::DataArea).unwrap();
+  let area = frame.decorations().get(id).unwrap().bounds(&config, &measure).unwrap();
+  let (cx, cy) = (area.x + area.width / 2.0, area.y + area.height / 2.0);
+  let [ex, ey] = camera.center_world();
+  let [wx, wy] = model::map::mercator::lon_lat_to_world(lon, lat);
+  let px = [cx as f64 + (wx - ex) * camera.world_px(), cy as f64 + (wy - ey) * camera.world_px()];
+  ```
+
+  A map linked to a chart (below) may stretch the y axis by the link's
+  ratio; there the linked chart's own axes place the point.
 - **Annotation layer.** `MapConfig::annotations` is the shared annotation
   layer, prepared with `MapChartMut::prepare_annotations(&frame)` and
   drawn after the frame. An item anchored by data (`Anchor::Data`) takes

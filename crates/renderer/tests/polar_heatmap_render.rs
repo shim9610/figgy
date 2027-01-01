@@ -1373,4 +1373,13 @@ fn highlighted_rows_outline_as_picked_annular_cells() {
         &[ANGLES as u32 + 2, 0, 3 * ANGLES as u32 + 5],
         harness::RowRefs::Cells { x_cells: ANGLES },
     );
+    // Dimmed (#1040): the highlighted rows redraw as the body draws them.
+    harness::assert_dim_redraws_rows(
+        &mut r,
+        &chart,
+        &series,
+        "field",
+        &(0..4096).collect::<Vec<u32>>(),
+        &[ANGLES as u32 + 2, 0, 3 * ANGLES as u32 + 5],
+    );
 }

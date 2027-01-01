@@ -213,6 +213,21 @@ call that sets the x range. `range` is one of:
   following reopens following; the series of one group follow alike
   (`MonotonicFollowMixed`).
 
+**Fitting y to the view.** `X` and `Trailing` leave the y range alone. Set
+`MonotonicLineSeries::fit_y` (`{"fit_y": true}` in JSON, absent while off)
+on a group's series and the y range follows the view instead: after every
+call that moves the group's x-to-pixel mapping (`set_monotonic` with any
+range, `append_monotonic`, `resize`, `fit_layout`), each y axis the group
+draws on is fitted as `Autoscale` fits it, padded by 5 %, to every
+monotonic series on that axis. The envelope keeps each pixel column's true
+lowest and highest sample, so the range is the exact extent of the samples
+in view, not an estimate, and the fit reads only the envelope (plot width
+× channels), whatever the data's length. Turning it on with `set_series`
+fits at once from the envelope the chart holds, with no source; turning it
+off leaves the range where it is. A y range you set while it is on lasts
+until the next such call. The series of one group fit alike
+(`MonotonicFitYMixed`).
+
 The call reads only the samples in view, 64 pixel columns' worth beyond
 each edge of the plot, and one sample on each side of that, so zooming into
 a small part of a long recording costs only what is in view. The sample
@@ -331,7 +346,13 @@ draws the columns shifted by it).
   `8 × (plot width + 131)` rows. None of it grows with the sample count.
   The plot width here is in device pixels.
 - **A full call** reads the samples in view plus the margins, once each.
-- **An append** reads only the new samples.
+  On native targets it splits them into whole pixel columns over up to
+  `Renderer::set_monotonic_threads` threads (#962; default: the machine's
+  threads, at most 4), each share at least `MIN_SAMPLES_PER_THREAD` (2M)
+  samples, so smaller views stay on the calling thread. The threads live for
+  the call only, write disjoint columns and keep the same points as one
+  thread; no lock, no copy. In wasm it runs on the calling thread.
+- **An append** reads only the new samples, on the calling thread.
 
 ### Measured on Apple M4
 
@@ -449,8 +470,19 @@ channels or charts per frame, and `check` at scale 2.
 
 Compared with a chart that draws the same samples as an ordinary line:
 
+- **The stroke** (#999) gives each pixel the coverage of the one piece
+  that covers it most. An ordinary line blends every piece over a pixel,
+  so where pieces overlap (every joint, and the short pieces an envelope
+  packs at each column's edges) its edges grow darker than the stroke's
+  width: a steep 1.5 px line read 2.1 px wide, with a knot at every
+  column. A monotonic stroke is as wide as its style says. Each piece is
+  drawn as the ordinary stroke draws it, with the same coverage,
+  antialiasing width and samples, so only overlaps differ. Dashed and
+  sketched monotonic lines keep the ordinary stroke.
 - **Sparse views**, at most 4 visible samples per pixel column, keep every
-  sample, and the images are byte-identical at 1x and 2x.
+  sample. The images match the ordinary line's at 1x and 2x except where
+  pieces overlap, which the stroke never paints darker than the ordinary
+  line.
 - **Dense and mixed views** draw each column's span through its first,
   lowest, highest and last samples. Every pixel either image paints lies
   within one pixel of a pixel the other paints, at 1x and 2x, for hairlines
@@ -468,8 +500,8 @@ Compared with a chart that draws the same samples as an ordinary line:
   column the kept polyline passes through the column's lowest and highest
   samples, so the fill covers `min(lowest, b) ..= max(highest, b)` there,
   the span a fill of every sample covers. Compared with an ordinary line of
-  every sample with the same fill, a sparse view is byte-identical and a
-  dense, mixed, gapped or slid view paints within one pixel, at 1x and 2x,
+  every sample with the same fill, a sparse view matches but for its
+  stroke's overlaps and a dense, mixed, gapped or slid view paints within one pixel, at 1x and 2x,
   whether the baseline is below, inside or above the data. The fill
   follows full calls, appends, slides, `resize` and `fit_layout` exactly as
   the line does.
@@ -616,7 +648,8 @@ M1–M7.
 - **M2. Reduction.** Each pixel column is reduced to its first, lowest,
   highest and last samples. After a full call or a whole-column change,
   each column covers the same span as drawing every segment, and a sparse
-  view draws the same image as a full draw. While sliding by fractions of a
+  view draws the same image as a full draw, except that overlapping pieces
+  are blended once (#999). While sliding by fractions of a
   column, the image differs by less than one pixel column until the next
   full call realigns it. A gap narrower than a column is not shown. A fill
   to a baseline covers each column's span to the baseline, as a fill of
@@ -786,6 +819,16 @@ x 축 스케일·끊기·방향이 여기에 속한다. 차트는 엔벌로프�
   `{"follow": {"span": ..}}`, 따라가지 않으면 키가 없다). 그래서 따라가는 중에 저장한 문서는 다시
   열어도 따라간다. 한 묶음의 시리즈는 모두 같게 따라가야 한다(`MonotonicFollowMixed`).
 
+**y를 보이는 구간에 맞추기.** `X`와 `Trailing`은 y 범위를 건드리지 않는다. 묶음의 시리즈에
+`MonotonicLineSeries::fit_y`를 켜면(JSON에서는 `{"fit_y": true}`, 꺼져 있으면 키가 없다) y 범위가
+화면을 따라간다. 묶음의 x-픽셀 매핑을 움직이는 호출(`set_monotonic`의 모든 범위,
+`append_monotonic`, `resize`, `fit_layout`)이 끝날 때마다, 묶음이 그리는 y 축마다 그 축의 모든
+단조 시리즈를 `Autoscale`과 같은 방식으로 5 % 여유를 두고 맞춘다. 엔벨로프는 픽셀 열마다 실제
+최저·최고 샘플을 가지고 있으므로 맞춘 범위는 화면 안 샘플의 정확한 범위이고, 데이터 길이와
+상관없이 엔벨로프(플롯 폭 × 채널 수)만 읽는다. `set_series`로 켜면 차트가 가진 엔벨로프로 바로
+맞추므로 소스가 필요 없고, 끄면 범위는 그 자리에 남는다. 켜 둔 동안 직접 정한 y 범위는 다음
+호출까지 유지된다. 한 묶음의 시리즈는 모두 같게 맞춰야 한다(`MonotonicFitYMixed`).
+
 이 호출은 화면에 보이는 샘플, 플롯 양쪽 바깥 64픽셀 열에 해당하는 샘플, 그리고 그 양 끝의
 샘플 하나씩만 읽는다. 그래서 긴 기록의 작은 부분을 확대해도 보이는 만큼만 비용이 든다. 차트가
 알려 주는 샘플 번호(피킹과 선택)는 이 소스의 처음부터 센다.
@@ -871,8 +914,12 @@ x 축 스케일·끊기·방향이 여기에 속한다. 차트는 엔벌로프�
 - **메모리**: 묶음마다 그 시리즈가 그려지는 매핑별로 CPU에 열 기록 `채널 수 × (플롯 너비 + 131)`개를
   두며, 너비가 다른 서브플롯이 있으면 하나 더 생긴다. 시리즈마다 `8 × (플롯 너비 + 131)`행짜리 풀
   컬럼 두 개를 둔다. 어느 것도 샘플 수에 따라 늘지 않는다. 여기서 플롯 너비는 장치 픽셀 단위다.
-- **전체 호출**은 보이는 샘플과 여백의 샘플을 한 번씩 읽는다.
-- **덧붙이기**는 새 샘플만 읽는다.
+- **전체 호출**은 보이는 샘플과 여백의 샘플을 한 번씩 읽는다. 네이티브에서는 이를 픽셀 열 단위로
+  나눠 최대 `Renderer::set_monotonic_threads`개 스레드에서 축약한다(#962, 기본값은 기기의 스레드
+  수이되 최대 4). 스레드마다 적어도 `MIN_SAMPLES_PER_THREAD`(2M) 샘플을 맡으므로 그보다 작은 화면은
+  호출한 스레드에서만 돈다. 스레드는 그 호출 동안만 살고 서로 겹치지 않는 열에 쓰며, 남기는 점은
+  스레드 하나일 때와 같다. 잠금도 복사도 없다. wasm에서는 호출한 스레드에서 돈다.
+- **덧붙이기**는 새 샘플만, 호출한 스레드에서 읽는다.
 
 #### Apple M4 측정
 
@@ -891,8 +938,14 @@ x 축 스케일·끊기·방향이 여기에 속한다. 차트는 엔벌로프�
 
 같은 샘플을 보통 선으로 그린 차트와 비교하면 다음과 같다.
 
-- **희소한 보기**(픽셀 열마다 보이는 샘플 4개 이하)는 샘플을 모두 남기므로 1배와 2배에서 그림이
-  바이트까지 같다.
+- **선**(#999)은 픽셀마다 그 픽셀을 가장 많이 덮는 조각 하나의 덮임을 칠한다. 보통 선은 픽셀
+  위의 조각을 모두 겹쳐 칠하므로, 조각이 겹치는 곳(모든 이음매, 그리고 엔벨로프가 열 가장자리마다
+  모아 두는 짧은 조각들)의 가장자리가 선 굵기보다 진해진다. 가파른 1.5 px 선이 2.1 px로 보이고
+  열마다 매듭이 생겼다. 단조 선은 스타일에 적힌 굵기 그대로 그린다. 조각 하나하나는 보통 선과 같은
+  덮임, 안티에일리어싱 폭, 샘플로 그리므로 겹치는 곳만 다르다. 점선과 스케치 스타일의 단조 선은
+  보통 선을 그대로 쓴다.
+- **희소한 보기**(픽셀 열마다 보이는 샘플 4개 이하)는 샘플을 모두 남긴다. 1배와 2배에서 조각이
+  겹치는 곳을 빼면 보통 선과 같고, 겹치는 곳도 보통 선보다 진하게 칠하지 않는다.
 - **조밀하거나 섞인 보기**는 열마다 첫 샘플, 가장 낮은 샘플, 가장 높은 샘플, 마지막 샘플로 열의
   범위를 그린다. 한쪽 그림이 칠한 픽셀은 모두 다른 쪽이 칠한 픽셀에서 1픽셀 안에 있으며, 1배와
   2배, 가는 선과 굵은 선에서 모두 그렇다. 바이트까지 같지는 않다. 전체 그리기는 샘플마다
@@ -906,7 +959,7 @@ x 축 스케일·끊기·방향이 여기에 속한다. 차트는 엔벌로프�
 - **기준선까지 채우기**(#532)도 같은 규칙을 따른다. 남긴 점을 이은 선은 열마다 그 열의 가장 낮은
   샘플과 가장 높은 샘플을 지나므로, 채움은 그 열에서 `min(lowest, b) ..= max(highest, b)`를
   덮는다. 모든 샘플을 채운 것과 같은 범위다. 모든 샘플을 같은 채움으로 그린 보통 선과 비교하면
-  희소한 보기는 바이트까지 같고, 조밀하거나 섞이거나 끊기거나 밀어낸 보기는 기준선이 데이터
+  희소한 보기는 선이 겹치는 곳을 빼면 같고, 조밀하거나 섞이거나 끊기거나 밀어낸 보기는 기준선이 데이터
   아래든 안이든 위든 1배와 2배에서 1픽셀 안에서 같다. 채움은 전체 호출, 덧붙이기, 밀어내기,
   `resize`, `fit_layout`을 선과 똑같이 따른다.
 
@@ -1025,7 +1078,7 @@ x 축 스케일·끊기·방향이 여기에 속한다. 차트는 엔벌로프�
   올리지 않는다.
 - **M2. 축약.** 픽셀 열마다 첫 샘플, 가장 낮은 샘플, 가장 높은 샘플, 마지막 샘플로 줄인다. 전체
   호출 뒤나 열 단위 변경 뒤에는 열마다 모든 선분을 그릴 때와 같은 범위를 덮으며, 희소한 보기는
-  전체 그리기와 같은 그림을 그린다. 열보다 작게 밀어내는 동안에는 다음 전체 호출이 다시 맞출
+  겹치는 조각을 한 번만 칠하는 것(#999)을 빼면 전체 그리기와 같은 그림을 그린다. 열보다 작게 밀어내는 동안에는 다음 전체 호출이 다시 맞출
   때까지 픽셀 한 열 미만만큼 다를 수 있다. 열보다 좁은 끊김은 보이지 않는다. 기준선까지 채우면
   열마다 그 열의 범위에서 기준선까지 덮으며, 모든 샘플을 채운 것과 같다.
 - **M3. 메모리.** 차트는 엔벌로프(열마다 점 4개 이하. 크기는 플롯 너비와 채널 수로 정해지며 샘플

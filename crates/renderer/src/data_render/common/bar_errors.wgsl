@@ -83,7 +83,7 @@ fn category_error_anchor(row: u32, resolved: ResolvedBarStyle) -> BarErrorAnchor
     for (var k = 0u; k < 2u; k = k + 1u) {
         let edge = category_slot_edge(placed.pair, select(-1.0, 1.0, k == 1u));
         let px = category_px(data_to_ndc(tf, select(edge, v, horizontal), select(v, edge, horizontal)));
-        slot[k] = select(px.x, px.y, horizontal);
+        slot = select(slot, vec2<f32>(select(px.x, px.y, horizontal)), vec2<bool>(k == 0u, k == 1u));
     }
     let m = category_bar_member(slot.x, slot.y, resolved);
     if (m.x < 0.5) {

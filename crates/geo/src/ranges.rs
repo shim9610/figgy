@@ -220,6 +220,14 @@ impl PmTilesRanges {
         self.table.as_ref()?.attribute(feature, name)
     }
 
+    /// Attribute `name` of layer `layer` as a column for the renderer's
+    /// `add_column`, once the metadata is handed in (#1041); see
+    /// [`crate::PmTilesSource::attribute_column`].
+    #[cfg(feature = "columns")]
+    pub fn attribute_column(&self, layer: u32, name: &str) -> Option<crate::AttributeColumn<'_>> {
+        self.table.as_ref()?.column(layer, name)
+    }
+
     /// Tile `id`'s entry, through the leaf directories handed in so far.
     fn entry(&self, id: TileId) -> Entry {
         let Ok(key) = pmtiles::TileId::new(id.pmtiles_id()) else {

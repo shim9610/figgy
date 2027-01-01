@@ -684,6 +684,49 @@ mod break_map_tests {
         assert!(!minors(&z).is_empty(), "a cut just inside lost its count");
     }
 
+    // #938 (log axes): on a logarithmic axis a piece's count turns its
+    // minors on or off (0 for none, else the usual multiples of the
+    // decade), with the same pairing as on a linear axis.
+    #[test]
+    fn a_cut_turns_the_minors_of_the_piece_above_it_on_or_off_on_a_log_axis() {
+        let minors =
+            |a: &crate::config::AxisOptions| crate::internal::chrome::minor_tick_values_of(a, None);
+        // A control at 0.1 alone below the cut, doses from 1 to 1000.
+        let mut a = axis(0.05, 1000.0, &[(0.2, 0.9)], 0.04);
+        a.scale = crate::config::AxisScale::Logarithmic;
+        a.minor_count = 4;
+        let before = minors(&a);
+        let low = |v: &f64| *v < 0.5;
+        assert!(before.iter().any(low) && before.iter().any(|v| *v > 1.0));
+        // A count above 0 is "on": the minors drawn before.
+        a.breaks.as_mut().unwrap().ranges[0].minor_count_after = Some(1);
+        assert_eq!(minors(&a), before);
+        // None in the control's piece, the usual ones in the doses.
+        a.minor_count = 0;
+        a.breaks.as_mut().unwrap().ranges[0].minor_count_after = Some(4);
+        let doses = minors(&a);
+        assert_eq!(
+            doses,
+            before
+                .iter()
+                .copied()
+                .filter(|v| !low(v))
+                .collect::<Vec<_>>()
+        );
+        assert!(doses.contains(&2.0) && doses.contains(&900.0), "{doses:?}");
+        // The other way round.
+        a.minor_count = 4;
+        a.breaks.as_mut().unwrap().ranges[0].minor_count_after = Some(0);
+        assert_eq!(
+            minors(&a),
+            before.iter().copied().filter(low).collect::<Vec<_>>()
+        );
+        // An inverted axis pairs by value too.
+        let mut r = a.clone();
+        r.inverted = true;
+        assert_eq!(minors(&r), minors(&a));
+    }
+
     #[test]
     fn piece_sizing_is_validated() {
         use crate::config::{AxisBreakStyle, PieceSizing};
@@ -692,6 +735,19 @@ mod break_map_tests {
             PieceSizing::Weights(vec![1.0, 2.0]),
         );
         assert!(ok.validate_breaks_rule().is_ok());
+        // #938: a piece's interval is a linear step; any other scale
+        // refuses it rather than ignore it.
+        let mut interval = axis(0.05, 1000.0, &[(0.2, 0.9)], 0.1);
+        interval.breaks.as_mut().unwrap().ranges[0].interval_after = Some(10.0);
+        assert!(interval.validate_breaks_rule().is_ok());
+        interval.scale = AxisScale::Logarithmic;
+        assert_eq!(
+            interval.validate_breaks_rule(),
+            Err(crate::RuleKind::BreakIntervalScale)
+        );
+        interval.breaks.as_mut().unwrap().ranges[0].interval_after = None;
+        interval.breaks.as_mut().unwrap().ranges[0].minor_count_after = Some(0);
+        assert!(interval.validate_breaks_rule().is_ok());
         for bad in [vec![1.0], vec![1.0, 0.0], vec![1.0, f32::NAN]] {
             let a = sized(
                 axis(0.0, 100.0, &[(10.0, 80.0)], 0.1),

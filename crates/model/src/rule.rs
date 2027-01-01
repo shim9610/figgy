@@ -310,6 +310,8 @@ rule_kinds! {
         PolygonColorColumn => "a polygon series coloured by value or category names its column",
         PolygonVertexColumns => "a polygon series names its vertex columns (x_column: a ragged column of x, y_column: the y of every vertex)",
         PolygonNeedsColorbar => "a polygon series coloured by value needs Config.colorbar",
+        MapColorColumn => "a map layer style coloured or sized by a column names it",
+        MapColorNeedsColorbar => "a map layer style coloured by value needs MapConfig.colorbar",
         PolarPolygons => "a polygon series is not drawn on polar axes",
         PolygonTernary => "a polygon series is not drawn on a ternary chart",
         PolygonParallel => "a polygon series is not drawn on a parallel chart",
@@ -349,6 +351,7 @@ rule_kinds! {
         EdgeAxis => "an edge series' axes have no breaks and are not genomic",
         StreamedEdges => "edge series require GPU-resident columns; streamed sources are not supported",
         StreamedBioChart => "a bio chart builder reads GPU-resident columns; streamed sources are not supported",
+        BioChartWindow => "a bio chart builder's window lies in a drawn segment of its genomic axis, and the chart draws at least one panel, each with room for a plot at the size given",
         MoleculeElements => "a molecule names its element column",
         MoleculeColumnEmpty => "a molecule's optional columns are named when given (radius, chain, residue, value)",
         MoleculeBondColumns => "molecule bonds name both atom index columns (from, to) and a named order column when given",
@@ -402,6 +405,7 @@ rule_kinds! {
         LineFillPattern => "a line fill's pattern has a finite spacing of 2..=64 px, a line width from 0.25 px up to the spacing, and colour channels in 0..=1",
         StreamedFillPattern => "a fill pattern under a line is not drawn on a streamed series; streamed sources are not supported",
         StreamedAxisPlace => "ticks, labels and titles on a moved axis line are not drawn on a streamed chart; streamed sources are not supported",
+        StreamedMapColumn => "a map layer style is not coloured or sized by a streamed column; streamed sources are not supported",
         StreamedTickNumbers => "log bases other than 10 and plain number separators, signs, affixes and elapsed time are not drawn on a streamed chart; streamed sources are not supported",
         TextLineSpacing => "a text's line height must be 0.8 to 4 font sizes, a swatch outline 0.01 to 1 em wide in a colour of finite components in 0..1, and a swatch pattern valid",
         RadialLegend => "a radial chart's legend has no offsets of its own (its position is in decorations) and a padding that is finite and not negative",
@@ -415,6 +419,7 @@ rule_kinds! {
         BreakSizing => "only a Continuous broken axis sizes its pieces other than by value",
         BreakWeightCount => "piece weights need one weight per piece: one more than cut ranges",
         BreakWeights => "piece weights must be finite and positive",
+        BreakIntervalScale => "a cut sets interval_after only on a linear axis",
         BreakMark => "a break mark needs a size in 0..=64, a width in 0..=16 and a colour in range",
         CategoriesEmpty => "a categorical axis needs at least one category",
         CategoryIds => "category ids must be unique, non-empty, single-line and at most 80 characters",
@@ -455,6 +460,7 @@ rule_kinds! {
         MonotonicGroupRepeated => "a call that takes several monotonic groups names each group once",
         MonotonicFollowSpan => "a monotonic follow span must be finite and greater than zero",
         MonotonicFollowMixed => "the series of one monotonic group follow alike: all with the same span or none",
+        MonotonicFitYMixed => "the series of one monotonic group fit their y range alike: all with fit_y or none",
         VectorPixels => "vector width_px, head_length_px, head_width_px and min_length_px must be finite and non-negative",
         VectorScale => "vector scale must be finite and non-zero",
         PointSizeMapDomain => "point size map domain must be finite with domain_min < domain_max",
@@ -783,6 +789,11 @@ rule_kinds! {
         RowSetOrder => "the row set source must write every row once, in row order",
         StreamedHighlightRows => "highlighted rows (highlight_rows) require GPU-resident columns; streamed sources are not supported",
         HighlightRowsNotDrawn => "energy levels and Feynman diagrams draw no highlighted rows (highlight_rows): they are drawn from the configuration, and a row set lives in the GPU column pool",
+        RowsLookOpacity => "the dimmed selection look's opacity (picked_data.rows_look) is finite and in 0..=1",
+        RowsLookDrawStyle => "the dimmed selection look (picked_data.rows_look) is drawn in the Precise style only",
+        StreamedDrawOrder => "a draw order (draw_order) requires GPU-resident columns; streamed sources are not supported",
+        DrawOrderNotDrawn => "a draw order (draw_order) orders the markers of an xy or ternary series that draws markers only (no line, error bars, stem or region), on a chart that is not 3D or parallel",
+        DrawOrderDrawStyle => "a draw order (draw_order) is drawn in the Precise style only",
         TreeEmpty => "a tree column needs at least one node",
         TreeParentsOrder => "the tree parent source must write every parent once, in row order",
         TreeFirstNotRoot => "a tree column's first row is a root (parent u32::MAX)",
@@ -955,6 +966,9 @@ rule_kinds! {
         /// `highlight_rows` names a column that is not a row set column
         /// (#651).
         NotRowSet { column: String },
+        /// `draw_order` names a column that is not a row set column
+        /// (#1040).
+        DrawOrderNotRowSet { column: String },
         /// A tree parent is not an integer in `0..=u32::MAX` (#646).
         TreeParentIndex { row: u64 },
         /// A tree row names a parent that is not on the current root path:
@@ -1305,6 +1319,10 @@ impl RuleKind {
             Self::NotRowSet { column } => write!(
                 f,
                 "highlight_rows names {column:?}, which is not a row set column (Renderer::upsert_row_set)"
+            ),
+            Self::DrawOrderNotRowSet { column } => write!(
+                f,
+                "draw_order names {column:?}, which is not a row set column (Renderer::upsert_row_set)"
             ),
             Self::NotBoxPlotRecord { id } => write!(
                 f,
@@ -2216,6 +2234,14 @@ mod tests {
                 "a polygon series coloured by value needs Config.colorbar",
             ),
             (
+                RuleKind::MapColorColumn,
+                "a map layer style coloured or sized by a column names it",
+            ),
+            (
+                RuleKind::MapColorNeedsColorbar,
+                "a map layer style coloured by value needs MapConfig.colorbar",
+            ),
+            (
                 RuleKind::PolarPolygons,
                 "a polygon series is not drawn on polar axes",
             ),
@@ -2363,6 +2389,10 @@ mod tests {
                 "a bio chart builder reads GPU-resident columns; streamed sources are not supported",
             ),
             (
+                RuleKind::BioChartWindow,
+                "a bio chart builder's window lies in a drawn segment of its genomic axis, and the chart draws at least one panel, each with room for a plot at the size given",
+            ),
+            (
                 RuleKind::SubplotNested,
                 "a subplot cannot have subplots of its own",
             ),
@@ -2492,6 +2522,10 @@ mod tests {
                 "ticks, labels and titles on a moved axis line are not drawn on a streamed chart; streamed sources are not supported",
             ),
             (
+                RuleKind::StreamedMapColumn,
+                "a map layer style is not coloured or sized by a streamed column; streamed sources are not supported",
+            ),
+            (
                 RuleKind::StreamedTickNumbers,
                 "log bases other than 10 and plain number separators, signs, affixes and elapsed time are not drawn on a streamed chart; streamed sources are not supported",
             ),
@@ -2542,6 +2576,10 @@ mod tests {
             (
                 RuleKind::BreakWeights,
                 "piece weights must be finite and positive",
+            ),
+            (
+                RuleKind::BreakIntervalScale,
+                "a cut sets interval_after only on a linear axis",
             ),
             (
                 RuleKind::BreakMark,
@@ -2697,6 +2735,10 @@ mod tests {
             (
                 RuleKind::MonotonicFollowMixed,
                 "the series of one monotonic group follow alike: all with the same span or none",
+            ),
+            (
+                RuleKind::MonotonicFitYMixed,
+                "the series of one monotonic group fit their y range alike: all with fit_y or none",
             ),
             (
                 RuleKind::VectorPixels,
@@ -3942,6 +3984,26 @@ mod tests {
                 "energy levels and Feynman diagrams draw no highlighted rows (highlight_rows): they are drawn from the configuration, and a row set lives in the GPU column pool",
             ),
             (
+                RuleKind::RowsLookOpacity,
+                "the dimmed selection look's opacity (picked_data.rows_look) is finite and in 0..=1",
+            ),
+            (
+                RuleKind::RowsLookDrawStyle,
+                "the dimmed selection look (picked_data.rows_look) is drawn in the Precise style only",
+            ),
+            (
+                RuleKind::StreamedDrawOrder,
+                "a draw order (draw_order) requires GPU-resident columns; streamed sources are not supported",
+            ),
+            (
+                RuleKind::DrawOrderNotDrawn,
+                "a draw order (draw_order) orders the markers of an xy or ternary series that draws markers only (no line, error bars, stem or region), on a chart that is not 3D or parallel",
+            ),
+            (
+                RuleKind::DrawOrderDrawStyle,
+                "a draw order (draw_order) is drawn in the Precise style only",
+            ),
+            (
                 RuleKind::StreamedRangeBars,
                 "range bar series require GPU-resident columns; streamed sources are not supported",
             ),
@@ -4498,6 +4560,12 @@ mod tests {
                     column: "rows_v".into(),
                 },
                 "highlight_rows names \"rows_v\", which is not a row set column (Renderer::upsert_row_set)",
+            ),
+            (
+                RuleKind::DrawOrderNotRowSet {
+                    column: "order_v".into(),
+                },
+                "draw_order names \"order_v\", which is not a row set column (Renderer::upsert_row_set)",
             ),
             (
                 RuleKind::NotBoxPlotRecord { id: "id_v".into() },

@@ -114,7 +114,7 @@ impl Renderer {
             RadialPipelines::compile_async(
                 &self.device,
                 self.surface_format,
-                self.target_sample_count,
+                self.host_sample_count,
             )
             .await?;
         }
@@ -184,7 +184,8 @@ impl Renderer {
     }
 
     /// Create the radial pipelines in the target pipeline set, for the
-    /// renderer's target format and sample count, when they are missing
+    /// renderer's target format and the host's sample count (its frames
+    /// are drawn into the host's pass, #986), when they are missing
     /// (#512, #572): with the first radial chart, and with the first radial
     /// call after a target change.
     pub(in crate::renderer) fn ensure_radial_pipelines(&mut self) -> Result<()> {
@@ -193,7 +194,7 @@ impl Renderer {
                 &self.device,
                 self.pipeline_cache.as_ref(),
                 self.surface_format,
-                self.target_sample_count,
+                self.host_sample_count,
             )?;
             self.pipelines.radial = Some(pipelines);
         }
@@ -284,6 +285,7 @@ impl RadialChartMut<'_> {
     fn state(&mut self) -> Result<(&RadialChart, &mut RadialCache)> {
         self.renderer.health.check()?;
         self.renderer.ensure_radial_pipelines()?;
+        let offscreen = self.renderer.self_drawn_offscreen();
         let renderer = &mut *self.renderer;
         let pipelines = renderer
             .pipelines
@@ -297,6 +299,7 @@ impl RadialChartMut<'_> {
             .get_mut(&self.id)
             .ok_or(FiggyError::UnknownChart { id: self.id })?;
         entry.cache.use_pipelines(pipelines);
+        entry.cache.offscreen = offscreen;
         Ok((&entry.chart, &mut entry.cache))
     }
 

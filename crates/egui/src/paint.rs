@@ -79,21 +79,28 @@ pub(crate) fn paint_target(info: &egui::PaintCallbackInfo) -> renderer::PaintTar
 /// command until every callback has prepared, and it submits each frame
 /// before the next one prepares, so nothing recorded refers to what the
 /// guard retires (USAGE "Frames").
-fn prepare_slot(
+pub(crate) fn prepare_slot(
     renderer: &mut renderer::Renderer,
     slot: &mut WidgetSlot,
 ) -> Result<(), renderer::FiggyError> {
     slot.prepared = None;
-    let panel = slot.panel_px;
     let target = slot.target;
+    // The chart's own area: the widget's panel for a plot, the main
+    // panel's part of it for a figure whose docked panels take the rest.
+    // A chart drawn on a display (plot items over a map, whose document is
+    // in points) is placed as the renderer draws it, at its scale.
+    let (panel, scale) = shown(renderer, target)?;
     let view = match slot.view.as_mut() {
         Some(view) => view,
         None => {
-            // The view is created once from the stored document; later
+            // The view is created once from the shown document; later
             // prepares redraw it from the stored chart when it changed.
-            let chart = renderer::Chart::as_given(target.config(renderer)?.clone());
-            slot.view
-                .insert(renderer.create_chart_view(&chart, panel, ViewOptions::new())?)
+            let chart = renderer::Chart::as_given(shown_config(renderer, target)?);
+            slot.view.insert(renderer.create_chart_view(
+                &chart,
+                panel,
+                ViewOptions::new().with_display_scale(scale),
+            )?)
         }
     };
     // The annotation overlay carries the widget's annotation selection and
@@ -102,7 +109,7 @@ fn prepare_slot(
     if view.annotation_selected() != pointer.selected_annotation
         || view.annotation_snap_guides() != pointer.annotation_guides
     {
-        let chart = renderer::Chart::as_given(target.config(renderer)?.clone());
+        let chart = renderer::Chart::as_given(shown_config(renderer, target)?);
         renderer.refresh_annotations(
             view,
             &chart,
@@ -117,4 +124,31 @@ fn prepare_slot(
     drop(frame);
     slot.prepared = Some(prepared?);
     Ok(())
+}
+
+/// Where `target` is drawn and at what scale: a chart with a display
+/// (`ChartMut::set_display`) where the renderer places it, any other at
+/// its own area at scale 1.
+fn shown(
+    renderer: &renderer::Renderer,
+    target: crate::slot::Target,
+) -> Result<(renderer::layout::Rect, f32), renderer::FiggyError> {
+    Ok(match target {
+        crate::slot::Target::Chart(id) => {
+            let (_, panel, scale) = renderer.chart(id)?.display_config();
+            (panel, scale)
+        }
+        crate::slot::Target::Monotonic(_) => (target.config(renderer)?.chart_area.0, 1.0),
+    })
+}
+
+/// The document `target` is drawn from (`shown`).
+fn shown_config(
+    renderer: &renderer::Renderer,
+    target: crate::slot::Target,
+) -> Result<renderer::Config, renderer::FiggyError> {
+    Ok(match target {
+        crate::slot::Target::Chart(id) => renderer.chart(id)?.display_config().0.into_owned(),
+        crate::slot::Target::Monotonic(_) => target.config(renderer)?.clone(),
+    })
 }

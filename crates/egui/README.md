@@ -122,6 +122,25 @@ if let Some(hovered) = &response.hovered_data {
   `BoxSpread` order), `Candles` (OHLC) and `Band` (the area between two
   lines, egui_plot's `FilledArea`), styled as in egui_plot (`color`,
   `width`, `style`, `radius`, `shape`, `fill`, …).
+- **Violins and raw points**: `BoxPlot::violin` draws a body behind each box
+  from the host's density curves (`Violin::symmetric`, or `Violin::split`
+  for one curve per side; the host computes the density, the plot draws
+  it), and `BoxPlot::points` the raw points beside the boxes, jittered by
+  the renderer (the same on every draw, pick and export). A curve is a
+  ragged column: box `i`'s positions are `values[offsets[i]..offsets[i+1]]`,
+  with `density` at each, and its widest point fills the half slot. Their
+  look is the item's `configure` (`BoxSeries::violin`, `BoxSeries::points`).
+  A split violin's half reports `DataIndex::ViolinHalf`, a raw point
+  `DataIndex::Point` (with raw points, a pick takes the nearest one); the
+  readout names the box and the value. ([#971](https://github.com/shim9610/figgy/issues/971))
+
+  ```rust,ignore
+  plot_ui.box_plot(
+      BoxPlot::new("dose", &lo, &q1, &med, &q3, &hi)
+          .violin(Violin::symmetric(ViolinCurve::new(&grid, &offsets, &density)))
+          .points(&point_box, &point_value),
+  );
+  ```
 - **Candle summaries**: `Candles` takes the host's `&[f64]` slices (x
   ascending, open, high, low, close). When candles would draw narrower
   than about 3 physical pixels, the widget resamples them into periods of
@@ -335,6 +354,15 @@ MiB: the plot keeps only its envelope. `--samples`, `--chunk` and
 
 lavapipe draws any plot in about 40 ms a frame here; a GPU adapter draws
 the same frames in a fraction of that.
+
+#### Threads
+
+A live plot's full reduction (the first show, a resize, a zoom) splits
+the samples in view over up to four threads (#962); a view of fewer than
+about 4M samples stays on the thread that shows the plot. Set the most
+threads once, at install: `FiggyContext::install(ctx, render_state,
+FiggyOptions::default().with_monotonic_threads(2))`; `1` keeps every
+reduction on egui's thread. Appends always run on it.
 
 ### Polar plots, radar charts and pies
 
@@ -914,20 +942,204 @@ colour, strokes and text size into the chart; `FiggyStyle::named(..)` picks
 one of figgy's theme families. The chart is drawn in the display's
 physical pixels (`pixels_per_point`). `egui_figure::export_png(ctx,
 response.id, ExportScale::X1)` exports a plot at its size in points, `X2`
-at twice that; `MonotonicPlot::export_png` takes the groups' sources. An
-export is what the screen shows: the same ink (a plot with no host style
+at twice that; `MonotonicPlot::export_png` takes the groups' sources.
+`export_svg` and `export_pdf` (and `MonotonicPlot::export_svg` /
+`export_pdf`) write the same document as SVG or a one-page PDF; their last
+argument edits the renderer's `ExportOptions` after the widget has set the
+scale and background, for a size on paper, the data as vector marks, or
+text as text:
+
+```rust,ignore
+use egui_figure::renderer::{PaperSize, VectorData};
+
+// 85 mm wide, as a journal column; the height follows the plot.
+let pdf = egui_figure::export_pdf(ctx, response.id, ExportScale::X1, |options| {
+    options.paper = Some(PaperSize::width_millimetres(85.0));
+    options.vector_data = VectorData::Marks;
+})?;
+```
+
+An export is what the screen shows: the same ink (a plot with no host style
 draws in egui's dark or light ink, and exports in it), and the same
 background. Where the chart's own background is transparent, the PNG is
 filled with the `Ui`'s panel fill the widget was last shown on, not left
 transparent; a host that wants a transparent PNG gives the plot a style
 with a transparent background and the panel's fill under it.
 
+## Settings beyond the builders: `configure`
+
+The builders cover what egui_plot has. Everything else the renderer can
+draw is one door away: `configure` lends the document the widget built,
+by `&mut`, after the widget has written it (#971). On the widget's `Ui`
+(`PlotUi`, `PolarPlotUi`, `RadarUi`, `Plot3DUi`, `MonotonicPlotUi`) it is
+the renderer's `Config`, on `PieUi` its `RadialChart`, and on each item its
+`SeriesConfig`. The types are the renderer's, re-exported as
+`egui_figure::renderer`.
+
+```rust,ignore
+use egui_figure::renderer::config::{AxisBreak, AxisBreaks};
+use egui_figure::renderer::data_config::{CellBorder, CellGaps, FieldFillConfig};
+use egui_figure::renderer::{Color, DataRenderType, FillPattern, FillPatternKind};
+
+Plot::new("expression").show(ui, |plot_ui| {
+    // A broken y axis: 40..900 cut out.
+    plot_ui.configure(0, |config| {
+        config.left_y.breaks =
+            Some(AxisBreaks::new().with_ranges(vec![AxisBreak::new(40.0, 900.0)]));
+    });
+    // A heat map's cell borders and a gap after the third column.
+    plot_ui.heatmap(Heatmap::new("cells", &xs, &ys, columns).configure(0, |series| {
+        if let DataRenderType::Field(field) = &mut series.render_type {
+            let fill = field.fill.get_or_insert_with(FieldFillConfig::new);
+            fill.cell_border = Some(CellBorder::new(Color::WHITE, 1.0));
+            fill.cell_gaps = Some(CellGaps::new(vec![3], vec![], 4.0));
+        }
+    }));
+    // Hatched bars.
+    plot_ui.bar_chart(BarChart::new("counts", &counts).configure(0, |series| {
+        if let DataRenderType::CategoryBars(bars) = &mut series.render_type {
+            bars.style.pattern = Some(FillPattern::new(FillPatternKind::Diagonal));
+        }
+    }));
+});
+```
+
+- **When it runs.** On the frames the widget writes its document: the
+  first show, a change of its builders, items or style, an egui theme
+  switch, and a change of the edit's `revision` (the first argument).
+  Change the revision when what the edit writes changes; between writes the
+  closure is dropped unrun, so a frame costs nothing.
+- **Nothing is copied.** The edit writes into the one document the renderer
+  holds; the widget keeps only the revision. No setting lives twice.
+- **What stays the widget's.** Where the chart is drawn (an edit of the
+  chart area is undone), the series' ids (an item's edit cannot rename its
+  series), the axes' ranges (the fit and the user's navigation own them:
+  use `default_x_bounds` and `include_x`) and, without a host style, the
+  chrome's colours. A live plot's x mapping moves only through its sources
+  (M4): an edit that would move it is refused.
+- **A refused edit** is the widget's error (`Error::Renderer`), shown in its
+  rectangle while the host keeps it; the widget draws its own document
+  meanwhile.
+- **Navigation follows the axes.** Pan, zoom, box zoom and the pointer's
+  readout read the document's axes, so a logarithmic, probability or broken
+  axis set through `configure` pans and zooms about the pointer, and the
+  pointer reads no value inside a broken axis' gap.
+
+## Figures: the renderer's chart builders
+
+`Figure` shows a chart whose whole document a builder writes: the
+renderer's 34 bio charts (`renderer::bio`: volcano, Manhattan, oncoprint,
+Circos, genome tracks, mirror spectra, …) or a host's own builder with the
+same signature. The host lends its columns, which return the ids the
+builder takes, and hands over the builder:
+
+```rust,ignore
+use egui_figure::Figure;
+use egui_figure::renderer::bio::Volcano;
+
+Figure::new("volcano").show(ui, |fig| {
+    let fold = fig.column("fold", revision, &fold);
+    let log_p = fig.column("log_p", revision, &log_p);
+    fig.build(revision, move |renderer, width, height| {
+        Volcano::new(fold, log_p).build(renderer, width, height)
+    });
+});
+```
+
+- **Columns** are lent each frame with `column`, `ragged` (a polygon or a
+  curve per group) and `tree` (parent indices), each with a revision, as
+  plot items are: uploaded once to the GPU pool when the revision or the
+  length moves, freed when a frame stops lending them. The builder reads
+  only their statistics; nothing is copied.
+- **The builder runs** on the first show, when its `revision` or a lent
+  column moves, and when the widget's size in points changes (builders
+  size text and tracks by the chart). It owns the text, series colours and
+  ranges; the chrome's ink follows egui's visuals.
+- **Interaction** is a plot's: hover, the readout, click selection, the
+  arrow keys, pan, zoom, box zoom, double click back to the builder's
+  ranges, the toolbox, and PNG, SVG and PDF export. A drag or wheel over a
+  docked panel (a genome track, the lower half of a mirror spectrum) moves
+  that panel's axes; an axis it links to the main panel moves both.
+- **The host's own layer**: `text`, `note`, `hline`, `vline`, `span` and
+  `arrows` draw over the builder's annotations, and `configure` edits the
+  builder's document on the frames it is written, as on a plot.
+- **Feature**: the renderer's builders need the crate's `bio` feature, off
+  by default so an app without bio charts stays light:
+  `egui_figure = { version = "…", features = ["bio"] }`. `Figure` itself,
+  with a host's own builder, needs none.
+
+## Maps
+
+`MapPlot` (feature `map`, off by default) draws a map chart from the
+tiles of one archive the host owns: `figgy-geo`'s `PmTilesSource` (an
+archive in memory), `PmTilesRanges` (one fetched by byte ranges) or the
+host's own `MapSource`.
+
+```rust,ignore
+use egui_figure::MapPlot;
+use egui_figure::renderer::{Color, MapCamera, MapLayerStyle};
+
+let source = figgy_geo::PmTilesSource::open("world.pmtiles")?;
+MapPlot::new("world")
+    .default_camera(MapCamera::new(127.0, 37.5, 4.0))
+    .show(ui, &source, |map| {
+        map.configure(style_revision, |doc| {
+            doc.layers = vec![MapLayerStyle::new(0).with_fill(Color::from_rgb8(200, 210, 190))];
+        });
+        map.text(Text::new("seoul", [126.98, 37.57], "Seoul")); // [longitude, latitude]
+    });
+```
+
+- **Tiles** are lent to `show` every frame and never kept: each tile in
+  view is copied once into the renderer's GPU tile arena. Tiles the source
+  answers `Pending` for draw their nearest ancestor;
+  `FiggyContext::map_pending(id, |ids| ..)` lends their ids so the host
+  fetches them, and the widget looks again shortly.
+- **The document** (layer styles, title, legend, scale bar, highlight,
+  background) is the renderer's `MapConfig`, set through `configure`. A
+  title or scale bar left at the model's default colour takes the `Ui`'s
+  text colour.
+- **The camera** is the widget's: a drag pans, the wheel or a pinch zooms
+  about the pointer, a double click returns to `default_camera`.
+  `FiggyContext::map_camera` reads it and `set_map_camera` moves it.
+- **Interaction**: hover (`DataIndex::MapFeature { layer, feature }`, the
+  pointer's longitude and latitude in `PlotResponse::pointer`), click
+  selection with the document's highlight, the arrow keys (features
+  left and right, layers up and down), Escape. With `edit_decorations`
+  the title, legend, scale bar, the map's area (from its edges), labels
+  and the host's annotations move.
+- **Export**: `MapPlot::export_png(ctx, id, scale, &source)` at 1x or 2x,
+  with the source lent to the export. Maps have no SVG or PDF export.
+- **Plot items over the map**: `map.plot(|plot| ..)` takes the items of a
+  `Plot` (points, lines, bands and the rest) with x the longitude and y the
+  latitude in degrees:
+
+  ```rust,ignore
+  MapPlot::new("world").plot_legend(Legend::default()).show(ui, &source, |map| {
+      map.plot(|plot| {
+          plot.points(Points::new("cities", &lons, &lats).radius(4.0));
+      });
+  });
+  ```
+
+  They follow the map's view (the renderer's map link, the map owning it:
+  a drag still pans the map), are picked before the map's features
+  (`DataIndex::Point` with the series id `item0`, ...), and hold one
+  selection with the map: a click on a datum ends the feature's, a click
+  on a feature ends the datum's. The arrow keys step the items' selection
+  while they hold one. Their document has a Web Mercator y axis and no
+  axes, grid or background; `plot.configure(rev, |config| ..)` edits it.
+  `plot_legend` shows their legend, which moves with `edit_decorations`.
+  Text, notes, lines and arrows added through the `PlotUi` join the map's
+  annotations. The export draws them over the map.
+
 ## Widgets
 
 Each chart kind gets its own widget in egui_plot's style; the crate does
-not hand out the renderer or the chart document (#566). The planned
+not hand out the renderer, and lends the chart document only to
+`configure` (#566, #971). The planned
 widgets are all here: `Plot`, `MonotonicPlot`, `PolarPlot`, `RadarChart`,
-`PieChart` and `Plot3D`. Follow-ups are tracked on #566.
+`PieChart` and `Plot3D`, with `Figure` for the renderer's chart builders and `MapPlot` for maps. Follow-ups are tracked on #566.
 
 ## Examples
 

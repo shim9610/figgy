@@ -128,7 +128,7 @@ fn range_bar(row: u32, resolved: ResolvedBarStyle) -> RangeBar {
     // Both ends through one inlined projection (#363).
     var ends = vec2<f32>(0.0);
     for (var k = 0u; k < 2u; k = k + 1u) {
-        ends[k] = box_along(out.position, select(out.start, out.end, k == 1u));
+        ends = select(ends, vec2<f32>(box_along(out.position, select(out.start, out.end, k == 1u))), vec2<bool>(k == 0u, k == 1u));
     }
     let a = ends.x;
     let b = ends.y;

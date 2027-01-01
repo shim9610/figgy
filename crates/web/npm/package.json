@@ -1,0 +1,50 @@
+{
+  "name": "figgyplot",
+  "version": "0.20.0-beta.2",
+  "description": "Scientific charts for the browser: the figgy WebGPU renderer compiled to WebAssembly, with the <figgy-chart> element.",
+  "keywords": [
+    "chart",
+    "plot",
+    "webgpu",
+    "wasm",
+    "scientific",
+    "visualization",
+    "web-components"
+  ],
+  "homepage": "https://github.com/shim9610/figgy/tree/master/crates/web#readme",
+  "bugs": "https://github.com/shim9610/figgy/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shim9610/figgy.git",
+    "directory": "crates/web"
+  },
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "main": "./figgy-chart.js",
+  "types": "./figgy-chart.d.ts",
+  "exports": {
+    ".": {
+      "types": "./figgy-chart.d.ts",
+      "default": "./figgy-chart.js"
+    },
+    "./full": {
+      "types": "./full/figgy-chart.d.ts",
+      "default": "./full/figgy-chart.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "figgy-chart.js",
+    "figgy-chart.d.ts",
+    "figgy-types.d.ts",
+    "pkg/",
+    "full/",
+    "LICENSE",
+    "LICENSE-MIT",
+    "LICENSE-APACHE"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "tag": "beta"
+  }
+}

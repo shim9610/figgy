@@ -82,6 +82,9 @@ impl PreparationFeature {
                     | "errorbar"
                     | "errorbar_mapped"
                     | "errorbar_stem"
+                    | "monotonic_stroke"
+                    | "line_coverage"
+                    | "line_coverage_composite"
             ),
             Self::Bars => field.starts_with("bar"),
             Self::Fields => {
@@ -157,7 +160,8 @@ impl PreparationFeature {
                 | DataRenderType::Ternary(_)
                 | DataRenderType::Parallel(_)
                 // A monotonic envelope draws through the line pipeline
-                // (#271).
+                // (#271), a solid one's stroke through the monotonic stroke
+                // (#999), which the basic group prepares too.
                 | DataRenderType::MonotonicLine(_) => Self::Basic,
                 // Drawn on the CPU and composited (#203, #234): no GPU
                 // pipeline.
@@ -187,6 +191,8 @@ pub struct PipelinePreparation {
     pipeline_cache: Option<wgpu::PipelineCache>,
     format: wgpu::TextureFormat,
     pipelines: TargetPipelines,
+    /// The host's pass count, which the radial frames are drawn at (#986).
+    host_sample_count: u32,
     transform: wgpu::BindGroupLayout,
     style: wgpu::BindGroupLayout,
     mapped: wgpu::BindGroupLayout,
@@ -298,7 +304,7 @@ impl PipelinePreparation {
             crate::radial::RadialPipelines::compile_async(
                 &self.device,
                 self.format,
-                self.pipelines.sample_count,
+                self.host_sample_count,
             )
             .await?;
             self.create_radial()?;
@@ -388,7 +394,8 @@ impl PipelinePreparation {
             )
             .await
             .map_err(failure)?;
-            if self.feature == PreparationFeature::Fields {
+            // Without `field` no contour is labelled (#620).
+            if cfg!(feature = "field") && self.feature == PreparationFeature::Fields {
                 #[cfg(target_arch = "wasm32")]
                 crate::init::prewarm_compute_entries_js(
                     &self.device,
@@ -492,7 +499,9 @@ impl PipelinePreparation {
                 )
                 .map_err(failure)?;
         } else {
-            if self.feature == PreparationFeature::Fields {
+            // Only a field's contours are labelled: without the `field`
+            // feature the contour label modules are left out (#620).
+            if cfg!(feature = "field") && self.feature == PreparationFeature::Fields {
                 parts.contour = Some(self.contour_pipelines());
             }
             let layouts = preparation_layouts!(self, parts.contour.as_ref());
@@ -625,7 +634,7 @@ impl PipelinePreparation {
             &self.device,
             self.pipeline_cache.as_ref(),
             self.format,
-            self.pipelines.sample_count,
+            self.host_sample_count,
         )?);
         Ok(())
     }
@@ -679,15 +688,23 @@ impl Renderer {
                 precise
                     && match feature {
                         PreparationFeature::Basic => {
-                            p.ternary.iter().all(Option::is_some)
+                            // Without `ternary` its entries are never
+                            // created (#620, #644).
+                            (p.ternary.iter().all(Option::is_some)
+                                || cfg!(not(feature = "ternary")))
                                 && self.arc_pipelines.is_some()
+                                // A solid monotonic line's stroke (#999).
+                                && (p.highlight[HighlightPipeline::MonotonicStroke as usize]
+                                    .is_some()
+                                    || cfg!(not(feature = "monotonic")))
                                 && self.errorbar_extent_engine.is_some()
                                 && !self.category_stack_fit_missing()
                         }
                         PreparationFeature::Bars => {
                             p.bar_envelope.is_some() || cfg!(not(feature = "bar"))
                         }
-                        _ => self.contour_label_pipelines.is_some(),
+                        // Without `field` no contour is labelled (#620).
+                        _ => self.contour_label_pipelines.is_some() || cfg!(not(feature = "field")),
                     }
             }
             PreparationFeature::Picking => matches!(
@@ -700,12 +717,24 @@ impl Renderer {
             #[cfg(feature = "radial")]
             PreparationFeature::Radial => p.radial.is_some(),
             PreparationFeature::Meshes => {
+                // A build leaves out the kinds of features it lacks (#620):
+                // the surfaces and 3D views need `three_d`, the grid floor
+                // contours `field`, the ternary regions `ternary`.
                 self.ink_mask_pipeline.is_some()
-                    && p.surface.iter().all(Option::is_some)
-                    && p.tri_surface.iter().all(Option::is_some)
-                    && p.view3d.iter().all(Option::is_some)
-                    && p.ternary_region.iter().all(Option::is_some)
-                    && p.ternary_region_scan.is_some()
+                    && data_render::surface_mesh::SurfacePass::ALL
+                        .into_iter()
+                        .all(|pass| {
+                            p.surface[pass as usize].is_some()
+                                || cfg!(not(feature = "three_d"))
+                                || (pass.on_floor() && cfg!(not(feature = "field")))
+                        })
+                    && (p.tri_surface.iter().all(Option::is_some) || cfg!(not(feature = "three_d")))
+                    && View3dPipeline::ALL
+                        .into_iter()
+                        .all(|kind| !kind.compiled() || p.view3d[kind as usize].is_some())
+                    && ((p.ternary_region.iter().all(Option::is_some)
+                        && p.ternary_region_scan.is_some())
+                        || cfg!(not(feature = "ternary")))
             }
         }
     }
@@ -817,6 +846,7 @@ impl Renderer {
             pipeline_cache: self.pipeline_cache.clone(),
             format: self.surface_format,
             pipelines: TargetPipelines::empty_for_preparation(&self.pipelines),
+            host_sample_count: self.host_sample_count,
             transform: self.transform_bgl.clone(),
             style: self.style_bgl.clone(),
             mapped: self.per_point_style_map_bgl.clone(),
@@ -857,6 +887,7 @@ impl Renderer {
             || self.device != job.device
             || self.surface_format != job.format
             || self.target_sample_count != job.pipelines.sample_count
+            || self.host_sample_count != job.host_sample_count
             // Begun before the renderer moved to the full shaders
             // (#299): its pipelines are the basic ones.
             || self.pipelines.shaders.set != job.pipelines.shaders.set
@@ -933,6 +964,8 @@ impl TargetPipelines {
             axis: source.axis.clone(),
             sample_count: source.sample_count,
             styled: HashMap::new(),
+            coverage_missed: std::sync::atomic::AtomicU8::new(0),
+            line_shapes_off: source.line_shapes_off,
             precise: std::array::from_fn(|_| None),
             precise_lanes: std::array::from_fn(|_| data_render::LaneVariants::default()),
             ternary_lanes: std::array::from_fn(|_| data_render::LaneVariants::default()),
@@ -1156,7 +1189,7 @@ mod tests {
         assert!(r.preparation_ready(PreparationFeature::Radial));
         assert!(r.begin_preparation(PreparationFeature::Radial).is_none());
         let held = r.pipelines.radial.as_ref().map(|p| p.sample_count);
-        assert_eq!(held, Some(r.target_sample_count));
+        assert_eq!(held, Some(r.host_sample_count));
     }
 
     #[test]

@@ -14,6 +14,46 @@ use wgpu::util::DeviceExt;
 
 mod surface;
 pub use surface::*;
+pub(crate) mod centre;
+
+/// The modules the renderer's browser test compiles in the browser's own
+/// WGSL compiler (#978), by name: every assembly and the stand-alone
+/// modules a frame draws with, each as every device compiles it, and as an
+/// Apple GPU compiles it, with the four-pass wrapper (`<name> (Apple)`).
+/// Naga, which the native tests compile with, accepts what Tint and WebKit
+/// refuse (a derivative or an implicit-LOD sample outside uniform control
+/// flow), and no browser on a non-Apple machine compiles the wrapped
+/// modules otherwise. Test support (`test-internals`).
+#[cfg(feature = "test-internals")]
+pub fn browser_check_modules() -> Vec<(String, String)> {
+    let plain: Vec<(String, String)> = crate::shader_assembly::every_assembly()
+        .into_iter()
+        .map(|(name, assembled)| (name.to_owned(), assembled.source().to_string()))
+        .chain(
+            [
+                (
+                    "fullscreen_textured",
+                    include_str!("fullscreen_textured.wgsl"),
+                ),
+                (
+                    "four_pass",
+                    include_str!("../renderer/frame/four_pass.wgsl"),
+                ),
+                ("ink_mask", include_str!("../renderer/frame/ink_mask.wgsl")),
+                (
+                    "offscreen",
+                    include_str!("../renderer/frame/offscreen.wgsl"),
+                ),
+            ]
+            .map(|(name, source)| (name.to_owned(), source.to_owned())),
+        )
+        .collect();
+    let wrapped: Vec<(String, String)> = plain
+        .iter()
+        .map(|(name, source)| (format!("{name} (Apple)"), centre::centred(source)))
+        .collect();
+    plain.into_iter().chain(wrapped).collect()
+}
 mod textured;
 pub use textured::*;
 mod transform;
@@ -102,7 +142,7 @@ pub(crate) use column_pool::{
 
 // WGSL mirror size guards. Field order and size must remain byte-identical to
 // every shader common block before either CPU structure changes.
-const _: () = assert!(std::mem::size_of::<ScatterTransform>() == 320);
+const _: () = assert!(std::mem::size_of::<ScatterTransform>() == 336);
 
 // Primitive style uniform — color and per-primitive options.
 // Bind groups: group(0) = transform (shared), group(1) = style (per primitive).
@@ -214,6 +254,10 @@ mod tests {
             crate::data_config::MAX_CONTOUR_LEVELS
         );
 
+        // The field module's WGSL is left out without the field feature (#620).
+        if cfg!(not(feature = "field")) {
+            return;
+        }
         let shader = FIELD_SHADER.source();
         assert!(shader.contains("const CONTOUR_LEVEL_BLOCK_SIZE: u32 = 32u;"));
         assert!(shader.contains("let original = firstTrailingBit(candidates);"));
@@ -640,23 +684,27 @@ mod tests {
             1,
             SlotLanes::PAIRS,
         );
-        let bar_mapped = create_bar_pipeline(
-            &device,
-            None,
-            shaders.bar(),
-            &transform_bgl,
-            &style_bgl,
-            Some(&style_map_bgl),
-            wgpu::TextureFormat::Bgra8Unorm,
-            1,
-            (
-                "vs_envelope_mapped_bars",
-                "figgy mapped bar columnar pipeline",
-            ),
-            SlotLanes::PAIRS,
-        );
+        // The bar module's WGSL is left out without bar and radial (#620).
+        if cfg!(any(feature = "bar", feature = "radial")) {
+            let bar_mapped = create_bar_pipeline(
+                &device,
+                None,
+                shaders.bar(),
+                &transform_bgl,
+                &style_bgl,
+                Some(&style_map_bgl),
+                wgpu::TextureFormat::Bgra8Unorm,
+                1,
+                (
+                    "vs_envelope_mapped_bars",
+                    "figgy mapped bar columnar pipeline",
+                ),
+                SlotLanes::PAIRS,
+            );
+            let _ = bar_mapped;
+        }
 
-        let _ = (mapped, picked, picked_mapped, errorbar_mapped, bar_mapped);
+        let _ = (mapped, picked, picked_mapped, errorbar_mapped);
         let _ = device.poll(wgpu::PollType::Wait {
             submission_index: None,
             timeout: Some(std::time::Duration::from_secs(30)),

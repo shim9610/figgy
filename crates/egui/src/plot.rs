@@ -85,9 +85,10 @@ impl Plot {
         let mut plot_ui = PlotUi {
             items: Vec::new(),
             marks: Vec::new(),
+            edit: None,
         };
         let inner = build(&mut plot_ui);
-        let mut kind = General::new(plot_ui.items, plot_ui.marks, None);
+        let mut kind = General::new(plot_ui.items, plot_ui.marks, None).with_edit(plot_ui.edit);
         shell::show(ui, self.id.resolve(ui), &self.options, &mut kind, inner)
     }
 }
@@ -98,9 +99,36 @@ pub struct PlotUi<'a> {
     items: Vec<Item<'a>>,
     /// The frame's annotations, in drawing order.
     marks: Vec<Mark<'a>>,
+    /// The host's edit of the document (`configure`).
+    edit: Option<crate::options::Edit<'a, renderer::Config>>,
 }
 
+crate::options::ui_configure!(PlotUi, renderer::Config, "document");
+
 impl<'a> PlotUi<'a> {
+    /// No items yet (a map's plot items).
+    #[cfg(feature = "map")]
+    pub(crate) fn empty() -> Self {
+        Self {
+            items: Vec::new(),
+            marks: Vec::new(),
+            edit: None,
+        }
+    }
+
+    /// The items, the annotations and the host's edit of the document.
+    #[cfg(feature = "map")]
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        Vec<Item<'a>>,
+        Vec<Mark<'a>>,
+        Option<crate::options::Edit<'a, renderer::Config>>,
+    ) {
+        (self.items, self.marks, self.edit)
+    }
+
     /// Adds a line.
     pub fn line(&mut self, line: Line<'a>) {
         self.items.push(Item::Line(line));
@@ -176,6 +204,8 @@ impl<'a> PlotUi<'a> {
 pub(crate) struct General<'a> {
     items: Vec<Item<'a>>,
     marks: Vec<Mark<'a>>,
+    /// The host's edit of the document (`configure`).
+    edit: Option<crate::options::Edit<'a, renderer::Config>>,
     /// The polar axes of a polar plot or radar chart.
     polar: Option<PolarSpec>,
     /// The box and camera of a 3D plot.
@@ -252,6 +282,7 @@ impl<'a> General<'a> {
             shifted: std::collections::HashSet::new(),
             items,
             marks,
+            edit: None,
             polar,
             view_3d: None,
             created: false,
@@ -259,6 +290,15 @@ impl<'a> General<'a> {
             hidden: Vec::new(),
             attempts: std::cell::Cell::new(0),
         }
+    }
+
+    /// The general plot with the host's edit of its document.
+    pub(crate) fn with_edit(
+        mut self,
+        edit: Option<crate::options::Edit<'a, renderer::Config>>,
+    ) -> Self {
+        self.edit = edit;
+        self
     }
 
     /// The general plot as a 3D plot.
@@ -284,11 +324,7 @@ fn remove_columns(
 ) -> Result<(), Error> {
     let mut first = Ok(());
     for (column, generation) in columns {
-        let removed = if generation.record {
-            renderer.remove_record(column)
-        } else {
-            renderer.remove_column(column)
-        };
+        let removed = generation.kind.remove(renderer, column);
         if first.is_ok() {
             first = removed.map(drop);
         }
@@ -297,6 +333,49 @@ fn remove_columns(
 }
 
 impl General<'_> {
+    /// Runs the host's edits (`configure`) on the document this frame
+    /// wrote: the document's on the document, each item's on its own
+    /// series (`item{index}`). The chart area stays the plot's. A refused
+    /// edit leaves the document as the plot wrote it and is the frame's
+    /// error; the next frame writes the document again, so the edit is
+    /// tried, and its error shown, while the host keeps it.
+    fn apply_edits(
+        &mut self,
+        renderer: &mut Renderer,
+        slot: &mut WidgetSlot,
+        id: renderer::ChartId,
+    ) -> Result<(), Error> {
+        if self.edit.is_none() && self.items.iter().all(|item| item.edit().is_none()) {
+            return Ok(());
+        }
+        let chart = renderer.chart(id)?;
+        let mut config = chart.config().clone();
+        // `set_state` takes the series list by value.
+        let mut series = chart.series().to_vec();
+        if let Some(edit) = self.edit.take() {
+            let area = config.chart_area.0;
+            edit.apply(&mut config);
+            config.chart_area = renderer::layout::ChartArea(area);
+        }
+        for (index, item) in self.items.iter_mut().enumerate() {
+            let Some(edit) = item.take_edit() else {
+                continue;
+            };
+            let own = format!("item{index}");
+            if let Some(written) = series.iter_mut().find(|written| written.series_id == own) {
+                edit.apply(written);
+                // The plot's name for the series stays: its readout, legend
+                // toggle and selection find the item by it.
+                written.series_id = own;
+            }
+        }
+        if let Err(error) = renderer.chart_mut(id)?.set_state(config, series) {
+            slot.spec = None;
+            return Err(error.into());
+        }
+        Ok(())
+    }
+
     /// The extents of the visible items' data on each axis and on the
     /// colour scale, from the pool's statistics of their columns: scalars
     /// the upload computed, no data read. `None` when a column has none
@@ -313,7 +392,9 @@ impl General<'_> {
             let (mut x, mut y) = (shell::EMPTY_EXTENT, shell::EMPTY_EXTENT);
             let (mut x_error, mut y_error) = (0.0_f64, 0.0_f64);
             item.for_each_upload(|role, upload| {
-                if matches!(upload, Upload::Record(_)) {
+                // A record's fields and a ragged column have no statistics
+                // under the upload's id.
+                if !matches!(upload, Upload::Column(_)) {
                     known = false;
                     return;
                 }
@@ -346,7 +427,14 @@ impl General<'_> {
                         }
                     }
                     (_, Role::Z) => all.z = shell::grown(all.z, range),
-                    (_, Role::Record) => known = false,
+                    (
+                        _,
+                        Role::Record | Role::Density(_) | Role::PointPositions | Role::PointValues,
+                    ) => {
+                        known = false;
+                    }
+                    // Ragged: returned above.
+                    (_, Role::Curve(_)) => known = false,
                 }
             });
             all.x = shell::grown(all.x, [x[0] - x_error, x[1] + x_error]);
@@ -402,6 +490,7 @@ impl General<'_> {
     /// until the host asks for another.
     fn document(
         &self,
+        renderer: &Renderer,
         base: renderer::Config,
         frame: &Frame<'_>,
         host_ray: Option<f64>,
@@ -420,6 +509,14 @@ impl General<'_> {
                 index,
                 frame.pixels_per_point,
                 |role| column_id(frame.id, self.keys[index], role),
+                |role| {
+                    renderer::Chart::slot_extent(
+                        renderer,
+                        &column_id(frame.id, self.keys[index], role),
+                    )
+                    .ok()
+                    .map(|extent| extent.max)
+                },
                 &mut written,
             );
             let hidden = frame.hidden.contains(&self.identities[index]);
@@ -671,7 +768,7 @@ impl General<'_> {
                 let generation = ColumnGeneration {
                     revision,
                     len: upload.len(),
-                    record: matches!(upload, Upload::Record(_)),
+                    kind: upload.stored(),
                 };
                 let known = columns
                     .as_ref()
@@ -683,6 +780,8 @@ impl General<'_> {
                 let result = match upload {
                     Upload::Column(source) => renderer.upsert_column(id.as_str(), source).map(drop),
                     Upload::Record(record) => renderer.upsert_record(id.as_str(), record).map(drop),
+                    Upload::Ragged(ragged) => renderer.upsert_ragged(id.as_str(), ragged).map(drop),
+                    Upload::Tree(tree) => renderer.upsert_tree(id.as_str(), tree).map(drop),
                 };
                 attempts += 1;
                 match result {
@@ -700,7 +799,7 @@ impl General<'_> {
                                 | Item::Surface(_)
                                 | Item::Radar(_)
                         );
-                        reshaped |= generation.record
+                        reshaped |= generation.record()
                             || (shaped && known.is_some_and(|known| known.len != generation.len));
                         fresh.push((id, generation));
                     }
@@ -762,7 +861,7 @@ impl PlotKind for General<'_> {
         base.layout_state = LayoutState::Fitted;
         base.chart_area = renderer::layout::ChartArea(frame.panel);
         shell::leave_data_area(&mut base);
-        let (config, series) = self.document(base, frame, None);
+        let (config, series) = self.document(renderer, base, frame, None);
         let id = match renderer.register_chart(config, series) {
             Ok(id) => id,
             Err(error) => {
@@ -779,7 +878,7 @@ impl PlotKind for General<'_> {
                             ColumnGeneration {
                                 revision,
                                 len: upload.len(),
-                                record: matches!(upload, Upload::Record(_)),
+                                kind: upload.stored(),
                             },
                         ));
                     });
@@ -820,7 +919,7 @@ impl PlotKind for General<'_> {
                         ColumnGeneration {
                             revision,
                             len: upload.len(),
-                            record: matches!(upload, Upload::Record(_)),
+                            kind: upload.stored(),
                         },
                     );
                 });
@@ -844,7 +943,14 @@ impl PlotKind for General<'_> {
                 item.hash_style(hasher);
                 // An item that empties or fills loses or gains its series.
                 empty(item).hash(hasher);
+                // The host's edit of its series: added, removed or at
+                // another revision.
+                item.edit().map(|edit| edit.revision).hash(hasher);
+                // A violin's scale is its density's maximum: new data
+                // writes it again.
+                item.scale_revision().hash(hasher);
             }
+            self.edit.as_ref().map(|edit| edit.revision).hash(hasher);
             if let Some(polar) = &self.polar {
                 polar.hash(hasher);
             }
@@ -878,6 +984,9 @@ impl PlotKind for General<'_> {
         let unstyled = frame.options.style.is_none()
             && (slot.applied_style.is_some() || created_at != frame.pixels_per_point);
         let rewritten = slot.spec != Some(spec) || !placed || unstyled;
+        // Whether this frame wrote the document: the host's edits run
+        // after the last write.
+        let mut wrote = rewritten;
         if rewritten {
             let view = renderer.chart(id)?.view_state();
             let mut base = if unstyled {
@@ -896,7 +1005,7 @@ impl PlotKind for General<'_> {
                 shell::out_margins(&shell::default_config(frame.pixels_per_point))
             });
             let shrunk = shell::place(&mut base, frame.panel, Some(start));
-            let (mut config, mut series) = self.document(base, frame, slot.host_ray);
+            let (mut config, mut series) = self.document(renderer, base, frame, slot.host_ray);
             // The document's series carry the plot's region selection.
             crate::input::region_highlights(slot.target, &slot.regions, &mut series);
             if !shrunk && natural.is_none() && config.layout_state.is_fitted() {
@@ -930,11 +1039,7 @@ impl PlotKind for General<'_> {
                 if live.contains(column) {
                     return true;
                 }
-                let removed = if generation.record {
-                    renderer.remove_record(column)
-                } else {
-                    renderer.remove_column(column)
-                };
+                let removed = generation.kind.remove(renderer, column);
                 if freed.is_ok() {
                     freed = removed.map(drop);
                 }
@@ -951,6 +1056,7 @@ impl PlotKind for General<'_> {
         if frame.options.style.is_none() && slot.applied_ink.as_ref() != Some(frame.ink) {
             shell::write_ink(renderer, Target::Chart(id), frame.ink)?;
             slot.applied_ink = Some(frame.ink.clone());
+            wrote = true;
         }
         // A 3D plot's camera: the builder's when it changed (the first
         // show, or the host moved it); the user's orbit otherwise.
@@ -965,6 +1071,7 @@ impl PlotKind for General<'_> {
             config.set_view_3d(Some(view.view(view.camera())));
             renderer.chart_mut(id)?.set_config(config)?;
             slot.camera = Some(view.camera());
+            wrote = true;
         }
         let mut restyled = false;
         if let Some(style) = &frame.options.style
@@ -1046,6 +1153,11 @@ impl PlotKind for General<'_> {
             }
             renderer.chart_mut(id)?.set_config(config)?;
             slot.annotations = Some(marks);
+            wrote = true;
+        }
+        wrote |= restyled;
+        if wrote {
+            self.apply_edits(renderer, slot, id)?;
         }
         Ok(())
     }
@@ -1196,7 +1308,12 @@ impl PlotKind for General<'_> {
         Ok(())
     }
 
-    fn readout(&self, hovered: &crate::DataIndex) -> Option<String> {
+    fn readout(
+        &self,
+        _renderer: &Renderer,
+        _target: Target,
+        hovered: &crate::DataIndex,
+    ) -> Option<String> {
         // Series ids are `item{index}`, with a suffix for an item's other
         // series (`item0.lower`).
         let index: usize = hovered
@@ -1227,7 +1344,7 @@ impl PlotKind for General<'_> {
                 let revision = item.revision();
                 item.for_each_upload(|role, upload| {
                     (index, role.to_string(), revision, upload.len()).hash(hasher);
-                    matches!(upload, Upload::Record(_)).hash(hasher);
+                    upload.stored().hash(hasher);
                 });
             }
         }))
@@ -1256,6 +1373,105 @@ pub fn export_png(
     if let Some(png) = crate::pie::export_png(ctx, plot, scale) {
         return png;
     }
+    export_chart(
+        ctx,
+        plot,
+        scale,
+        |_| {},
+        |renderer, source, options| renderer.export_png_blocking(source, options),
+    )
+}
+
+/// The plot or pie `plot` as an SVG document at `scale`, as it was last
+/// shown, on the same background as [`export_png`]. `options` edits the
+/// renderer's export options after the widget has set the scale and the
+/// background: a size on paper (`paper`, with
+/// [`PaperSize`](renderer::PaperSize)), the data written as vector marks
+/// (`vector_data`), text as text (`text`). Pass `|_| {}` to keep them.
+/// A [`MonotonicPlot`](crate::MonotonicPlot) exports through
+/// [`MonotonicPlot::export_svg`](crate::MonotonicPlot::export_svg).
+///
+/// ```no_run
+/// # fn save(ctx: &egui::Context, id: egui::Id) -> Result<(), egui_figure::Error> {
+/// use egui_figure::renderer::PaperSize;
+///
+/// // 85 mm wide, as a journal column; the height follows the plot.
+/// let svg = egui_figure::export_svg(ctx, id, egui_figure::ExportScale::X1, |options| {
+///     options.paper = Some(PaperSize::width_millimetres(85.0));
+/// })?;
+/// # let _ = svg; Ok(()) }
+/// ```
+pub fn export_svg(
+    ctx: &egui::Context,
+    plot: egui::Id,
+    scale: ExportScale,
+    options: impl FnOnce(&mut renderer::ExportOptions),
+) -> Result<String, Error> {
+    export_vector(
+        ctx,
+        plot,
+        scale,
+        options,
+        |chart, size, options| chart.export_svg_blocking(size, options),
+        |renderer, source, options| renderer.export_svg_blocking(source, options),
+    )
+}
+
+/// The plot or pie `plot` as a one-page PDF at `scale`, laid out as
+/// [`export_svg`] lays it out, with the same `options`.
+pub fn export_pdf(
+    ctx: &egui::Context,
+    plot: egui::Id,
+    scale: ExportScale,
+    options: impl FnOnce(&mut renderer::ExportOptions),
+) -> Result<Vec<u8>, Error> {
+    export_vector(
+        ctx,
+        plot,
+        scale,
+        options,
+        |chart, size, options| chart.export_pdf_blocking(size, options),
+        |renderer, source, options| renderer.export_pdf_blocking(source, options),
+    )
+}
+
+/// A pie through `pie`, else a plot through `chart`.
+fn export_vector<T>(
+    ctx: &egui::Context,
+    plot: egui::Id,
+    scale: ExportScale,
+    options: impl FnOnce(&mut renderer::ExportOptions),
+    pie: impl FnOnce(
+        &mut renderer::RadialChartMut<'_>,
+        (u32, u32),
+        renderer::ExportOptions,
+    ) -> renderer::Result<T>,
+    chart: impl FnOnce(&mut Renderer, ExportSource<'_>, renderer::ExportOptions) -> renderer::Result<T>,
+) -> Result<T, Error> {
+    // The options edit goes to whichever widget `plot` names: held until
+    // the pie lookup says which.
+    let mut options = Some(options);
+    let edit = |target: &mut renderer::ExportOptions| {
+        if let Some(edit) = options.take() {
+            edit(target);
+        }
+    };
+    let mut edit = edit;
+    if let Some(written) = crate::pie::export(ctx, plot, scale, &mut edit, pie) {
+        return written;
+    }
+    export_chart(ctx, plot, scale, edit, chart)
+}
+
+/// The registered chart of plot `plot` through `write`, with the export
+/// options `edit` set.
+fn export_chart<T>(
+    ctx: &egui::Context,
+    plot: egui::Id,
+    scale: ExportScale,
+    edit: impl FnOnce(&mut renderer::ExportOptions),
+    write: impl FnOnce(&mut Renderer, ExportSource<'_>, renderer::ExportOptions) -> renderer::Result<T>,
+) -> Result<T, Error> {
     let figgy = FiggyContext::get(ctx).ok_or(Error::NotInstalled)?;
     figgy.with_state(|state| {
         let slot = state.widgets.get(&plot).ok_or(Error::UnknownWidget)?;
@@ -1263,11 +1479,14 @@ pub fn export_png(
             // A live plot exports with its sources (M1, A7).
             return Err(Error::ExportNeedsSources);
         };
-        let options =
+        let mut options =
             shell::export_options(scale.renderer_scale(slot.pixels_per_point), slot.backdrop);
-        Ok(state
-            .renderer
-            .export_png_blocking(ExportSource::Registered(id), options)?)
+        edit(&mut options);
+        Ok(write(
+            &mut state.renderer,
+            ExportSource::Registered(id),
+            options,
+        )?)
     })?
 }
 

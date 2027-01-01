@@ -101,6 +101,8 @@ pub(in crate::renderer) struct PickSeriesResource {
     pub(in crate::renderer) ternary_c: Option<ColumnId>,
     /// Whether the ternary series fills the regions its samples outline.
     pub(in crate::renderer) ternary_region: bool,
+    /// The row set whose rows the markers draw, in its order (#1040).
+    pub(in crate::renderer) draw_order: Option<ColumnId>,
     /// A molecule's bond slot (#560): `x_column` and `y_column` are the
     /// bond endpoint columns, placed by the bond kernel; or a cartoon's
     /// trace slot (#562), placed by its trace mode.
@@ -141,6 +143,7 @@ impl PartialEq for PickSeriesResource {
             category_jitter,
             ternary_c,
             ternary_region,
+            draw_order,
             molecule_bonds,
         } = self;
         let Self {
@@ -160,6 +163,7 @@ impl PartialEq for PickSeriesResource {
             category_jitter: other_category_jitter,
             ternary_c: other_ternary_c,
             ternary_region: other_ternary_region,
+            draw_order: other_draw_order,
             molecule_bonds: other_molecule_bonds,
         } = other;
         let jitter_bits = |jitter: &Option<crate::gpu_pick::GpuPickCategoryJitter>| {
@@ -202,6 +206,7 @@ impl PartialEq for PickSeriesResource {
             && jitter_bits(category_jitter) == jitter_bits(other_category_jitter)
             && ternary_c == other_ternary_c
             && ternary_region == other_ternary_region
+            && draw_order == other_draw_order
             && molecule_bonds == other_molecule_bonds
             && x_column == other_x_column
             && y_column == other_y_column
@@ -246,10 +251,12 @@ impl PickSeriesResource {
             category_jitter: _,
             ternary_c,
             ternary_region: _,
+            draw_order,
             molecule_bonds: _,
         } = self;
         x_column == id
             || ternary_c.as_deref() == Some(id)
+            || draw_order.as_deref() == Some(id)
             || y_column == id
             || scatter.as_ref().is_some_and(|scatter| {
                 scatter.style_index_column.as_deref() == Some(id)
@@ -534,6 +541,7 @@ impl OwnedGpuPickSeriesDescriptor {
             category_jitter,
             ternary_c,
             ternary_region,
+            draw_order,
             molecule_bonds: _,
         } = resource;
         crate::gpu_pick::GpuPickSeriesDescriptor {
@@ -589,6 +597,7 @@ impl OwnedGpuPickSeriesDescriptor {
             category_jitter: *category_jitter,
             ternary_c: ternary_c.clone(),
             ternary_region: *ternary_region,
+            draw_order: draw_order.clone(),
         }
     }
 }
@@ -672,6 +681,7 @@ pub(super) fn box_points_pick_descriptor(
             }),
             ternary_c: None,
             ternary_region: false,
+            draw_order: None,
             molecule_bonds: false,
         },
     }

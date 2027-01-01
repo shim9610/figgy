@@ -49,6 +49,20 @@ mod decoration_render;
 /// (#160).
 #[doc(hidden)]
 pub mod demo;
+/// DX12 shader packs (#975): recording the HLSL of the stages an app
+/// creates, for `figgy-dxil build`.
+#[cfg(all(feature = "dxil-pack", not(target_arch = "wasm32")))]
+mod dxil_pack;
+#[cfg(all(feature = "dxil-pack", not(target_arch = "wasm32")))]
+pub use dxil_pack::dxil_sources;
+/// What a loaded DX12 shader pack answered (#975), for figgy's own tests.
+#[cfg(all(
+    feature = "dxil-pack",
+    feature = "test-internals",
+    not(target_arch = "wasm32")
+))]
+#[doc(hidden)]
+pub use dxil_pack::runtime::{stats as dxil_pack_stats, table_sizes as dxil_pack_table_sizes};
 mod error;
 mod gpu_compile;
 
@@ -465,6 +479,9 @@ pub use model::radar::{MIN_RADAR_CATEGORIES, RadarChart};
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "../tests/support/gpu.rs"]
 mod test_gpu;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod test_driver_quirks;
 
 pub use model::decoration::{DecorationId, DecorationLayout, DecorationOffset};
 #[doc(hidden)]

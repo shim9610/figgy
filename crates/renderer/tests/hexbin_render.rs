@@ -981,4 +981,13 @@ fn highlighted_rows_outline_as_picked_hexagons() {
         &[COLS as u32 + 2, 0, 3 * COLS as u32 + 4],
         harness::RowRefs::Cells { x_cells: COLS },
     );
+    // Dimmed (#1040): the highlighted rows redraw as the body draws them.
+    harness::assert_dim_redraws_rows(
+        &mut r,
+        &chart(),
+        &series,
+        "hex",
+        &(0..4096).collect::<Vec<u32>>(),
+        &[COLS as u32 + 2, 0, 3 * COLS as u32 + 4],
+    );
 }

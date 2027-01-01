@@ -16,6 +16,54 @@ A crate that uses the model types without the renderer depends on
 local checkout, replace `version` with a `path` to `crates/renderer` or
 `crates/model`.
 
+The versions above are the latest on crates.io (figgy-renderer 0.19.8,
+figgy-model 0.13.4). This guide describes 0.20.0-beta.2 (figgy-model
+0.14.0-beta.2), which is not published yet: build against the repository
+(`git = "https://github.com/shim9610/figgy"` or a `path`) to use what is new
+in 0.20, such as the biology parts and the Cargo features below.
+
+### Cargo features
+
+Series kinds are Cargo features (#620), on by default. A build without one
+compiles none of its drawing, picking or shaders and refuses its series by
+name (`RuleKind::FeatureDisabled`); documents that name it still parse. With
+`default-features = false`, enable the kinds the host draws, or every chart
+of that kind is refused.
+
+| Feature | Default | What it compiles |
+|---|---|---|
+| `helpers` | on | `Default` on the document types, `renderer::default`, the theme helpers |
+| `bundled-fonts` (`font-sans`, `font-math`, `font-handwritten`) | on | The bundled faces, about 3 MB ([Fonts](#fonts)) |
+| `font-dashboard` | off | Figgy Dashboard Sans, the `dashboard` themes' face |
+| `vector-text` | on | PDF text written as selectable text (`VectorText::Text`) |
+| `serde` | off | Serialization of the model types |
+| `bar` | on | Histograms, category bars, box plots and violins, range bars and links |
+| `errorbar` | on | Error bars on xy series |
+| `field` | on | Heatmaps, contours, RGB and channel images, field surfaces |
+| `vector` | on | Quiver arrows and streamlines |
+| `radial` | on | The radial chart (pie, donut, sunburst) and radar series |
+| `three_d` | on | 3D charts: surfaces, 3D points and lines, lighting |
+| `molecule` | on | Molecule and cartoon series (needs `three_d`) |
+| `parallel` | on | Parallel coordinates |
+| `ternary` | on | Ternary charts |
+| `feynman` | on | Feynman diagrams |
+| `energy_levels` | on | Energy-level diagrams |
+| `monotonic` | on | Monotonic-x line charts ([MONOTONIC.md](https://github.com/shim9610/figgy/blob/master/crates/model/MONOTONIC.md)) |
+| `streaming` | on | Streamed sources and streaming charts (experimental; see below) |
+| `genomic` | on | Genomic coordinate axes ([BIO.md](BIO.md#genomic-coordinate-axes)) |
+| `hierarchy` | on | Trees, dendrograms, fish and Muller plots |
+| `tracks` | on | Tracks docked beside a plot or round a polar chart |
+| `tile_matrix` | on | Tile matrices (needs `bar`) |
+| `ribbon` | on | Ribbons, arcs, Sankey and chord diagrams (needs `bar`) |
+| `polygon` | on | Polygon series |
+| `network` | on | Edge series |
+| `sequence` | on | Letter glyphs from the sans face's outlines |
+| `annotation-image` | on | Picture annotations (PNG decoding) |
+| `region_select` | on | Lasso and box selection (`ChartMut::select_region`) |
+| `bio` | on | The one-call biology builders, `renderer::bio` ([BIO.md](BIO.md#one-call-per-chart-figgy_rendererbio)) |
+| `map` | off | The map chart ([MAP.md](https://github.com/shim9610/figgy/blob/master/crates/model/MAP.md)) |
+| `test-internals` | off | Test support for the renderer's own tests; no semver promise |
+
 The renderer re-exports model types. Enable its `serde` feature to serialize
 those types; consumers do not need to name `figgy-model` merely to enable serde.
 The crate has no GUI dependency, optional or not: the egui examples live in the
@@ -151,9 +199,11 @@ default features; its error code for this variant is `no_font`.
 | --- | --- | --- |
 | Cartesian chart of a `Renderer` | `Config`, ordered `SeriesConfig`, registered numeric columns | `prepare` or `prepare_registered` |
 | Radial chart of a `Renderer` (`register_radial_chart`, `RadialChartId`) | `RadialChart` the renderer stores, slice values in the model | `radial_chart(id)?.prepare` |
+| Monotonic chart of a `Renderer` (`register_monotonic_chart`, `MonotonicChartId`) | `MonotonicLine` series, samples lent through a `MonotonicSource` on every call ([MONOTONIC.md](https://github.com/shim9610/figgy/blob/master/crates/model/MONOTONIC.md)) | `prepare_monotonic` |
+| Map chart of a `Renderer` (`register_map_chart`, `MapChartId`, `map` feature) | A map document and vector tiles lent through a `MapSource` ([MAP.md](https://github.com/shim9610/figgy/blob/master/crates/model/MAP.md)) | `map_chart(id)?.prepare` |
 
-One `Renderer` draws both: a host needs one renderer per device and target
-format (#512). A radial chart is reached only through its `RadialChartId`;
+One `Renderer` draws them all: a host needs one renderer per device and target
+format (#512). A radial, monotonic or map chart is reached only through its own id;
 the Cartesian chart calls take a `ChartId` and cannot be given one.
 
 The radial chart is a DataLess chart: every value lives in the chart model
@@ -190,9 +240,24 @@ upload (category positions and one value column per series) borrowed from the
 document. Radar series reject streamed sources. See the
 [radar guide](https://github.com/shim9610/figgy/blob/master/crates/renderer/RADAR.md).
 
-Every uploaded value takes two `f32`s on the GPU. An `f32` source is stored as
-`(value, 0)`; an `f64` source, through `ColumnSource` or `HiLoColumnSource`
-alike, is stored as its `(hi, lo)` split (about 48 bits), which preserves sub-f32 deltas for large coordinates such as Unix timestamps.
+A source writes every value as a pair of `f32`s: an `f32` source as
+`(value, 0)`, an `f64` source, through `ColumnSource` or `HiLoColumnSource`
+alike, as its `(hi, lo)` split (about 48 bits), which preserves sub-f32 deltas
+for large coordinates such as Unix timestamps. The pool stores what the
+source's `lanes()` declares (#630): a `ColumnLanes::Single` source (`[f32]`,
+a `Float32Array`) keeps 4 bytes per value, a `ColumnLanes::Pair` source (the
+default, every `f64` source) 8 bytes; streamed and ranged uploads store pairs.
+
+Where a value goes on its way to the pool, and what stays:
+
+| Path | Source to pool | Transient | Kept |
+|---|---|---|---|
+| Rust, native | The source writes into the writer's 512-value block on the stack, which is copied into a mapped staging buffer; the GPU copies staging into the pool | The block, the staging buffer | The pool |
+| Rust in wasm | The same writer, but each block goes to `Queue::write_buffer` (`PairDst::Queued`) into an unmapped staging buffer, because wgpu's WebGPU backend copies a whole mapped range into the wasm heap and back | The block, the browser's copy for `write_buffer`, the staging buffer | The pool |
+| Web wrapper (`crates/web`) | JS typed arrays are read in place, value by value (#722), then as Rust in wasm | As above; the array is never copied whole into wasm memory | The pool |
+
+The CPU keeps scalar statistics only (minimum, maximum, smallest positive
+value), recorded by the writer as it writes.
 Upload with `Renderer::add_column`, `add_columns` or `upsert_column`, and with
 `add_hilo_column` or `upsert_hilo_column` for hi/lo sources. A source is
 borrowed for the call only.
@@ -204,6 +269,11 @@ values are integers up to `u32::MAX`), refusing a count that is not a
 non-zero multiple of three, and `remove_triangles` removes it; a `TriMesh`
 series names it in `triangles`. See the
 [triangle mesh guide](https://github.com/shim9610/figgy/blob/master/crates/renderer/TRIMESH.md).
+
+Streaming is an experimental feature. A streamed line is drawn segment by
+segment, so where its pieces overlap a dense line looks thicker and a
+translucent line darker than the same data uploaded as columns, which is
+drawn as one shape (#1028).
 
 Streamed columns (`StreamColumn`) declare `StreamReplay::Sequential` or
 `RandomAccess`. `Unavailable` is rejected: the renderer keeps a bounded working
@@ -321,7 +391,7 @@ field setters:
 | `set_x_range(...)` / `set_y_range(...)` | Set both axes in the pair, give the partner (`top_x`, `right_y`) the `scale` of the main axis (`bottom_x`, `left_y`), and choose each axis's major spacing, minor count, label format and precision from that scale, so a logarithmic `left_y` puts decades on both edges. The auto-fits and subplot setters do the same. A categorical partner keeps its scale, and on a 3D or ternary chart, where `right_y` is the z or c axis, the partner keeps its own scale and gets the ticks of it. A second value axis with its own scale is an overlay layer (`Config::overlays`); a view state applies each axis's scale as it carries it. The spacing is `tick::axis_major_spacing`: 0.2, 0.5 or 1 × 10^k of the span on a linear axis (5 to 10 major intervals), and on a logarithmic axis 1 decade per major tick up to 6 decades, 2 up to 12, then `ceil(decades / 6)`. On a linear axis an existing timestamp format is kept and any other format, including a polar `Degrees` or `Radians` format, becomes `Decimal`. On a polar chart `set_x_range` only chooses the angle ticks, spokes and labels drawn. Every range helper keeps `log_ticks`: an `Adaptive` logarithmic axis plans its majors from the new range and does not draw the written decade step. |
 | `auto_fit_x*` / `auto_fit_y*` / `auto_fit_colorbar*` | Derive a range from data or supplied extents with padding, then apply the associated tick and label adjustments. These leave a categorical axis (`categories` set) unchanged; `set_x_range` / `set_y_range` set its `category_window` ([#205](https://github.com/shim9610/figgy/issues/205)), the categories it shows, and the full range clears it. |
 | `Renderer::fit_config(&config, &series, padding)` / `fit_y_axes_config(...)` | Return a copy of the candidate `config`, the input and every chart untouched, with the ranges `fit_ranges` would give each layer, by the same code and at the padding given ([#312](https://github.com/shim9610/figgy/issues/312)). The Y variant returns every X axis (`bottom_x`, `top_x`, overlay `x_axis`, in subplots too) as given. A layer naming a series not in `series` is `LayerSeriesUnknown`; a bad padding `FitPadding`; streamed sources and monotonic series are refused as in `fit_ranges`. |
-| `Renderer::fit_config_scoped(&config, &series, padding, &scope)` | `fit_config` for one layer's chosen axes ([#334](https://github.com/shim9610/figgy/issues/334)): only the `FitScope::axes` (`FitAxes { x, y, z }`, `z` a 3D chart's `right_y`, parallel axes as `y`) of `FitScope::layer` move, with their link groups; every other axis comes back as given. `LinkedFitData::Group` reads every series drawn against a linked axis' group; `Target` only the target panel's (the group still shares the range). An axis in `keep` (`FitAxisRef { layer, axis }`), or linked to one, holds its range. Column statistics only, apart from the stacks of stacked category bars (see Categorical bars below): error bar ends, heatmap cell half-widths and arrow tips are not included. The refusals are `fit_config`'s, plus `InvalidConfig { field: "fit_scope", kind: FitScopeLayer }` for a scope or kept layer the candidate does not have. |
+| `Renderer::fit_config_scoped(&config, &series, padding, &scope)` | `fit_config` for one layer's chosen axes ([#334](https://github.com/shim9610/figgy/issues/334)): only the `FitScope::axes` (`FitAxes { x, y, z }`, `z` a 3D chart's `right_y`, parallel axes as `y`) of `FitScope::layer` move, with their link groups; every other axis comes back as given. `LinkedFitData::Group` reads every series drawn against a linked axis' group; `Target` only the target panel's (the group still shares the range). An axis in `keep` (`FitAxisRef { layer, axis }`), or linked to one, holds its range. Column statistics only, apart from the stacks of stacked category bars (see Categorical bars below) and error-bar ends, which are measured as in `fit_ranges` ([#1039](https://github.com/shim9610/figgy/issues/1039)); heatmap cell half-widths and arrow tips are not included. The refusals are `fit_config`'s, plus `InvalidConfig { field: "fit_scope", kind: FitScopeLayer }` for a scope or kept layer the candidate does not have. |
 | `Renderer::fit_point_size_domain(&mut series)` / `fit_vector_scale(&config, &mut series, target)` | Write one series' `PointSizeMap` domain (`fit_domain`) or `VectorStyle` scale (`fit_scale`, `fit_scale_3d` for a point field `config` draws in 3D) from its columns' cached statistics, nothing read back ([#312](https://github.com/shim9610/figgy/issues/312)). An empty, non-finite or degenerate extent, a missing map, a non-vector series, a bad target and a streamed column are errors that leave the series unchanged. |
 | `with_title(...)` | Replace the title text and grow its band when the measured text is taller than the current band. The band never shrinks. `$…$` spans are TeX ([math in labels](USAGE.md#math-in-labels)). |
 | `with_x_title(...)` / `with_y_title(...)` | Replace the bottom/left axis title text, `$…$` spans as TeX; these helpers do not fit margins. |
@@ -514,6 +584,44 @@ assert_eq!(cfg.bottom_x.data_range(), (-0.5, 1.5));
 assert_eq!(cfg.bottom_x.validate_categories(), Ok(()));
 ```
 
+## Column kinds and row sets
+
+Per-point data enters only through `ColumnSource` (rule 5). Besides plain
+columns (`add_column`, `upsert_column`) and records (`upsert_record`), the
+pool holds these column kinds, each registered by its own call, resident
+only (a streamed id is refused), and refused by a build without its feature:
+
+| Call | Source | Drawn by |
+|---|---|---|
+| `upsert_ragged(id, &RaggedSource { values, offsets })` | Groups of values with offsets | Box plot outliers and violins, polygon series (`polygon`) |
+| `upsert_triangles(id, ..)` | Triangle vertex indices | Triangle meshes |
+| `upsert_tree(id, &TreeSource { parent })` | One row per node in pre-order, its parent's row or `TREE_ROOT` | Tree series (`hierarchy`) |
+| `upsert_fish(id, &FishSource { rows, times })` | One row per clone: its parent and its fraction at each time | Fish series (`hierarchy`) |
+| `upsert_flow(id, &FlowSource { from, to, weight })` | One link per row | Sankey and chord ribbons (`ribbon`) |
+| `upsert_row_set(id, &RowSetSource { rows })` / `remove_row_set(id)` | Row indices of a series, any order | `SeriesConfig::highlight_rows`, `SeriesConfig::draw_order` |
+
+Each call reads its sources once, in row order, and keeps on the CPU only
+what its rustdoc names (a tree's and a flow's layout record live in the
+pool too). [BIO.md](BIO.md) shows each kind in use.
+
+Rows leave and enter charts without a copy kept by the renderer:
+
+- `ChartRef::selected_rows(series)` (and `MonotonicChartRef::selected_rows`)
+  yields the rows a series has selected, borrowed from `picked_data`.
+- `ChartMut::select_region(RegionSelectRequest::new(series, region,
+  display_panel_px, display_scale))` (feature `region_select`) tests every
+  row of one series against a `SelectionRegion::Lasso` or `Box` in canvas
+  pixels on the GPU and resolves (`resolve`, `resolve_blocking`,
+  `try_resolve`) to a `RowSelection` the host owns: one bit per row, with
+  `len`, `contains`, `rows`, `step`, `from_rows` and `combine`
+  (`SelectionMode::Replace`, `Add`, `Subtract`, `Intersect`). A
+  `RowSelection` is a `ColumnSource` and uploads as a row set. The cost
+  grows with rows times vertices and is not capped (rule 10).
+- The `bio` builders (`renderer::bio`) write a `Config` and its series from
+  registered column ids; they read only the columns' cached statistics and
+  return `(Chart, Vec<SeriesConfig>)` for the calls above
+  ([BIO.md](BIO.md#one-call-per-chart-figgy_rendererbio)).
+
 ## Native edit, pick and export workflow
 
 1. Create one `RendererDevice` from the host's matching wgpu device/queue handles
@@ -538,6 +646,11 @@ assert_eq!(cfg.bottom_x.validate_categories(), Ok(()));
    the physical display panel, the display scale and `max_distance_px`. Do not
    mix these coordinate conventions.
 4. Store the target in the model and edit its values/styles or decoration layout.
+   A registered chart's decorations are dragged on its stored document: copy
+   `renderer.chart(id)?.config()`, hit-test it with
+   `HitMap::for_active_layer(&config)`, apply the element's `drag_by` or
+   `resize_by` to the copy, and store it with `ChartMut::set_config`
+   (`examples/winit_simple.rs` drags the same way on a `Chart` it owns).
    For Cartesian charts, refresh the view's changed axes/decorations and rebuild
    affected caller-owned styles as described below, then prepare, draw and submit.
    A radial chart updates its derived resources in `prepare`.
@@ -791,6 +904,34 @@ Construction and full Cartesian prewarming are separate operations:
 | `headless(HeadlessOptions)` / `headless_blocking` | A renderer with its own device and no window (`helpers` feature). |
 | `prewarm_all(PrewarmOptions)` / `prewarm_all_blocking` | Compile and retain the resident Cartesian graphics/style pipelines, contour-label compute, path-length scans, fit reduction and GPU picking machinery for the current renderer/target generation. |
 
+### Sample counts
+
+Each constructor fixes the sample count of the pass the host draws into
+(`Renderer::target_sample_count`). The charts are antialiased on every
+constructor ([#986](https://github.com/shim9610/figgy/issues/986)):
+
+| Constructor | Host's pass | Charts drawn at |
+| --- | --- | --- |
+| `Renderer::try_new`, `try_new_async`, `headless`, `headless_blocking` | 1 sample | The device's preferred count for the format: 4 where the format can multisample and resolve at 4, else 2, else 1. Above 1, every chart a prepare returns is drawn offscreen at that count, resolved, and `paint_prepared_to` blits it into the host's pass at its place, cut by the target and the clip. At 1 the charts are drawn directly. |
+| Native `for_window` / `for_window_blocking`, browser `for_window` | The preferred count, chosen the same way, for the surface's format; the window keeps a multisampled target at it | The same count, directly into the window's pass. |
+
+A host that draws into its own surfaces makes them at
+`target_sample_count()` (1 for the `try_new` family). On an Apple GPU the
+data of a flat panel is drawn in four 1-sample passes instead of at 4x
+([#978](https://github.com/shim9610/figgy/issues/978)), on both rows.
+Exports choose their own count the same way and do not depend on the
+constructor. Radial and map frames are drawn into the host's pass at its
+count. A renderer whose streaming runtime is configured draws its charts at
+the host's count, as before, because the runtime draws into the host's
+targets (rule 8).
+
+Drawing offscreen costs, per chart of a 1-sample host, a multisampled twin
+of each panel's cached composite and the chart-sized resolved texture a
+held `PreparedFrame` keeps; the multisampled draw target is shared by every
+chart of the same size. A host that prepares every frame redraws that
+offscreen texture each time; one that paints a `PreparedFrame` again does
+not.
+
 Normal preparation creates missing pipelines lazily. To move that work before
 first use, await `prewarm_all`, or compile and install the required detached
 preparation groups described below. Repeating prewarm reuses installed caches
@@ -945,13 +1086,38 @@ if let (Some(k), Some(bytes)) = (key, gpu.pipeline_cache_data()) {
   eframe's device and loads and saves the cache.
 - **Platforms:** wgpu implements pipeline caches on Vulkan only. DX12, Metal
   and the browser keep their drivers' and browser's own caches, and the calls
-  above have no effect there. How much a driver stores varies: Mesa's
+  above have no effect there. On DX12 a run therefore compiles every pipeline
+  it creates again, through DXC or, when wgpu finds no DXC, the much slower
+  FXC: see [Windows (DX12) shader compiler](USAGE.md#windows-dx12-shader-compiler). How much a driver stores varies: Mesa's
   lavapipe stores only a header in its Vulkan pipeline cache (it relies on
   Mesa's own disk cache), so lavapipe gains nothing from it.
 - **Not cached:** streaming pipelines (rule 8), the exact pick pipelines that
   only streamed screens use, the standalone column pool's expansion kernel
   (`GpuAllocCtx` carries no cache), and the standalone public constructor that
   takes a bare `wgpu::Device` (`GpuErrorbarExtentEngine::new_observed_async`).
+
+## DX12 shader packs (native, `dxil-pack`)
+
+On DX12 every run compiles every pipeline it creates (see above). An app
+developer can compile the shaders their app uses once and ship them (#975,
+[DXIL_PACK.md](DXIL_PACK.md)). Off by default; figgy ships no compiled
+shaders.
+
+| Call | Effect |
+| --- | --- |
+| `dxil_sources(\|\| { ... })` | Record the stages figgy creates on the calling thread inside the closure, as HLSL written exactly as wgpu-hal writes it. Returns the source file's bytes. Run it in a development program or test, on DX12 for a complete pack. |
+| `figgy-dxil build app.dxilsrc -o app.dxilpack [--dxc <path>]` | The `figgy-dxil` command: DXC compiles every recorded stage; the pack holds the signed DXIL. |
+| `RendererDevice::with_dxil_pack(pack)` | Create every stage the pack holds from its DXIL. `pack: &'static [u8]` is read in place. No effect (one `log::warn!`) off DX12, without `Features::PASSTHROUGH_SHADERS` or for a pack of another release. |
+
+- **Effect on pictures and picks:** none. A stage the pack does not hold, a
+  damaged entry and a stage D3D12 refuses compile from WGSL.
+  `tests/dxil_pack.rs` compares exports at 1x and 2x and picks byte for byte.
+- **Host devices:** `Features::PASSTHROUGH_SHADERS` is experimental in wgpu
+  30. figgy's own device requests ask for it on DX12 with the feature on; a
+  host device adds it and `ExperimentalFeatures::enabled()` to its own
+  descriptor.
+- **Releases:** a pack is used only by the figgy and wgpu-hal releases it
+  was recorded with; record and build again after an upgrade.
 
 ## Ownership and frame validity
 
@@ -1211,7 +1377,7 @@ a scheduled compile instead of starting their own, and otherwise compile, throug
 `createComputePipelineAsync`, what a pick at that position needs and has not created
 yet, then create it from the browser's cache. The web `pickPoint` and `pickData` call
 them before they submit, so a first pick compiles nothing on the page's thread. Fit needs nothing of this: in a
-browser `fit_ranges` reads column statistics only, and the GPU auto-fit awaits its compute
+browser `fit_ranges` reads column statistics only (error-bar ends and stacks take their statistics bound), and the GPU auto-fit awaits its compute
 pipelines through `createComputePipelineAsync` already. Natively every frame is complete,
 the counts are zero and both waits resolve at once.
 

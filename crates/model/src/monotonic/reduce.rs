@@ -19,9 +19,6 @@ use super::source::StridedChannel;
 /// The most points a cell holds.
 pub const CELL_POINTS: usize = 4;
 
-/// Lanes of the chunked loops.
-const LANES: usize = 8;
-
 /// The drawn form of one column of one channel: up to 4 points in x order,
 /// each with the logical sample index it came from (so a pick maps back to
 /// the host's data) and its value in data units.
@@ -426,20 +423,33 @@ pub(crate) fn finish<T: MonotonicElement>(
 }
 
 /// Samples per block of the one-pass scan: each block's extremes come from
-/// [`LANES`] independent accumulators, and only the block holding the
-/// result is scanned again for its position.
-const BLOCK: usize = 8 * LANES;
+/// independent lane accumulators, and only the block holding the result is
+/// scanned again for its position. A loop width, not a limit (rule 10).
+///
+/// 1024 samples, with about 64 bytes of lanes per accumulator
+/// ([`scan_contiguous`]), keep the scan near the memory's read rate (#960).
+/// The earlier 64 samples of 8 lanes spent most of each block on the call,
+/// the lane reduction and the chain from one chunk to the next: on an
+/// i7-13700KF i16 read 5.6 GB/s, and without wasm SIMD f32 fell to a quarter
+/// of native speed in the browser.
+const BLOCK: usize = 1024;
 
-/// The min, max and gap mark of one non-empty block, in lanes. Kept out of
-/// line: inlined into the block loop it measured about half as fast.
+/// The min, max and gap mark of one non-empty block, in `L` lanes. Kept out
+/// of line: inlined into the block loop it measured about half as fast.
+///
+/// In wasm the scan alone is compiled with SIMD (`simd128`, in every
+/// browser with WebGPU); the rest of the module is not, so nothing else in
+/// a browser build changes. Without it the browser scanned one sample at a
+/// time, and f32 at a quarter of native speed (#960).
 #[inline(never)]
-fn block_extremes<T: MonotonicElement>(block: &[T], seed: T) -> (T, T, T) {
-    let mut lo = [seed; LANES];
-    let mut hi = [seed; LANES];
-    let mut mark = [seed.gap_mark(); LANES];
-    let (chunks, rest) = block.as_chunks::<LANES>();
+#[cfg_attr(target_arch = "wasm32", target_feature(enable = "simd128"))]
+fn block_extremes<T: MonotonicElement, const L: usize>(block: &[T], seed: T) -> (T, T, T) {
+    let mut lo = [seed; L];
+    let mut hi = [seed; L];
+    let mut mark = [seed.gap_mark(); L];
+    let (chunks, rest) = block.as_chunks::<L>();
     for chunk in chunks {
-        for l in 0..LANES {
+        for l in 0..L {
             let v = chunk[l];
             lo[l] = if v.less(lo[l]) { v } else { lo[l] };
             hi[l] = if hi[l].less(v) { v } else { hi[l] };
@@ -452,7 +462,7 @@ fn block_extremes<T: MonotonicElement>(block: &[T], seed: T) -> (T, T, T) {
         mark[0] = mark[0].mark_or(v.gap_mark());
     }
     let (mut min, mut max, mut gap) = (lo[0], hi[0], mark[0]);
-    for l in 1..LANES {
+    for l in 1..L {
         min = if lo[l].less(min) { lo[l] } else { min };
         max = if max.less(hi[l]) { hi[l] } else { max };
         gap = gap.mark_or(mark[l]);
@@ -461,17 +471,34 @@ fn block_extremes<T: MonotonicElement>(block: &[T], seed: T) -> (T, T, T) {
 }
 
 /// One pass over a contiguous run: the offsets of its first lowest and its
-/// last highest value, `None` when it is empty or holds a gap.
+/// last highest value, `None` when it is empty or holds a gap. The lanes
+/// fill about 64 bytes per accumulator for the element's size.
 #[inline]
 pub(crate) fn scan_contiguous<T: MonotonicElement>(s: &[T]) -> Option<(usize, usize)> {
-    let mut blocks = s.chunks(BLOCK).enumerate();
+    match std::mem::size_of::<T>() {
+        1 => scan_blocks::<T, BLOCK, 64>(s),
+        2 => scan_blocks::<T, BLOCK, 32>(s),
+        4 => scan_blocks::<T, BLOCK, 16>(s),
+        // f64 reads at about the memory rate with the old blocks already;
+        // the longer block rescan only cost it at mid views.
+        _ => scan_blocks::<T, 64, 8>(s),
+    }
+}
+
+/// [`scan_contiguous`] with blocks of `B` samples and `L` lanes. The result
+/// does not depend on either: the first lowest and last highest of `s`.
+#[inline]
+pub(crate) fn scan_blocks<T: MonotonicElement, const B: usize, const L: usize>(
+    s: &[T],
+) -> Option<(usize, usize)> {
+    let mut blocks = s.chunks(B).enumerate();
     let (_, first) = blocks.next()?;
     let &seed = first.first()?;
-    let (mut lo, mut hi, mut mark) = block_extremes(first, seed);
+    let (mut lo, mut hi, mut mark) = block_extremes::<T, L>(first, seed);
     let (mut lo_block, mut hi_block) = (0, 0);
     for (b, block) in blocks {
         let Some(&seed) = block.first() else { break };
-        let (block_lo, block_hi, block_mark) = block_extremes(block, seed);
+        let (block_lo, block_hi, block_mark) = block_extremes::<T, L>(block, seed);
         if block_lo.less(lo) {
             lo = block_lo;
             lo_block = b;
@@ -485,9 +512,9 @@ pub(crate) fn scan_contiguous<T: MonotonicElement>(s: &[T]) -> Option<(usize, us
     if mark.is_gap() {
         return None;
     }
-    let block = |b: usize| s.get(b * BLOCK..((b + 1) * BLOCK).min(s.len()));
-    let lo_at = block(lo_block)?.iter().position(|v| v.same(lo))? + lo_block * BLOCK;
-    let hi_at = block(hi_block)?.iter().rposition(|v| v.same(hi))? + hi_block * BLOCK;
+    let block = |b: usize| s.get(b * B..((b + 1) * B).min(s.len()));
+    let lo_at = block(lo_block)?.iter().position(|v| v.same(lo))? + lo_block * B;
+    let hi_at = block(hi_block)?.iter().rposition(|v| v.same(hi))? + hi_block * B;
     Some((lo_at, hi_at))
 }
 

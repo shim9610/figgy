@@ -950,7 +950,8 @@ impl FiggyPage {
     /// browser cannot wait for a readback here, so a stacked category-bar
     /// group keeps the bound of its columns' statistics (the sum of each
     /// series' extremes); `autoFitAll` fits it to the actual stacks
-    /// (#466).
+    /// (#466). Error bars take their statistics bound the same way (the
+    /// values' span widened by the largest error on each side, #1039).
     /// `autoFitAll(padding)` instead measures the active layer's drawn
     /// extents (error bar ends included) on the GPU.
     /// JS: `chart.fitRanges()`
@@ -1023,8 +1024,9 @@ impl FiggyPage {
     /// parent chart or one subplot, its overlays included; the group still
     /// shares the range). `keep` (default none) names axes that hold their
     /// range, and every axis linked to one holds too. Statistics only:
-    /// error bar ends, heatmap cell half-widths and arrow tips are not
-    /// included (`autoFitAll` measures drawn extents). The installed
+    /// error bars take their statistics bound, as in `fitRanges` (#1039);
+    /// heatmap cell half-widths and arrow tips are not included
+    /// (`autoFitAll` measures drawn extents). The installed
     /// chart is untouched.
     ///
     /// Refused (an exception, nothing changes): the refusals of
@@ -2289,7 +2291,10 @@ impl FiggyPage {
         self.chart(chart)?.has_selection()
     }
 
-    /// Install the renderer's bounded streaming resources once. `limits`
+    /// Install the renderer's bounded streaming resources once. Streaming is
+    /// experimental: a streamed line keeps its pieces' own blending (#1028),
+    /// so dense lines look thicker and translucent lines darker where they
+    /// overlap than the same data uploaded as columns. `limits`
     /// is `{ maxActiveCharts, maxInFlightChunks, maxColumnsPerChunk,
     /// maxChunkInputBytes, maxInFlightGpuBytes }` (#499), every field
     /// required. Byte limits are JavaScript safe integers; no source

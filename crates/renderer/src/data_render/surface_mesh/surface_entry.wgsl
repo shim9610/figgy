@@ -97,7 +97,7 @@ fn fs_main(in: SurfaceOut) -> @location(0) vec4<f32> {
     if (!box_visible(in.t)) {
         discard;
     }
-    return depth_cue(surface_color(in, 0.0), in.pos.z);
+    return faded(depth_cue(surface_color(in, 0.0), in.pos.z));
 }
 
 /// The ID pick: what the input names for the pixel's fragment (the series,

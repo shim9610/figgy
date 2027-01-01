@@ -48,7 +48,11 @@ struct Transform {
     scale_prob: vec4<f32>,
     // Where a marker's centre must lie (#895, `marker_kept`).
     marker_window: vec4<f32>,
-};  // 320 B (vec4 array at offset 64, stride 16; polar vec4s at 112 and 128; ternary vec4s at 144 and 160; breaks at 176, stride 16; break_info at 272; scale_prob at 288; marker_window at 304)
+    // The dimmed selection look (#1040): (fade, 0, 0, 0). A body fragment
+    // entry returns `faded(colour)`; zero on every transform but a dimmed
+    // series' own, so the multiply by one is exact.
+    fade: vec4<f32>,
+};  // 336 B (vec4 array at offset 64, stride 16; polar vec4s at 112 and 128; ternary vec4s at 144 and 160; breaks at 176, stride 16; break_info at 272; scale_prob at 288; marker_window at 304; fade at 320)
 
 // A function that hands the whole `transform` to more than one call reads it
 // once into a local, `let tf = transform;`, and passes that: a compiler
@@ -58,4 +62,11 @@ struct Transform {
 
 fn styled_point_index(local_index: u32) -> u32 {
     return bitcast<u32>(transform.style_params[2].z) + local_index;
+}
+
+/// A body fragment's premultiplied `colour` at its series' opacity (#1040,
+/// SHADER_COMMON.md §5.42): times `1 - fade`, exactly `colour` when the
+/// series is not dimmed. Highlight, picked and pick entries do not call it.
+fn faded(colour: vec4<f32>) -> vec4<f32> {
+    return colour * (1.0 - transform.fade.x);
 }

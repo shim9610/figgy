@@ -1,6 +1,6 @@
 [package]
 name = "figgy-renderer"
-version = "0.20.0-beta.1"
+version = "0.20.0-beta.2"
 edition = "2024"
 rust-version = "1.99"
 description = "Native Rust chart renderer combining wgpu data rendering with CPU-rasterized axes and text."
@@ -25,7 +25,7 @@ default-target = "x86_64-unknown-linux-gnu"
 targets = ["wasm32-unknown-unknown"]
 
 [dependencies]
-model = { package = "figgy-model", path = "../model", version = "=0.14.0-beta.1", default-features = false }
+model = { package = "figgy-model", path = "../model", version = "=0.14.0-beta.2", default-features = false }
 
 bytemuck = { version = "1.19", features = ["derive"] }
 # Atomic ownership handoff for GPU resources awaiting submission/completion.
@@ -45,8 +45,9 @@ swash = "0.2"
 tiny-skia = "0.12"
 # The OpenType MATH table (constants, italic corrections, accent attachments,
 # glyph variants and assemblies) and the GSUB `ssty` script alternates of the
-# math layout (#45). swash pins read-fonts 0.41, which has no MATH table;
-# this is the release that does. Unify with its version when it moves.
+# math layout (#45). swash 0.2.10 pinned read-fonts 0.41, which has no MATH
+# table; 0.2.11 reaches read-fonts 0.46 through skrifa 0.49. Unify with
+# swash's version when it reaches this one.
 read-fonts = { version = "0.47", default-features = false, features = ["std"] }
 # Lock-free reads of the registered-font snapshot; registration publishes a
 # successor under its own mutex (#160).
@@ -57,6 +58,14 @@ subsetter = { version = "0.2.6", optional = true, default-features = false }
 # The `bio` builders' options as JSON (#946), behind `serde`; already in
 # the graph through the model's `serde`.
 serde = { version = "1", features = ["derive"], optional = true }
+# DX12 shader packs (#975), behind `dxil-pack`: naga's HLSL writer, and
+# wgpu-hal pinned to the release whose register assignment `dxil_pack`
+# copies. Both are already in the graph through wgpu; the exact versions
+# keep a build with the feature on that release.
+naga = { version = "=30.0.2", default-features = false, features = ["wgsl-in", "hlsl-out"], optional = true }
+wgpu-hal = { version = "=30.0.2", default-features = false, optional = true }
+# Says why a loaded pack is not used (#975); in the graph through wgpu.
+log = { version = "0.4", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3"
@@ -65,6 +74,9 @@ wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["Window"] }
 
 [dev-dependencies]
+# The DX12 shader pack equality test reads wgpu-hal's debug log (#975);
+# already in the graph through wgpu.
+log = { version = "0.4", features = ["std"] }
 # The crate's own tests enable `test-internals`, so the CPU picker in
 # `tests/support/cpu_twin.rs` and the renderer's machinery compile for
 # `cargo test` only.
@@ -74,13 +86,21 @@ web-sys = { version = "0.3", features = ["Window"] }
 # documents they test with it, as they did when this dev-dependency enabled
 # every default feature. `map` (#699) is off by default; its tests run.
 figgy-renderer = { path = ".", default-features = false, features = ["test-internals", "helpers", "map"] }
-winit = "0.30.13"
+# winit's defaults without `wayland-csd-adwaita`: that feature draws the
+# Wayland title-bar text with ab_glyph, which pulls in the unmaintained
+# ttf-parser (RUSTSEC-2026-0192). `-notitle` keeps the client-side frame and
+# buttons and leaves out only the title text.
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita-notitle"] }
 serde_json = "1"
 # The cache-key mutation tests walk serialized documents through a recording
 # deserializer (`src/renderer/config_mutation.rs`).
 serde = { version = "1", features = ["derive"] }
 
 [features]
+# DX12 shader packs (#975), off by default: `dxil_sources` records the
+# shader stages an app creates as HLSL for `figgy-dxil build`. Pins
+# wgpu-hal and naga to 30.0.1 exactly.
+dxil-pack = ["dep:naga", "dep:wgpu-hal", "dep:log"]
 default = ["helpers", "bundled-fonts", "feynman", "energy_levels", "monotonic", "bar", "field", "radial", "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming", "genomic", "hierarchy", "tile_matrix", "tracks", "annotation-image", "polygon", "ribbon", "network", "sequence", "vector-text", "region_select", "bio"]
 # Series kinds (#620), on by default. A build without one compiles none
 # of its drawing, picking or shaders and refuses its series by name
@@ -139,7 +159,8 @@ network = ["model/network"]
 # Lasso and box selection (#684): `ChartMut::select_region`, its kernel
 # and `RowSelection`.
 region_select = []
-# Streamed sources and streaming charts (#620).
+# Streamed sources and streaming charts (#620). Experimental: a streamed
+# line keeps its pieces' own blending (#1028).
 streaming = []
 # One call per chart that is built from existing parts (#946): volcano,
 # Manhattan, Kaplan-Meier and the other `bio` builders. Plain Rust that

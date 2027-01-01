@@ -43,7 +43,10 @@ To change shared shader code:
 | `grid_pair.wgsl`, `field_grid.wgsl` (§5) | field, contour anchor, surface mesh, triangle mesh, triangle surface (§5.25); `grid_pair` also errorbar, the fit reduction (`gpu_errorbar.wgsl`, whose two-sum it is), every vector module and every pick module that splices `arrow.wgsl` (`pair_add`), and the pick marker modules |
 | `arc_pair.wgsl` (§5.6 arc pairs) | line, line_arc, the path vector module, the pick line modules |
 | `ramp.wgsl` (§5.4) | field, triangle mesh, surface mesh, triangle surface, the molecule and cartoon modules, scatter, line (the colour-mapped stroke, §5.6), vector, bar (read by `marker.wgsl`), the pick marker, line and vector modules |
-| `marker.wgsl` (§5.4 size map, §5.5, §5.7) | scatter, bar (box plot means and outliers, §5.15), the pick marker modules |
+| `marker.wgsl` (§5.5, §5.7) | scatter, bar (box plot means and outliers, §5.15), the pick marker modules |
+| `size_map.wgsl` (§5.4 size map) | every module that splices `marker.wgsl`, after it; the map module and the map label module (#1041) |
+| `map_values.wgsl` (§5.44) | the map value module and the map label value module (#1041), after `map_tile.wgsl`, `column_lanes.wgsl`, `ramp.wgsl` and `size_map.wgsl` |
+| `map_values_off.wgsl` (§5.44) | the plain map module and the plain map label module (#1041), after `map_tile.wgsl` |
 | `marker_emit.wgsl` (§5.30) | the marker and bar emits (the marker outline table and the marker record) |
 | `sketch_noise.wgsl`, `line_stroke.wgsl` (§5.6) | line, the pick line modules; the noise also scatter, errorbar, bar (read by `marker.wgsl`, `errorbar_segment.wgsl` and `category_jitter.wgsl`) and the pick marker modules |
 | `dash_pattern.wgsl` (§5.6 dashes) | every module that splices `line_stroke.wgsl`, before it; bar (the dashed box median, §5.15) |
@@ -77,7 +80,8 @@ To change shared shader code:
 | `cartoon/cartoon_input.wgsl` (§5.27) | the cartoon module (with `cartoon_entry.wgsl`) |
 | `vector_emit.wgsl` (§5.30) | the vector export's emit modules: marker, line, error bar, bar and field |
 | `genomic.wgsl` (§5.31) | the genomic scatter module (with `genomic_draw_binding.wgsl` and `scatter_genomic_entry.wgsl`), the genomic line module (with `genomic_draw_binding.wgsl` and `line_genomic_entry.wgsl`), the line arc module (with `genomic_draw_binding.wgsl` and `line_arc_genomic.wgsl`), the genomic range bar module (with `genomic_draw_binding.wgsl` and `range_place_genomic.wgsl`), the genomic nearest-datum pick module (with `gpu_pick/nearest_project_genomic.wgsl`) |
-| `highlight_rows.wgsl` (§5.38) | the scatter highlight module (with `scatter_highlight_input.wgsl` and `scatter_highlight_entry.wgsl`), the genomic scatter highlight module (with `scatter_highlight_input.wgsl` and `scatter_genomic_highlight_entry.wgsl`), bar (the histogram highlight entries in `bar_entry.wgsl`), the monotonic highlight module (with `monotonic_highlight_entry.wgsl`) |
+| `highlight_rows.wgsl` (§5.38) | the scatter highlight module (with `scatter_highlight_input.wgsl` and `scatter_highlight_entry.wgsl`), the genomic scatter highlight module (with `scatter_highlight_input.wgsl` and `scatter_genomic_highlight_entry.wgsl`), bar (the histogram highlight entries in `bar_entry.wgsl`), the monotonic highlight module (with `monotonic_highlight_entry.wgsl` and the monotonic stroke, `monotonic_stroke_entry.wgsl`, §5.41) |
+| `solid_clip.wgsl` (§5.41) | line, line emit, tree, the monotonic highlight module (the stroke's clip, `clip_solid_segment`) |
 | `selection_rows.wgsl` (§5.39) | bar (the category bar, box plot, range bar, range link and violin selection entries), the genomic range bar module, the ribbon modules (plain, genomic and flow) |
 | `ribbon.wgsl` (§5.36) | the ribbon module (with `ribbon_place.wgsl` and `ribbon_entry.wgsl`) and the genomic ribbon module (with `ribbon_place_genomic.wgsl` and `ribbon_entry.wgsl`) |
 
@@ -952,7 +956,7 @@ cannot pass as an argument) stays the only per-shader line. CPU twins:
 `ColorBarOptions::normalized_z`, `ColorMap::sample` and
 `PointSizeMap::radius_px`.
 
-The colour ramp is the fragment [`data_render/common/ramp.wgsl`](common/ramp.wgsl) and the size-map radius is part of [`data_render/common/marker.wgsl`](common/marker.wgsl), spliced into each module that needs them by `assembled!` (`shader_assembly.rs`), the pick marker modules included.
+The colour ramp is the fragment [`data_render/common/ramp.wgsl`](common/ramp.wgsl) and the size-map radius the fragment [`data_render/common/size_map.wgsl`](common/size_map.wgsl), spliced into each module that needs them by `assembled!` (`shader_assembly.rs`), the pick marker modules included. The map chart (#1041) splices both without the scatter's projection: the ramp writes its log10 out (the same expression as `maybe_log` with `is_log` 1) so it needs no transform fragment, and the radius left `marker.wgsl` for its own fragment.
 
 ### 5.5 Marker shape
 
@@ -3233,9 +3237,16 @@ layout leaves to the fragment stage, since a compute stage there would
 pass WebGPU's eight storage buffers per stage. Interpolated shading, a
 hexagonal lattice, contour lines and polar coordinates are refused too.
 
-A flat bar is written; a bar material other than `Flat` is refused
-(`FiggyError::VectorDataUnsupported`), since its texture and lighting are
-per-pixel shading the file cannot hold.
+A flat bar is written as its fill. A bar, range bar or box body in Matte,
+Ceramic or Enamel is written as the material's mean lit colour
+(`bar_emit_lit`: `material_light` of the base times
+`material_texture_mean`, at the constant normal, view and light
+`bar_surface` gives a flat body), since on a flat body their lighting is one
+colour and their texture varies it by about 1 % at the default strength.
+The other materials (Paper, Wood, BrushedMetal, SatinMetal, Hatch) show
+their texture on a flat body and are refused
+(`FiggyError::VectorDataUnsupported`): per-pixel shading the file cannot
+hold. Violin bodies have no material.
 
 The export (`renderer/vector_marks.rs`) dispatches each layer in the order
 the data slot draws it and binds the draw's own bind groups; the writer
@@ -3970,6 +3981,209 @@ When shared shader code changes:
 - [ ] A new flag that chooses between two values is in the §3.1 table and
       chooses through a guarded `mix` only
       (`flag_choices_never_blend_by_arithmetic`).
+- [ ] No store writes a vector component or a matrix column through a
+      run-time index (`v[i] = x`): FXC, wgpu's default DX12 compiler,
+      cannot compile it (X3511 in a loop, X3500 elsewhere, #974). Select
+      the value into the whole vector instead,
+      `v = select(v, vec2<f32>(x), vec2<bool>(i == 0u, i == 1u))`, which
+      stores the same value
+      (`no_assembly_stores_through_a_run_time_vector_index`; the compile
+      coverage test checks modules built at run time).
 - [ ] `cargo test -p figgy-renderer --test shader_consistency` passes.
 - [ ] `cargo test -p figgy-renderer` passes (the shader compile test in
       `src/shader_compile_tests.rs` needs a GPU adapter).
+
+### 5.41 Monotonic stroke (`monotonic_stroke_entry.wgsl`, #999)
+
+A solid monotonic line in a precise chart is drawn one quad per envelope
+slot (`vs_monotonic_stroke` / `fs_monotonic_stroke`, in the monotonic
+highlight module) instead of one quad per segment. The quad spans its
+column's x edges exactly (`mono_edge_px`, one expression for both
+neighbours), so each sample of the target belongs to one instance and is
+written once. Its y range is the span of every piece within reach, widened
+by the reach.
+
+- **Input.** Group 1 is the highlight layout (§5.38): the line's style at
+  binding 0, the pool at 1, `HighlightRowsGpu` at 2 with the bases of
+  `MonotonicHighlightScalars::bases` (x, y, the aligned range start,
+  `x_per_pixel`, margin) and `counts = (slots, target sample count, 0, 0)`.
+  The upload layout is the module doc's: 8 rows a slot, point `k` at row
+  `8s + 2k`, its marker (continue or break) at `8s + 2k + 1`.
+- **Coverage.** For each piece within reach (`mono_reach_slots`: the
+  slots whose points can come within the precise quad's corner reach), the
+  fragment computes what the precise stroke computes for that piece: the
+  square-capped rectangle's signed distance (`line_stroke_distance`),
+  `fwidth` of it, and the smoothstep. `fwidth` is taken for every piece in
+  uniform control flow (the loop's length comes from uniforms only, pieces
+  not drawn are masked after it), so it reads the same 2x2 values as the
+  precise stroke's quad. Each sample keeps the largest coverage of the
+  pieces whose quads hold it (`mono_samples`, `mono_take`): in a 4x target
+  the fragment's covered samples (`sample_mask`) at the standard offsets,
+  in pass `k` of the four 1-sample passes (§ four passes, read from the
+  fragment depth) sample `k`, in a 1-sample target the centre. The
+  fragment writes the mean of its samples, so the resolve is the samples'
+  own mean: the precise stroke blended by its largest piece instead of
+  once per piece.
+- **Repeated points.** A slot with fewer points than rows, and an empty
+  slot, repeat a point. Two rows with equal stored pairs make no piece
+  (as a zero-length segment draws nothing in the precise stroke), and a
+  clipped piece whose two ends are equal keeps them equal after the
+  division to pixels (#63). Both are decided before any rounding: a GPU
+  that evaluates the same transform or division at two places may land an
+  ulp apart, and the piece would get a direction from rounding, its
+  square cap turned at random (RTX and M4 drew wide strokes up to 3 px
+  past their edge, #999).
+- **Carried slots.** An empty slot repeats the last point while the line
+  runs across it; the first point past a carried run beyond the reach is
+  found by a fixed 32-step lower bound (`mono_point_after_run`) and passed
+  flat.
+- **Fallback.** Dashed lines (the dash phase runs along the whole line)
+  and styled charts keep the per-segment stroke
+  (`monotonic_column_stroke`).
+- **Cost.** Per fragment, one pass over the pieces of `2R + 1` slots
+  (about 21 at 1.5 px on one-pixel columns); see `ci/shader-compilation.md`.
+
+### 5.42 Series fade and lit highlights (`common/transform.wgsl`, #1040)
+
+A series that dims its selection (`RowsLook::Dim`) draws its body at an
+opacity and its highlighted rows again over it, in its own style.
+
+- **Fade.** `Transform.fade.x` is `1 - opacity` on a dimmed series'
+  transform and zero on every other. Each body fragment entry returns
+  `faded(colour)`, which multiplies the premultiplied colour by
+  `1 - fade.x`: exactly the colour when nothing dims. Selection,
+  highlight, picked and pick entries never call it, so binding a dimmed
+  transform to them draws them at full opacity. A dimmed series gets a
+  transform of its own (one more uniform slot per dimmed series); a moved
+  one (#903) also keeps an unfaded twin for its lit rows.
+- **Lit rows, category family.** The body pipeline draws a second time,
+  right after the body, with the body's style marked as a highlight's
+  (`SELECTION_ROWS_SHAPE`, the row set's base in `cap_half_px`, its length
+  in `dash_len`; a ribbon keeps `dash_len` for its dash, §5.36) and the
+  unfaded transform: instance `i` draws row `rows[i]`
+  (`category_selection_row`), rows past the series draw nothing. Category
+  and letter bars, boxes, violins (segments of held groups,
+  `selection_rows_hold`), range bars (genomic, polar) and links, ribbons,
+  tile matrix entries (`tile_selection_row`; background cells carry
+  `TILE_BACKGROUND` and are never faded or redrawn) and bar error bars.
+- **Lit rows, histogram.** Their own entries, `vs_bar_highlight_lit`
+  and `vs_bar_highlight_lit_mapped` (`HighlightPipeline::BarLit`,
+  `BarLitMapped`), return the body's own bar vertex for each bin; the
+  outline entries `vs_bar_highlight*` do not reach it. Only a chart with
+  the dimmed look creates them.
+- **Lit rows, fields.** `DATA_SELECTION_KIND_CELL_ROWS_LIT` (heat map
+  cells) draws through its own entry, `fs_data_selection_lit`
+  (`PrecisePipeline::FieldSelectionLit`, created only for a dimmed
+  chart), which colours each selected cell with the body's colour and
+  cell style (`field_body_color`), the missing colour in `color_premul`;
+  the outline entries `fs_data_selection*` do not reach the cell style.
+  `DATA_SELECTION_KIND_TRIANGLE_ROWS_LIT` (mesh triangles) colours the
+  selected triangle with the body's colour mapping (`field_value_color`).
+  Mesh contour strokes stay faded.
+- **Other families** keep their highlight entry over the faded body.
+
+### 5.43 Row set markers and draw order (`scatter_highlight_entry.wgsl`, #1040)
+
+`vs_rows_marker*` / `fs_rows_marker*` (and the genomic twins) draw the
+markers of a row set's rows in the series' own marker style, on the
+highlight layout (§5.38): instance `i` draws row `rows[i]`, a row past the
+series draws nothing. A dimmed series draws its highlighted rows with them
+(line-only series and vector anchors keep the ring). A draw order
+(`SeriesConfig::draw_order`) draws the whole series through them with the
+`_body` fragments (faded when the series dims), so the order's `i`-th row
+paints `i`-th; no sorted copy of the columns exists.
+
+The pick reads the same order (`gpu_pick/core.wgsl`, `PICK_FLAG_ROW_ORDER`,
+`PickQueryParams.order = (order lane base, series rows, 0, 0)`): scan
+position `k` tests row `order[k]` (`pick_order_row`) in the gates and the
+nearest pass (the exact pass serves streamed screens only, which refuse a
+draw order, so it reads none), skips a row past the series
+(`pick_order_row_drawn`), reports the row, and breaks an exact tie by `k`
+(`pick_order_tie`), so the marker drawn last wins. A region selection
+refuses the series. An empty order scans one position and tests nothing.
+Cost: one more `u32` read per tested point under an order; none without.
+
+### 5.44 Map feature values (`common/map_values.wgsl`, #1041)
+
+A map layer style may colour its fills, lines or points, or size its
+points, by one value per layer-wide feature id: a pool column the host
+added with `add_column` (rule 5, G1). The map module and the map label
+module read the value where the vertex already finds its feature id
+(`map_feature`, the selected-feature highlight's path), then map it.
+
+- **Input.** Group 0 of the map layout: binding 4 the column pool
+  (`array<u32>`, read in place, never copied), binding 5 one buffer of
+  `vec4<u32>` words: each layer style's `MapValueStyle` as seven words
+  (112 B; CPU twin `ValueStyleGpu`, read by `map_value_style`), then the
+  colour bar's ramp stops, then each style's category colours (`map_stop`,
+  f32 bits, straight alpha and sRGB-encoded as the document gives them).
+  One buffer, not two, because the label draw adds three storage buffers
+  to its vertex stage and WebGPU's default limit is eight per stage
+  (`every_map_pipeline_fits_the_default_limits`). `MapGlobals` carries the
+  colour bar's range (hi/lo, log10 on a log bar), its stop count, the log
+  and target-encoding flags, the word where its stops start and its
+  `nan_color`.
+- **Colour.** By value: `ramp_t`, `ramp_segment` and `ramp_blend` (§5.4)
+  over the stops, then `map_encode` converts to the target's encoding and
+  premultiplies, as the CPU does for the fixed colours. A feature past the
+  column's rows, a non-finite value or one outside a log bar's domain takes
+  `nan_color`. By category: the rounded value indexes the style's table; an
+  index outside it keeps the style's fixed colour.
+- **Radius.** `size_map_radius` (§5.4); a feature without a value returns
+  a negative radius and its point (and its label marker) is skipped. The
+  highlight and the pick widen the mapped radius.
+- **Variant.** Only the value modules (`MAP_VALUES_SHADER`,
+  `MAP_LABEL_VALUES_SHADER`) splice this fragment; the plain map and map
+  label modules splice `map_values_off.wgsl`, whose `map_mapped_color` and
+  `map_point_radius` return the style's fixed colour and radius, so a map
+  without value mappings compiles none of the value code. A chart whose
+  styles map a value creates the value pipelines
+  (`MapPipelines::with_values`, the plain set's layout) with its first such
+  frame, and its label pipelines follow the set they are made beside.
+- **Cost.** Two arena reads for the feature id and one header and one or
+  two value reads per mapped vertex; nothing per feature is stored. See
+  `ci/shader-compilation.md`.
+
+### 5.45 Lines drawn as one shape (`line_entry.wgsl`, #1028)
+
+Each segment of an ordinary line is its own quad, blended on its own: where
+pieces overlap (every joint, a dense line's neighbours, a line crossing
+itself) the antialiased fringes stack, `1 - (1 - a)^k`, and the stroke
+reads wider and darker than its width and colour. A precise line that is
+translucent, or dense (its segments at least a quarter of the plot's width
+and height in logical pixels together, `line_drawn_as_shape`), is drawn as
+the union of its pieces instead, in two steps inside the panel composite.
+
+- **Coverage pass.** `fs_coverage_r`, `_g`, `_b` and `_a` (on `vs_main`
+  and `vs_ternary`) write `stroke_alpha(in) * dash_alpha(in)`, the alpha
+  `fs_main` multiplies the colour by, to one channel of an `Rgba16Float`
+  target at the panel's sample count and zero to the others, blended with
+  `max` (`LINE_COVERAGE_BLEND`): each sample keeps the largest coverage
+  any piece gives it, and the other channels keep theirs. Four shape lines
+  share one coverage pass, one channel each (`LINE_COVERAGE_CHANNELS`);
+  a renderer creates a channel's stroke only once a panel has that many
+  such lines, and a panel groups as many lines as its lines all have
+  strokes for (the image is the same for any group size).
+  The pipelines are the stroke's own (same vertex stage, lanes and clip),
+  so the samples they cover are the stroke's.
+- **Composite.** `vs_coverage_composite` draws one triangle over the
+  viewport, scissored to the piece of the data area; `fs_coverage_composite_ms`
+  reads the target per sample (`@builtin(sample_index)`, group 2 binding 8)
+  and `fs_coverage_composite_one` at the pixel (binding 9), the line's
+  channel given as the draw's instance (flat), and both return
+  `faded(style.color_premul * coverage)`, blended as the stroke is. The coverage
+  is read at the fragment's own pixel: in a moved pass of the four 1-sample
+  passes the target is that pass's (with its margin), so the composite
+  entries are not wrapped (they take `@builtin(position)` directly, which
+  the wrapper leaves alone) while the coverage strokes are, like `fs_main`.
+- **Order.** Each composite takes its line's place in the draw sequence.
+  The coverage pass of the first four shape lines runs before the panel's
+  pass; at the fifth (and every fourth after) the panel's pass ends, the
+  next group's coverage pass runs, and the pass resumes
+  (`DrawCursor::in_shape_window`). A composite only reads the target, so
+  every draw keeps its place and the image is the one a pass per line
+  draws. Split passes (#978) count each window's strokes on their own and
+  split the coverage pass at the same budget.
+- **Fallback.** Styled charts, streamed, colour-mapped, genomic and 3D
+  lines, and a line painted outside a panel composite (a panel the screen
+  draws directly), keep the per-piece blending.

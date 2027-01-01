@@ -142,6 +142,7 @@ pub(super) fn fixture_data(case: Fixture) -> SourceFixture {
         break_info: [0.0, 0.0, 1.0, 1.0],
         scale_prob: [0.0; 4],
         marker_window: [0.0; 4],
+        fade: [0.0; 4],
     };
     if case.log {
         transform.data_min = transform.data_min.map(f32::log10);

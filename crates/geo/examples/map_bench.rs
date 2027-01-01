@@ -17,7 +17,7 @@
 use std::time::Instant;
 
 use figgy_geo::PmTilesSource;
-use renderer::{Color, MapCamera, MapConfig, MapLabelStyle, MapLayerStyle, Renderer};
+use renderer::{Color, MapCamera, MapConfig, MapLabelStyle, MapLayerStyle, MapSource, Renderer};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1).peekable();
@@ -110,12 +110,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // FIGGY_MAP_BENCH_LABELS=1 draws each layer's labels (#699 phase 5)
     // with the documented style.
     let labels = std::env::var_os("FIGGY_MAP_BENCH_LABELS").is_some_and(|v| v == "1");
+    // FIGGY_MAP_BENCH_VALUES=1 colours each layer's fills, lines and points
+    // and sizes its points by one value per feature (#1041): a column of
+    // `id / count` per layer, through a hidden colour bar over 0..1.
+    let values = std::env::var_os("FIGGY_MAP_BENCH_VALUES").is_some_and(|v| v == "1");
     let mut config = MapConfig::new(camera(0.0), Color::WHITE);
+    if values {
+        let mut bar = renderer::ColorBarOptions::new();
+        bar.visible = false;
+        bar.axis.min = 0.0;
+        bar.axis.max = 1.0;
+        config = config.with_colorbar(Some(bar));
+    }
     for layer in 0..8u32 {
-        let style = MapLayerStyle::new(layer)
+        let mut style = MapLayerStyle::new(layer)
             .with_fill(palette[0])
             .with_line(palette[1], 1.0)
             .with_point(palette[2], 2.5);
+        let count = source.feature_count(layer).unwrap_or(0) as usize;
+        if values && count > 0 {
+            let column: Vec<f32> = (0..count).map(|i| i as f32 / count.max(1) as f32).collect();
+            let id = format!("bench_values_{layer}");
+            renderer.add_column(id.as_str(), &column)?;
+            let by = || renderer::PolygonColor::Value {
+                column: id.as_str().into(),
+            };
+            style = style
+                .with_fill_by(by())
+                .with_line_by(by())
+                .with_point_by(by())
+                .with_point_size_map(Some(renderer::data_config::PointSizeMap::new(
+                    id.as_str(),
+                    0.0,
+                    1.0,
+                    1.5,
+                    4.0,
+                )));
+        }
         config = config.with_layer(if labels {
             style.with_label(MapLabelStyle::new())
         } else {

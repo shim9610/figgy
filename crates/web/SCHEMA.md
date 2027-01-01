@@ -5,7 +5,7 @@
 figgy의 브라우저용 제품인 [`crates/web`](README.md)이 사용하는 JSON 형식이다.
 설정 타입 자체는 Rust 모델에 정의되며 `serde`로 직렬화할 수 있다.
 
-이 문서는 이 저장소의 현재 소스가 읽고 쓰는 JSON 형식을 설명한다. `crates/web`은 같은 체크아웃의 렌더러를 경로 의존성으로 빌드한다. 소스의 패키지 버전은 `figgy` 0.17.0-beta.1, `figgy-renderer` 0.20.0-beta.1, `figgy-model` 0.14.0-beta.1이다(crates.io에 없는 베타). 아래에서 figgy-model 0.12.1 이하가 무시하거나 거부한다고 적은 키와 값은 0.13.0에서 추가한 것이다. Rust 호스트에서 같은 JSON을 읽고 쓰려면 렌더러의 `serde` 기능을 켠다. 아래는 crates.io 배포판을 쓰는 설정이며, 체크아웃의 소스로 빌드하려면 `version` 대신 `path`로 체크아웃의 `crates/renderer`를 가리킨다.
+이 문서는 이 저장소의 현재 소스가 읽고 쓰는 JSON 형식을 설명한다. `crates/web`은 같은 체크아웃의 렌더러를 경로 의존성으로 빌드한다. 소스의 패키지 버전은 `figgy` 0.17.0-beta.2, `figgy-renderer` 0.20.0-beta.2, `figgy-model` 0.14.0-beta.2이다(crates.io에 없는 베타). 아래에서 figgy-model 0.12.1 이하가 무시하거나 거부한다고 적은 키와 값은 0.13.0에서 추가한 것이다. Rust 호스트에서 같은 JSON을 읽고 쓰려면 렌더러의 `serde` 기능을 켠다. 아래는 crates.io 배포판을 쓰는 설정이며, 체크아웃의 소스로 빌드하려면 `version` 대신 `path`로 체크아웃의 `crates/renderer`를 가리킨다.
 
 ```toml
 renderer = { package = "figgy-renderer", version = "0.19", features = ["serde"] }
@@ -60,6 +60,7 @@ GPU 컬럼 풀에 올리지 않는 비상주(스트리밍) 컬럼 등록, 원본
 - **`field_em`은 기호 영역의 너비를 고정한다.** 다음 글자까지의 간격을 `field_em × 폰트 크기`로 잡고 글리프를 가운데 놓는다. `rule: true`이면 글리프 대신 그 영역을 채우는 수평선을 그린다. `rule_dash`는 선·공백 길이를 em 단위로 지정하므로 폰트 크기에 비례한다. `rule_thickness_em`은 선 두께를 em 단위로 지정하며, 생략하면 0.09em으로 그린다. 자동 범례는 시리즈 선 두께를 14px 기준으로 나눈 값(최소 0.09em)을 넣는다. 범례 기호는 모양에 관계없이 전체 너비가 2.0em이다. 선은 `{"text":"—","rule":true,"field_em":2.0,"color":{...}}`, 점은 `{"text":"●","field_em":2.0,...}`, 점선은 `{"text":"—","rule":true,"field_em":2.0,"rule_dash":[0.571,0.286],...}`로 표현한다. 선과 점의 조합은 선 0.65em + 글리프 0.7em + 선 0.65em으로 구성한다.
 - **색은 0~1 범위의 RGBA 실수 값**이다. 예: `{ "r": 0.8, "g": 0.1, "b": 0.1, "a": 1.0 }`.
 - **데이터 출처 키**인 `SeriesConfig.source_id`와 모든 `PickedDataRef`의 `source_id`는 `None`이면 생략한다.
+- **0.20 시리즈 키 5개**도 기본값이면 생략한다. `x_segment_column` / `y_segment_column`은 [유전체 축](#genomic-axes-genomic)에서 행마다 구간(염색체) 번호를 담은 컬럼 id이고(#645), `highlight_rows`는 `upsertRowSet`으로 등록한 행 집합 id로 그 행들을 선택처럼 강조하며(#651), `draw_order`는 마커를 그릴 순서를 담은 행 집합 id이고(#1040, 나중 행이 위), `pixel_offset`은 xy 시리즈를 데이터 옆으로 옮겨 그리는 논리 픽셀 `[오른쪽 x, 아래 y]`이다(#903, `[0, 0]`이면 생략).
 - **시리즈의 스타일 매핑 키 6개**도 `None`이면 생략한다. `DataScatterStyleConfig`의 `point_style_table` / `point_style_index_column` / `point_style_overrides`와 `DataErrorBarStyleConfig`의 `error_bar_style_table` / `error_bar_style_index_column` / `error_bar_style_overrides`가 해당한다.
 - **마커 테두리 키 3개**(#821)인 `DataScatterStyleConfig`와 스타일 표·개별 설정 행의 `outline_color` / `outline_width` / `ground`도 `None`이면 생략한다. `outline_color`는 테두리 색(생략하면 점 색), `outline_width`는 선 두께(논리 픽셀, 생략하면 1.5, 출력·표시 배율을 곱한다), `ground`는 빈 도형 안쪽을 칠하는 색이다. 채운 도형은 `outline_color`나 `outline_width`가 있을 때만 테두리를 그린다. 두께는 유한한 0 이상이어야 한다(`MarkerOutlineWidth`).
 - **연속 값 매핑 키 2개**인 `DataScatterStyleConfig.point_color_map` / `point_size_map`도 `None`이면 생략한다. `point_color_map`은 `{ "column": "<id>" }`이며 색은 `Config.colorbar`가 정하므로 `colorbar`가 있어야 한다. `point_size_map`은 `{ "column": "<id>", "domain_min": 0.0, "domain_max": 10.0, "min_px": 2.0, "max_px": 12.0, "scale": "Area" }`이다. `scale`은 `"Area"`(기본값) 또는 `"Radius"`이며, 입력에서는 생략할 수 있지만 출력에는 항상 들어 있다. 두 컬럼 모두 등록돼 있어야 하고 시리즈의 x/y 컬럼과 인덱스가 맞아야 한다. 자세한 내용은 [점 색·크기 매핑](https://github.com/shim9610/figgy/blob/master/crates/renderer/CONFIG.md#점-색과-크기-매핑)을 참고한다.
@@ -146,8 +147,8 @@ GPU 컬럼 풀에 올리지 않는 비상주(스트리밍) 컬럼 등록, 원본
 | `log_base` (LogBase) | `"Ten"` (기본값, 생략) `"Two"` `"E"` (#820) |
 | `breaks.style` (AxisBreakStyle) | `"Continuous"` `"Panels"` |
 | `breaks.mark` (BreakMark) | `"None"` `{ "Slash": { "size": 6.0, "width": 1.0 } }` `{ "Slash": { "size": 6.0, "color": { ... }, "width": 1.0 } }` |
-| `breaks.ranges[].interval_after` (number) | 자른 구간 위쪽 조각의 주 눈금 간격, 표시 단위 (생략 = 축의 눈금 계획, #831) |
-| `breaks.ranges[].minor_count_after` (number) | 자른 구간 위쪽 조각의 주 눈금 사이 보조 눈금 수, 0이면 없음 (생략 = 축의 `minor_count`, 선형 축, #938) |
+| `breaks.ranges[].interval_after` (number) | 자른 구간 위쪽 조각의 주 눈금 간격, 표시 단위, 선형 축 전용: 다른 축에서는 `BreakIntervalScale` 오류 (생략 = 축의 눈금 계획, #831) |
+| `breaks.ranges[].minor_count_after` (number) | 자른 구간 위쪽 조각의 주 눈금 사이 보조 눈금 수, 0이면 없음. 로그 축에서는 0이면 끄고 그 밖의 값이면 자릿수 보조 눈금을 켬 (생략 = 축의 `minor_count`, #938) |
 | `breaks.sizing` (PieceSizing) | `"by_value"` `"equal"` `{ "weights": [1.0, 9.0] }` (#205) |
 | `tick` (TickVisibility) | `"None"` `"Outside"` `"Inside"` `"Both"` |
 | `format` (LabelFormat) | `"Decimal"` `"Scientific"` `"Power"` `{ "Timestamp": { ... } }` `"Degrees"` `"Radians"` `"Percent"` `{ "Plain": {} }` `{ "Plain": { "decimals": 1, "trim_zeros": true } }` `{ "Auto": {} }` `{ "Auto": { "uniform_decimals": false, "notation": "Scientific", "exponent_low": -5, "exponent_high": 6 } }` |
@@ -163,7 +164,7 @@ GPU 컬럼 풀에 올리지 않는 비상주(스트리밍) 컬럼 등록, 원본
 | `line_style` (LineStylePreset) | `"Solid"` `"Dash"` `"Dot"` `"DashDot"` `"DashDotDot"` `"ShortDash"` `"ShortDot"` `"ShortDashDot"` `"LongDash"` `"LongDashDot"` `"LongDashDotDot"` |
 | `corner` (LegendCorner) | `"TopLeft"` `"TopRight"` `"BottomLeft"` `"BottomRight"` |
 | `point_shape` (ScatterShape) | `"Circle"` `"Square"` `"Triangle"` `"Diamond"` `"Cross"` `"CircleFilled"` `"SquareFilled"` `"TriangleFilled"` `"DiamondFilled"` `"TriangleDown"` `"TriangleLeft"` `"TriangleRight"` `"Plus"` `"Pentagon"` `"Hexagon"` `"Octagon"` `"Star"` `"TriangleDownFilled"` `"TriangleLeftFilled"` `"TriangleRightFilled"` `"PlusFilled"` `"CrossFilled"` `"PentagonFilled"` `"HexagonFilled"` `"OctagonFilled"` `"StarFilled"` `"Tick"` |
-| `render_type` (DataRenderType, 태그) | `"Scatter"` `"Line"` `"ScatterLine"` `"ScatterErrorbarX"` `"ScatterErrorbarY"` `"ScatterErrorbarXY"` `"LineScatterErrorbarX"` `"LineScatterErrorbarY"` `"LineScatterErrorbarXY"` `"Histogram"` `"Heatmap"` `"Contour"` `"HeatmapContour"` `"Vector"` `"CategoryBars"` `"BoxPlot"` `"RangeBars"` `"RangeLinks"` `"Radar"` `"Ternary"` `"Streamlines"` `"RgbImage"` `"ChannelImage"` `"Parallel"` `"EnergyLevels"` `"TriMesh"` `"Feynman"` `"MonotonicLine"` `"Molecule"` `"Cartoon"` `"Tree"` |
+| `render_type` (DataRenderType, 태그) | `"Scatter"` `"Line"` `"ScatterLine"` `"ScatterErrorbarX"` `"ScatterErrorbarY"` `"ScatterErrorbarXY"` `"LineScatterErrorbarX"` `"LineScatterErrorbarY"` `"LineScatterErrorbarXY"` `"Histogram"` `"Heatmap"` `"Contour"` `"HeatmapContour"` `"Vector"` `"CategoryBars"` `"BoxPlot"` `"RangeBars"` `"RangeLinks"` `"Radar"` `"Ternary"` `"Streamlines"` `"RgbImage"` `"ChannelImage"` `"Parallel"` `"EnergyLevels"` `"TriMesh"` `"Feynman"` `"MonotonicLine"` `"Molecule"` `"Cartoon"` `"Tree"` `"TileMatrix"` `"Ribbon"` `"Polygons"` `"Fish"` `"Edges"` |
 | `err_x` / `err_y` (ErrorRef, 태그) | `"Symmetric"` (`{column}`) / `"Asymmetric"` (`{lower, upper}`) |
 | `side` (Side) | `"Top"` `"Bottom"` `"Left"` `"Right"` |
 | `align` (BarAlign, 색상 막대) | `"Start"` `"Center"` `"End"` |
@@ -266,6 +267,7 @@ JavaScript 타임스탬프에는 `"unit": "Milliseconds"`를 사용한다. 한�
 - 범주의 `rich_label`(#203)은 일반 `label` 대신 그리는 서식 있는 텍스트다. 키가 없으면 `label`을 그린다. 예: `{ "id": "3P*", "label": "3P*", "rich_label": { "segments": [...], ... } }`(TeX 수식으로 만든 항 기호 등).
 - 축의 `category_bands`(#357)는 범주형 `bottom_x`·`left_y`의 범주 하나 건너 하나(둘째 범주부터: 1, 3, 5, …)의 칸 뒤에 플롯을 가로지르는 띠를 그린다. 예: `"category_bands": { "fill": { "r": 0.97, "g": 0.97, "b": 0.98, "a": 1.0 }, "every": "Alternate" }`. 격자와 데이터 아래에 그리고, 범주 개수 상한은 없다. `fill`의 각 채널은 0~1이어야 한다(`category_bands_fill`). 수치 축과 `top_x`·`right_y`에서는 아무것도 그리지 않는다. 키가 없으면(기본값, 생략) 띠가 없다.
 - 축의 `extra_ticks`(#772)는 지정한 값의 눈금 목록이다. 예: `"extra_ticks": [{ "value": -10, "text": <RichText> }, { "value": 7.3, "grid": false }]`. `text`가 없으면 축 형식으로 값을 쓰고, 빈 텍스트면 그 라벨을 숨긴다. `mark`·`grid`는 기본값 `true`이며 생략한다. 자동 눈금과 같은 값이면 그 눈금을 대신하고, 지정 눈금의 라벨은 항상 남는다. 선형·로그 축만 받으며 범주형·유전체·확률·웹 메르카토르·타임스탬프 축과 컬러바는 거부한다(`extra_ticks_axis`). 비어 있으면 생략한다.
+- 축의 `genomic`(#645)은 유전체 좌표축이다. 형식과 의미는 [Genomic axes](#genomic-axes-genomic)에 있다. 키가 없으면 일반 축이다.
 - 축의 `tick_place`·`label_place`(값 `"Edge"`, `"Line"`), `title_place`(`"Edge"`, `"End"`), `crossing_label`(`"Omit"`, `"Keep"`)(#797)은 `cross_at`이 옮긴 축선을 눈금, 라벨, 제목이 따라가게 한다. 예: `"bottom_x": { "cross_at": 0, "tick_place": "Line", "label_place": "Line", "title_place": "End" }`. `"Line"`이면 눈금이나 라벨이 옮긴 축선 바깥쪽에 서고, `"End"`이면 제목이 축선의 먼 끝에 회전 없이 선다. 다른 축의 옮긴 축선이 지나가는 라벨은 빠지며, `crossing_label: "Keep"`이면 그 축선 너머 낮은 쪽에 그린다(두 축 모두 `"Keep"`이면 x축 라벨 하나). 여백은 그대로라 데이터 영역은 움직이지 않는다. 기본값(`"Edge"`, `"Omit"`)은 생략하며 `getConfig`도 쓰지 않는다.
 - 축의 `category_groups`(#203)는 범주형 `bottom_x`·`top_x`의 이웃한 범주 묶음에 다는 그룹 머리글이다. 예: `"category_groups": { "groups": [{ "label": { ... }, "first": "1S", "last": "1F*", "bracket": true }] }`. `first`·`last`는 그 축의 범주 id여야 하고, 묶음은 축 순서대로 겹치지 않아야 하며 개수 상한은 없다. `offset`(생략하면 `[0, 0]`)은 머리글을 드래그한 거리다. 수치 축과 y축은 이 키를 거부한다.
 - 축의 `category_window`(#205)는 범주형 축이 보여 주는 칸의 범위 `[from, to]`다(범주 `i`의 칸은 `i - 0.5..i + 0.5`). 키가 없으면 모든 칸을 보여 주고, 그때 `getConfig`도 이 키를 쓰지 않는다. `set_x_range` / `set_y_range`와 뷰 상태는 범주형 축에서 `min` / `max` 대신 이 값을 쓰며, `auto_fit_*`은 범주형 축을 바꾸지 않는다. 수치 축에서는 무시한다. 라벨이 겹치는 범주형 축은 라벨을 숨기지 않고 여러 줄로 엇갈려 그린다(#205).
@@ -1842,6 +1844,233 @@ subtree is redrawn in the selection's colour. `selectionDetails()` carries
 a cladogram without one); `stepSelection(dx, 0)` walks the rows in
 pre-order. Streamed tree columns are refused, and the vector SVG export
 refuses tree series.
+
+## Genomic axes (`genomic`)
+
+`AxisOptions.genomic` ([#645](https://github.com/shim9610/figgy/issues/645))
+makes `bottom_x` or `left_y` of a rectangular chart, or the angle axis of a
+polar one, a genomic coordinate axis: named segments (chromosomes, contigs)
+laid end to end. Each series that draws on it names, next to its position
+column, a segment column (`x_segment_column` or `y_segment_column`) holding
+each row's segment index; the row is drawn at the segment's start plus its
+position.
+
+```json
+{
+  "bottom_x": {
+    "genomic": {
+      "segments": [
+        { "name": "chr1", "length": 248956422.0 },
+        { "name": "chr2", "length": 242193529.0 }
+      ],
+      "gap_fraction": 0.004
+    }
+  }
+}
+```
+
+```json
+{ "series_id": "snps", "x_column": "pos", "y_column": "logp", "x_segment_column": "chr", "render_type": { "Scatter": { "scatter": { … } } } }
+```
+
+| Field | Meaning |
+|---|---|
+| `segments` | Every segment the data may name, by index: `name` and `length` in base pairs (finite, positive). Any number. |
+| `order` | The drawing order as segment indices, each at most once; a segment left out is hidden. Omitted: table order. |
+| `gap_fraction` | The space after each drawn segment, a fraction of the drawn length in `0..1`. Omitted at 0. |
+| `rows` | Stacked rows (#668), each `{ "segments": [indices] }` drawn at `y = r`; replaces `order`. Omitted: one row. |
+| `row_scale` | `"Shared"` (default, omitted): a base pair is as wide in every row. `"Fill"`: each row stretched to the widest. |
+| `compress` | A compressed display (#670): kept intervals at full scale, the spans between them narrowed (sashimi plots). Omitted: every base pair alike. |
+
+The axis is linear and takes no categories, breaks or unit; streamed series
+refuse it. Labels name each segment at its midpoint, and a range inside one
+segment ticks positions in Mb, kb or bp. Picks and hover report the
+segment and the position.
+
+## `TileMatrix` render_type
+
+A tile matrix ([#648](https://github.com/shim9610/figgy/issues/648)) draws
+a glyph in cells of two categorical axes: oncoprints, clustered heatmaps,
+dot plots, UpSet membership matrices and sequence alignments. `x_column` and
+`y_column` hold each entry's category indices (or are `""` with
+`dense_columns`), and `glyph_column` each entry's index into `glyphs`.
+
+```json
+{
+  "series_id": "onco",
+  "x_column": "onco.sample",
+  "y_column": "onco.gene",
+  "render_type": {
+    "TileMatrix": {
+      "glyphs": [
+        { "name": "Amplification", "shape": "Rect", "bounds": [0.0, 0.0, 1.0, 1.0], "color": { "r": 0.78, "g": 0.12, "b": 0.12, "a": 1.0 } },
+        { "name": "Missense", "shape": "Rect", "bounds": [0.0, 0.33, 1.0, 0.67], "color": { "r": 0.12, "g": 0.47, "b": 0.12, "a": 1.0 } },
+        { "name": "A", "shape": { "Letter": "A" }, "bounds": [0.0, 0.0, 1.0, 1.0], "color": { "r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0 } }
+      ],
+      "glyph_column": "onco.glyph",
+      "background": { "r": 0.87, "g": 0.87, "b": 0.87, "a": 1.0 },
+      "cell_gap": [1.5, 3.0]
+    }
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `glyphs` | The glyph table, at least one: `name` (the legend's text), `shape` (`"Rect"`, `{ "Marker": ScatterShape }` or `{ "Letter": "A" }`), `bounds` (`[x0, y0, x1, y1]` inside the cell, `0..1`), `color` and an optional `outline` (`{ "color", "width" }`). |
+| `glyph_column` | Each entry's glyph index (`u32`); omitted: glyph 0. An index past the table draws nothing. |
+| `dense_columns` | A dense layout's column count: entries fill the grid row by row and `x_column` / `y_column` are `""`. |
+| `color_map` | Colour each entry by a value column through `Config.colorbar`, as a heatmap. |
+| `size_map` | `{ "column", "domain_min", "domain_max", "min_fraction", "max_fraction" }`: size each glyph box by a value column (dot plots). |
+| `background` | A fill under every cell of the grid (the grey cells of an oncoprint). |
+| `cell_gap` | The gap between cells, `[across x, across y]`, logical pixels `0..=64`. Omitted at `[0, 0]`. |
+| `letter_min_px` | The smallest glyph box, in device pixels, at which a `Letter` glyph draws (default 8, omitted). |
+
+Several entries may share a cell and draw in entry order. A pick reports the
+entry's row; the cell's category order is the axes' `category_order`.
+
+## `Ribbon` render_type
+
+A ribbon series ([#649](https://github.com/shim9610/figgy/issues/649)) joins
+two intervals per row with a band or an arc: synteny links, structural
+variants, splice junctions. Each end names its start and optional end
+columns, a lane (a fixed value or a column on the axis across) and, on a
+genomic axis, a segment column.
+
+```json
+{
+  "series_id": "links",
+  "x_column": "",
+  "y_column": "",
+  "render_type": {
+    "Ribbon": {
+      "source": { "start": "s0", "end": "s1", "lane": { "Fixed": 0.0 } },
+      "target": { "start": "t0", "end": "t1", "lane": { "Column": "lane" }, "segment": "seg" },
+      "mode": "Band",
+      "color": { "r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0 },
+      "width": 1.5,
+      "outline": { "color": { "r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0 }, "width": 1.0 },
+      "curvature": 0.5,
+      "arc_side": "Negative",
+      "weight": "w"
+    }
+  }
+}
+```
+
+`mode` is `"Band"` (filled between the two intervals) or `"Stroke"` (an
+arc of `width` logical pixels); `along` (`"X"` default, or `"Y"`) is the
+axis the intervals lie on; `color_map` and `size_map` colour and size by a
+column; `arc_side` (`"Positive"` or `"Negative"`) chooses the side of its
+lane an arc bulges to (`"Positive"`, the default, bulges toward larger lane
+values). With `flow` (`{ "column": "<flow id>", "part": … }`), the series
+draws the nodes or the links of a flow column (`registerFlow`): the nodes'
+part carries a `Sankey` or a `Chord` layout (#678, #677). The full field
+list is `FiggyRibbonSeries` in `figgy-types.d.ts`.
+
+## `Polygons` render_type
+
+Filled polygons ([#650](https://github.com/shim9610/figgy/issues/650)):
+`x_column` is a ragged column (`registerRagged`) holding every vertex's x,
+one group per polygon, and `y_column` every vertex's y. A NaN vertex starts
+another ring; rings fill by the even-odd rule, so holes work.
+
+```json
+{
+  "series_id": "cells",
+  "x_column": "cell.x",
+  "y_column": "cell.y",
+  "render_type": {
+    "Polygons": {
+      "color": { "r": 0.35, "g": 0.35, "b": 0.35, "a": 1.0 },
+      "color_by": { "Value": { "column": "cell.score" } },
+      "fill_opacity": 0.8,
+      "outline": { "width_px": 0.5 }
+    }
+  }
+}
+```
+
+`color_by` is `"Single"` (default, omitted: `color`), `{ "Value": {
+"column" } }` (one value per polygon through `Config.colorbar`) or
+`{ "Category": { "column", "categories": [{ "name", "color" }] } }` (one
+code per polygon). `outline` is `{ "width_px", "color"?, "opacity"? }`; its
+colour defaults to the fill's. A pick reports the polygon as `"polygon"`
+with its `polygon_index`.
+
+## `Fish` render_type
+
+A fish or Muller plot ([#674](https://github.com/shim9610/figgy/issues/674)):
+`x_column` holds the times and `y_column` is a fish column (`registerFish`:
+one row per clone in pre-order, its parent and its fraction at each time).
+The renderer lays the clones out; the fractions are the host's.
+
+```json
+{ "series_id": "clones", "x_column": "weeks", "y_column": "clones.fish", "render_type": { "Fish": { "color": { "r": 0.35, "g": 0.35, "b": 0.35, "a": 1.0 }, "layout": "Stacked" } } }
+```
+
+`layout` is `"Centered"` (default, omitted: a fish plot) or `"Stacked"`
+(a Muller plot); `color_by`, `fill_opacity` and `outline` are the polygon
+series' fields. Clones pick as `"polygon"` with the clone row as
+`polygon_index`.
+
+## `Edges` render_type
+
+Network edges ([#669](https://github.com/shim9610/figgy/issues/669)):
+`x_column` and `y_column` hold each edge's source and target rows (whole
+numbers, `u32` or `f32` columns) of the scatter series `nodes` in the same
+layer. Each edge reads its end points from the node columns and is cut at
+their markers.
+
+```json
+{
+  "series_id": "activates",
+  "x_column": "act.source",
+  "y_column": "act.target",
+  "render_type": {
+    "Edges": {
+      "nodes": "proteins",
+      "color": { "r": 0.12, "g": 0.12, "b": 0.12, "a": 1.0 },
+      "width_px": 1.6,
+      "head": "Arrow",
+      "head_length_px": 9.0,
+      "head_width_px": 8.0,
+      "gap_px": 1.5
+    }
+  }
+}
+```
+
+`head` is `"None"` (default), `"Arrow"` or `"Bar"`; `bend` curves an edge
+(a fraction of its length); `gap_px` is the space left before a marker;
+`color_map` and `width_map` colour and size edges by a column.
+
+## `ChannelImage` render_type
+
+A multichannel (fluorescence) image ([#662](https://github.com/shim9610/figgy/issues/662)):
+one grayscale matrix per channel on one lattice, each mapped from its
+`window` to black..`color`, raised to `gamma`, and added. No colour bar.
+
+```json
+{
+  "series_id": "cells",
+  "x_column": "hx",
+  "y_column": "hy",
+  "render_type": {
+    "ChannelImage": {
+      "channels": [
+        { "name": "DAPI", "matrix": { "columns": ["m0", "m1"], "orientation": "ColumnsAreX", "grid_layout": "Edges" }, "color": { "r": 0.0, "g": 0.0, "b": 1.0, "a": 1.0 }, "window": [100.0, 3000.0], "gamma": 0.8 },
+        { "matrix": { "columns": ["m0", "m1"], "orientation": "ColumnsAreX", "grid_layout": "Edges" }, "color": { "r": 0.0, "g": 1.0, "b": 0.0, "a": 1.0 }, "window": [80.0, 1500.0], "visible": false }
+      ]
+    }
+  }
+}
+```
+
+`gamma` is omitted at 1, `visible` at `true`; `shading` and `opacity` are
+the field's. A window, gamma, colour or visibility edit uploads nothing.
+The rendering is described in
+[CONFIG.md](../renderer/CONFIG.md#channel-images-fluorescence).
 
 <a id="monotonicline-render_type"></a>
 

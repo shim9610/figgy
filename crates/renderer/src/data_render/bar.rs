@@ -17,43 +17,51 @@ use super::*;
 /// (`common/violin.wgsl`, §5.19), placed by the shared category slot
 /// fragment (`common/category_jitter.wgsl`, §5.20) the point pick splices
 /// too.
-pub(crate) const BAR_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
-    "data_render/common/transform.wgsl",
-    "data_render/common/style.wgsl",
-    set,
-    "data_render/common/projection.wgsl",
-    "data_render/common/data_pick.wgsl",
-    "data_render/common/material.wgsl",
-    "data_render/common/fill_pattern.wgsl",
-    "data_render/common/bounded_shading.wgsl",
-    "data_render/common/radial_sector.wgsl",
-    "data_render/common/column_lanes.wgsl",
-    "data_render/common/highlight_rows.wgsl",
-    "data_render/common/category_bars.wgsl",
-    "data_render/common/selection_rows.wgsl",
-    "data_render/common/category_bars_entry.wgsl",
-    "data_render/common/ramp.wgsl",
-    "data_render/common/sketch_noise.wgsl",
-    "data_render/common/category_jitter.wgsl",
-    "data_render/common/marker.wgsl",
-    "data_render/common/errorbar_segment.wgsl",
-    "data_render/common/box_plot.wgsl",
-    "data_render/common/dash_pattern.wgsl",
-    "data_render/common/box_plot_entry.wgsl",
-    "data_render/common/range_bars.wgsl",
-    "data_render/common/range_place.wgsl",
-    "data_render/common/range_bars_entry.wgsl",
-    "data_render/common/bar_errors.wgsl",
-    "data_render/common/bar_errors_entry.wgsl",
-    "data_render/common/range_links.wgsl",
-    "data_render/common/violin.wgsl",
-    "data_render/common/violin_entry.wgsl",
-    "data_render/bar_columnar.wgsl",
-    "data_render/bar_entry.wgsl",
-    "data_render/common/contour_label_box.wgsl",
-    "data_render/common/label_quad.wgsl",
-    "data_render/common/value_label.wgsl",
-);
+pub(crate) const BAR_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
+    // Left out without `bar` and `radial` (#620); the radar's value labels
+    // draw through it.
+    if cfg!(any(feature = "bar", feature = "radial")) {
+            crate::shader_assembly::assembled_by_set!(
+                "data_render/common/transform.wgsl",
+                "data_render/common/style.wgsl",
+                set,
+                "data_render/common/projection.wgsl",
+                "data_render/common/data_pick.wgsl",
+                "data_render/common/material.wgsl",
+                "data_render/common/fill_pattern.wgsl",
+                "data_render/common/bounded_shading.wgsl",
+                "data_render/common/radial_sector.wgsl",
+                "data_render/common/column_lanes.wgsl",
+                "data_render/common/highlight_rows.wgsl",
+                "data_render/common/category_bars.wgsl",
+                "data_render/common/selection_rows.wgsl",
+                "data_render/common/category_bars_entry.wgsl",
+                "data_render/common/ramp.wgsl",
+                "data_render/common/sketch_noise.wgsl",
+                "data_render/common/category_jitter.wgsl",
+                "data_render/common/marker.wgsl",
+                "data_render/common/size_map.wgsl",
+                "data_render/common/errorbar_segment.wgsl",
+                "data_render/common/box_plot.wgsl",
+                "data_render/common/dash_pattern.wgsl",
+                "data_render/common/box_plot_entry.wgsl",
+                "data_render/common/range_bars.wgsl",
+                "data_render/common/range_place.wgsl",
+                "data_render/common/range_bars_entry.wgsl",
+                "data_render/common/bar_errors.wgsl",
+                "data_render/common/bar_errors_entry.wgsl",
+                "data_render/common/range_links.wgsl",
+                "data_render/common/violin.wgsl",
+                "data_render/common/violin_entry.wgsl",
+                "data_render/bar_columnar.wgsl",
+                "data_render/bar_entry.wgsl",
+                "data_render/common/contour_label_box.wgsl",
+                "data_render/common/label_quad.wgsl",
+                "data_render/common/value_label.wgsl",
+            )
+        } else {
+            crate::shader_assembly::AssembledBySet::COMPILED_OUT
+        };
 /// The genomic range bar module (#645): the range bar fragment and what it
 /// reads, with the genomic value placement (`range_place_genomic.wgsl`)
 /// and the start table beside the transform at group 0 binding 1
@@ -77,6 +85,7 @@ pub(crate) const RANGE_BAR_GENOMIC_SHADER_BY_SET: crate::shader_assembly::Assemb
     "data_render/common/sketch_noise.wgsl",
     "data_render/common/category_jitter.wgsl",
     "data_render/common/marker.wgsl",
+    "data_render/common/size_map.wgsl",
     "data_render/common/errorbar_segment.wgsl",
     "data_render/common/box_plot.wgsl",
     "data_render/common/range_bars.wgsl",
@@ -93,31 +102,38 @@ pub(crate) const RANGE_BAR_GENOMIC_SHADER_BY_SET: crate::shader_assembly::Assemb
 /// picked ring and the pick of range bars on a polar chart. Its own
 /// module, so the bar module carries no polar range bar code and a
 /// renderer that draws no polar range bar never compiles it.
-pub(crate) const RANGE_BAR_POLAR_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
-    "data_render/common/transform.wgsl",
-    "data_render/common/style.wgsl",
-    set,
-    "data_render/common/projection.wgsl",
-    "data_render/common/data_pick.wgsl",
-    "data_render/common/material.wgsl",
-    "data_render/common/fill_pattern.wgsl",
-    "data_render/common/bounded_shading.wgsl",
-    "data_render/common/radial_sector.wgsl",
-    "data_render/common/column_lanes.wgsl",
-    "data_render/common/category_bars.wgsl",
-    "data_render/common/selection_rows.wgsl",
-    "data_render/common/ramp.wgsl",
-    "data_render/common/sketch_noise.wgsl",
-    "data_render/common/category_jitter.wgsl",
-    "data_render/common/marker.wgsl",
-    "data_render/common/errorbar_segment.wgsl",
-    "data_render/common/box_plot.wgsl",
-    "data_render/common/range_bars.wgsl",
-    "data_render/common/range_place.wgsl",
-    "data_render/common/range_bars_polar.wgsl",
-    "data_render/common/range_bars_polar_entry.wgsl",
-    "data_render/bar_columnar.wgsl",
-);
+pub(crate) const RANGE_BAR_POLAR_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
+    // Left out without `bar` (#620).
+    if cfg!(feature = "bar") {
+            crate::shader_assembly::assembled_by_set!(
+                "data_render/common/transform.wgsl",
+                "data_render/common/style.wgsl",
+                set,
+                "data_render/common/projection.wgsl",
+                "data_render/common/data_pick.wgsl",
+                "data_render/common/material.wgsl",
+                "data_render/common/fill_pattern.wgsl",
+                "data_render/common/bounded_shading.wgsl",
+                "data_render/common/radial_sector.wgsl",
+                "data_render/common/column_lanes.wgsl",
+                "data_render/common/category_bars.wgsl",
+                "data_render/common/selection_rows.wgsl",
+                "data_render/common/ramp.wgsl",
+                "data_render/common/sketch_noise.wgsl",
+                "data_render/common/category_jitter.wgsl",
+                "data_render/common/marker.wgsl",
+                "data_render/common/size_map.wgsl",
+                "data_render/common/errorbar_segment.wgsl",
+                "data_render/common/box_plot.wgsl",
+                "data_render/common/range_bars.wgsl",
+                "data_render/common/range_place.wgsl",
+                "data_render/common/range_bars_polar.wgsl",
+                "data_render/common/range_bars_polar_entry.wgsl",
+                "data_render/bar_columnar.wgsl",
+            )
+        } else {
+            crate::shader_assembly::AssembledBySet::COMPILED_OUT
+        };
 /// The genomic polar range bar module (#666, #645): the polar range bar
 /// module with the genomic value placement and the start table beside the
 /// transform, for a Circos plot's intervals on a genomic angle axis.
@@ -139,6 +155,7 @@ pub(crate) const RANGE_BAR_POLAR_GENOMIC_SHADER_BY_SET: crate::shader_assembly::
     "data_render/common/sketch_noise.wgsl",
     "data_render/common/category_jitter.wgsl",
     "data_render/common/marker.wgsl",
+    "data_render/common/size_map.wgsl",
     "data_render/common/errorbar_segment.wgsl",
     "data_render/common/box_plot.wgsl",
     "data_render/common/range_bars.wgsl",
@@ -154,7 +171,7 @@ pub(crate) const RANGE_BAR_POLAR_GENOMIC_SHADER_BY_SET: crate::shader_assembly::
 /// letter bar entries (`bar_letter_entry.wgsl`), which draw a bar as its
 /// series' letter. Its own module, so a renderer that draws no letter bar
 /// never compiles it, and the bar module is unchanged by it.
-#[cfg(feature = "sequence")]
+#[cfg(all(feature = "bar", feature = "sequence"))]
 pub(crate) const BAR_LETTER_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
     "data_render/common/transform.wgsl",
     "data_render/common/style.wgsl",
@@ -167,10 +184,12 @@ pub(crate) const BAR_LETTER_SHADER_BY_SET: crate::shader_assembly::AssembledBySe
     "data_render/common/radial_sector.wgsl",
     "data_render/common/column_lanes.wgsl",
     "data_render/common/category_bars.wgsl",
+    "data_render/common/selection_rows.wgsl",
     "data_render/common/ramp.wgsl",
     "data_render/common/sketch_noise.wgsl",
     "data_render/common/category_jitter.wgsl",
     "data_render/common/marker.wgsl",
+    "data_render/common/size_map.wgsl",
     "data_render/common/errorbar_segment.wgsl",
     "data_render/common/box_plot.wgsl",
     "data_render/common/range_bars.wgsl",
@@ -181,7 +200,11 @@ pub(crate) const BAR_LETTER_SHADER_BY_SET: crate::shader_assembly::AssembledBySe
     "data_render/bar_letter_entry.wgsl",
 );
 /// The full assembly of [`BAR_LETTER_SHADER_BY_SET`].
-#[cfg(all(feature = "sequence", any(test, feature = "test-internals")))]
+#[cfg(all(
+    feature = "bar",
+    feature = "sequence",
+    any(test, feature = "test-internals")
+))]
 pub(crate) const BAR_LETTER_SHADER: crate::shader_assembly::Assembled =
     BAR_LETTER_SHADER_BY_SET.mercator;
 
@@ -193,36 +216,46 @@ pub(crate) const BAR_LETTER_SHADER: crate::shader_assembly::Assembled =
 /// (`bar_emit.wgsl`), so the export places and styles each bar, box,
 /// violin and point with the draw's own functions. The range link and
 /// value label fragments, which no bar emit reads, are left out.
-pub(crate) const BAR_EMIT_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
-    "data_render/common/transform.wgsl",
-    "data_render/common/style.wgsl",
-    set,
-    "data_render/common/projection.wgsl",
-    "data_render/common/data_pick.wgsl",
-    "data_render/common/material.wgsl",
-    "data_render/common/fill_pattern.wgsl",
-    "data_render/common/bounded_shading.wgsl",
-    "data_render/common/radial_sector.wgsl",
-    "data_render/common/column_lanes.wgsl",
-    "data_render/common/category_bars.wgsl",
-    "data_render/common/ramp.wgsl",
-    "data_render/common/sketch_noise.wgsl",
-    "data_render/common/category_jitter.wgsl",
-    "data_render/common/marker.wgsl",
-    "data_render/common/errorbar_segment.wgsl",
-    "data_render/common/box_plot.wgsl",
-    "data_render/common/range_bars.wgsl",
-    "data_render/common/range_place.wgsl",
-    "data_render/common/bar_errors.wgsl",
-    "data_render/common/violin.wgsl",
-    "data_render/bar_columnar.wgsl",
-    "data_render/common/vector_emit.wgsl",
-    "data_render/common/marker_emit.wgsl",
-    "data_render/bar_emit.wgsl",
-);
+pub(crate) const BAR_EMIT_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
+    // Left out without `bar` (#620).
+    if cfg!(feature = "bar") {
+            crate::shader_assembly::assembled_by_set!(
+                "data_render/common/transform.wgsl",
+                "data_render/common/style.wgsl",
+                set,
+                "data_render/common/projection.wgsl",
+                "data_render/common/data_pick.wgsl",
+                "data_render/common/material.wgsl",
+                "data_render/common/fill_pattern.wgsl",
+                "data_render/common/bounded_shading.wgsl",
+                "data_render/common/radial_sector.wgsl",
+                "data_render/common/column_lanes.wgsl",
+                "data_render/common/category_bars.wgsl",
+                "data_render/common/ramp.wgsl",
+                "data_render/common/sketch_noise.wgsl",
+                "data_render/common/category_jitter.wgsl",
+                "data_render/common/marker.wgsl",
+                "data_render/common/size_map.wgsl",
+                "data_render/common/errorbar_segment.wgsl",
+                "data_render/common/box_plot.wgsl",
+                "data_render/common/range_bars.wgsl",
+                "data_render/common/range_place.wgsl",
+                "data_render/common/bar_errors.wgsl",
+                "data_render/common/violin.wgsl",
+                "data_render/bar_columnar.wgsl",
+                "data_render/common/vector_emit.wgsl",
+                "data_render/common/marker_emit.wgsl",
+                "data_render/bar_emit.wgsl",
+            )
+        } else {
+            crate::shader_assembly::AssembledBySet::COMPILED_OUT
+        };
 /// The full assembly of [`BAR_SHADER_BY_SET`]: the module a chart with an axis
 /// break, a probability axis or polar coordinates compiles.
-#[cfg(any(test, feature = "test-internals"))]
+#[cfg(any(
+    test,
+    all(feature = "test-internals", any(feature = "bar", feature = "radial"))
+))]
 pub(crate) const BAR_SHADER: crate::shader_assembly::Assembled = BAR_SHADER_BY_SET.mercator;
 
 /// Vertices per bar instance: five axis-aligned quads (fill + four border
@@ -231,9 +264,11 @@ pub const BAR_VERTICES_PER_INSTANCE: u32 = 30;
 
 /// Four axis-aligned outline quads for one selected histogram bin.
 /// Must match `vs_bar_selection` in `bar_columnar.wgsl`.
+#[cfg(feature = "bar")]
 pub const BAR_SELECTION_VERTICES: u32 = 24;
 
-/// A histogram bar pipeline from `(vertex entry, label)` into `fs_main`.
+/// A histogram bar pipeline from `(vertex entry, label)` into `fs_main`,
+/// or for the selected bin's outline into `fs_bar_selection` (#1040).
 /// Slots (all per-instance): 0 = edge_lo, 1 = edge_hi, 2 = value. The
 /// caller binds the edge column twice, the second time shifted by one
 /// logical value, and picks which pool column is edges vs values from the
@@ -288,7 +323,16 @@ pub(crate) fn create_bar_pipeline(
         label,
         layout: &layout,
         shader,
-        entries: (vertex_entry, "fs_main"),
+        // The picked bin's outline draws at full opacity over a dimmed
+        // series' bars (#1040): `fs_bar_selection` never fades.
+        entries: (
+            vertex_entry,
+            if vertex_entry.starts_with("vs_bar_selection") {
+                "fs_bar_selection"
+            } else {
+                "fs_main"
+            },
+        ),
         buffers: &buffers,
         topology: wgpu::PrimitiveTopology::TriangleList,
         depth_stencil: None,
@@ -322,7 +366,7 @@ pub(crate) fn create_bar_highlight_pipeline(
         label,
         layout: &layout,
         shader,
-        entries: (vertex_entry, "fs_main"),
+        entries: (vertex_entry, "fs_bar_selection"),
         buffers: &[],
         topology: wgpu::PrimitiveTopology::TriangleList,
         depth_stencil: None,
@@ -1123,4 +1167,19 @@ pub struct ColumnCategoryBarLayer<'a> {
     pub count: u32,
     /// Vertices per instance.
     pub vertices: u32,
+    /// A dimmed series' highlighted rows (#1040): drawn again after its
+    /// body and error bars through the same pipelines and groups 2 and 3,
+    /// at full opacity.
+    pub lit: Option<CategoryBarLit<'a>>,
+}
+
+/// The second draw of a dimmed category layer (#1040): an unfaded group 0
+/// and the body's style marked with the highlighted row set
+/// (`selection_rows.wgsl`), so instance `i` draws row `rows[i]`.
+pub struct CategoryBarLit<'a> {
+    pub transform_bg: &'a wgpu::BindGroup,
+    pub style_bg: wgpu::BindGroup,
+    /// The set's length, or a violin's every segment (its vertex stage
+    /// keeps the set's groups).
+    pub instances: u32,
 }

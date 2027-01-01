@@ -846,6 +846,8 @@ impl Renderer {
                     third: Some(pick.z),
                     view3d: Some(line),
                     genomic: false,
+                    monotonic: None,
+                    coverage: None,
                 },
             );
         }
@@ -878,6 +880,7 @@ impl Renderer {
                     third: Some(pick.z),
                     view3d: Some(scatter),
                     segments: None,
+                    order: None,
                 },
             );
         }

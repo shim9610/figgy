@@ -24,9 +24,17 @@ mod renderer {
     ) -> Result<T, crate::FiggyError> {
         Ok(work())
     }
+
+    /// The renderer's four-pass shader hook (#978): this test's own
+    /// fixtures compile as they are.
+    pub(crate) fn four_pass_wgsl(_device: &wgpu::Device, _wgsl: &str) -> Option<String> {
+        None
+    }
 }
 #[path = "../../renderer/src/gpu_compile.rs"]
-#[allow(dead_code, unused_imports)]
+// The renderer's native-only `dxil-pack` hooks name a feature this crate
+// does not have (#975).
+#[allow(dead_code, unused_imports, unexpected_cfgs)]
 mod gpu_compile;
 #[path = "../../renderer/src/streaming_surface.rs"]
 #[allow(dead_code)]

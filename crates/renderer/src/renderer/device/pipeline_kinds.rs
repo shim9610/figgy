@@ -48,7 +48,7 @@ pub(in crate::renderer) fn draws_mesh_floor(rt: &crate::data_config::DataRenderT
 }
 
 /// The ternary pipelines (`TargetPipelines::ternary`).
-pub(in crate::renderer) const TERNARY_PIPELINES: usize = 5;
+pub(in crate::renderer) const TERNARY_PIPELINES: usize = 9;
 
 /// One of a ternary chart's pipelines (`TargetPipelines::ternary`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,11 +58,19 @@ pub(in crate::renderer) enum TernaryPipeline {
     ScatterMapped = 2,
     Ring = 3,
     RingMapped = 4,
+    /// The stroke's coverage pass of a ternary line drawn as one shape
+    /// (#1028): `vs_ternary` into the coverage target.
+    LineCoverage = 5,
+    /// The same into the coverage target's other channels (#1028): four
+    /// lines share a coverage pass, one channel each.
+    LineCoverageG = 6,
+    LineCoverageB = 7,
+    LineCoverageA = 8,
 }
 
 // `TargetPipelines::ternary` is indexed by `kind as usize`: the last
 // discriminant is the last slot (#152).
-const _: () = assert!(TernaryPipeline::RingMapped as usize + 1 == TERNARY_PIPELINES);
+const _: () = assert!(TernaryPipeline::LineCoverageA as usize + 1 == TERNARY_PIPELINES);
 
 impl TernaryPipeline {
     pub(in crate::renderer) const ALL: [Self; TERNARY_PIPELINES] = [
@@ -71,10 +79,18 @@ impl TernaryPipeline {
         Self::ScatterMapped,
         Self::Ring,
         Self::RingMapped,
+        Self::LineCoverage,
+        Self::LineCoverageG,
+        Self::LineCoverageB,
+        Self::LineCoverageA,
     ];
 
     pub(super) fn stage(self) -> &'static str {
         match self {
+            Self::LineCoverage
+            | Self::LineCoverageG
+            | Self::LineCoverageB
+            | Self::LineCoverageA => "ternary line coverage",
             Self::Line => "ternary line",
             Self::Scatter => "ternary scatter",
             Self::ScatterMapped => "mapped ternary scatter",
@@ -93,6 +109,10 @@ impl TernaryPipeline {
             Self::ScatterMapped => "figgy scatter ternary mapped pipeline",
             Self::Ring => "figgy picked point ternary ring pipeline",
             Self::RingMapped => "figgy picked point ternary mapped ring pipeline",
+            Self::LineCoverage => "figgy line ternary coverage pipeline",
+            Self::LineCoverageG => "figgy line ternary coverage g pipeline",
+            Self::LineCoverageB => "figgy line ternary coverage b pipeline",
+            Self::LineCoverageA => "figgy line ternary coverage a pipeline",
         }
     }
 }
@@ -121,6 +141,32 @@ pub(super) fn create_ternary_pipeline(
             sample_count,
             ("vs_ternary", "fs_main", label),
             wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+            wgpu::PrimitiveTopology::TriangleStrip,
+            None,
+            lanes,
+        ),
+        TernaryPipeline::LineCoverage
+        | TernaryPipeline::LineCoverageG
+        | TernaryPipeline::LineCoverageB
+        | TernaryPipeline::LineCoverageA => data_render::create_line_pipeline(
+            device,
+            cache,
+            shaders.line(),
+            &[Some(transform_bgl), Some(style_bgl)],
+            data_render::LINE_MAPPED_SLOTS,
+            data_render::LINE_COVERAGE_FORMAT,
+            sample_count,
+            (
+                "vs_ternary",
+                match kind {
+                    TernaryPipeline::LineCoverageG => "fs_coverage_g",
+                    TernaryPipeline::LineCoverageB => "fs_coverage_b",
+                    TernaryPipeline::LineCoverageA => "fs_coverage_a",
+                    _ => "fs_coverage_r",
+                },
+                label,
+            ),
+            data_render::LINE_COVERAGE_BLEND,
             wgpu::PrimitiveTopology::TriangleStrip,
             None,
             lanes,
@@ -687,7 +733,7 @@ pub(super) fn create_genomic_pipeline(
 }
 
 /// The highlight ring pipelines (`TargetPipelines::highlight`, #651).
-pub(in crate::renderer) const HIGHLIGHT_PIPELINES: usize = 11;
+pub(in crate::renderer) const HIGHLIGHT_PIPELINES: usize = 28;
 
 /// One highlight ring pipeline (#651): the rings of the rows a series
 /// highlights (`SeriesConfig::highlight_rows`), one instance per row, each
@@ -697,7 +743,9 @@ pub(in crate::renderer) const HIGHLIGHT_PIPELINES: usize = 11;
 /// edges and values as vertex slots, which step by instance and cannot
 /// jump to a row); and a monotonic line's highlighted samples, each over
 /// its pixel column's envelope span. Created by the first frame that draws
-/// a highlight; never prewarmed.
+/// a highlight; never prewarmed. The set also holds the monotonic stroke
+/// (#999), which reads the envelope through the same layout, created by
+/// the first frame that draws a monotonic line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::renderer) enum HighlightPipeline {
     Ring = 0,
@@ -711,9 +759,39 @@ pub(in crate::renderer) enum HighlightPipeline {
     Bar = 8,
     BarMapped = 9,
     Monotonic = 10,
+    /// A monotonic line's stroke, one quad per pixel column (#999,
+    /// `monotonic_stroke_entry.wgsl`): it reads the envelope from the pool
+    /// through the highlight layout, as `Monotonic` does.
+    MonotonicStroke = 11,
+    /// The markers of a row set's rows in the series' own style (#1040,
+    /// `vs_rows_marker*`): a dimmed series' highlighted rows at full
+    /// opacity, one kind per marker entry, as the rings.
+    Marker = 12,
+    MarkerMapped = 13,
+    MarkerTernary = 14,
+    MarkerTernaryMapped = 15,
+    Marker3d = 16,
+    Marker3dMapped = 17,
+    MarkerGenomic = 18,
+    MarkerGenomicMapped = 19,
+    /// A draw order's markers (#1040, `SeriesConfig::draw_order`): the
+    /// series' own markers in the row set's order, faded with its bodies
+    /// (`fs_rows_marker*_body`). No 3D kind: a 3D chart refuses a draw
+    /// order.
+    Order = 20,
+    OrderMapped = 21,
+    OrderTernary = 22,
+    OrderTernaryMapped = 23,
+    OrderGenomic = 24,
+    OrderGenomicMapped = 25,
+    /// A dimmed histogram's highlighted bins (#1040, `vs_bar_highlight_lit*`):
+    /// the bins drawn as the body draws them, at full opacity. Apart from
+    /// `Bar` so a histogram outline does not compile the body's bar.
+    BarLit = 26,
+    BarLitMapped = 27,
 }
 
-const _: () = assert!(HighlightPipeline::Monotonic as usize + 1 == HIGHLIGHT_PIPELINES);
+const _: () = assert!(HighlightPipeline::BarLitMapped as usize + 1 == HIGHLIGHT_PIPELINES);
 
 impl HighlightPipeline {
     pub(in crate::renderer) const ALL: [Self; HIGHLIGHT_PIPELINES] = [
@@ -728,6 +806,23 @@ impl HighlightPipeline {
         Self::Bar,
         Self::BarMapped,
         Self::Monotonic,
+        Self::MonotonicStroke,
+        Self::Marker,
+        Self::MarkerMapped,
+        Self::MarkerTernary,
+        Self::MarkerTernaryMapped,
+        Self::Marker3d,
+        Self::Marker3dMapped,
+        Self::MarkerGenomic,
+        Self::MarkerGenomicMapped,
+        Self::Order,
+        Self::OrderMapped,
+        Self::OrderTernary,
+        Self::OrderTernaryMapped,
+        Self::OrderGenomic,
+        Self::OrderGenomicMapped,
+        Self::BarLit,
+        Self::BarLitMapped,
     ];
 
     /// The kind of a ring that is `mapped`, of a series that is ternary,
@@ -750,6 +845,40 @@ impl HighlightPipeline {
         }
     }
 
+    /// The row-set marker kind (#1040) of the ring kind `ring`: the
+    /// series' own marker at full opacity, or with `order` the draw
+    /// order's faded body marker. `None` for a ring kind without a marker
+    /// (a histogram's, a monotonic line's) and a 3D draw order.
+    pub(in crate::renderer) fn marker(ring: Self, order: bool) -> Option<Self> {
+        Some(match (ring, order) {
+            (Self::Ring, false) => Self::Marker,
+            (Self::RingMapped, false) => Self::MarkerMapped,
+            (Self::Ternary, false) => Self::MarkerTernary,
+            (Self::TernaryMapped, false) => Self::MarkerTernaryMapped,
+            (Self::View3d, false) => Self::Marker3d,
+            (Self::View3dMapped, false) => Self::Marker3dMapped,
+            (Self::Genomic, false) => Self::MarkerGenomic,
+            (Self::GenomicMapped, false) => Self::MarkerGenomicMapped,
+            (Self::Ring, true) => Self::Order,
+            (Self::RingMapped, true) => Self::OrderMapped,
+            (Self::Ternary, true) => Self::OrderTernary,
+            (Self::TernaryMapped, true) => Self::OrderTernaryMapped,
+            (Self::Genomic, true) => Self::OrderGenomic,
+            (Self::GenomicMapped, true) => Self::OrderGenomicMapped,
+            _ => return None,
+        })
+    }
+
+    /// The dimmed twin (#1040) of a histogram bin kind: its bins drawn as
+    /// the body draws them. Any other kind is its own.
+    pub(in crate::renderer) fn lit(self) -> Self {
+        match self {
+            Self::Bar => Self::BarLit,
+            Self::BarMapped => Self::BarLitMapped,
+            other => other,
+        }
+    }
+
     /// The label of the pipeline [`create_highlight_pipeline`] builds,
     /// which the browser's background compile is keyed by (#299).
     pub(in crate::renderer) fn label(self) -> &'static str {
@@ -765,6 +894,23 @@ impl HighlightPipeline {
             Self::Bar => "figgy highlighted rows histogram bin pipeline",
             Self::BarMapped => "figgy highlighted rows mapped histogram bin pipeline",
             Self::Monotonic => "figgy highlighted rows monotonic line pipeline",
+            Self::MonotonicStroke => "figgy monotonic stroke pipeline",
+            Self::Marker => "figgy highlighted rows marker pipeline",
+            Self::MarkerMapped => "figgy highlighted rows mapped marker pipeline",
+            Self::MarkerTernary => "figgy highlighted rows ternary marker pipeline",
+            Self::MarkerTernaryMapped => "figgy highlighted rows ternary mapped marker pipeline",
+            Self::Marker3d => "figgy highlighted rows 3D marker pipeline",
+            Self::Marker3dMapped => "figgy highlighted rows 3D mapped marker pipeline",
+            Self::MarkerGenomic => "figgy highlighted rows genomic marker pipeline",
+            Self::MarkerGenomicMapped => "figgy highlighted rows genomic mapped marker pipeline",
+            Self::Order => "figgy draw order marker pipeline",
+            Self::OrderMapped => "figgy draw order mapped marker pipeline",
+            Self::OrderTernary => "figgy draw order ternary marker pipeline",
+            Self::OrderTernaryMapped => "figgy draw order ternary mapped marker pipeline",
+            Self::OrderGenomic => "figgy draw order genomic marker pipeline",
+            Self::OrderGenomicMapped => "figgy draw order genomic mapped marker pipeline",
+            Self::BarLit => "figgy dimmed highlighted rows histogram bin pipeline",
+            Self::BarLitMapped => "figgy dimmed highlighted rows mapped histogram bin pipeline",
         }
     }
 
@@ -780,13 +926,35 @@ impl HighlightPipeline {
             Self::GenomicMapped => "vs_highlight_ring_genomic_mapped",
             Self::Bar => "vs_bar_highlight",
             Self::BarMapped => "vs_bar_highlight_mapped",
+            Self::BarLit => "vs_bar_highlight_lit",
+            Self::BarLitMapped => "vs_bar_highlight_lit_mapped",
             Self::Monotonic => "vs_monotonic_highlight",
+            Self::MonotonicStroke => "vs_monotonic_stroke",
+            Self::Marker | Self::Order => "vs_rows_marker",
+            Self::MarkerMapped | Self::OrderMapped => "vs_rows_marker_mapped",
+            Self::MarkerTernary | Self::OrderTernary => "vs_rows_marker_ternary",
+            Self::MarkerTernaryMapped | Self::OrderTernaryMapped => "vs_rows_marker_ternary_mapped",
+            Self::Marker3d => "vs_rows_marker_3d",
+            Self::Marker3dMapped => "vs_rows_marker_3d_mapped",
+            Self::MarkerGenomic | Self::OrderGenomic => "vs_rows_marker_genomic",
+            Self::MarkerGenomicMapped | Self::OrderGenomicMapped => "vs_rows_marker_genomic_mapped",
         }
     }
 
     fn fragment_entry(self) -> &'static str {
         match self {
             Self::Monotonic => "fs_monotonic_highlight",
+            Self::MonotonicStroke => "fs_monotonic_stroke",
+            Self::Marker | Self::MarkerTernary => "fs_rows_marker",
+            Self::MarkerMapped | Self::MarkerTernaryMapped => "fs_rows_marker_mapped",
+            Self::Marker3d => "fs_rows_marker_3d",
+            Self::Marker3dMapped => "fs_rows_marker_3d_mapped",
+            Self::MarkerGenomic => "fs_rows_marker_genomic",
+            Self::MarkerGenomicMapped => "fs_rows_marker_genomic_mapped",
+            Self::Order | Self::OrderTernary => "fs_rows_marker_body",
+            Self::OrderMapped | Self::OrderTernaryMapped => "fs_rows_marker_mapped_body",
+            Self::OrderGenomic => "fs_rows_marker_genomic_body",
+            Self::OrderGenomicMapped => "fs_rows_marker_genomic_mapped_body",
             _ => "fs_highlight_ring",
         }
     }
@@ -816,11 +984,16 @@ pub(super) fn create_highlight_pipeline(
     let highlight_bgl = data_render::create_highlight_bind_group_layout(device);
     let entries = (kind.vertex_entry(), kind.fragment_entry(), kind.label());
     let (groups, three_d): ([Option<&wgpu::BindGroupLayout>; 4], _) = match kind {
-        K::Ring | K::Ternary => (
+        K::Ring | K::Ternary | K::Marker | K::MarkerTernary | K::Order | K::OrderTernary => (
             [Some(transform_bgl), Some(&highlight_bgl), None, None],
             None,
         ),
-        K::RingMapped | K::TernaryMapped => (
+        K::RingMapped
+        | K::TernaryMapped
+        | K::MarkerMapped
+        | K::MarkerTernaryMapped
+        | K::OrderMapped
+        | K::OrderTernaryMapped => (
             [
                 Some(transform_bgl),
                 Some(&highlight_bgl),
@@ -829,7 +1002,7 @@ pub(super) fn create_highlight_pipeline(
             ],
             None,
         ),
-        K::View3d => (
+        K::View3d | K::Marker3d => (
             [
                 Some(transform_bgl),
                 Some(&highlight_bgl),
@@ -838,7 +1011,7 @@ pub(super) fn create_highlight_pipeline(
             ],
             Some(data_render::View3dPass::Live),
         ),
-        K::View3dMapped => (
+        K::View3dMapped | K::Marker3dMapped => (
             [
                 Some(transform_bgl),
                 Some(&highlight_bgl),
@@ -847,10 +1020,10 @@ pub(super) fn create_highlight_pipeline(
             ],
             Some(data_render::View3dPass::Live),
         ),
-        K::Bar | K::BarMapped => {
+        K::Bar | K::BarMapped | K::BarLit | K::BarLitMapped => {
             #[cfg(feature = "bar")]
             {
-                let mapped = kind == K::BarMapped;
+                let mapped = matches!(kind, K::BarMapped | K::BarLitMapped);
                 let groups = [
                     Some(transform_bgl),
                     Some(&highlight_bgl),
@@ -870,7 +1043,7 @@ pub(super) fn create_highlight_pipeline(
             #[cfg(not(feature = "bar"))]
             return None;
         }
-        K::Monotonic => {
+        K::Monotonic | K::MonotonicStroke => {
             #[cfg(feature = "monotonic")]
             return Some(data_render::create_highlight_ring_pipeline(
                 device,
@@ -885,11 +1058,19 @@ pub(super) fn create_highlight_pipeline(
             #[cfg(not(feature = "monotonic"))]
             return None;
         }
-        K::Genomic | K::GenomicMapped => {
+        K::Genomic
+        | K::GenomicMapped
+        | K::MarkerGenomic
+        | K::MarkerGenomicMapped
+        | K::OrderGenomic
+        | K::OrderGenomicMapped => {
             #[cfg(feature = "genomic")]
             {
                 let genomic_bgl = data_render::create_genomic_transform_bind_group_layout(device);
-                let mapped = kind == K::GenomicMapped;
+                let mapped = matches!(
+                    kind,
+                    K::GenomicMapped | K::MarkerGenomicMapped | K::OrderGenomicMapped
+                );
                 let groups = [
                     Some(&genomic_bgl),
                     Some(&highlight_bgl),
@@ -970,6 +1151,13 @@ impl View3dPipeline {
         Self::Vector,
         Self::VectorPick,
     ];
+
+    /// Whether this build has the kind's module (#620): every kind needs
+    /// `three_d`, the arrows `vector` too.
+    pub(in crate::renderer) fn compiled(self) -> bool {
+        cfg!(feature = "three_d")
+            && (cfg!(feature = "vector") || !matches!(self, Self::Vector | Self::VectorPick))
+    }
 
     pub(super) fn stage(self) -> &'static str {
         match self {
@@ -1152,7 +1340,7 @@ thread_local! {
 }
 
 /// The precise pipelines (`TargetPipelines::precise`, #341).
-pub(in crate::renderer) const PRECISE_PIPELINES: usize = 63;
+pub(in crate::renderer) const PRECISE_PIPELINES: usize = 69;
 
 /// One of a target's precise (unstyled) pipelines (`TargetPipelines::precise`,
 /// #341): the one table that frame preparation, the prewarm and the format
@@ -1265,11 +1453,26 @@ pub(in crate::renderer) enum PrecisePipeline {
     CategoryBarErrors = 61,
     /// The error bars of a range bar series with error columns (#902).
     RangeBarErrors = 62,
+    /// The coverage pass of a line drawn as one shape (#1028): `vs_main`
+    /// into the coverage target's first channel through `fs_coverage_r`.
+    LineCoverage = 63,
+    /// The composite of such a line's colour by its coverage.
+    LineCoverageComposite = 64,
+    /// [`Self::LineCoverage`] into the coverage target's other channels:
+    /// four lines share a coverage pass, one channel each.
+    LineCoverageG = 65,
+    LineCoverageB = 66,
+    LineCoverageA = 67,
+    /// A dimmed heat map's highlighted cells (#1040,
+    /// `fs_data_selection_lit`): each cell painted as the body paints it.
+    /// Apart from `FieldSelection` so a cell outline does not compile the
+    /// body's cell style; only a dimmed chart creates it.
+    FieldSelectionLit = 68,
 }
 
 // `TargetPipelines::precise` is indexed by `kind as usize`: the last
 // discriminant is the last slot (#152).
-const _: () = assert!(PrecisePipeline::RangeBarErrors as usize + 1 == PRECISE_PIPELINES);
+const _: () = assert!(PrecisePipeline::FieldSelectionLit as usize + 1 == PRECISE_PIPELINES);
 
 impl PrecisePipeline {
     /// Every kind, in the order the prewarm creates them.
@@ -1337,6 +1540,12 @@ impl PrecisePipeline {
         Self::ValueLabelFlowSelection,
         Self::CategoryBarErrors,
         Self::RangeBarErrors,
+        Self::LineCoverage,
+        Self::LineCoverageComposite,
+        Self::LineCoverageG,
+        Self::LineCoverageB,
+        Self::LineCoverageA,
+        Self::FieldSelectionLit,
     ];
 
     /// The prewarm's progress stage for this kind (#299).
@@ -1405,6 +1614,12 @@ impl PrecisePipeline {
             Self::CategoryBarLetter => "letter bars",
             Self::CategoryBarErrors => "category bar error bars",
             Self::RangeBarErrors => "range bar error bars",
+            Self::LineCoverage
+            | Self::LineCoverageG
+            | Self::LineCoverageB
+            | Self::LineCoverageA => "line coverage",
+            Self::LineCoverageComposite => "line coverage composite",
+            Self::FieldSelectionLit => "dimmed selected field data",
         }
     }
 
@@ -1476,6 +1691,12 @@ impl PrecisePipeline {
             Self::CategoryBarLetter => "figgy letter bar pipeline",
             Self::CategoryBarErrors => "figgy category bar error pipeline",
             Self::RangeBarErrors => "figgy range bar error pipeline",
+            Self::LineCoverage => "figgy line coverage pipeline",
+            Self::LineCoverageG => "figgy line coverage g pipeline",
+            Self::LineCoverageB => "figgy line coverage b pipeline",
+            Self::LineCoverageA => "figgy line coverage a pipeline",
+            Self::LineCoverageComposite => "figgy line coverage composite pipeline",
+            Self::FieldSelectionLit => "figgy dimmed selected field data pipeline",
         }
     }
 
@@ -1526,6 +1747,7 @@ impl PrecisePipeline {
                         | Self::Contour
                         | Self::ContourLabelled
                         | Self::FieldSelection
+                        | Self::FieldSelectionLit
                         | Self::FieldSelectionLabelled
                         | Self::ContourLabel
                 ))
@@ -1572,7 +1794,12 @@ impl PrecisePipeline {
             })
         };
         match self {
-            Self::Line | Self::Area => Some(slots(6, 0)),
+            Self::Line
+            | Self::Area
+            | Self::LineCoverage
+            | Self::LineCoverageG
+            | Self::LineCoverageB
+            | Self::LineCoverageA => Some(slots(6, 0)),
             Self::Scatter | Self::PickRing => Some(slots(2, 1)),
             Self::ScatterMapped | Self::PickRingMapped => Some(slots(5, 1)),
             Self::Errorbar | Self::ErrorbarStem => Some(slots(6, 0)),
@@ -1648,6 +1875,12 @@ impl PrecisePipeline {
             // them (#902).
             Self::CategoryBarErrors => "category_bar_errors",
             Self::RangeBarErrors => "range_bar_errors",
+            Self::LineCoverage
+            | Self::LineCoverageG
+            | Self::LineCoverageB
+            | Self::LineCoverageA => "line_coverage",
+            Self::LineCoverageComposite => "line_coverage_composite",
+            Self::FieldSelectionLit => "field_selection_lit",
         }
     }
 
@@ -1755,6 +1988,20 @@ impl PreciseLayouts<'_> {
     /// layouts: every kind but those that need a missing label engine.
     pub(super) fn can_create(&self, kind: PrecisePipeline) -> bool {
         kind.compiled() && (!kind.needs_label_engine() || self.label_pipelines.is_some())
+    }
+
+    /// The layouts [`create_highlight_pipeline`] takes, for the monotonic
+    /// entries only (#999): they bind the transform and the highlight
+    /// group, which the function makes itself, and read no other slot.
+    #[cfg(feature = "monotonic")]
+    pub(super) fn monotonic_highlight(&self) -> [&wgpu::BindGroupLayout; 5] {
+        [
+            self.transform_bgl,
+            self.per_point_style_map_bgl,
+            self.point_value_map_bgl,
+            self.transform_bgl,
+            self.transform_bgl,
+        ]
     }
 
     /// The four layouts of a ternary entry ([`create_ternary_pipeline`]).
@@ -1916,6 +2163,40 @@ pub(super) fn create_precise_pipeline(
             None,
             lanes,
         ),
+        K::LineCoverage | K::LineCoverageG | K::LineCoverageB | K::LineCoverageA => {
+            data_render::create_line_pipeline(
+                device,
+                cache,
+                shaders.line(),
+                &[Some(transform_bgl), Some(style_bgl)],
+                data_render::LINE_SLOTS,
+                data_render::LINE_COVERAGE_FORMAT,
+                sample_count,
+                (
+                    "vs_main",
+                    match kind {
+                        K::LineCoverageG => "fs_coverage_g",
+                        K::LineCoverageB => "fs_coverage_b",
+                        K::LineCoverageA => "fs_coverage_a",
+                        _ => "fs_coverage_r",
+                    },
+                    label,
+                ),
+                data_render::LINE_COVERAGE_BLEND,
+                wgpu::PrimitiveTopology::TriangleStrip,
+                None,
+                lanes,
+            )
+        }
+        K::LineCoverageComposite => data_render::create_line_coverage_composite_pipeline(
+            device,
+            cache,
+            shaders.line(),
+            [transform_bgl, style_bgl],
+            surface_format,
+            sample_count,
+            label,
+        ),
         K::LineMapped => data_render::create_line_pipeline(
             device,
             cache,
@@ -1964,7 +2245,17 @@ pub(super) fn create_precise_pipeline(
                 0,
                 surface_format,
                 sample_count,
-                (vs, "fs_parallel", label),
+                // The picked row draws at full opacity over a dimmed
+                // series (#1040).
+                (
+                    vs,
+                    if kind == K::LineParallel {
+                        "fs_parallel"
+                    } else {
+                        "fs_parallel_lit"
+                    },
+                    label,
+                ),
                 premultiplied,
                 wgpu::PrimitiveTopology::TriangleStrip,
                 None,
@@ -1987,7 +2278,7 @@ pub(super) fn create_precise_pipeline(
                 ),
                 K::TreeSelection => (
                     "vs_tree_selected",
-                    "fs_tree",
+                    "fs_tree_lit",
                     wgpu::PrimitiveTopology::TriangleStrip,
                 ),
                 K::TreeDot => (
@@ -2277,6 +2568,12 @@ pub(super) fn create_precise_pipeline(
             data_selection_bgl,
             None,
             ("vs_field_selection", "fs_data_selection"),
+        ),
+        K::FieldSelectionLit => field(
+            shaders.field(),
+            data_selection_bgl,
+            None,
+            ("vs_field_selection", "fs_data_selection_lit"),
         ),
         K::FieldSelectionLabelled => field(
             shaders.field(),

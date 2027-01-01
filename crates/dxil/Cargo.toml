@@ -1,0 +1,20 @@
+[package]
+name = "figgy-dxil"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Compiles the DX12 shader sources a figgy app recorded (`figgy_renderer::dxil_sources`) into a DXIL pack the app ships, so its users' machines skip shader compilation."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/shim9610/figgy"
+readme = "README.md"
+keywords = ["dx12", "dxil", "shaders", "figgy"]
+categories = ["development-tools", "graphics"]
+include = ["/Cargo.toml", "/LICENSE-*", "/*.md", "/src/**"]
+
+# A development tool (#975): it runs DXC as an external program and has no
+# dependencies, so neither figgy nor an app links it.
+[dependencies]
+
+[[bin]]
+name = "figgy-dxil"
+path = "src/main.rs"

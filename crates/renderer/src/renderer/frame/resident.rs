@@ -31,9 +31,12 @@ pub(in crate::renderer) struct ResidentDisplay {
     pub(in crate::renderer) serial: u64,
     pub(in crate::renderer) format: wgpu::TextureFormat,
     pub(in crate::renderer) sample_count: u32,
+    /// Drawn as four 1-sample passes (#978), whose layers `msaa` holds.
+    pub(in crate::renderer) four_pass: bool,
     /// Resolved, panel-sized composite the blit samples.
     pub(in crate::renderer) texture: TrackedTexture,
-    /// Multisampled target resolved into `texture`; `None` at 1x.
+    /// Multisampled target resolved into `texture`; `None` at 1x. The four
+    /// passes' layers ([`super::passes_texture`]) of a `four_pass` panel.
     pub(in crate::renderer) msaa: Option<TrackedTexture>,
     /// The depth-stencil attachment of a 3D panel's composite, at the
     /// target's sample count (`surface_mesh::DEPTH_STENCIL_FORMAT`); `None`
@@ -79,8 +82,9 @@ pub(in crate::renderer) struct ResidentDisplayKey {
     /// Each series' configuration and the display scale its style was built
     /// at: a style is a pure function of the two, so a host or the registry
     /// rebuilding every style after one series edit draws only the panels
-    /// whose series changed.
-    pub(in crate::renderer) series: Vec<(SeriesConfig, u32)>,
+    /// whose series changed. Beside each, the opacity its bodies were drawn
+    /// at under the dimmed selection look (#1040), as bits; `None` undimmed.
+    pub(in crate::renderer) series: Vec<(SeriesConfig, u32, Option<u32>)>,
     pub(in crate::renderer) font_generation: u64,
     pub(in crate::renderer) columns: u64,
     pub(in crate::renderer) pool_layout_generation: u64,
@@ -106,6 +110,9 @@ pub(in crate::renderer) struct ResidentDisplayProbe<'a> {
     pub(in crate::renderer) transform: data_render::ScatterTransform,
     pub(in crate::renderer) chart_config: &'a Config,
     pub(in crate::renderer) series: &'a [Series<'a>],
+    /// The pool the series' row sets are read from: whether a series is
+    /// dimmed (#1040) depends on its highlighted set holding a row.
+    pub(in crate::renderer) pool: &'a crate::data_render::ColumnPool,
     pub(in crate::renderer) font_generation: u64,
     pub(in crate::renderer) columns: u64,
     pub(in crate::renderer) pool_layout_generation: u64,
@@ -116,6 +123,16 @@ pub(in crate::renderer) struct ResidentDisplayProbe<'a> {
 }
 
 impl ResidentDisplayProbe<'_> {
+    /// The opacity `series` draws its bodies at (#1040), as bits.
+    fn dim_bits(&self, series: &Series<'_>) -> Option<u32> {
+        crate::renderer::selection_prepare::series_dim_opacity(
+            self.pool,
+            self.chart_config,
+            series.config,
+        )
+        .map(f32::to_bits)
+    }
+
     /// Whether the panel's composite needs the depth-stencil attachment.
     pub(in crate::renderer) fn needs_depth_stencil(&self) -> bool {
         self.camera.is_some() || self.stencil
@@ -161,8 +178,10 @@ impl ResidentDisplayKey {
                 .series
                 .iter()
                 .zip(probe.series)
-                .all(|((config, scale), now)| {
-                    config == now.config && *scale == now.style.display_scale.to_bits()
+                .all(|((config, scale, dim), now)| {
+                    config == now.config
+                        && *scale == now.style.display_scale.to_bits()
+                        && *dim == probe.dim_bits(now)
                 })
     }
 
@@ -188,7 +207,7 @@ impl ResidentDisplayKey {
                     .series
                     .iter()
                     .zip(probe.series)
-                    .all(|((config, _), now)| config == now.config);
+                    .all(|((config, _, _), now)| config == now.config);
             if same_series {
                 series = Some(std::mem::take(&mut previous.series));
             }
@@ -196,15 +215,22 @@ impl ResidentDisplayKey {
         let series = match series {
             // The scales are scalars: written in place.
             Some(mut kept) => {
-                for ((_, scale), now) in kept.iter_mut().zip(probe.series) {
+                for ((_, scale, dim), now) in kept.iter_mut().zip(probe.series) {
                     *scale = now.style.display_scale.to_bits();
+                    *dim = probe.dim_bits(now);
                 }
                 kept
             }
             None => probe
                 .series
                 .iter()
-                .map(|series| (series.config.clone(), series.style.display_scale.to_bits()))
+                .map(|series| {
+                    (
+                        series.config.clone(),
+                        series.style.display_scale.to_bits(),
+                        probe.dim_bits(series),
+                    )
+                })
                 .collect(),
         };
         Self {

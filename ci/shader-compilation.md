@@ -5900,3 +5900,680 @@ Every difference lies inside the other side's range. Per entry, the largest
 moves are the field cell style data pick (11.8 → 10.4 s) and the selected
 labelled field data pipeline (7.7 → 8.2 s), each within its own run-to-run
 spread. No pipeline approaches the 30 s budget.
+
+## FXC on native DX12 (#974)
+
+wgpu falls back to FXC on DX12 when it finds no DXC (neither its
+`static-dxc` feature nor `dxcompiler.dll`). CI always gives it DXC
+(`ci/setup_windows.py`), so its Windows jobs never ran FXC. On FXC, the line
+clip and the stem baseline failed to compile: each wrote a vector component
+through a run-time index (`v[i] = x`), which FXC cannot address (X3511
+inside a loop, X3500 elsewhere). naga's IR shows seven more such stores, all
+in constant two- or four-step loops that FXC unrolls instead (category bar,
+wedge, range, polar range, box and bar error slots, the path arrow pick).
+All nine now select the value into the whole vector, which stores the same
+value. `no_assembly_stores_through_a_run_time_vector_index`
+scans every assembly, and the compile coverage test scans every module it
+captures, those built at run time included; both fail on the old code.
+
+Measured with `all_shader_compilation_times_and_entry_coverage` (1,029
+pipelines, both shader sets) on a GitHub `windows-2025` runner, inbox WARP,
+`WGPU_DX12_COMPILER=fxc` or `dxc` (DXC 1.9.2602, `ci/setup_windows.py`), one
+run a side (run 52293211550):
+
+| Side | FXC | DXC |
+|---|---|---|
+| Before (b661d069) | fails at the line columnar pipeline: X3511, 19 errors | 346 s of pipeline creation |
+| After | every pipeline compiles, 1,465 s | 352 s (472 changed pipelines 177.3 → 180.8 s, the 557 unchanged 169.1 → 171.6 s) |
+
+On lavapipe in the cloud container, median of three: pipeline creation
+103.0 → 104.3 s (changed pipelines 64.7 → 65.7 s, unchanged 38.2 → 38.5 s,
+each inside a run-to-run spread of about 3 s), slowest pipeline 1.29 →
+1.35 s, peak memory 2,150 MiB on both sides. Every Cartesian playground
+scene exports byte-identical pixels before and after, at 1x and 2x, through
+the basic and the full shaders (188 images). Chromium SwiftShader is left to
+the final 0.20 run.
+
+### Slow FXC compiles
+
+With FXC, 249 of the 1,029 pipelines take over 1 s and 31 over 5 s on that
+runner (times include WARP's own compile). The slowest, against DXC:
+
+| Pipeline | Entries | FXC | DXC |
+|---|---|---:|---:|
+| GPU pick exact candidate | `pick_exact_candidates` | 270.5 s | 4.42 s |
+| field cell style data pick | `pick_field_cell_style` | 23.8 s | 5.59 s |
+| selected labelled field data | `vs_field_selection / fs_data_selection_labelled` | 13.2 s | 4.71 s |
+| selected field data | `vs_field_selection / fs_data_selection` | 11.7 s | 4.27 s |
+| field cell data pick | `pick_field_cell` | 8.3 s | 3.08 s |
+| box plot columnar | `vs_box_plot / fs_box_plot` | 7.7 s | 1.51 s |
+| vector marks box plots | `vector_emit_box_plots` | 7.5 s | 1.65 s |
+| labelled field contour | `vs_main / fs_contour_labelled` | 7.0 s | 2.66 s |
+| radial surfaces | `vs / fs` | 5.9 s | 1.00 s |
+| series fit initial | `reduce_values` | 4.4 s | 0.79 s |
+
+The 270 s exact pick is the test's every-path variant of the marker-and-line
+module (`PickExactKey::ALL_PATHS`, test only); exact picks serve only
+streamed screens (#381), and a real pick compiles the paths its series
+draw. The issue's Wine times (radial `fs` 76.6 s, `reduce_values` 21.1 s)
+are several times what FXC takes on Windows (5.9 s, 4.4 s). None of the slow
+ones has one contained cause: timing `fxc.exe -Ges` on naga's HLSL of
+`reduce_values` (5.0 to 5.4 s) with parts removed, the shared-memory
+reduction costs about 1 s, the series state (pair arithmetic for values,
+error bars and vector tips, inlined) about 3.5 s, and the field state
+about 2 s; the field modules are large on DXC too (3 to 5.6 s). Shrinking
+them means restructuring those shaders, which would also move the other
+backends' compile times, so hosts on Windows are told to use DXC instead
+(`USAGE.md`, "Windows (DX12) shader compiler").
+
+## Four 1-sample passes on Apple GPUs (#978)
+
+On an Apple GPU a flat 2D panel (no camera, stencil or lighting pass) of a
+multisampled target is drawn as four 1-sample passes, one per sample
+position of the 4x pattern, and averaged into the target, instead of one 4x
+pass. Blending at 4x is what made huge line series slow on tile-based Apple
+GPUs (M4, 1,000,000 zigzag segments, warm: 4x 401 ms, four passes 92 ms).
+Every other GPU draws exactly as before: its WGSL, pipelines and contract
+entries are unchanged.
+
+- On Apple GPUs only, each fragment entry point that reads an interpolated
+  `f32`/`vecN<f32>` varying is wrapped (`data_render/centre.rs`) so that the
+  varying is moved from the shifted pass's pixel centre back to the sample
+  position (`v - dpdxFine(v)·o.x - dpdyFine(v)·o.y`); the pass index rides in
+  the viewport's depth range. The wrapper is a text transform applied to the
+  assembled module when it is compiled (`gpu_compile::shader_module`, and
+  `browser_compile::shader` on an Apple browser device); no fragment file
+  changes.
+- The passes' pipelines are a second `TargetPipelines` at sample count 1,
+  created by the first frame that draws a four-pass panel and sharing the
+  renderer's shader modules both ways (`ShaderModules::adopt`), so no module is
+  compiled twice. The average is one small module and pipeline
+  (`renderer/frame/four_pass.wgsl`, in the prewarm contract; created only on
+  Apple GPUs).
+
+Module sizes, unwrapped → wrapped (Apple only; others compile the left
+column), largest first among the changed modules:
+
+| Module | Before | Apple | Change |
+|---|---:|---:|---:|
+| bar | 359,678 B | 364,894 B | +1.5 % |
+| field | 182,126 B | 185,889 B | +2.1 % |
+| line | 140,305 B | 146,182 B | +4.2 % |
+| scatter | 108,473 B | 113,582 B | +4.7 % |
+| errorbar | 76,730 B | 78,778 B | +2.7 % |
+| polygon | 77,730 B | 80,091 B | +3.0 % |
+| map | 22,307 B | 26,549 B | +19.0 % |
+
+Compute, pick and vector-emit modules have no fragment entry and are
+unchanged.
+
+The cost on lavapipe (`resident_display_tests::four_pass_compile_cost`, a
+fresh renderer drawing the 8 scenes of the tolerance test at 1x: dashed,
+thin and translucent lines, markers, fills, error bars and stems, histogram
+bars, a heat map with a colorbar and a polar panel; median of 3 processes).
+"4x" is the path every other GPU keeps; "four passes" is the forced Apple
+path (`FIGGY_TEST_FOUR_PASS` device):
+
+| | 4x | four passes |
+|---|---:|---:|
+| Shader modules created | 11 | 13 (+ the average, once per shader set) |
+| WGSL compiled | 1,037,024 B | 1,067,223 B (+2.9 %) |
+| Module compile time | 78.4 ms | 76.0 ms |
+| Render pipelines created | 12 | 25 |
+| Render pipeline compile time | 286.5 ms | 648.3 ms |
+| First frames (8 scenes, summed) | 628 ms | 1,121 ms |
+| Later frame after a data edit | 3.9 ms | 8.5 ms |
+| First pick's ink draw | 9.2 ms | 15.7 ms |
+| Peak process memory | 247.4 MB | 282.2 MB |
+
+- The first-frame cost is the 1-sample pipelines (+13 pipelines,
+  +362 ms on lavapipe). The 4x pipelines of the same families are still
+  created on an Apple GPU, because the frame's prepare builds them before it
+  decides which panels take four passes; leaving them out is a later step.
+- Later frames and picks on lavapipe draw each series four times on a CPU
+  rasterizer; on an Apple GPU the four passes are the fast path (M4 numbers
+  above, from the #978 trial with the same correction).
+- Chromium/SwiftShader was not measured: SwiftShader is not an Apple
+  device, so a browser on it compiles exactly the WGSL and pipelines it
+  compiled before. An Apple browser has not been measured yet.
+
+## Charts drawn offscreen on browsers that refuse outer viewports (#987)
+
+Safari 27 refuses a render pass whose viewport reaches past its attachment,
+which the WebGPU specification allows and Chromium and native wgpu draw. On
+such a browser (a one-time probe at the first device: a 1x1 pass with a
+viewport one pixel to its left inside a validation error scope) every
+prepared chart is drawn whole into a texture of its own size at prepare, and
+the paint blits the part on the target. The blit is one new module
+(`renderer/frame/offscreen.wgsl`, 1,500 B, in the prewarm contract) and one
+pipeline at the target's format and sample count, created by the first
+prepare that draws offscreen. Every other device creates neither: its
+modules, pipelines and frames are unchanged. In Chromium the probe answers
+"drawn", so nothing in this table runs there.
+
+lavapipe, `resident_display_tests::offscreen_paint_cost`, the 8 scenes of
+the four-pass tolerance test on a 4x target, each painted 40 px left of and
+26 px above the target; median of 3 processes. "off" is the direct paint
+every other device keeps, "on" the forced offscreen path
+(`caps.offscreen_paint`).
+
+| | off | on |
+|---|---:|---:|
+| Shader modules | 11 (1,037,024 B) | 12 (1,038,524 B) |
+| Render pipelines | 12, 349.7 ms | 13, 360.2 ms |
+| First frames, 8 scenes | 760.8 ms | 767.4 ms |
+| Later frame (data edit) | 4.6 ms | 5.4 ms |
+| First pick draw | 10.8 ms | 9.6 ms |
+| Peak RSS | 247,772 kB | 250,616 kB |
+
+Spread over the three runs: first frames off 735.0 to 782.7 ms and on 743.1
+to 775.5 ms, so the first-frame difference is within noise. The later frame
+gains the offscreen pass and the blit (+0.8 ms here). Memory gains the
+offscreen textures: a chart-sized one-sample texture per prepared frame,
+plus the multisampled draw target, of which at most 4 sizes are kept.
+Chromium with SwiftShader was not measured, because it never takes this
+path. The browser test `offscreen_paint_browser` checks the probe's answer
+and that both paths encode without a validation error.
+
+## Antialiased charts in 1-sample hosts (#986)
+
+`Renderer::try_new`, `try_new_async` and the headless constructors describe
+a 1-sample host pass. Their chart pipelines now draw at the device's
+preferred count (4, 2 or 1, as `for_window` uses), into the offscreen
+texture of #987, and one blit at the host's count pastes the chart into the
+host's pass. No new module: the blit is #987's `offscreen.wgsl`. Radial and
+map frames, the blit and a configured streaming runtime keep the host's
+count. Windows (`for_window`) and browsers are unchanged.
+
+lavapipe, `resident_display_tests::four_pass_compile_cost`, the 8 scenes of
+the four-pass tolerance test; median of 3 processes, interleaved. "1-sample
+before" is a 1-sample host on 04240137 (no antialiasing), "1-sample after"
+this change, "4x host" the shared 4x path for comparison. Version A, the
+rejected design that kept a second pipeline set at 4x, measured 23
+pipelines, 769 ms and 1,274 ms first frames on the same scenes.
+
+| | 1-sample before | 1-sample after | 4x host |
+|---|---:|---:|---:|
+| Shader modules | 11 (1,037,024 B) | 12 (1,038,524 B) | 11 (1,037,024 B) |
+| Render pipelines | 12, 374.7 ms | 13, 388.9 ms | 12, 378.8 ms |
+| First frames, 8 scenes | 786.6 ms | 812.0 ms | 814.6 ms |
+| Later frame (data edit) | 4.2 ms | 5.2 ms | 4.7 ms |
+| First pick draw | 9.7 ms | 9.9 ms | 10.4 ms |
+| Peak RSS | 241,948 kB | 253,484 kB | 249,968 kB |
+
+Spread: first frames before 776.6 to 806.8 ms, after 810.4 to 812.7 ms, 4x
+host 804.7 to 842.0 ms; pipelines after 385.0 to 389.2 ms. The first frames
+cost what a 4x host's cost (+3.2% over the aliased 1-sample draw). The later
+frame gains the offscreen pass and the blit. Peak RSS gains the 4x textures
+(lavapipe keeps them in process memory).
+
+GPU memory, `resident_display_tests::host_chart_memory`, 800x500 charts of
+12 lines, by the renderer's ledger:
+
+| | per chart kept | shared |
+|---|---:|---:|
+| 1-sample before | panel 4.8 MB | none |
+| 1-sample after | panel with its 4x twin 6.4 MB, offscreen texture 1.6 MB | 4x draw target 6.4 MB per chart size (at most 4 sizes) |
+| 4x host | panel with its 4x twin 6.4 MB | none (the host's own 4x target, 6.4 MB, is the host's) |
+
+One chart: 19.2 MB after against 4.8 MB before (+14.4 MB). Ten charts of
+one size: 134.4 MB against 48.0 MB (+86.4 MB, 8.0 MB a chart plus one shared
+6.4 MB draw target).
+
+Repaint of an unchanged chart, prepared and painted every frame as
+egui_figure does (`one_sample_host_repaint_cost`, 800x500, 12 lines, 200
+frames, median): 13.2 ms on a 1-sample host against 11.1 ms on a 4x host,
+as each prepare draws the chart again into the offscreen texture (its
+cached panel included) before the blit.
+
+Chromium with SwiftShader was not measured: the web build uses
+`for_window`, whose counts this change leaves alone.
+
+## The 0.20 shader set after the first beta (62ba82ee → 21b93ba2)
+
+The full-run check after 0.20.0-beta.1 compared the beta merge (62ba82ee)
+with integration/0.20 at 21b93ba2, on 2026-12-29. The span covers split
+stroke drawing and four 1-sample passes on Apple GPUs (#978), split PNG
+export, the offscreen paint for browsers that refuse outer viewports (#987),
+antialiased charts in 1-sample hosts (#986), DXIL packs (#975), FXC fixes
+(#974) and the per-feature WGSL split (#620). Each side was built in its own
+worktree and target directory as a release build in the same 4-core cloud
+container; each figure is the median of three runs with the runs in
+brackets. Compare only within this table: the container is not the one of
+earlier sections.
+
+The capture is the lib test `all_shader_compilation_times_and_entry_coverage`
+with `FIGGY_SHADER_COMPILE_REPORT` on lavapipe (mesa 25.2.8); `ci/shader_compile.cjs`
+then creates every captured pipeline in headless Chromium 159.0.8154.112 on
+SwiftShader. "Apple set" is the same capture at 21b93ba2 with
+`FIGGY_TEST_FOUR_PASS=on`, so every module is the pixel-centre wrapped one an
+Apple GPU or Safari compiles. (In that mode the test reports `ink_mask.wgsl`
+as uncompiled, because four-pass devices draw ink masks through the four
+passes; the capture itself is complete.)
+
+| | beta (62ba82ee) | 21b93ba2 | 21b93ba2, Apple set |
+|---|---:|---:|---:|
+| WGSL sources / bytes | 121 / 11.60 MB | 123 / 11.61 MB | 123 / 11.81 MB |
+| Pipelines created | 1,029 | 1,033 | 1,033 |
+| lavapipe, capture wall time | 86.4 s (84.3, 87.1, 86.4) | 81.0 s (76.7, 81.0, 87.2) | 84.4 s (95.8, 82.4, 84.4) |
+| lavapipe, peak RSS | 2,143 MiB (2,143, 2,140, 2,144) | 2,146 MiB (2,146, 2,146, 2,146) | 2,175 MiB (2,175, 2,175, 2,168) |
+| SwiftShader, every pipeline, sum | 585.5 s (585.5, 532.4, 586.0) | 534.1 s (534.1, 582.4, 518.7) | 506.4 s (506.4, 499.3, 558.1) |
+| SwiftShader, wall time | 605 s (606, 551, 605) | 552 s (552, 602, 537) | 525 s (525, 516, 577) |
+| SwiftShader, GPU process peak | 1,490 MiB (1,485, 1,490, 1,490) | 1,490 MiB (1,490, 1,490, 1,490) | 1,508 MiB (1,508, 1,508, 1,511) |
+| SwiftShader, slowest pipeline | 10.45 s (10.45, 10.49, 10.24) | 11.92 s (10.43, 11.92, 12.14) | 10.35 s (10.35, 9.64, 10.58) |
+| SwiftShader, pipelines over 30 s / errors | 0 / 0 | 0 / 0 | 0 / 0 |
+
+The two new pipelines are `figgy four pass average pipeline` and `figgy
+offscreen chart pipeline`. The slowest pipeline on every side is `figgy
+field cell style data pick pipeline` (#827); its 21b93ba2 range overlaps
+the beta's, and no other pipeline moved outside its spread. The pixel-centre
+wrapper adds 0.2 MB of WGSL and about 20 MiB of compile memory; it is not
+slower to compile on SwiftShader.
+
+Existing charts, one per process, through the export path
+(`value_label_measure.rs`, `MESA_SHADER_CACHE_DISABLE=true`), on lavapipe, in
+seconds, beta → 21b93ba2:
+
+| Scene | First frame | Later frame | First pick | Peak at the end |
+|---|---:|---:|---:|---:|
+| `bars-labels` | 1.194 → 1.150 | 0.025 → 0.022 | 1.090 → 0.954 | 187 → 188 MiB |
+| `box-plots` | 1.011 → 0.970 | 0.031 → 0.030 | 0.635 → 0.602 | 192 → 193 MiB |
+| `candles` | 0.743 → 0.851 | 0.035 → 0.028 | 0.446 → 0.398 | 169 → 171 MiB |
+| `hexbin` | 0.785 → 0.694 | 0.030 → 0.035 | 1.067 → 0.965 | 211 → 212 MiB |
+| `histogram-bins` | 0.506 → 0.476 | 0.022 → 0.022 | 0.320 → 0.320 | 159 → 160 MiB |
+| `points-linear` | 0.453 → 0.339 | 0.023 → 0.026 | 0.330 → 0.396 | 188 → 198 MiB |
+| `radar-plain` | 1.841 → 1.493 | 0.020 → 0.021 | 0.617 → 0.664 | 199 → 200 MiB |
+| `xy-linear` | 0.897 → 0.806 | 0.062 → 0.051 | 0.477 → 0.401 | 223 → 237 MiB |
+
+The export path draws at one sample, so these scenes do not exercise the
+four passes. The `xy-linear` and `points-linear` peaks grow by 14 and 10 MiB
+at the end of the run. Every first frame and first pick of 21b93ba2 lies
+inside the beta's range of three runs (the widest: `candles` first frame,
+beta 0.739–1.102 s, 21b93ba2 0.851 s).
+
+## The monotonic column stroke (#999)
+
+A solid monotonic line in a precise chart is drawn one quad per envelope
+column (`monotonic_stroke_entry.wgsl`, in the monotonic highlight module)
+instead of one quad per segment, so overlapping pieces are blended once.
+A monotonic chart no longer compiles the line module for its stroke; the
+monotonic highlight module grows by the stroke entry and the shared clip
+(`common/solid_clip.wgsl`, moved out of `line_columnar.wgsl`).
+
+| Module | Before | After | Change |
+|---|---:|---:|---:|
+| monotonic_highlight | 41,210 B | 63,077 B | +53.1 % |
+| monotonic_highlight (Apple) | 43,160 B | 65,370 B | +51.5 % |
+| line | 140,305 B | 140,591 B | +0.2 % |
+| tree | 131,895 B | 132,181 B | +0.2 % |
+
+The cost on lavapipe (`resident_display_tests::monotonic_stroke_cost`:
+a fresh renderer, one 800 x 500 chart of 1,000,000 samples, the first
+frame and 24 pan and zoom frames, each a full call, prepare and paint to
+the GPU's completion; median of 3 processes). "4x" is a 4x host, "four"
+the forced Apple path, "one" a 1-sample host:
+
+| | 4x 1.5 px | 4x 3 px | four 1.5 px | four 3 px | one 1.5 px |
+|---|---:|---:|---:|---:|---:|
+| WGSL compiled | 125,179 → 48,049 B | same | 134,857 → 53,185 B | same | 126,679 → 49,549 B |
+| Render pipelines | 2 → 2 | 2 → 2 | 5 → 5 | 5 → 5 | 3 → 3 |
+| Pipeline compile | 42.9 → 43.6 ms | 32.5 → 40.8 ms | 84.0 → 83.6 ms | 91.7 → 81.3 ms | 49.3 → 129.3 ms |
+| First frame | 127.7 → 207.4 ms | 112.8 → 214.3 ms | 186.7 → 303.7 ms | 190.7 → 370.8 ms | 119.7 → 179.0 ms |
+| Pan/zoom frame, median | 27.3 → 37.6 ms | 29.5 → 48.9 ms | 42.0 → 63.8 ms | 47.1 → 88.8 ms | 30.2 → 36.4 ms |
+| Pan/zoom frame, largest | 38.2 → 83.7 ms | 38.3 → 109.6 ms | 54.3 → 155.9 ms | 54.2 → 234.0 ms | 38.7 → 85.5 ms |
+| Peak process memory | 165.6 → 226.8 MB | 165.6 → 226.7 MB | 172.5 → 235.9 MB | 172.4 → 233.6 MB | 180.1 → 240.2 MB |
+
+- Frames are slower on lavapipe: each fragment evaluates every piece
+  within reach (about 21 for a 1.5 px stroke on one-pixel columns), and a
+  CPU rasterizer pays that in full. With the piece loop emptied the frames
+  return to the base's time. A GPU run (RTX, Apple) is pending; the PR
+  holds the commands.
+- The memory is lavapipe making the whole column pool resident once it is
+  bound as storage: the increase follows the pool's size (a 128 MiB pool
+  adds 128 MB), and the monotonic highlight and the data picks bind the
+  pool the same way. A GPU allocates nothing more.
+- Chromium (Tint) compiles the module plain and wrapped for Apple; the
+  derivative stays in uniform control flow.
+
+### Repeated points (#999, follow-up)
+
+The stroke no longer makes a piece of two equal points, and keeps a clipped
+piece's equal ends equal after the division to pixels. On RTX 4070 Ti and
+Apple M4 the same coordinate divided at two places landed an ulp apart, so
+a repeated point became a tiny piece with a random direction and its
+square cap turned (wide strokes up to 3 px past their edge, small dots on
+thin ones). Lavapipe, 4x host, 1.5 px, median of 3 processes:
+
+| | Before | After |
+|---|---:|---:|
+| WGSL compiled | 47,951 B | 48,909 B |
+| Render pipelines | 2 (37.7 ms) | 2 (42.8 ms) |
+| First frame | 226.6 ms | 228.0 ms |
+| Pan/zoom frame, median | 39.9 ms | 40.0 ms |
+| Pan/zoom frame, largest | 90.3 ms | 94.6 ms |
+| Peak process memory | 224.4 MB | 225.2 MB |
+
+Within the spread of the runs (pipelines 33.4 to 50.4 ms, largest frame
+85.0 to 106.5 ms over all six). The basic preparation group now also
+creates the stroke's pipeline, so a host that prepares or records that
+group covers a monotonic chart's first frame as before this PR.
+
+## Dimmed selection and draw order (#1040)
+
+`DataSelectionsConfig::rows_look` (`RowsLook::Dim`) fades a series' bodies
+through the transform's new `fade` and redraws its highlighted rows lit on
+top; `SeriesConfig::draw_order` draws markers in a host-given row set's
+order and picks them in that order. Every body fragment wraps its colour in
+`faded()` (`common/transform.wgsl`), the category, histogram, heat map,
+mesh and violin entries carry the lit-row branch, and the data picks read
+the order lane (`FLAG_ROW_ORDER`).
+
+Sizes (lavapipe, `all_shader_compilation_times_and_entry_coverage`):
+
+| | Before (92383845) | After | Change |
+|---|---:|---:|---:|
+| Modules | 123 | 123 | 0 |
+| Pipelines | 1,037 | 1,093 | +56 |
+| WGSL, all modules | 6,779,654 B | 6,851,552 B | +1.1 % |
+| scatter highlight | 84,088 B | 88,309 B | +5.0 % |
+| pick gate | 49,639 B | 51,388 B | +3.5 % |
+| field columnar | 159,720 B | 162,573 B | +1.8 % |
+| bar (category, violin, box) | 342,801 B | 345,500 B | +0.8 % |
+| field emit (vector marks) | 151,217 B | 151,732 B | +0.3 % |
+
+Also pick nearest +3.3 %, scatter genomic highlight +2.4 %, tile matrix
++2.2 % and pick exact marker +1.5 %; every other changed module grows
+about 0.5 to 2 % (the transform's fade).
+The 56 new pipelines are the draw-order marker entries (plain, mapped,
+genomic, genomic mapped, ternary, ternary mapped; 4 each) and the lit
+highlighted-row entries (those six plus 3D and 3D mapped; 4 each). They are
+created lazily, the first time a chart uses a draw order or a dimmed
+highlight, so a chart that uses neither compiles none of them.
+
+First round (release, lavapipe, `MESA_SHADER_CACHE_DISABLE=true`,
+`value_label_measure` scenes, before and after interleaved; median, with
+the range; 3 runs, points and violins 8):
+
+| Scene | First frame | Later frame | First pick | Peak memory after the first frame |
+|---|---:|---:|---:|---:|
+| points-linear | 0.325 → 0.343 s (0.314–0.482 → 0.322–0.474) | 0.020 → 0.021 s | 0.344 → 0.333 s | 131 → 132 MiB |
+| bars-flat | 0.683 → 0.737 s (0.680–0.721 → 0.679–0.750) | 0.018 → 0.019 s | 0.385 → 0.396 s | 147 → 147 MiB |
+| violins | 1.510 → 1.693 s (1.463–2.180 → 1.543–2.303) | 0.029 → 0.030 s | 1.135 → 1.135 s | 169 → 169 MiB |
+| heatmap-cells | 0.787 → 0.800 s (0.778–0.800 → 0.797–0.823) | 0.029 → 0.028 s | 1.869 → 1.812 s | 161 → 165 MiB |
+
+- That first round ran two builds in turn and showed the first frame about
+  +6 % (points), +8 % (bars), +12 % (violins) and +2 % (heat maps). To
+  see whether charts that use neither feature could keep the old cost by a
+  module assembled without the new code, a second round (after merging
+  integration/0.20 at 2d1433d1, on a restarted host) ran three test
+  executables in turn, 16 runs each: the base, this PR, and this PR with
+  the new shader code switched off (`faded()` returning its colour,
+  `selection_rows_on()` false, `SELECTION_LIT` zero, which is what such a
+  module would compile):
+
+  | Scene | Base | This PR | New code off |
+  |---|---:|---:|---:|
+  | points-linear, first frame | 0.450 s (0.419–0.653) | 0.449 s (0.418–0.532) | 0.446 s (0.422–0.582) |
+  | bars-flat, first frame | 1.010 s (0.987–1.490) | 1.038 s (0.977–1.151) | 1.037 s (0.971–1.356) |
+  | violins, first frame | 2.234 s (2.092–3.053) | 2.310 s (2.164–2.682) | 2.306 s (2.097–2.656) |
+  | points-linear, first pick | 0.540 s | 0.521 s | 0.544 s |
+  | bars-flat, first pick | 0.566 s | 0.573 s | 0.567 s |
+  | violins, first pick | 1.645 s | 1.645 s | 1.648 s |
+
+  With more runs the difference shrinks to 0 % (points), +2.8 % (bars) and
+  +3.4 % (violins), inside every range. Switching the new code off does
+  not move the first frame (bars 1.037 against 1.038 s, violins 2.306
+  against 2.310 s), so a module without it would not bring the base's time
+  back, and none is built. Later frames and memory stay within the spread.
+- Vector export (`FIGGY_MEASURE_MARKS=1`) stays within the spread: points
+  first SVG 0.356 → 0.355 s, bars 0.262 → 0.282 s, violins 1.012 → 1.038 s,
+  heat map 0.222 → 0.217 s; the files are byte-identical in size.
+- SwiftShader and WARP are left to the final 0.20 run.
+
+## Lit bar bodies written as vector marks (Matte, Ceramic, Enamel)
+
+`bar_emit.wgsl` gains `bar_emit_lit`: a flat body's fill in Matte, Ceramic or
+Enamel is written as `material_light` of the base times
+`material_texture_mean` (Flat returns the fill unchanged). The bar emit
+module grows by 1,379 bytes (Basic 264,495 → 265,874, Full 275,587 →
+276,966, Mercator 281,372 → 282,751); no other module changes. No binding,
+bind group layout, entry point or pipeline is added; the prewarm contract is
+regenerated (source keys only).
+
+Scenes `box-plots` and `bars-flat` of
+`crates/renderer/tests/value_label_measure.rs` with `FIGGY_MEASURE_MARKS=1`.
+Before is integration/0.20 at 92383845; after is this change. Measured on
+2026-12-31: lavapipe (Mesa 25.2.8, `MESA_SHADER_CACHE_DISABLE=true`,
+release, a fresh process per run, sides interleaved), 3 runs a side.
+Medians (min–max).
+
+| Scene | First frame | Later frame | First pick | First SVG with marks | Peak after first frame |
+|---|---:|---:|---:|---:|---:|
+| Boxes, before | 0.762 s (0.753–0.836) | 0.023 s (0.022–0.023) | 0.505 s (0.485–0.514) | 0.501 s (0.494–0.517) | 151 MiB |
+| Boxes, after | 0.835 s (0.777–0.851) | 0.023 s (0.022–0.024) | 0.471 s (0.456–0.472) | 0.446 s (0.434–0.511) | 151 MiB |
+| Bars, before | 0.619 s (0.554–0.635) | 0.018 s (0.018–0.019) | 0.382 s (0.344–0.390) | 0.234 s (0.210–0.234) | 143 MiB |
+| Bars, after | 0.558 s (0.535–0.606) | 0.018 s (0.017–0.018) | 0.381 s (0.375–0.386) | 0.239 s (0.230–0.246) | 143 MiB |
+
+The first frame and the first pick do not compile the emit module; their
+differences, and the first SVG's, lie within the runs' spread (the sides'
+ranges overlap). Chromium with SwiftShader was not run for this change: the
+final 0.20 run covers it.
+
+## Lines drawn as one shape (#1028)
+
+A precise line that is translucent, or dense (segments at least a quarter
+of the plot's width and height in logical pixels), draws its pieces'
+coverage into one channel of an `Rgba16Float` target with blend max and
+blends its colour once (`fs_coverage_r` .. `_a`, `fs_coverage_composite_ms`,
+`fs_coverage_composite_one` in the line module). Four such lines share a
+coverage pass, one channel each. The pipelines are added on demand, by
+the first frame that draws such a line: the composite and as many coverage
+strokes as a panel draws such lines (one for one line, all four from four
+on), per target sample count, and the ternary strokes likewise for a
+ternary chart. A chart without such a line creates none of them. The
+tables below were measured before the grouping; the grouping's own
+numbers follow them.
+
+| Module | Before | After | Change |
+|---|---:|---:|---:|
+| line | 125,465 B | 128,010 B | +2.0 % |
+| line (Apple, wrapped) | 135,143 B | 138,299 B | +2.3 % |
+
+The cost on lavapipe (`resident_display_tests::dense_line_cost`: a fresh
+renderer, one 800 x 500 chart, the first frame and 24 pan and zoom frames,
+each an x range edit, prepare and paint to the GPU's completion; median of
+3 processes). "4x" is a 4x host, "four" the forced Apple path, "one" a
+1-sample host (drawn offscreen at 4x, #986). Each line is 1.5 px:
+
+| Case | Render pipelines (compile) | First frame | Pan/zoom median | Pan/zoom largest | Peak memory |
+|---|---:|---:|---:|---:|---:|
+| 4x, 100 points (sparse, unchanged path) | 2 → 2 (30.6 → 41.2 ms) | 167.3 → 187.5 ms | 24.9 → 25.3 ms | 107.9 → 107.8 ms | 145.3 → 149.3 MB |
+| 4x, 300 points (just dense) | 2 → 4 (29.0 → 62.1 ms) | 74.4 → 122.4 ms | 22.2 → 25.8 ms | 141.1 → 147.0 ms | 147.4 → 158.1 MB |
+| 4x, 1,000,000 points, opaque | 2 → 4 (28.8 → 64.6 ms) | 1,510.2 → 1,038.7 ms | 467.2 → 454.5 ms | 1,821.3 → 1,554.7 ms | 448.5 → 453.3 MB |
+| 4x, 1,000,000 points, 50 % | 2 → 4 (30.1 → 61.4 ms) | 1,478.7 → 1,045.1 ms | 471.1 → 448.1 ms | 1,783.0 → 1,518.6 ms | 445.8 → 453.4 MB |
+| 4x, 20 lines of 1,000 points, 50 % | 2 → 4 (29.4 → 60.9 ms) | 99.9 → 191.0 ms | 33.6 → 79.0 ms | 136.6 → 172.0 ms | 166.9 → 169.4 MB |
+| four, 1,000,000 points, opaque | 5 → 9 (73.0 → 154.2 ms) | 2,435.4 → 2,561.3 ms | 1,329.6 → 1,334.2 ms | 2,325.6 → 2,365.7 ms | 207.8 → 220.8 MB |
+| four, 1,000,000 points, 50 % | 5 → 9 (82.3 → 151.7 ms) | 2,571.5 → 2,581.4 ms | 1,442.9 → 1,346.5 ms | 2,422.3 → 2,410.9 ms | 215.4 → 225.5 MB |
+| one, 1,000,000 points, opaque | 3 → 5 (1,852.3 → 967.1 ms) | 1,919.4 → 1,021.5 ms | 555.8 → 455.7 ms | 2,383.6 → 1,603.5 ms | 446.6 → 454.3 MB |
+| one, 1,000,000 points, 50 % | 3 → 5 (1,733.7 → 989.9 ms) | 1,895.1 → 1,040.4 ms | 527.7 → 443.0 ms | 2,387.9 → 1,607.5 ms | 446.9 → 453.6 MB |
+
+- A dense line costs about what it did: the coverage pass writes one
+  channel with blend max where the stroke blended four, and the composite
+  is one triangle. The lower "before" first frames and largest frames of
+  the 1,000,000-point rows were measured in a separate worktree build and
+  vary from process to process (1,430 to 1,791 ms for the same row); read
+  them as "not slower", not as a speed-up.
+- Each line drawn as one shape ends the panel's pass and starts it again,
+  so a 4x target is stored and loaded once per such line: 20 translucent
+  lines in one panel take 79 ms per frame against 34 ms on lavapipe. The
+  cost follows the number of such lines in a panel, not their points.
+- The memory is the coverage target, one per panel composite while it is
+  drawn (2 bytes a sample: 3.2 MB for 800 x 500 at 4x, 0.8 MB per moved
+  pass), released once the commands are submitted, and the new pipelines.
+
+### Four lines per coverage pass
+
+On real GPUs the cost of many translucent lines in a panel came from the
+pass breaks (Apple M4, 20 lines of 1,000 points: 5.9 → 16.3 ms; RTX 4070
+Ti 6.3 → 7.9 ms). The coverage target now has four channels and four shape
+lines share one coverage pass, so a panel's pass breaks once per four such
+lines instead of once per line. Each line still has its own composite in
+its place among the draws, and the image is byte for byte the one a pass
+per line draws (screen, export at 1x and 2x, the four 1-sample passes and
+a split stroke pass, compared on lavapipe against the previous head).
+
+| Module | Before | After | Change |
+|---|---:|---:|---:|
+| line (basic) | 127,493 B | 128,721 B | +1.0 % |
+| line (Apple, wrapped, basic) | 135,566 B | 138,643 B | +2.3 % |
+
+Lavapipe, the same measure (4x host, 50 % lines of 1,000 points, median of
+3 processes), the previous head against this one:
+
+| Lines | Render pipelines (compile) | First frame | Pan/zoom median | Pan/zoom largest | Peak memory |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 4 → 7 (44.1 → 108.9 ms) | 107.0 → 188.0 ms | 17.7 → 21.2 ms | 39.9 → 44.1 ms | 156.4 → 199.2 MB |
+| 5 | 4 → 7 (45.0 → 114.0 ms) | 126.8 → 203.2 ms | 35.5 → 36.2 ms | 56.5 → 56.0 ms | 158.2 → 203.1 MB |
+| 10 | 4 → 7 (45.9 → 108.0 ms) | 147.4 → 213.9 ms | 49.4 → 52.7 ms | 67.7 → 69.2 ms | 162.0 → 202.9 MB |
+| 20 | 4 → 7 (43.6 → 110.8 ms) | 184.9 → 254.5 ms | 83.8 → 80.3 ms | 105.2 → 112.0 ms | 167.9 → 206.1 MB |
+
+- Lavapipe does not gain: a CPU rasteriser stores and loads a pass for
+  little, and its time goes to shading each composite over the plot
+  (about 2.3 ms a line at 800 x 500, 4x). The grouping is aimed at tiled
+  GPUs (Apple), where a pass break writes and reads back the whole 4x
+  target. On real GPUs (pan/zoom median, 50 % lines of 1,000 points,
+  before #1028 / one pass per line / four lines per pass): Apple M4,
+  1 line 8.8 / 8.9 / 9.8 ms, 5 lines 8.7 / 12.3 / 11.1, 10 lines
+  8.8 / 15.4 / 13.1, 20 lines 9.2 / 21.3 / 15.6, one opaque 1M line
+  20.0 / 20.4 / 20.1; RTX 4070 Ti, 20 lines 4.9 / 6.0 / 5.4 ms, 1 line
+  4.4 / 4.5 / 4.3. The grouping roughly halves the added cost of many
+  translucent lines on the M4; it does not remove it.
+- The three extra coverage strokes cost lavapipe about 65 ms of compile in
+  the first frame and about 40 MB of peak process memory (measured; most
+  likely lavapipe's compiled code for three more pipelines over the line
+  module, since the one-line row grows as much as the twenty-line row).
+  They are created once per renderer, and only for the channels a panel
+  fills: after the measurement above, a chart with one such line creates
+  only the first channel's stroke (two lines two strokes, four or more all
+  four; `want_line_coverage`, test
+  `coverage_strokes_are_created_for_the_channels_a_panel_fills`).
+- The coverage target is 8 bytes a sample: 12.8 MB for 800 x 500 at 4x
+  (3.2 MB per moved pass), one per coverage pass while it is drawn,
+  released once the commands are submitted.
+- Not built: scissoring each composite to its line's bounding box. The
+  lines measured here span the plot, so it would save nothing there, and
+  an exact pixel bound needs its own path for log, polar, broken and
+  ternary axes, caps and offsets (rule 7).
+- Not measured here: Chromium with SwiftShader, and real GPUs (RTX, Apple
+  M4). The coordinator's rule for feature PRs leaves SwiftShader to the
+  0.20 run; a real-GPU run waits for the maintainer's go-ahead.
+## Map features coloured and sized by a value (#1041)
+
+A map layer style may colour its fills, lines and points and size its
+points by a pool column (`map_values.wgsl`, SHADER_COMMON.md §5.42). That
+code lives only in a second pair of modules, `MAP_VALUES_SHADER` and
+`MAP_LABEL_VALUES_SHADER`; the plain map and map label modules splice
+`map_values_off.wgsl` (fixed colour and radius) instead. A chart creates
+the value pipelines with its first frame whose styles map a value, over
+the plain set's bind group layout; a map without value mappings never
+compiles them.
+
+A first version put the value code in the one map module (and then behind
+an override constant). Every map paid for it: lavapipe compiled the map
+pipelines in 198 ms instead of 124 ms, and 146 ms with the override off.
+The second module removes that cost.
+
+Lavapipe (`/opt/lavapipe`), `MESA_SHADER_CACHE_DISABLE=true`, the map
+pipelines of `all_shader_compilation_times_and_entry_coverage`, median of
+three processes, before and after run alternately:
+
+| WGSL source (fragments concatenated) | Before | After |
+|---|---:|---:|
+| Map module | 22,306 B | 24,092 B plain, 34,469 B value |
+| Map label module | 15,226 B | 16,872 B plain, 27,249 B value |
+
+| Compile, ms | Before | After, plain | Value variant (first use) |
+|---|---:|---:|---:|
+| map module | 10.0 | 9.2 | 4.6 |
+| fill | 3.9 | 4.6 | 10.3 |
+| line | 7.7 | 9.5 | 15.5 |
+| line joined | 9.4 | 9.4 | 18.1 |
+| point | 3.8 | 5.7 | 12.1 |
+| line highlight | 8.7 | 11.0 | 14.5 |
+| point highlight | 4.7 | 7.5 | 15.9 |
+| fill pick | 3.9 | 3.8 | 5.1 |
+| line pick | 11.6 | 9.1 | 11.9 |
+| point pick | 5.8 | 6.7 | 11.8 |
+| label module | 2.7 | 2.6 | 3.4 |
+| label render | 6.9 | 0.4 | 0.3 |
+| label pick | 7.1 | 0.3 | 0.4 |
+| label placement module | 3.2 | 3.2 | 3.0 |
+| label gather | 9.5 | 8.4 | 6.7 |
+| label sort | 1.8 | 2.2 | 1.9 |
+| label place | 6.9 | 6.2 | 5.0 |
+| **Total** | **104.8 (97.0–121.5)** | **97.8 (90.6–107.0)** | **146.6 (120.1–160.6)** |
+
+Render pipeline count: 9 map and 3 label render pipelines per target as
+before; a chart that maps a value adds the same 12 once (the label set is
+created again with its placement passes, about 15 ms of the value column).
+The label render rows differ between the two binaries on every run; the
+plain label module itself is unchanged apart from the two stub functions.
+
+`cargo run --release -p figgy-geo --example map_bench`, Natural Earth
+10 m countries (11,370 tiles), 1920 x 1080, lavapipe, three runs each.
+`FIGGY_MAP_BENCH_VALUES=1` adds a hidden colour bar and, per layer, an f32
+column that colours fills, lines and points and sizes the points:
+
+| | First frame | Frame median | Frame p99 | Prepare median | First pick | Pick median | Peak RSS |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Before | 0.255–0.424 s | 11.29–11.56 ms | 20.2–25.0 ms | 0.061 ms | 90.2–98.1 ms | 0.43–0.60 ms | 167–171 MiB |
+| After, plain | 0.257–0.460 s | 11.04–12.49 ms | 19.9–24.6 ms | 0.073 ms | 88.6–91.9 ms | 0.43–0.62 ms | 171–172 MiB |
+| After, values | 0.511–0.533 s | 13.98–15.46 ms | 31.4–37.1 ms | 0.081–0.085 ms | 87.1–90.5 ms | 0.43–0.58 ms | 211–214 MiB |
+
+- A plain map is where it was: the first frame's spread (one run near
+  0.45 s in both) is the process's first device. Prepare grows by about
+  12 µs for the value record and colour uploads.
+- A map with value mappings pays its pipelines once (the first frame) and
+  one header and one or two value reads per mapped vertex; lavapipe draws
+  its frames about 3 ms slower. The memory is lavapipe making the bound
+  column pool resident, as for the other pool-bound draws; a GPU
+  allocates nothing more. Chromium with SwiftShader is left to the final
+  0.20 run, as agreed for feature PRs.
+
+## Dimmed highlights in their own entries (#1040, follow-up)
+
+The full 0.20 measurement (06a33dd0 against aed858b2, Chromium with
+SwiftShader) found PR 1046 made every heat map selection compile the
+body's cell style: `data_selection_color` reached `field_body_color` for
+the dimmed cells, so the "selected field" pipelines took 8 to 9 s longer
+each (+39.6 s in all), and the histogram highlight entries reached the
+body's `bar_vertex` (+5.9 s for "highlighted rows (mapped) histogram
+bin"). The dimmed cells and bins now draw through their own entries,
+`fs_data_selection_lit` (`PrecisePipeline::FieldSelectionLit`) and
+`vs_bar_highlight_lit*` (`HighlightPipeline::BarLit`, `BarLitMapped`),
+created only for a chart with the dimmed look; the outline entries are
+again what they were before PR 1046. The exact pick pass no longer reads
+a draw order: it serves streamed screens only, which refuse one, so its
+scan loop is again the one before PR 1046.
+
+Native SwiftShader (Subzero, Playwright's Chromium build), release, the
+time of the export that first draws the selection after one export
+without it (so it compiles the selection pipelines alone), median of 3
+processes, before and after in turn. Before is integration/0.20 at
+c26ca997:
+
+| Chart | Before | After |
+|---|---:|---:|
+| Heat map, highlighted cells, outlined | 5.856 s (5.711–5.921) | 1.066 s (1.022–1.090) |
+| Heat map, highlighted cells, dimmed | 5.578 s (5.470–5.739) | 4.486 s (4.449–4.638) |
+| Histogram, highlighted bins, outlined | 0.306 s (0.287–0.314) | 0.196 s (0.193–0.199) |
+| Histogram, highlighted bins, dimmed | 0.302 s (0.295–0.307) | 0.162 s (0.159–0.165) |
+| Mapped histogram, outlined | 0.325 s (0.325–0.353) | 0.219 s (0.208–0.223) |
+| Mapped histogram, dimmed | 0.343 s (0.322–0.343) | 0.193 s (0.181–0.194) |
+
+A dimmed heat map still compiles the body's cell style once, in its lit
+pipeline (about 3.4 s here), and the outline pipelines beside it. Three
+render pipeline kinds are new (`FieldSelectionLit`, `BarLit`,
+`BarLitMapped`), each created only when a dimmed chart draws it. Compiling every pipeline at once on
+native SwiftShader needs more than the container's 14 GB, so the whole
+table is left to the final 0.20 run.

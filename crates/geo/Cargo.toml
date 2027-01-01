@@ -18,7 +18,7 @@ name = "figgy_geo"
 # clipping, triangulation and quantization happen here, never in the
 # renderer (rule G2).
 [dependencies]
-model = { package = "figgy-model", path = "../model", version = "=0.14.0-beta.1", default-features = false, features = ["map"] }
+model = { package = "figgy-model", path = "../model", version = "=0.14.0-beta.2", default-features = false, features = ["map"] }
 # Polygon triangulation, once per tile at import.
 earcut = "0.4"
 # One reader interface for every input format.
@@ -27,6 +27,8 @@ geozero = { version = "0.15", default-features = false }
 pmtiles = { version = "0.28", default-features = false, features = ["write"] }
 # The archive metadata (layer table).
 serde_json = "1"
+# `ColumnSource`, for the `columns` feature only.
+renderer = { package = "figgy-renderer", path = "../renderer", version = "=0.20.0-beta.2", default-features = false, optional = true }
 # The archive held in memory, lent tile by tile (`PmTilesSource`).
 bytes = { version = "1.10", optional = true }
 # Gzip directories and metadata of an archive read over byte ranges
@@ -63,6 +65,9 @@ mvt = ["geozero/with-mvt", "pmtiles/iter"]
 geoparquet = ["dep:geoparquet", "dep:geoarrow-array", "dep:geo-traits", "dep:arrow-array", "dep:arrow-schema", "dep:arrow-cast", "dep:parquet"]
 # `PmTilesSource`: a figgy map archive served to the renderer's map chart.
 source = ["dep:bytes", "dep:flate2", "pmtiles/iter"]
+# `AttributeColumn` (#1041): an archive attribute lent to the renderer's
+# `add_column`, so a map layer style colours or sizes features by it.
+columns = ["source", "dep:renderer"]
 
 [dev-dependencies]
 flatgeobuf = { version = "7.1", default-features = false }

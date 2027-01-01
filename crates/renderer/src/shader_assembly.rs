@@ -43,22 +43,49 @@ pub struct Assembled {
     /// tests, which check each module's fragment list.
     #[cfg_attr(not(any(test, feature = "test-internals")), allow(dead_code))]
     pub fragments: &'static [&'static str],
-    /// Each fragment's index in `FRAGMENTS`, in the same order, found at
-    /// compile time: a file missing from the table fails the build.
-    pub indices: &'static [usize],
+    /// Each fragment's text, in the same order: a reference to the one
+    /// `static` that holds that file's text ([`fragment_ref`]), found at
+    /// compile time: a file missing from the table fails the build. A
+    /// fragment no compiled module splices is left out of the binary by the
+    /// linker, so a build without a feature carries none of its WGSL.
+    pub texts: &'static [&'static &'static str],
 }
 
+/// Whether this build has every series kind's modules (#620). The WGSL
+/// contract tests of those modules (fragments, entries, constants, struct
+/// layouts) read their text, so they check it only when all are compiled
+/// in, as with the default features.
+#[cfg(test)]
+pub(crate) const EVERY_MODULE_COMPILED: bool = cfg!(all(
+    feature = "bar",
+    feature = "field",
+    feature = "three_d",
+    feature = "molecule",
+    feature = "vector",
+    feature = "polygon",
+    feature = "ternary"
+));
+
 impl Assembled {
-    /// The WGSL source a pipeline compiles: the fragments' texts
-    /// (`FRAGMENTS`) joined with one newline, as `concat!` joined them
-    /// before #620.
+    /// A module of a feature this build leaves out (#620): no fragment and
+    /// an empty source, so none of its WGSL is in the binary. A module
+    /// constant takes this form with `if cfg!(feature = ...)`; a build
+    /// without the feature never creates a pipeline from it, which
+    /// `tests/minimal_features.rs` checks for the paths every chart takes.
+    pub const COMPILED_OUT: Self = Self {
+        fragments: &[],
+        texts: &[],
+    };
+
+    /// The WGSL source a pipeline compiles: the fragments' texts joined
+    /// with one newline, as `concat!` joined them before #620.
     pub fn source(&self) -> String {
         let mut source = String::new();
-        for (i, &index) in self.indices.iter().enumerate() {
+        for (i, text) in self.texts.iter().enumerate() {
             if i > 0 {
                 source.push('\n');
             }
-            source.push_str(fragment_text(index));
+            source.push_str(text);
         }
         source
     }
@@ -68,14 +95,14 @@ impl Assembled {
     #[cfg(any(test, target_arch = "wasm32"))]
     pub fn is_source(&self, text: &str) -> bool {
         let mut rest = text;
-        for (i, &index) in self.indices.iter().enumerate() {
+        for (i, fragment) in self.texts.iter().enumerate() {
             if i > 0 {
                 match rest.strip_prefix('\n') {
                     Some(after) => rest = after,
                     None => return false,
                 }
             }
-            match rest.strip_prefix(fragment_text(index)) {
+            match rest.strip_prefix(**fragment) {
                 Some(after) => rest = after,
                 None => return false,
             }
@@ -84,25 +111,42 @@ impl Assembled {
     }
 }
 
-/// `FRAGMENTS` from a list of fragment files, each read once with
-/// `include_str!`.
+/// The fragment table from a list of fragment files: their paths
+/// (`FRAGMENT_PATHS`) and [`fragment_ref`], which holds each file's text
+/// in a `static` of its own, read once with `include_str!`.
 macro_rules! fragment_table {
     ($($path:literal),+ $(,)?) => {
-        /// The files of `FRAGMENTS`, in its order, for [`fragment_index`].
+        /// The fragment files, in table order, for [`fragment_index`].
         const FRAGMENT_PATHS: [&str; FRAGMENT_COUNT] = [$($path),+];
 
-        static FRAGMENTS: [(&str, &str); FRAGMENT_COUNT] =
-            [$(($path, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/", $path)))),+];
+        /// The `static` that holds the text of the fragment file `path`,
+        /// or an empty text for a path the table does not list (which
+        /// `assembled!` refuses at compile time). Evaluated at compile
+        /// time only: a module refers to each of its fragments' statics,
+        /// so the binary holds each text once, however many modules
+        /// splice it, and only when a module that splices it is linked
+        /// in (#620).
+        pub const fn fragment_ref(path: &str) -> &'static &'static str {
+            $(
+                if str_eq(path, $path) {
+                    static TEXT: &str =
+                        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/", $path));
+                    return &TEXT;
+                }
+            )+
+            &""
+        }
     };
 }
 
-/// How many fragment files `FRAGMENTS` lists.
-pub const FRAGMENT_COUNT: usize = 159;
+/// How many fragment files the table lists.
+pub const FRAGMENT_COUNT: usize = 164;
 
-// `FRAGMENTS`: every fragment file a module can splice, with its text. A
-// `static`, so the binary holds each fragment's text once, however many
-// modules splice it and however many codegen units name them (#620). A
-// test checks that every listed file is spliced by some module.
+// Every fragment file a module can splice. Each text is a `static` of its
+// own ([`fragment_ref`]), so the binary holds it once, however many modules
+// splice it and however many codegen units name them, and only when some
+// linked module splices it (#620). A test checks that every listed file is
+// spliced by some module.
 fragment_table!(
     "annotation_marks.wgsl",
     "contour_anchor.wgsl",
@@ -151,6 +195,8 @@ fragment_table!(
     "data_render/common/line_stroke.wgsl",
     "data_render/common/map_label_types.wgsl",
     "data_render/common/map_tile.wgsl",
+    "data_render/common/map_values.wgsl",
+    "data_render/common/map_values_off.wgsl",
     "data_render/common/marker.wgsl",
     "data_render/common/marker_emit.wgsl",
     "data_render/common/material.wgsl",
@@ -181,7 +227,9 @@ fragment_table!(
     "data_render/common/ribbon_place_flow.wgsl",
     "data_render/common/sample_validity.wgsl",
     "data_render/common/selection_rows.wgsl",
+    "data_render/common/size_map.wgsl",
     "data_render/common/sketch_noise.wgsl",
+    "data_render/common/solid_clip.wgsl",
     "data_render/common/style.wgsl",
     "data_render/common/transform.wgsl",
     "data_render/common/value_label.wgsl",
@@ -210,6 +258,7 @@ fragment_table!(
     "data_render/molecule/molecule_input.wgsl",
     "data_render/molecule/molecule_shared.wgsl",
     "data_render/monotonic_highlight_entry.wgsl",
+    "data_render/monotonic_stroke_entry.wgsl",
     "data_render/parallel_columnar.wgsl",
     "data_render/polygon.wgsl",
     "data_render/scatter_columnar.wgsl",
@@ -265,14 +314,7 @@ fragment_table!(
     "radial_pick.wgsl",
 );
 
-/// The text of `FRAGMENTS` entry `index`. `assembled!` finds every index
-/// at compile time ([`fragment_index`]) and checks it against the table, so
-/// an index past the table does not reach here; it would read as empty.
-fn fragment_text(index: usize) -> &'static str {
-    FRAGMENTS.get(index).map_or("", |(_, text)| *text)
-}
-
-/// The index of the fragment file `path` in `FRAGMENTS`, or the table's
+/// The index of the fragment file `path` in the table, or the table's
 /// length when it is not listed. Evaluated at compile time by `assembled!`,
 /// which fails the build for a path that is not listed.
 pub const fn fragment_index(path: &str) -> usize {
@@ -309,13 +351,15 @@ macro_rules! assembled {
     ($($fragment:literal),+ $(,)?) => {
         $crate::shader_assembly::Assembled {
             fragments: &[$($fragment),+],
-            indices: &[$({
-                const INDEX: usize = $crate::shader_assembly::fragment_index($fragment);
+            texts: &[$({
                 const _: () = assert!(
-                    INDEX < $crate::shader_assembly::FRAGMENT_COUNT,
-                    "a WGSL fragment of this module is not in FRAGMENTS"
+                    $crate::shader_assembly::fragment_index($fragment)
+                        < $crate::shader_assembly::FRAGMENT_COUNT,
+                    "a WGSL fragment of this module is not in the fragment table"
                 );
-                INDEX
+                const TEXT: &'static &'static str =
+                    $crate::shader_assembly::fragment_ref($fragment);
+                TEXT
             }),+],
         }
     };
@@ -453,6 +497,13 @@ pub struct AssembledBySet {
 }
 
 impl AssembledBySet {
+    /// [`Assembled::COMPILED_OUT`] in each set.
+    pub const COMPILED_OUT: Self = Self {
+        basic: Assembled::COMPILED_OUT,
+        full: Assembled::COMPILED_OUT,
+        mercator: Assembled::COMPILED_OUT,
+    };
+
     /// The assembly for `set`.
     pub const fn of(&self, set: AssemblySet) -> Assembled {
         match set {
@@ -579,6 +630,7 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "bar_range_genomic",
         crate::data_render::RANGE_BAR_GENOMIC_SHADER_BY_SET.mercator,
     ),
+    #[cfg(feature = "bar")]
     (
         "bar_range_polar",
         crate::data_render::RANGE_BAR_POLAR_SHADER_BY_SET.mercator,
@@ -608,19 +660,24 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "errorbar_emit",
         crate::data_render::ERRORBAR_EMIT_SHADER_BY_SET.mercator,
     ),
+    #[cfg(any(feature = "bar", feature = "radial"))]
     ("bar", crate::data_render::BAR_SHADER),
+    #[cfg(feature = "bar")]
     (
         "bar_emit",
         crate::data_render::BAR_EMIT_SHADER_BY_SET.mercator,
     ),
-    #[cfg(feature = "sequence")]
+    #[cfg(all(feature = "bar", feature = "sequence"))]
     ("bar_letter", crate::data_render::BAR_LETTER_SHADER),
+    #[cfg(feature = "field")]
     ("field", crate::data_render::FIELD_SHADER),
+    #[cfg(feature = "field")]
     (
         "field_emit",
         crate::data_render::FIELD_EMIT_SHADER_BY_SET.mercator,
     ),
     ("tri_mesh", crate::data_render::tri_mesh::TRI_MESH_SHADER),
+    #[cfg(feature = "polygon")]
     ("polygon", crate::data_render::polygon::POLYGON_SHADER),
     #[cfg(feature = "hierarchy")]
     (
@@ -632,23 +689,31 @@ pub const MODULES: &[(&str, Assembled)] = &[
         "tile_matrix",
         crate::data_render::tile_matrix::TILE_MATRIX_SHADER,
     ),
+    #[cfg(feature = "three_d")]
     ("surface", crate::data_render::surface_mesh::SURFACE_SHADER),
+    #[cfg(feature = "three_d")]
     (
         "tri_surface",
         crate::data_render::surface_mesh::TRI_SURFACE_SHADER,
     ),
+    #[cfg(feature = "molecule")]
     ("molecule", crate::data_render::molecule::MOLECULE_SHADER),
+    #[cfg(feature = "molecule")]
     ("cartoon", crate::data_render::cartoon::CARTOON_SHADER),
+    #[cfg(feature = "three_d")]
     (
         "lighting",
         crate::data_render::lighting::LIGHTING_SHADER_SINGLE,
     ),
+    #[cfg(feature = "three_d")]
     (
         "lighting_msaa",
         crate::data_render::lighting::LIGHTING_SHADER_MULTI,
     ),
     ("line_arc", crate::data_render::line_arc::LINE_ARC_SHADER),
+    #[cfg(feature = "field")]
     ("contour_anchor", crate::gpu_contour::CONTOUR_ANCHOR_SHADER),
+    #[cfg(feature = "field")]
     ("contour_label", crate::gpu_contour::CONTOUR_LABEL_SHADER),
     ("errorbar_fit", crate::gpu_extent::ERRORBAR_FIT_SHADER),
     (
@@ -657,6 +722,8 @@ pub const MODULES: &[(&str, Assembled)] = &[
     ),
     ("map", crate::map::MAP_SHADER),
     ("map_label", crate::map::MAP_LABEL_SHADER),
+    ("map_values", crate::map::MAP_VALUES_SHADER),
+    ("map_label_values", crate::map::MAP_LABEL_VALUES_SHADER),
     ("map_label_place", crate::map::MAP_LABEL_PLACE_SHADER),
     (
         "annotation_marks",
@@ -664,14 +731,17 @@ pub const MODULES: &[(&str, Assembled)] = &[
     ),
     ("radial", crate::radial::RADIAL_SHADER),
     ("radial_pick", crate::radial::RADIAL_PICK_SHADER),
+    #[cfg(feature = "vector")]
     (
         "vector_points",
         crate::data_render::vector::VECTOR_POINTS_SHADER,
     ),
+    #[cfg(feature = "vector")]
     (
         "vector_grid",
         crate::data_render::vector::VECTOR_GRID_SHADER,
     ),
+    #[cfg(feature = "vector")]
     (
         "vector_path",
         crate::data_render::vector::VECTOR_PATH_SHADER,
@@ -767,6 +837,7 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         "bar_range_genomic",
         crate::data_render::RANGE_BAR_GENOMIC_SHADER_BY_SET,
     ),
+    #[cfg(feature = "bar")]
     (
         "bar_range_polar",
         crate::data_render::RANGE_BAR_POLAR_SHADER_BY_SET,
@@ -793,11 +864,15 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         "errorbar_emit",
         crate::data_render::ERRORBAR_EMIT_SHADER_BY_SET,
     ),
+    #[cfg(any(feature = "bar", feature = "radial"))]
     ("bar", crate::data_render::BAR_SHADER_BY_SET),
+    #[cfg(feature = "bar")]
     ("bar_emit", crate::data_render::BAR_EMIT_SHADER_BY_SET),
-    #[cfg(feature = "sequence")]
+    #[cfg(all(feature = "bar", feature = "sequence"))]
     ("bar_letter", crate::data_render::BAR_LETTER_SHADER_BY_SET),
+    #[cfg(feature = "field")]
     ("field", crate::data_render::FIELD_SHADER_BY_SET),
+    #[cfg(feature = "field")]
     ("field_emit", crate::data_render::FIELD_EMIT_SHADER_BY_SET),
     (
         "tri_mesh",
@@ -808,28 +883,34 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         "tile_matrix",
         crate::data_render::tile_matrix::TILE_MATRIX_SHADER_BY_SET,
     ),
+    #[cfg(feature = "three_d")]
     (
         "surface",
         crate::data_render::surface_mesh::SURFACE_SHADER_BY_SET,
     ),
+    #[cfg(feature = "three_d")]
     (
         "tri_surface",
         crate::data_render::surface_mesh::TRI_SURFACE_SHADER_BY_SET,
     ),
+    #[cfg(feature = "ternary")]
     (
         "ternary_region",
         crate::data_render::ternary_region::TERNARY_REGION_SHADER_BY_SET,
     ),
+    #[cfg(feature = "polygon")]
     (
         "polygon",
         crate::data_render::polygon::POLYGON_SHADER_BY_SET,
     ),
     #[cfg(feature = "hierarchy")]
     ("fish", crate::data_render::polygon::FISH_SHADER_BY_SET),
+    #[cfg(feature = "molecule")]
     (
         "molecule",
         crate::data_render::molecule::MOLECULE_SHADER_BY_SET,
     ),
+    #[cfg(feature = "molecule")]
     (
         "cartoon",
         crate::data_render::cartoon::CARTOON_SHADER_BY_SET,
@@ -838,26 +919,32 @@ pub const MODULES_BY_SET: &[(&str, AssembledBySet)] = &[
         "line_arc",
         crate::data_render::line_arc::LINE_ARC_SHADER_BY_SET,
     ),
+    #[cfg(feature = "field")]
     (
         "contour_anchor",
         crate::gpu_contour::CONTOUR_ANCHOR_SHADER_BY_SET,
     ),
+    #[cfg(feature = "field")]
     (
         "contour_label",
         crate::gpu_contour::CONTOUR_LABEL_SHADER_BY_SET,
     ),
+    #[cfg(feature = "vector")]
     (
         "vector_points",
         crate::data_render::vector::VECTOR_POINTS_SHADER_BY_SET,
     ),
+    #[cfg(feature = "vector")]
     (
         "vector_grid",
         crate::data_render::vector::VECTOR_GRID_SHADER_BY_SET,
     ),
+    #[cfg(feature = "vector")]
     (
         "vector_path",
         crate::data_render::vector::VECTOR_PATH_SHADER_BY_SET,
     ),
+    #[cfg(all(feature = "vector", feature = "three_d"))]
     (
         "vector_points_3d",
         crate::data_render::vector::VECTOR_POINTS_3D_SHADER_BY_SET,
@@ -937,8 +1024,9 @@ pub fn module(name: &str) -> Option<String> {
 /// Every assembly a pipeline can compile: [`MODULES`] and the three
 /// assemblies of [`MODULES_BY_SET`] (#299), each under a name that says
 /// which it is. Test support: the shader checks walk it, so a new module
-/// is checked without being listed again.
-#[cfg(all(test, not(target_arch = "wasm32")))]
+/// is checked without being listed again; the browser check of the
+/// four-pass wrapper (#978) walks it too (`test-internals`).
+#[cfg(any(all(test, not(target_arch = "wasm32")), feature = "test-internals"))]
 pub(crate) fn every_assembly() -> Vec<(&'static str, Assembled)> {
     let mut all: Vec<(&'static str, Assembled)> = MODULES.to_vec();
     for (name, by_set) in MODULES_BY_SET {
@@ -959,7 +1047,7 @@ pub(crate) fn every_assembly() -> Vec<(&'static str, Assembled)> {
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests {
+pub(crate) mod tests {
     use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
 
     use super::every_assembly;
@@ -976,6 +1064,11 @@ mod tests {
     /// names the Mercator assembly.
     #[test]
     fn modules_by_set_differ_in_the_variant_fragments_alone() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         use super::{AssemblySet, SET_FRAGMENTS};
         const MERCATOR: (&str, &str) = (
             "data_render/common/mercator_basic.wgsl",
@@ -1083,6 +1176,11 @@ mod tests {
     /// caller can come to depend on one set.
     #[test]
     fn a_basic_fragment_has_its_full_twins_signatures() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         use wgpu::naga::{Module, TypeInner};
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let read = |fragment: &str| std::fs::read_to_string(src.join(fragment)).unwrap();
@@ -1403,6 +1501,11 @@ mod tests {
     /// (`field_polar.wgsl`). Both reach it from every contour entry.
     #[test]
     fn the_basic_contour_entries_compile_no_polar_walk() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         let field = crate::data_render::FIELD_SHADER_BY_SET;
         let basic = parse("field (basic)", &field.basic.source());
         let full = parse("field (full)", &field.full.source());
@@ -1440,6 +1543,11 @@ mod tests {
     /// breaks.
     #[test]
     fn the_field_entries_inline_one_axis_transform_per_boundary() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         let field = crate::data_render::FIELD_SHADER_BY_SET;
         for (set, source) in [
             ("basic", field.basic.source()),
@@ -1503,6 +1611,11 @@ mod tests {
     /// with the range bar's under-label read in every vertex entry.
     #[test]
     fn each_value_label_entry_inlines_only_its_own_kind() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         let bar = crate::data_render::BAR_SHADER_BY_SET;
         let kinds = [
             ("bars", "value_label_bar"),
@@ -1571,6 +1684,109 @@ mod tests {
                 "{entry}"
             );
         }
+    }
+
+    /// Every store in `source` that writes a vector component or a matrix
+    /// column through a run-time index, as `v[i] = x` (#974), each as
+    /// "function: type". FXC, wgpu's default DX12 compiler, cannot address
+    /// such a store: inside a loop it fails with X3511 (forced to unroll),
+    /// elsewhere with X3500 (not an l-value). DXC, naga's other backends
+    /// and every browser accept it, so no GPU test sees it; this scan of
+    /// naga's IR does. Write the whole vector instead (`select` on the
+    /// index), as the checklist of SHADER_COMMON.md describes.
+    pub(crate) fn fxc_unaddressable_stores(name: &str, source: &str) -> Vec<String> {
+        use wgpu::naga::{Expression, Statement, TypeInner};
+        let module = parse(name, source);
+        let info = Validator::new(ValidationFlags::all(), Capabilities::all())
+            .validate(&module)
+            .unwrap_or_else(|error| panic!("{name}: {}", error.emit_to_string(source)));
+        fn stores(block: &wgpu::naga::Block, out: &mut Vec<wgpu::naga::Handle<Expression>>) {
+            for statement in block.iter() {
+                match statement {
+                    Statement::Store { pointer, .. } => out.push(*pointer),
+                    Statement::Block(inner) => stores(inner, out),
+                    Statement::If { accept, reject, .. } => {
+                        stores(accept, out);
+                        stores(reject, out);
+                    }
+                    Statement::Loop {
+                        body, continuing, ..
+                    } => {
+                        stores(body, out);
+                        stores(continuing, out);
+                    }
+                    Statement::Switch { cases, .. } => {
+                        for case in cases {
+                            stores(&case.body, out);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let functions = module
+            .functions
+            .iter()
+            .map(|(handle, f)| (f, &info[handle]))
+            .chain(
+                module
+                    .entry_points
+                    .iter()
+                    .enumerate()
+                    .map(|(i, e)| (&e.function, info.get_entry_point(i))),
+            );
+        let mut found = Vec::new();
+        for (function, types) in functions {
+            let mut pointers = Vec::new();
+            stores(&function.body, &mut pointers);
+            for pointer in pointers {
+                // Walk the pointer's access chain to its root.
+                let mut at = pointer;
+                loop {
+                    let base = match function.expressions[at] {
+                        Expression::Access { base, .. } => {
+                            let target = types[base].ty.inner_with(&module.types);
+                            let indexed = match *target {
+                                TypeInner::Pointer { base: pointee, .. } => {
+                                    &module.types[pointee].inner
+                                }
+                                ref other => other,
+                            };
+                            if matches!(
+                                indexed,
+                                TypeInner::Vector { .. }
+                                    | TypeInner::Matrix { .. }
+                                    | TypeInner::ValuePointer { size: Some(_), .. }
+                            ) {
+                                found.push(format!(
+                                    "{}: {:?}",
+                                    function.name.as_deref().unwrap_or("?"),
+                                    indexed
+                                ));
+                            }
+                            base
+                        }
+                        Expression::AccessIndex { base, .. } => base,
+                        _ => break,
+                    };
+                    at = base;
+                }
+            }
+        }
+        found
+    }
+
+    /// No assembled module writes a vector component or a matrix column
+    /// through a run-time index, which FXC cannot compile (#974).
+    #[test]
+    fn no_assembly_stores_through_a_run_time_vector_index() {
+        let mut found = Vec::new();
+        for (name, assembled) in &every_assembly() {
+            for store in fxc_unaddressable_stores(name, &assembled.source()) {
+                found.push(format!("{name}: {store}"));
+            }
+        }
+        assert!(found.is_empty(), "{found:#?}");
     }
 
     /// A function's or entry point's body, by name.
@@ -1658,6 +1874,11 @@ mod tests {
     /// renamed constant cannot drop out of the check.
     #[test]
     fn wgsl_constants_equal_their_rust_constants() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         use crate::data_config::LineInterpolation as Step;
         use crate::data_render::vector;
         use crate::gpu_pick::types as pick;
@@ -2101,6 +2322,11 @@ mod tests {
     /// `#[repr(C)]` Rust struct.
     #[test]
     fn mirrored_struct_layouts_match_their_rust_twins() {
+        // Reads modules that a build without every series kind leaves
+        // out (#620).
+        if !crate::shader_assembly::EVERY_MODULE_COMPILED {
+            return;
+        }
         use crate::data_render::vector::VectorParamsGpu;
         use crate::data_render::{
             BarStyleOverrideGpu, BarStyleSlotGpu, CategoryBarParamsGpu, ValueLabelParamsGpu,
@@ -2137,6 +2363,7 @@ mod tests {
                     break_info,
                     scale_prob,
                     marker_window,
+                    fade,
                 }
             )
             .with(module, wgsl)
@@ -2474,6 +2701,7 @@ mod tests {
                     stem,
                     stem_dash,
                     stem_info,
+                    order,
                 }
             ),
             mirror!(
@@ -2613,19 +2841,29 @@ mod tests {
         }
     }
 
-    /// Every fragment a module splices is the [`super::FRAGMENTS`] entry its
-    /// index names, and every file listed there is spliced by some module
-    /// (#620).
+    /// Every fragment a module splices is the text of the file it names,
+    /// stored once: two modules that splice one file refer to the same
+    /// `static` ([`super::fragment_ref`]). Every file the table lists is
+    /// spliced by some module (#620).
     #[test]
     fn every_fragment_is_in_the_table() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let all = every_assembly();
         for (name, assembled) in &all {
-            assert_eq!(assembled.fragments.len(), assembled.indices.len(), "{name}");
-            for (fragment, &index) in assembled.fragments.iter().zip(assembled.indices) {
-                assert_eq!(super::FRAGMENTS[index].0, *fragment, "{name}");
+            assert_eq!(assembled.fragments.len(), assembled.texts.len(), "{name}");
+            for (fragment, &text) in assembled.fragments.iter().zip(assembled.texts) {
+                assert_eq!(
+                    *text,
+                    std::fs::read_to_string(src.join(fragment)).unwrap(),
+                    "{name}"
+                );
+                assert!(
+                    std::ptr::eq(text, super::fragment_ref(fragment)),
+                    "{name}: {fragment} is not the table's one copy"
+                );
             }
         }
-        for (path, _) in &super::FRAGMENTS {
+        for path in &super::FRAGMENT_PATHS {
             assert!(
                 all.iter()
                     .any(|(_, assembled)| assembled.fragments.contains(path)),

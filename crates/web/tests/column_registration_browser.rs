@@ -155,6 +155,29 @@ async fn public_f32_and_f64_register_and_update_routes_change_fitted_ranges() {
     chart.frame().expect("frame after column replacements");
 }
 
+/// Columns longer than one typed array transfer block (4096 values) are
+/// read whole: the extremes sit at the first value of the second block and
+/// the last value of the partial third, so a block read that skipped,
+/// repeated or shifted values moves the fitted ranges.
+#[wasm_bindgen_test(async)]
+async fn columns_past_one_transfer_block_are_read_whole() {
+    const LEN: usize = 2 * 4096 + 7;
+    let mut chart = PageChart::create(canvas()).await.expect("PageChart.create");
+    let epoch = 1_700_000_000_000.0_f64;
+    let xs: Vec<f64> = (0..LEN).map(|i| epoch + i as f64 * 0.125).collect();
+    let mut ys: Vec<f32> = (0..LEN).map(|i| (i % 7) as f32).collect();
+    ys[4096] = -5.0;
+    ys[LEN - 1] = 50.0;
+    chart.register_column_f64("x", &xs).expect("register x");
+    chart.register_column_f32("y", &ys).expect("register y");
+    support::add_line(&mut chart, "series", "x", "y", 1.0, "").expect("add series");
+    chart.auto_fit_all(0.0).await.expect("fit");
+    let (x_min, x_max, y_min, y_max) = fitted_ranges(&mut chart);
+    assert_close(x_min, epoch, "bottom_x.min");
+    assert_close(x_max, epoch + (LEN - 1) as f64 * 0.125, "bottom_x.max");
+    assert_eq!((y_min, y_max), (-5.0, 50.0));
+}
+
 /// A matrix registered as one batch draws.
 ///
 /// The public path end to end: `register_columns_f64` for the grid, `set_config`

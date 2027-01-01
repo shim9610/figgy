@@ -16,12 +16,30 @@ pub struct FiggyOptions {
     /// past it as columns are registered; this is a starting size, not a
     /// limit.
     pub column_pool_bytes: u64,
+    /// The most threads a [`MonotonicPlot`](crate::MonotonicPlot)'s full
+    /// reduction runs on (`Renderer::set_monotonic_threads`, #962): `1`
+    /// keeps it on the thread that shows the plot. `None` keeps the
+    /// renderer's default (the machine's threads, at most 4). A view of
+    /// fewer samples than a share runs on one thread whatever this says.
+    pub monotonic_threads: Option<usize>,
 }
 
 impl FiggyOptions {
     /// The options with another initial column pool size.
     pub fn with_column_pool_bytes(self, column_pool_bytes: u64) -> Self {
-        Self { column_pool_bytes }
+        Self {
+            column_pool_bytes,
+            ..self
+        }
+    }
+
+    /// The options with at most `threads` threads for a live plot's full
+    /// reduction ([`Self::monotonic_threads`]).
+    pub fn with_monotonic_threads(self, threads: usize) -> Self {
+        Self {
+            monotonic_threads: Some(threads),
+            ..self
+        }
     }
 }
 
@@ -29,6 +47,7 @@ impl Default for FiggyOptions {
     fn default() -> Self {
         Self {
             column_pool_bytes: 16 * 1024 * 1024,
+            monotonic_threads: None,
         }
     }
 }
@@ -45,6 +64,11 @@ pub(crate) struct FiggyState {
     pub(crate) widgets: HashMap<egui::Id, WidgetSlot>,
     /// The pie charts, by id: each its radial chart and last frame.
     pub(crate) pies: HashMap<egui::Id, crate::pie::PieSlot>,
+    /// The maps, by id: each its map chart and last frame. A map holds no
+    /// pool column (its tiles live in the renderer's tile arena), so it is
+    /// never evicted to make room.
+    #[cfg(feature = "map")]
+    pub(crate) maps: HashMap<egui::Id, crate::map::MapSlot>,
     /// Moves whenever plots' GPU memory is freed (a forget, an eviction):
     /// a refused upload is tried again after it moved.
     pub(crate) freed: u64,
@@ -409,12 +433,17 @@ impl FiggyContext {
             .is_none()
         {
             let gpu = gpu()?;
-            let renderer =
+            let mut renderer =
                 Renderer::try_new(gpu, render_state.target_format, options.column_pool_bytes)?;
+            if let Some(threads) = options.monotonic_threads {
+                renderer.set_monotonic_threads(threads);
+            }
             egui_renderer.callback_resources.insert(FiggyState {
                 renderer,
                 widgets: HashMap::new(),
                 pies: HashMap::new(),
+                #[cfg(feature = "map")]
+                maps: HashMap::new(),
                 freed: 0,
                 evicted: HashMap::new(),
                 evictions: 0,
@@ -496,6 +525,14 @@ impl FiggyContext {
         self.with_state(|state| state.evictions)
     }
 
+    /// The most threads a live plot's full reduction runs on, as
+    /// [`FiggyOptions::monotonic_threads`] set it. For the crate's tests.
+    #[cfg(feature = "test-internals")]
+    #[doc(hidden)]
+    pub fn monotonic_threads(&self) -> Result<usize, Error> {
+        self.with_state(|state| state.renderer.monotonic_threads())
+    }
+
     /// The bytes of GPU memory the plots' charts, views and columns hold.
     pub fn gpu_memory_bytes(&self) -> Result<u64, Error> {
         self.with_state(|state| state.renderer.gpu_memory_usage().live_bytes())
@@ -508,6 +545,16 @@ impl FiggyContext {
     #[doc(hidden)]
     pub fn plot_stats(&self, id: egui::Id) -> Result<Option<PlotStats>, Error> {
         self.with_state(|state| {
+            #[cfg(feature = "map")]
+            if let Some(map) = state.maps.get(&id) {
+                return Some(PlotStats {
+                    fits: 0,
+                    grid_rasters: 0,
+                    decoration_rasters: 0,
+                    full_reductions: 0,
+                    picks: map.picks,
+                });
+            }
             if let Some(pie) = state.pies.get(&id) {
                 return Some(PlotStats {
                     fits: 0,
@@ -596,10 +643,53 @@ impl FiggyContext {
                 .widgets
                 .remove(&id)
                 .map(|slot| slot.release(&mut state.renderer));
+            #[cfg(feature = "map")]
+            let map = state
+                .maps
+                .remove(&id)
+                .map(|map| map.release(&mut state.renderer));
+            #[cfg(not(feature = "map"))]
+            let map: Option<Result<(), Error>> = None;
             state.freed += 1;
             state.evicted.remove(&id);
-            pie.unwrap_or(Ok(())).and(slot.unwrap_or(Ok(())))
+            pie.unwrap_or(Ok(()))
+                .and(slot.unwrap_or(Ok(())))
+                .and(map.unwrap_or(Ok(())))
         })?
+    }
+
+    /// The camera the map `id` shows; `None` for an id no map was shown
+    /// with.
+    #[cfg(feature = "map")]
+    pub fn map_camera(&self, id: egui::Id) -> Result<Option<renderer::MapCamera>, Error> {
+        self.with_state(|state| match state.maps.get(&id) {
+            Some(map) => map.camera(&mut state.renderer).map(Some),
+            None => Ok(None),
+        })?
+    }
+
+    /// Moves the map `id`'s camera (the user's navigation moves it on from
+    /// there); `false` for an id no map was shown with. The next frame
+    /// draws it.
+    #[cfg(feature = "map")]
+    pub fn set_map_camera(&self, id: egui::Id, camera: renderer::MapCamera) -> Result<bool, Error> {
+        self.with_state(|state| match state.maps.get(&id) {
+            Some(map) => map.set_camera(&mut state.renderer, camera).map(|()| true),
+            None => Ok(false),
+        })?
+    }
+
+    /// Lends the tiles the map `id`'s last frame asked its source for and
+    /// did not get (`TileReply::Pending`), each once: a host that fetches
+    /// tiles (byte ranges of a remote archive) fetches these. Nothing is
+    /// copied; `None` for an id no map was shown with.
+    #[cfg(feature = "map")]
+    pub fn map_pending<R>(
+        &self,
+        id: egui::Id,
+        f: impl FnOnce(&[renderer::TileId]) -> R,
+    ) -> Result<Option<R>, Error> {
+        self.with_state(|state| state.maps.get(&id).map(|map| f(map.pending())))
     }
 
     /// Waits for the GPU and removes the renderer and every plot from the

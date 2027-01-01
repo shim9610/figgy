@@ -1858,6 +1858,7 @@ mod replay_product_tests {
             break_info: crate::data_render::NO_BREAK_INFO,
             scale_prob: crate::data_render::NO_PROBABILITY,
             marker_window: crate::data_render::NO_MARKER_WINDOW,
+            fade: crate::data_render::NO_FADE,
         };
         let transform_buf = init(&device, &transform);
         let transform_bg = pipelines.replay_transform_bind_group(&device, &transform_buf);

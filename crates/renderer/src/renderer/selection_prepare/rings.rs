@@ -77,33 +77,8 @@ impl PrepareContext<'_> {
             .ok_or(FiggyError::internal(
                 "prepare ensured the monotonic highlight pipeline",
             ))?;
-        let base = |h: &ColumnHandle| -> Result<u32> {
-            if h.first() != 0 {
-                return Err(FiggyError::internal(
-                    "a resident column starts at its first value",
-                ));
-            }
-            u32::try_from(h.column_offset() / 4).map_err(|_| FiggyError::GpuResourceLimit {
-                resource: "figgy highlighted rows pool word",
-                requested: h.column_offset() / 4,
-                limit: u64::from(u32::MAX),
-            })
-        };
-        // An f64 as the `(hi, lo)` pair's bits.
-        let pair = |v: f64| {
-            let hi = v as f32;
-            [hi.to_bits(), ((v - f64::from(hi)) as f32).to_bits()]
-        };
         let lane = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
-        let mut bases = [base(&s.x_h)?; 12];
-        bases[data_render::HIGHLIGHT_BASE_ROWS] = base(&rows)?;
-        bases[data_render::HIGHLIGHT_BASE_Y] = base(&s.y_h)?;
-        [bases[3], bases[4]] = pair(scalars.a);
-        [bases[5], bases[6]] = pair(scalars.b);
-        [bases[7], bases[8]] = pair(scalars.x0);
-        bases[9] = (scalars.x_per_pixel as f32).to_bits();
-        bases[10] = lane(scalars.margin);
-        bases[11] = lane(scalars.width);
+        let bases = scalars.bases(&s.x_h, &s.y_h, Some(&rows))?;
         let params = data_render::HighlightRowsGpu {
             bases,
             counts: [count, lane(scalars.len), 0, 0],
@@ -290,57 +265,42 @@ impl PrepareContext<'_> {
                 // One draw rings every row of the set, through the
                 // highlight entry this ring's kind has (#651): every column
                 // is read from the pool by its lane base.
-                let kind = HighlightPipeline::of(
+                let ring_kind = HighlightPipeline::of(
                     uses_mapped_pick,
                     view3d.is_none() && segments.is_none() && third.is_some(),
                     view3d.is_some(),
                     view3d.is_none() && segments.is_some(),
                 );
+                // A dimmed series (#1040) draws its highlighted markers
+                // again in their own style, at full opacity, instead of
+                // ringing them: the marker entries with the series' marker
+                // style. A line or a point vector without markers keeps the
+                // ring.
+                let lit_marker = has_scatter_anchor
+                    && chart_config
+                        .picked_data
+                        .as_ref()
+                        .is_some_and(|look| !look.rows_look.is_ring());
+                let kind = if lit_marker {
+                    HighlightPipeline::marker(ring_kind, false)
+                        .ok_or(FiggyError::internal("a point ring kind has a marker kind"))?
+                } else {
+                    ring_kind
+                };
                 let pipeline =
                     pipelines.highlight[kind as usize]
                         .as_ref()
                         .ok_or(FiggyError::internal(
                             "prepare ensured the highlight ring pipeline",
                         ))?;
-                let base = |h: &ColumnHandle| -> Result<u32> {
-                    if h.first() != 0 {
-                        return Err(FiggyError::internal(
-                            "a resident column starts at its first value",
-                        ));
-                    }
-                    u32::try_from(h.column_offset() / 4).map_err(|_| FiggyError::GpuResourceLimit {
-                        resource: "figgy highlighted rows pool word",
-                        requested: h.column_offset() / 4,
-                        limit: u64::from(u32::MAX),
-                    })
-                };
-                let x_base = base(&x_h)?;
-                let or_x = |h: Option<ColumnHandle>| h.as_ref().map_or(Ok(x_base), base);
-                let mut params = data_render::HighlightRowsGpu {
-                    bases: [x_base; 12],
-                    counts: [count, 0, 0, 0],
-                };
-                let bases = &mut params.bases;
-                bases[data_render::HIGHLIGHT_BASE_ROWS] = base(&rows)?;
-                bases[data_render::HIGHLIGHT_BASE_X] = x_base;
-                bases[data_render::HIGHLIGHT_BASE_Y] = base(&y_h)?;
-                bases[data_render::HIGHLIGHT_BASE_THIRD] = or_x(third)?;
-                bases[data_render::HIGHLIGHT_BASE_STYLE_INDEX] = or_x(style_index)?;
-                bases[data_render::HIGHLIGHT_BASE_COLOR] = or_x(color_value)?;
-                bases[data_render::HIGHLIGHT_BASE_SIZE] = or_x(size_value)?;
-                let [x_segment, y_segment] =
-                    segments.map_or([None; 2], |[x, y]| [Some(x), Some(y)]);
-                bases[data_render::HIGHLIGHT_BASE_X_SEGMENT] = or_x(x_segment)?;
-                bases[data_render::HIGHLIGHT_BASE_Y_SEGMENT] = or_x(y_segment)?;
-                // A row at or past the shortest column the ring reads draws
-                // nothing, as the draw stops at its shortest column.
-                let drawn = [third, x_segment, y_segment]
-                    .into_iter()
-                    .flatten()
-                    .fold(x_h.len_values.min(y_h.len_values), |n, h| {
-                        n.min(h.len_values)
-                    });
-                params.counts[1] = u32::try_from(drawn).unwrap_or(u32::MAX);
+                let params = row_set_params(
+                    rows,
+                    count,
+                    [x_h, y_h],
+                    third,
+                    [style_index, color_value, size_value],
+                    segments,
+                )?;
                 let params_buf = data_render::create_highlight_params_buffer(&self.device, &params);
                 // The vector export writes the rings through the picked
                 // ring's emit, which binds the ring's style as a plain
@@ -362,7 +322,11 @@ impl PrepareContext<'_> {
                     segments,
                     style_bg: data_render::create_highlight_bind_group(
                         &self.device,
-                        &ring_buf,
+                        if lit_marker {
+                            &series.style.scatter_buf
+                        } else {
+                            &ring_buf
+                        },
                         column_buffer,
                         &params_buf,
                     ),
@@ -466,4 +430,60 @@ enum RingRows {
     /// The rows of a row set (#651): `rows` is its `u32` column, `count`
     /// its length.
     Highlight { rows: ColumnHandle, count: u32 },
+}
+
+/// The parameters of a draw through the highlight entries (#651, #1040):
+/// the lane bases of the row set `rows` (`count` rows) and of the columns a
+/// marker reads (`x`, `y`, the third component, the style index, colour
+/// and size values and the genomic segments, the x column's base standing
+/// in for one the series does not read), and the rows the series draws:
+/// a row at or past its shortest column draws nothing, as the draw stops
+/// there.
+pub(in crate::renderer) fn row_set_params(
+    rows: ColumnHandle,
+    count: u32,
+    [x_h, y_h]: [ColumnHandle; 2],
+    third: Option<ColumnHandle>,
+    [style_index, color_value, size_value]: [Option<ColumnHandle>; 3],
+    segments: Option<[ColumnHandle; 2]>,
+) -> Result<data_render::HighlightRowsGpu> {
+    let base = |h: &ColumnHandle| -> Result<u32> {
+        if h.first() != 0 {
+            return Err(FiggyError::internal(
+                "a resident column starts at its first value",
+            ));
+        }
+        u32::try_from(h.column_offset() / 4).map_err(|_| FiggyError::GpuResourceLimit {
+            resource: "figgy highlighted rows pool word",
+            requested: h.column_offset() / 4,
+            limit: u64::from(u32::MAX),
+        })
+    };
+    let x_base = base(&x_h)?;
+    let or_x = |h: Option<ColumnHandle>| h.as_ref().map_or(Ok(x_base), base);
+    let mut params = data_render::HighlightRowsGpu {
+        bases: [x_base; 12],
+        counts: [count, 0, 0, 0],
+    };
+    let bases = &mut params.bases;
+    bases[data_render::HIGHLIGHT_BASE_ROWS] = base(&rows)?;
+    bases[data_render::HIGHLIGHT_BASE_X] = x_base;
+    bases[data_render::HIGHLIGHT_BASE_Y] = base(&y_h)?;
+    bases[data_render::HIGHLIGHT_BASE_THIRD] = or_x(third)?;
+    bases[data_render::HIGHLIGHT_BASE_STYLE_INDEX] = or_x(style_index)?;
+    bases[data_render::HIGHLIGHT_BASE_COLOR] = or_x(color_value)?;
+    bases[data_render::HIGHLIGHT_BASE_SIZE] = or_x(size_value)?;
+    let [x_segment, y_segment] = segments.map_or([None; 2], |[x, y]| [Some(x), Some(y)]);
+    bases[data_render::HIGHLIGHT_BASE_X_SEGMENT] = or_x(x_segment)?;
+    bases[data_render::HIGHLIGHT_BASE_Y_SEGMENT] = or_x(y_segment)?;
+    // A row at or past the shortest column the ring reads draws
+    // nothing, as the draw stops at its shortest column.
+    let drawn = [third, x_segment, y_segment]
+        .into_iter()
+        .flatten()
+        .fold(x_h.len_values.min(y_h.len_values), |n, h| {
+            n.min(h.len_values)
+        });
+    params.counts[1] = u32::try_from(drawn).unwrap_or(u32::MAX);
+    Ok(params)
 }

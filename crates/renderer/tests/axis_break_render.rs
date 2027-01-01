@@ -2006,3 +2006,54 @@ fn a_cut_draws_the_minor_count_of_the_piece_above_it_on_screen_and_in_exports() 
         "minors above the cut at {rows:?}, cut at {edge}"
     );
 }
+
+// #938 (log axes): a piece's count turns the decade's minors on or off. A
+// control alone below the cut draws none while the doses above draw theirs,
+// and the other way round, on an axis either way up; the screen draws the
+// lines the 1x export does, and the 2x export keeps them in the same piece.
+#[test]
+fn a_cut_turns_the_minors_of_the_piece_above_it_on_or_off_on_a_log_axis() {
+    let mut r = renderer();
+    for inverted in [false, true] {
+        let mut config = config(0.05, 1000.0, &[(0.2, 0.9)]);
+        config.left_y.scale = AxisScale::Logarithmic;
+        config.left_y.inverted = inverted;
+        config.grid.show_minor_y = true;
+        config.grid.minor_y_color = MAGENTA;
+        config.grid.minor_y_width = 1.0;
+        config.grid.minor_y_style = LineStylePreset::Solid;
+        for (axis_count, cut_count, doses_on) in [(0, 4, true), (4, 0, false)] {
+            config.left_y.minor_count = axis_count;
+            config.left_y.breaks.as_mut().unwrap().ranges[0].minor_count_after = Some(cut_count);
+            let case = format!("inverted {inverted}, doses drawn {doses_on}");
+            for scale in [1.0, 2.0] {
+                let img = export(&mut r, &config, &[], scale);
+                // The side of the gap each row lies on, by a dose's side.
+                let gap = (row_of(&config, 0.2, scale) + row_of(&config, 0.9, scale)) / 2.0;
+                let dose_side = row_of(&config, 100.0, scale) < gap;
+                let (doses, control): (Vec<u32>, Vec<u32>) = magenta_rows(&img)
+                    .into_iter()
+                    .partition(|&y| ((y as f32) < gap) == dose_side);
+                assert_eq!(!doses.is_empty(), doses_on, "{case} {scale}x: {doses:?}");
+                assert_eq!(
+                    !control.is_empty(),
+                    !doses_on,
+                    "{case} {scale}x: {control:?}"
+                );
+            }
+            // Log minors crowd near each decade's top, where two lines a
+            // few pixels apart can merge into one run: compare rows, each
+            // within a pixel of a row the other draws.
+            let (on_screen, exported) = (
+                magenta_rows(&screen(&mut r, &config, &[])),
+                magenta_rows(&export(&mut r, &config, &[], 1.0)),
+            );
+            let near =
+                |a: &[u32], b: &[u32]| a.iter().all(|y| b.iter().any(|z| y.abs_diff(*z) <= 1));
+            assert!(
+                !on_screen.is_empty() && near(&on_screen, &exported) && near(&exported, &on_screen),
+                "{case}: the screen and the export draw the minors on other rows: {on_screen:?} {exported:?}"
+            );
+        }
+    }
+}

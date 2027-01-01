@@ -53,6 +53,7 @@ pub(crate) const SCATTER_SHADER_BY_SET: crate::shader_assembly::AssembledBySet =
     "data_render/common/ramp.wgsl",
     "data_render/common/sketch_noise.wgsl",
     "data_render/common/marker.wgsl",
+    "data_render/common/size_map.wgsl",
     "data_render/scatter_columnar.wgsl",
     "data_render/scatter_entry.wgsl",
 );
@@ -73,6 +74,7 @@ pub(crate) const SCATTER_GENOMIC_SHADER_BY_SET: crate::shader_assembly::Assemble
     "data_render/common/ramp.wgsl",
     "data_render/common/sketch_noise.wgsl",
     "data_render/common/marker.wgsl",
+    "data_render/common/size_map.wgsl",
     "data_render/scatter_columnar.wgsl",
     "data_render/common/genomic.wgsl",
     "data_render/common/genomic_draw_binding.wgsl",
@@ -95,26 +97,31 @@ pub(crate) const SCATTER_HIGHLIGHT_SHADER_BY_SET: crate::shader_assembly::Assemb
     "data_render/common/ramp.wgsl",
     "data_render/common/sketch_noise.wgsl",
     "data_render/common/marker.wgsl",
+    "data_render/common/size_map.wgsl",
     "data_render/scatter_columnar.wgsl",
     "data_render/common/column_lanes.wgsl",
     "data_render/common/highlight_rows.wgsl",
     "data_render/scatter_highlight_input.wgsl",
     "data_render/scatter_highlight_entry.wgsl",
 );
-/// The monotonic highlight module (#651, #271): a highlighted sample's
-/// pixel column over its envelope span (`monotonic_highlight_entry.wgsl`).
-/// Its own small module, compiled only once a monotonic series highlights
-/// rows.
+/// The monotonic module (#651, #271, #999): a highlighted sample's pixel
+/// column over its envelope span (`monotonic_highlight_entry.wgsl`) and the
+/// monotonic stroke, one quad per pixel column
+/// (`monotonic_stroke_entry.wgsl`). Its own small module, compiled only
+/// once a monotonic series is drawn.
 #[cfg(feature = "monotonic")]
 pub(crate) const MONOTONIC_HIGHLIGHT_SHADER_BY_SET: crate::shader_assembly::AssembledBySet = crate::shader_assembly::assembled_by_set!(
     "data_render/common/transform.wgsl",
     "data_render/common/style.wgsl",
     set,
     "data_render/common/projection.wgsl",
+    "data_render/common/sample_validity.wgsl",
     "data_render/common/grid_pair.wgsl",
     "data_render/common/column_lanes.wgsl",
     "data_render/common/highlight_rows.wgsl",
+    "data_render/common/solid_clip.wgsl",
     "data_render/monotonic_highlight_entry.wgsl",
+    "data_render/monotonic_stroke_entry.wgsl",
 );
 /// The genomic highlight ring module (#651, #645): the highlight input
 /// with the genomic start table and the genomic highlight entries.
@@ -131,6 +138,7 @@ pub(crate) const SCATTER_GENOMIC_HIGHLIGHT_SHADER_BY_SET: crate::shader_assembly
     "data_render/common/ramp.wgsl",
     "data_render/common/sketch_noise.wgsl",
     "data_render/common/marker.wgsl",
+    "data_render/common/size_map.wgsl",
     "data_render/scatter_columnar.wgsl",
     "data_render/common/column_lanes.wgsl",
     "data_render/common/highlight_rows.wgsl",
@@ -155,6 +163,7 @@ pub(crate) const SCATTER_EMIT_SHADER_BY_SET: crate::shader_assembly::AssembledBy
     "data_render/common/ramp.wgsl",
     "data_render/common/sketch_noise.wgsl",
     "data_render/common/marker.wgsl",
+    "data_render/common/size_map.wgsl",
     "data_render/scatter_columnar.wgsl",
     "data_render/common/column_lanes.wgsl",
     "data_render/common/vector_emit.wgsl",
@@ -552,6 +561,14 @@ pub struct ColumnScatterLayer<'a> {
     /// the columns are bound at slots 3 and 4 (precise) or 6 and 7
     /// (mapped). `None` for every other series.
     pub segments: Option<[ColumnHandle; 2]>,
+    /// A draw order (#1040, `SeriesConfig::draw_order`): the highlight
+    /// group (the series' marker style, the pool and the order's
+    /// parameters, `create_highlight_bind_group`) bound as group 1 in place
+    /// of `style_bg`, and the order's length. `pipeline` is then a draw
+    /// order entry (`vs_rows_marker*`), which reads every column from the
+    /// pool: the draw binds only the quad, instance `i` drawing row
+    /// `order[i]`. `None` draws the rows in their own order.
+    pub order: Option<(wgpu::BindGroup, u32)>,
 }
 impl ColumnScatterLayer<'_> {
     /// The lanes of each vertex slot the scatter draw binds (#630): slot 0 is the
@@ -712,9 +729,11 @@ pub(crate) fn create_highlight_bind_group_layout(device: &wgpu::Device) -> wgpu:
                     0,
                     wgpu::ShaderStages::VERTEX_FRAGMENT | wgpu::ShaderStages::COMPUTE,
                 ),
+                // The monotonic stroke (#999) reads the envelope in its
+                // fragment entry too.
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage { read_only: true },
                         has_dynamic_offset: false,
@@ -722,7 +741,7 @@ pub(crate) fn create_highlight_bind_group_layout(device: &wgpu::Device) -> wgpu:
                     },
                     count: None,
                 },
-                uniform(2, wgpu::ShaderStages::VERTEX),
+                uniform(2, wgpu::ShaderStages::VERTEX_FRAGMENT),
             ],
         },
     )

@@ -60,6 +60,12 @@ impl PrepareContext<'_> {
         let line = if primitives.line
             && phase.is_none_or(|phase| phase == streaming_runtime::StreamDrawPhase::Line)
         {
+            // A monotonic line's stroke (#999): one instance per envelope
+            // slot, each covering its pixel column once, so overlapping
+            // pieces never blend their fringes twice.
+            if crate::renderer::device::monotonic_column_stroke(chart_config, cfg) {
+                return self.monotonic_stroke_layer(s);
+            }
             let arc = products
                 .arcs
                 .get(idx)
@@ -163,10 +169,46 @@ impl PrepareContext<'_> {
                 texture_bg,
                 closed,
                 value_map,
+                monotonic: None,
+                coverage: None,
             };
-            with_lanes(layer, pipeline, ColumnLineLayer::lanes, |l, p| {
+            // A dense or translucent precise stroke draws as one shape
+            // (#1028); a styled, streamed, colour-mapped, 3D or genomic one
+            // keeps its pieces' own blending.
+            let points = layer
+                .x
+                .len_values
+                .min(layer.y.len_values)
+                .min(layer.third.map_or(usize::MAX, |c| c.len_values));
+            let opacity = extract_line(rt).map_or(1.0, |line| {
+                model::internal::fields::data_line_style_config(&line)
+                    .line_color
+                    .a
+            });
+            let shape = styled.is_none()
+                && phase.is_none()
+                && layer.value_map.is_none()
+                && layer.view3d.is_none()
+                && !layer.genomic
+                && crate::renderer::device::line_drawn_as_shape(chart_config, opacity, points);
+            let lanes = layer.lanes();
+            let Some(mut layer) = with_lanes(layer, pipeline, ColumnLineLayer::lanes, |l, p| {
                 l.pipeline = p
-            })
+            }) else {
+                return Ok(None);
+            };
+            if shape
+                && let Some((strokes, composite)) = pipelines.line_coverage(ternary_c.is_some())
+                && let strokes = strokes.map(|stroke| stroke.and_then(|s| s.get(lanes)))
+                && strokes[0].is_some()
+            {
+                layer.coverage = Some(data_render::LineCoverage {
+                    strokes,
+                    composite,
+                    ternary: ternary_c.is_some(),
+                });
+            }
+            Some(layer)
         } else {
             None
         };
@@ -303,7 +345,6 @@ impl PrepareContext<'_> {
         mut lookup: impl FnMut(&str) -> Result<ColumnHandle>,
     ) -> Result<Option<data_render::ternary_region::ColumnTernaryRegionLayer<'a>>> {
         let SeriesInputs {
-            view,
             chart_config,
             pipelines,
             column_buffer,
@@ -359,7 +400,7 @@ impl PrepareContext<'_> {
                 Some(data_render::ternary_region::ColumnTernaryRegionLayer {
                     stencil: pipeline(data_render::ternary_region::TernaryRegionPass::Stencil)?,
                     cover: pipeline(data_render::ternary_region::TernaryRegionPass::Cover)?,
-                    transform_bg: &view.transform_bg,
+                    transform_bg: s.group0(false)?,
                     region_bg,
                     count: params.count,
                     charge: std::borrow::Cow::Owned(charge),
@@ -410,5 +451,62 @@ impl PrepareContext<'_> {
             _ => None,
         };
         Ok(line_extra)
+    }
+
+    /// A monotonic line's stroke (#999): the column stroke over the
+    /// envelope's slots (`monotonic_stroke_entry.wgsl`), with the envelope
+    /// columns and their scalars bound like the monotonic highlight's. No
+    /// envelope yet draws nothing.
+    fn monotonic_stroke_layer<'a>(
+        &'a self,
+        s: &SeriesInputs<'a, '_>,
+    ) -> Result<Option<ColumnLineLayer<'a>>> {
+        let Some(scalars) = self.monotonic.highlight_scalars(s.cfg) else {
+            return Ok(None);
+        };
+        let pipeline = s.pipelines.highlight[HighlightPipeline::MonotonicStroke as usize]
+            .as_ref()
+            .ok_or(FiggyError::internal(
+                "prepare ensured the monotonic stroke pipeline",
+            ))?;
+        let bases = scalars.bases(&s.x_h, &s.y_h, None)?;
+        let slots = s.x_h.len_values.min(s.y_h.len_values) / 8;
+        let slots = u32::try_from(slots)
+            .map_err(|_| FiggyError::internal("a monotonic envelope's slot count fits a draw"))?;
+        // The target's sample count tells the fragment which samples it
+        // stands for (`mono_samples`).
+        let params = data_render::HighlightRowsGpu {
+            bases,
+            counts: [slots, s.pipelines.sample_count, 0, 0],
+        };
+        let params_buf = data_render::create_highlight_params_buffer(self.device, &params);
+        let bind_group = data_render::create_highlight_bind_group(
+            self.device,
+            &s.series.style.line_buf,
+            s.column_buffer,
+            &params_buf,
+        );
+        Ok(Some(ColumnLineLayer {
+            pipeline,
+            transform_bg: s.group0(false)?,
+            style_bg: &s.series.style.line_bg,
+            pool_buffer: s.column_buffer,
+            x: s.x_h,
+            y: s.y_h,
+            arc: None,
+            verts_per_instance: PRECISE_LINE_VERTICES,
+            texture_bg: None,
+            closed: false,
+            value_map: None,
+            third: None,
+            view3d: None,
+            genomic: false,
+            monotonic: Some(data_render::MonotonicStroke {
+                bind_group,
+                quad_vb: (**self.quad_vb).clone(),
+                slots,
+            }),
+            coverage: None,
+        }))
     }
 }

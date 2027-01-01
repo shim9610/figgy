@@ -102,6 +102,50 @@ pub(crate) fn apply_axis_range(
     axis.major_spacing = crate::tick::axis_major_spacing(scale, shown_min, shown_max);
 }
 
+/// The most major ticks a colour bar keeps when its range is set for it
+/// (a fit or a builder): a bar is a short scale beside the plot, read for a
+/// handful of values, so it takes fewer majors than a plot axis.
+const COLORBAR_MAX_MAJORS: f64 = 7.0;
+
+/// Apply min/max to a colour bar's axis as [`apply_axis_range`] does, then
+/// coarsen a linear bar's major spacing along the 1, 2, 5 × 10^k ladder
+/// until at most [`COLORBAR_MAX_MAJORS`] majors fall in the range it prints.
+pub(crate) fn apply_colorbar_range(
+    axis: &mut crate::config::AxisOptions,
+    min: f64,
+    max: f64,
+    scale: &AxisScale,
+) {
+    apply_axis_range(axis, min, max, scale);
+    if axis.categories.is_some() || !matches!(scale, AxisScale::Linear) {
+        return;
+    }
+    let (lo, hi) = axis.shown_range();
+    let mut step = axis.major_spacing;
+    // The plot-axis rule leaves at most about 11 majors, so two steps up
+    // the ladder always suffice; the bound only guards odd input.
+    for _ in 0..8 {
+        if !(step.is_finite() && step > 0.0) {
+            return;
+        }
+        let majors = (hi / step).floor() - (lo / step).ceil() + 1.0;
+        if !majors.is_finite() || majors <= COLORBAR_MAX_MAJORS {
+            break;
+        }
+        let decade = 10f64.powf(step.log10().floor());
+        let mantissa = (step / decade).round();
+        step = decade
+            * if mantissa < 1.5 {
+                2.0
+            } else if mantissa < 3.5 {
+                5.0
+            } else {
+                10.0
+            };
+    }
+    axis.major_spacing = step;
+}
+
 /// How a range reaches one axis: [`apply_view_range`] or
 /// [`apply_axis_range`].
 type ApplyRange = fn(&mut AxisOptions, f64, f64, &AxisScale);
@@ -643,6 +687,152 @@ pub(crate) fn unmeasured_stacks(
     _: &[SeriesConfig],
 ) -> Result<Option<[f64; 2]>> {
     Ok(None)
+}
+
+/// Measures the error-bar ends of one series for a fit (#1039): given the
+/// config being fitted and a series that draws error bars, `(x, y)`, the
+/// extents its error bars reach along each axis (its values joined; the
+/// `Renderer`'s GPU reduction, as the whole-chart fit measures them), or
+/// `None` to fit their statistics bound ([`error_ends_bound`]).
+pub(crate) type ErrorMeasure<'a> =
+    dyn Fn(&Config, &SeriesConfig) -> Result<Option<(FitExtent, FitExtent)>> + 'a;
+
+/// The [`ErrorMeasure`] of a fit without a device, or one that cannot wait
+/// for a readback (a browser): no error end is measured, and the fit takes
+/// their statistics bound.
+pub(crate) fn unmeasured_errors(
+    _: &Config,
+    _: &SeriesConfig,
+) -> Result<Option<(FitExtent, FitExtent)>> {
+    Ok(None)
+}
+
+/// The value column, the lower and upper error columns and the direction of
+/// a category or range bar series with error bars (#902): a fit reaches its
+/// error ends along its value axis. `None` for any other series.
+pub(crate) fn bar_error_fit_columns<'a>(
+    config: &Config,
+    item: &'a SeriesConfig,
+) -> Option<(
+    &'a str,
+    &'a str,
+    &'a str,
+    crate::data_config::CategoryBarDirection,
+)> {
+    if !cfg!(feature = "bar") {
+        return None;
+    }
+    let direction = config
+        .bar_groups_of(config.layer_of_series(&item.series_id))
+        .direction;
+    let (value, errors) = match (
+        item.render_type.category_bars(),
+        item.render_type.range_bars(),
+    ) {
+        (Some(bars), _) => (
+            item.category_bar_columns(direction).1,
+            bars.errors.as_ref()?,
+        ),
+        (None, Some(bars)) => (item.y_column.as_str(), bars.errors.as_ref()?),
+        (None, None) => return None,
+    };
+    let (lower, upper) = errors.columns();
+    Some((value, lower, upper, direction))
+}
+
+/// The lower and upper error columns of an XY series' error bars along x
+/// and along y, or `None` when it draws none (#1039).
+#[allow(clippy::type_complexity)]
+pub(crate) fn xy_error_fit_columns(
+    item: &SeriesConfig,
+) -> Option<(Option<(&str, &str)>, Option<(&str, &str)>)> {
+    if !cfg!(feature = "errorbar") {
+        return None;
+    }
+    let DataRenderType::Xy(xy) = &item.render_type else {
+        return None;
+    };
+    let errors = xy.errors.as_ref()?;
+    fn pair(error: Option<&crate::data_config::ErrorRef>) -> Option<(&str, &str)> {
+        match error {
+            Some(crate::data_config::ErrorRef::Symmetric { column }) => {
+                Some((column.as_str(), column.as_str()))
+            }
+            Some(crate::data_config::ErrorRef::Asymmetric { lower, upper }) => {
+                Some((lower.as_str(), upper.as_str()))
+            }
+            // #551: a variant this renderer does not know draws no error bar.
+            _ => None,
+        }
+    }
+    let (x, y) = (pair(errors.x.as_ref()), pair(errors.y.as_ref()));
+    (x.is_some() || y.is_some()).then_some((x, y))
+}
+
+/// The statistics bound of a series' error-bar ends (#1039), from its
+/// columns' cached statistics, nothing read back: along each error axis,
+/// the value column's span widened by the largest absolute lower error
+/// below and the largest absolute upper error above. The smallest positive
+/// value stays the value column's. `(EMPTY, EMPTY)` for a series that
+/// draws no error bars.
+pub(crate) fn error_ends_bound(
+    pool: &ColumnPool,
+    config: &Config,
+    item: &SeriesConfig,
+) -> Result<(FitExtent, FitExtent)> {
+    let reach = |id: &str| -> Result<f64> {
+        let extent = Chart::slot_extent(pool, id)?;
+        Ok(if extent.min <= extent.max {
+            extent.min.abs().max(extent.max.abs())
+        } else {
+            0.0
+        })
+    };
+    let widened = |value: &str, (lower, upper): (&str, &str)| -> Result<FitExtent> {
+        let value = Chart::slot_extent(pool, value)?;
+        let (below, above) = (reach(lower)?, reach(upper)?);
+        if !(value.min <= value.max) {
+            return Ok(FitExtent::EMPTY);
+        }
+        Ok(FitExtent {
+            min: value.min - below,
+            max: value.max + above,
+            min_positive: value.min_positive,
+        })
+    };
+    if let Some((value, lower, upper, direction)) = bar_error_fit_columns(config, item) {
+        let own = widened(value, (lower, upper))?;
+        return Ok(match direction {
+            crate::data_config::CategoryBarDirection::Horizontal => (own, FitExtent::EMPTY),
+            _ => (FitExtent::EMPTY, own),
+        });
+    }
+    let Some((x, y)) = xy_error_fit_columns(item) else {
+        return Ok((FitExtent::EMPTY, FitExtent::EMPTY));
+    };
+    let along = |column: &str, errors: Option<(&str, &str)>| match errors {
+        Some(errors) => widened(column, errors),
+        None => Ok(FitExtent::EMPTY),
+    };
+    Ok((along(&item.x_column, x)?, along(&item.y_column, y)?))
+}
+
+/// The error-bar ends of `item` for a fit (#1039): what `errors` measures,
+/// or the statistics bound when it measures nothing. `(EMPTY, EMPTY)` for a
+/// series that draws no error bars, which `errors` is not asked about.
+fn fit_error_ends(
+    pool: &ColumnPool,
+    config: &Config,
+    item: &SeriesConfig,
+    errors: &ErrorMeasure<'_>,
+) -> Result<(FitExtent, FitExtent)> {
+    if bar_error_fit_columns(config, item).is_none() && xy_error_fit_columns(item).is_none() {
+        return Ok((FitExtent::EMPTY, FitExtent::EMPTY));
+    }
+    match errors(config, item)? {
+        Some(measured) => Ok(measured),
+        None => error_ends_bound(pool, config, item),
+    }
 }
 
 /// [`category_bar_value_extent`], with the actual stacks of a stacked
@@ -1971,7 +2161,7 @@ impl Chart {
         let scale = axis.scale.clone();
         self.with_axis_range_change(|config| {
             if let Some(bar) = config.colorbar.as_mut() {
-                apply_axis_range(&mut bar.axis, min, max, &scale);
+                apply_colorbar_range(&mut bar.axis, min, max, &scale);
             }
         });
     }
@@ -2142,8 +2332,11 @@ impl Chart {
     /// that takes part ([`Config::series_fit_roles`]): a linked axis fits the
     /// series of its whole link group, not only those of the chart `layer`
     /// names. Each series contributes its X and Y columns; a histogram's
-    /// baseline joins its count axis. Error bars, cell half-widths and arrow
-    /// tips are not in the column statistics: for those, measure the series
+    /// baseline joins its count axis. Error bars reach their statistics
+    /// bound (#1039): the values' span widened by the largest lower error
+    /// below and the largest upper error above (`Renderer::fit_ranges`
+    /// measures the actual ends on native). Cell half-widths and arrow tips
+    /// are not in the column statistics: for those, measure the series
     /// with `Renderer::begin_series_fit_extent` and fit with
     /// [`Self::auto_fit_layer_extent`].
     ///
@@ -2166,6 +2359,7 @@ impl Chart {
             FitAxes::ALL,
             padding_ratio,
             &unmeasured_stacks,
+            &unmeasured_errors,
         )
     }
 
@@ -2177,7 +2371,9 @@ impl Chart {
     /// candidate fit (`Renderer::fit_config_scoped`, #334) and the whole
     /// layer fit (`include` accepting every series, every axis) share it.
     /// `stacks` measures a stacked category-bar group's actual stacks
-    /// (#466); [`unmeasured_stacks`] fits their statistics bound.
+    /// (#466); [`unmeasured_stacks`] fits their statistics bound. `errors`
+    /// measures a series' error-bar ends (#1039); [`unmeasured_errors`] fits
+    /// their statistics bound.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn fit_layer_union_where(
         &mut self,
@@ -2188,6 +2384,7 @@ impl Chart {
         axes: FitAxes,
         padding_ratio: f64,
         stacks: &StackMeasure<'_>,
+        errors: &ErrorMeasure<'_>,
     ) -> Result<()> {
         // A parallel chart fits each of its axes to its columns (#141); the
         // categorical positions and the normalized band stay.
@@ -2241,6 +2438,16 @@ impl Chart {
             // The group's extent is one for all its members, read at the
             // first one, so a measured stack is dispatched once per group.
             if cfg!(feature = "bar") && cfg.render_type.category_bars().is_some() {
+                // Each member's error bars reach past its bars (#1039).
+                if fit_x || fit_y {
+                    let (ends_x, ends_y) = fit_error_ends(pool, &self.config, cfg, errors)?;
+                    if fit_x {
+                        x.union(&ends_x);
+                    }
+                    if fit_y {
+                        y.union(&ends_y);
+                    }
+                }
                 let own = self.config.layer_of_series(&cfg.series_id);
                 let leader = series.iter().find(|item| {
                     include(item)
@@ -2277,11 +2484,19 @@ impl Chart {
                     crate::data_config::CategoryBarDirection::Vertical => (position, value),
                     crate::data_config::CategoryBarDirection::Horizontal => (value, position),
                 };
+                // Its error bars reach past its ends (#1039).
+                let (ends_x, ends_y) = if fit_x || fit_y {
+                    fit_error_ends(pool, &self.config, cfg, errors)?
+                } else {
+                    (FitExtent::EMPTY, FitExtent::EMPTY)
+                };
                 if fit_x {
                     x.union(&along_x);
+                    x.union(&ends_x);
                 }
                 if fit_y {
                     y.union(&along_y);
+                    y.union(&ends_y);
                 }
                 continue;
             }
@@ -2399,6 +2614,14 @@ impl Chart {
                 };
                 let (mut own_x, mut own_y) =
                     (extent(fit_x, &cfg.x_column)?, extent(fit_y, &cfg.y_column)?);
+                // XY error bars reach past the points (#1039).
+                let (ends_x, ends_y) = fit_error_ends(pool, &self.config, cfg, errors)?;
+                if fit_x {
+                    own_x.union(&ends_x);
+                }
+                if fit_y {
+                    own_y.union(&ends_y);
+                }
                 // A stem's baseline joins its value axis (#206), before a
                 // line offset member's shift.
                 if let DataRenderType::Xy(crate::data_config::XySeries {
@@ -2564,9 +2787,17 @@ impl Chart {
         include: &dyn Fn(&SeriesConfig) -> bool,
         padding_ratio: f64,
         stacks: &StackMeasure<'_>,
+        errors: &ErrorMeasure<'_>,
     ) -> Result<()> {
-        let fitted =
-            Self::fitted_every_layer(&self.config, pool, series, include, padding_ratio, stacks)?;
+        let fitted = Self::fitted_every_layer(
+            &self.config,
+            pool,
+            series,
+            include,
+            padding_ratio,
+            stacks,
+            errors,
+        )?;
         if fitted != self.config {
             self.with_axis_range_change(|config| *config = fitted);
         }
@@ -2588,6 +2819,7 @@ impl Chart {
         include: &dyn Fn(&SeriesConfig) -> bool,
         padding_ratio: f64,
         stacks: &StackMeasure<'_>,
+        errors: &ErrorMeasure<'_>,
     ) -> Result<Config> {
         let mut fitted = Chart::stored(config.clone());
         let mut fit = |layer| {
@@ -2599,6 +2831,7 @@ impl Chart {
                 FitAxes::ALL,
                 padding_ratio,
                 stacks,
+                errors,
             )
         };
         fit(LayerRef::Base)?;
@@ -2631,9 +2864,19 @@ impl Chart {
         axes: FitAxes,
         padding_ratio: f64,
         stacks: &StackMeasure<'_>,
+        errors: &ErrorMeasure<'_>,
     ) -> Result<Config> {
         let mut fitted = Chart::stored(config.clone());
-        fitted.fit_layer_union_where(pool, layer, series, include, axes, padding_ratio, stacks)?;
+        fitted.fit_layer_union_where(
+            pool,
+            layer,
+            series,
+            include,
+            axes,
+            padding_ratio,
+            stacks,
+            errors,
+        )?;
         Ok(fitted.config)
     }
 
@@ -3322,6 +3565,40 @@ mod tests {
         let axis = &chart.config().colorbar.as_ref().unwrap().axis;
         assert!((axis.min - 1.4).abs() < 1e-9);
         assert!((axis.max - 8.6).abs() < 1e-9);
+    }
+
+    // A fitted colour bar keeps a handful of majors (blind test 0.20: a
+    // bar fitted like a plot axis drew 11 to 16 crowded labels).
+    #[test]
+    fn a_fitted_colourbar_keeps_a_handful_of_majors() {
+        for (lo, hi) in [
+            (0.0, 1.0),
+            (-3.2, 3.2),
+            (2.0, 8.0),
+            (0.0, 72.0),
+            (-1.0, 1.0),
+            (1.0e-6, 9.0e-6),
+            (-250.0, 1300.0),
+        ] {
+            let mut config = dummy_config();
+            config.colorbar = Some(crate::default::default_colorbar_options());
+            let mut chart = Chart::new(config);
+            chart.auto_fit_colorbar_extent(
+                &FitExtent {
+                    min: lo,
+                    max: hi,
+                    min_positive: None,
+                },
+                0.0,
+            );
+            let axis = &chart.config().colorbar.as_ref().unwrap().axis;
+            let majors = crate::tick::major_ticks(axis).count();
+            assert!(
+                (3..=7).contains(&majors),
+                "{lo}..{hi}: {majors} majors at spacing {}",
+                axis.major_spacing
+            );
+        }
     }
 
     #[test]

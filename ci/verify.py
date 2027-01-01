@@ -156,7 +156,8 @@ def run(args, *, cwd=ROOT, env=None, capture=False, collect=False):
 SERIES_KIND_FEATURES = ("feynman", "energy_levels", "monotonic", "bar", "field", "radial",
                         "three_d", "molecule", "vector", "errorbar", "parallel", "ternary", "streaming",
                         "genomic", "hierarchy", "tracks", "annotation-image", "polygon", "ribbon",
-                        "map")
+                        "map", "tile_matrix", "sequence", "network", "region_select", "bio",
+                        "vector-text")
 PANIC_GATE_LINTS = ("unwrap_used", "expect_used", "panic", "unreachable", "todo",
                     "unimplemented", "disallowed_macros", "let_underscore_must_use",
                     "let_underscore_future", "unused_result_ok", "disallowed_types")
@@ -384,15 +385,24 @@ def static():
          "--features", "helpers,test-internals", "--test", "no_bundled_fonts"])
     # Series kinds are additive Cargo features (#620): the renderer library
     # builds with none (checked above) and with each alone, the browser
-    # wrapper builds without them, and a build without a kind refuses its
-    # series by name.
+    # and egui wrappers build without them, and a build without a kind
+    # refuses its series by name.
     for kind in SERIES_KIND_FEATURES:
         run(["cargo", "check", "--locked", "-p", PACKAGES[1], "--lib", "--no-default-features",
              "--features", kind])
     run(["cargo", "check", "--locked", "-p", "figgy", "--lib", "--target",
          "wasm32-unknown-unknown", "--no-default-features"])
+    # egui_figure forwards the kinds too (#620): it builds without them.
+    run(["cargo", "check", "--locked", "-p", "egui_figure", "--lib", "--no-default-features"])
+    run(["cargo", "check", "--locked", "-p", "egui_figure", "--lib", "--no-default-features",
+         "--features", "map"])
     run(["cargo", "test", "--locked", "-p", PACKAGES[0], "--lib", "--no-default-features",
          "--features", "helpers", "--", "refused_without_the_feature"])
+    # A build without any kind leaves their modules' WGSL out, so a path
+    # that created one of their pipelines for every chart would fail there:
+    # scatter and line charts draw, pick and export in that build.
+    run(["cargo", "test", "--locked", "-p", PACKAGES[1], "--no-default-features",
+         "--features", "helpers,bundled-fonts", "--test", "minimal_features"])
     # The model's tests also build without serde: a wire test is gated on it.
     run(["cargo", "check", "--locked", "-p", PACKAGES[0], "--lib", "--profile", "test",
          "--no-default-features"])
@@ -607,8 +617,10 @@ def repository_runs(shard, targets, bins=False):
     (`--examples` on `cargo test` would build them as test harnesses
     instead), and tests the workspace's binaries when it has any (`bins`)."""
     # figgy-geo's GeoParquet reader is off by default; its tests run here.
+    # egui_figure's `bio` and `map` are off by default; the Figure and
+    # MapPlot tests need them.
     scope = ["--locked", "--workspace", "--features",
-             f"{PACKAGES[1]}/serde,figgy-geo/geoparquet"]
+             f"{PACKAGES[1]}/serde,figgy-geo/geoparquet,egui_figure/bio,egui_figure/map"]
     base = ["cargo", "test", *scope, "--no-fail-fast"]
     threads = ["--", "--test-threads=1"]
     owned = owned_targets(targets)
@@ -770,6 +782,21 @@ def packages(allow_dirty, shard="all", layout=None):
                          "serde,test-internals,font-dashboard"]
             runs.append([*dashboard, "--test", "dashboard_font", "--", "--test-threads=1"])
             runs.append([*dashboard, "--lib", "--", "--test-threads=1", "dashboard_faces"])
+            # DX12 shader packs (#975), off by default: recording and HLSL
+            # for every figgy stage, and on Windows the byte-for-byte
+            # equality with the HLSL wgpu-hal writes.
+            runs.append(["cargo", "test", "--offline", "--locked", "-p", "figgy-renderer",
+                         "--no-fail-fast", "--features", "serde,test-internals,map,dxil-pack",
+                         "--lib", "--", "--test-threads=1", "--nocapture", "dxil_pack"])
+            # A pack built by figgy-dxil (not packaged: built from the
+            # checkout) draws and picks the same as no pack.
+            run(["cargo", "build", "--locked", "-p", "figgy-dxil"], cwd=ROOT)
+            tool = Path(os.environ["CARGO_TARGET_DIR"]) / "debug" / (
+                "figgy-dxil.exe" if os.name == "nt" else "figgy-dxil")
+            os.environ["FIGGY_DXIL_TOOL"] = str(tool)
+            runs.append(["cargo", "test", "--offline", "--locked", "-p", "figgy-renderer",
+                         "--no-fail-fast", "--features", "serde,test-internals,map,dxil-pack",
+                         "--test", "dxil_pack", "--", "--test-threads=1", "--nocapture"])
         for args in runs:
             try:
                 run(args, cwd=extracted)

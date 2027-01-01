@@ -5,7 +5,10 @@
 //! their own pipelines, created by the first frame that places labels
 //! ([`LabelPipelines`]), so a map without labels compiles none of them.
 
-use super::{MAP_LABEL_PLACE_SHADER, MAP_LABEL_SHADER, MAP_SHADER};
+use super::{
+    MAP_LABEL_PLACE_SHADER, MAP_LABEL_SHADER, MAP_LABEL_VALUES_SHADER, MAP_SHADER,
+    MAP_VALUES_SHADER,
+};
 
 /// The sample count of a map export: fills have no other antialiasing.
 pub(crate) const EXPORT_SAMPLES: u32 = 4;
@@ -68,6 +71,11 @@ impl MapPipelineSet {
 pub(crate) struct MapPipelines {
     pub(crate) format: wgpu::TextureFormat,
     pub(crate) sample_count: u32,
+    /// Whether these are the value pipelines (#1041), from the value module
+    /// (`MAP_VALUES_SHADER`) that colours and sizes features by their
+    /// columns. A frame without value mappings draws with the plain set,
+    /// whose module holds none of that code.
+    pub(crate) values: bool,
     pub(crate) layout: wgpu::BindGroupLayout,
     /// For the host's target, at its sample count.
     pub(crate) target: MapPipelineSet,
@@ -106,6 +114,37 @@ impl MapPipelines {
         if !Self::supports(format) {
             return Err(super::MapError::TargetFormat.into());
         }
+        Ok(Self::build(device, cache, format, sample_count, None))
+    }
+
+    /// The value pipelines beside these plain ones (#1041), sharing their
+    /// group 0 layout: created by the first frame of a chart whose styles
+    /// map a value, from the value modules (`MAP_VALUES_SHADER`,
+    /// `MAP_LABEL_VALUES_SHADER`) assembled beside the plain ones.
+    pub(crate) fn with_values(
+        &self,
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+    ) -> Self {
+        Self::build(
+            device,
+            cache,
+            self.format,
+            self.sample_count,
+            Some(&self.layout),
+        )
+    }
+
+    /// The pipelines, plain when `shared` is `None` (a new layout) and the
+    /// value variant over the plain set's layout otherwise.
+    fn build(
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+        format: wgpu::TextureFormat,
+        sample_count: u32,
+        shared: Option<&wgpu::BindGroupLayout>,
+    ) -> Self {
+        let values = shared.is_some();
         let storage = |binding: u32, min: u64| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::VERTEX,
@@ -116,30 +155,39 @@ impl MapPipelines {
             },
             count: None,
         };
-        let layout = crate::gpu_compile::bind_group_layout(
-            device,
-            &wgpu::BindGroupLayoutDescriptor {
-                label: Some("map chart"),
-                entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<
-                                super::frame::GlobalsGpu,
-                            >()
-                                as u64),
+        let layout = shared.cloned().unwrap_or_else(|| {
+            crate::gpu_compile::bind_group_layout(
+                device,
+                &wgpu::BindGroupLayoutDescriptor {
+                    label: Some("map chart"),
+                    entries: &[
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 0,
+                            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Uniform,
+                                has_dynamic_offset: false,
+                                min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<
+                                    super::frame::GlobalsGpu,
+                                >(
+                                )
+                                    as u64),
+                            },
+                            count: None,
                         },
-                        count: None,
-                    },
-                    storage(1, 4),
-                    storage(2, std::mem::size_of::<super::frame::DrawGpu>() as u64),
-                    storage(3, std::mem::size_of::<super::frame::StyleGpu>() as u64),
-                ],
-            },
-        );
+                        storage(1, 4),
+                        storage(2, std::mem::size_of::<super::frame::DrawGpu>() as u64),
+                        storage(3, std::mem::size_of::<super::frame::StyleGpu>() as u64),
+                        // The column pool, and the value mappings with their
+                        // colours in one buffer (#1041): the label draw adds
+                        // three storage buffers to its vertex stage, and
+                        // WebGPU's default allows eight.
+                        storage(4, 4),
+                        storage(5, 16),
+                    ],
+                },
+            )
+        });
         let pipeline_layout = crate::gpu_compile::pipeline_layout(
             device,
             &wgpu::PipelineLayoutDescriptor {
@@ -151,8 +199,16 @@ impl MapPipelines {
         let shader = crate::gpu_compile::shader_module(
             device,
             wgpu::ShaderModuleDescriptor {
-                label: Some("map"),
-                source: wgpu::ShaderSource::Wgsl(MAP_SHADER.source().into()),
+                label: Some(if values { "map values" } else { "map" }),
+                source: wgpu::ShaderSource::Wgsl(
+                    if values {
+                        MAP_VALUES_SHADER
+                    } else {
+                        MAP_SHADER
+                    }
+                    .source()
+                    .into(),
+                ),
             },
         );
         let raw = |label: &'static str,
@@ -222,29 +278,42 @@ impl MapPipelines {
                 },
             )
         };
+        // The value variants carry their own labels, so captures and the
+        // prewarm contract tell them apart.
+        let name = |plain: &'static str, valued: &'static str| if values { valued } else { plain };
         let set = |count: u32| MapPipelineSet {
-            fill: pipeline("map fill", "vs_fill", ("fs_fill", "fs_fill_clipped"), count),
-            line: pipeline("map line", "vs_line", ("fs_line", "fs_line_clipped"), count),
+            fill: pipeline(
+                name("map fill", "map fill values"),
+                "vs_fill",
+                ("fs_fill", "fs_fill_clipped"),
+                count,
+            ),
+            line: pipeline(
+                name("map line", "map line values"),
+                "vs_line",
+                ("fs_line", "fs_line_clipped"),
+                count,
+            ),
             line_joined: pipeline(
-                "map line joined",
+                name("map line joined", "map line joined values"),
                 "vs_line_joined",
                 ("fs_line_joined", "fs_line_joined_clipped"),
                 count,
             ),
             point: pipeline(
-                "map point",
+                name("map point", "map point values"),
                 "vs_point",
                 ("fs_point", "fs_point_clipped"),
                 count,
             ),
             line_highlight: pipeline(
-                "map line highlight",
+                name("map line highlight", "map line highlight values"),
                 "vs_line_highlight",
                 ("fs_line", "fs_line_clipped"),
                 count,
             ),
             point_highlight: pipeline(
-                "map point highlight",
+                name("map point highlight", "map point highlight values"),
                 "vs_point_highlight",
                 ("fs_point", "fs_point_clipped"),
                 count,
@@ -253,18 +322,31 @@ impl MapPipelines {
         let target = set(sample_count);
         let export = (sample_count != EXPORT_SAMPLES).then(|| set(EXPORT_SAMPLES));
         let pick = MapPickSet {
-            fill: pick("map fill pick", "vs_fill_pick", "fs_fill_pick"),
-            line: pick("map line pick", "vs_line_pick", "fs_line_pick"),
-            point: pick("map point pick", "vs_point_pick", "fs_point_pick"),
+            fill: pick(
+                name("map fill pick", "map fill pick values"),
+                "vs_fill_pick",
+                "fs_fill_pick",
+            ),
+            line: pick(
+                name("map line pick", "map line pick values"),
+                "vs_line_pick",
+                "fs_line_pick",
+            ),
+            point: pick(
+                name("map point pick", "map point pick values"),
+                "vs_point_pick",
+                "fs_point_pick",
+            ),
         };
-        Ok(Self {
+        Self {
             format,
             sample_count,
+            values,
             layout,
             target,
             export,
             pick,
-        })
+        }
     }
 }
 
@@ -409,8 +491,20 @@ impl LabelPipelines {
         let shader = crate::gpu_compile::shader_module(
             device,
             wgpu::ShaderModuleDescriptor {
-                label: Some("map label"),
-                source: wgpu::ShaderSource::Wgsl(MAP_LABEL_SHADER.source().into()),
+                label: Some(if map.values {
+                    "map label values"
+                } else {
+                    "map label"
+                }),
+                source: wgpu::ShaderSource::Wgsl(
+                    if map.values {
+                        MAP_LABEL_VALUES_SHADER
+                    } else {
+                        MAP_LABEL_SHADER
+                    }
+                    .source()
+                    .into(),
+                ),
             },
         );
         let render = |label: &'static str,
@@ -451,7 +545,11 @@ impl LabelPipelines {
         // only clip they need at any sample count.
         let blended = |count: u32| {
             render(
-                "map label",
+                if map.values {
+                    "map label values"
+                } else {
+                    "map label"
+                },
                 "vs_label",
                 "fs_label",
                 count,
@@ -465,7 +563,11 @@ impl LabelPipelines {
         let target = blended(map.sample_count);
         let export = (map.sample_count != EXPORT_SAMPLES).then(|| blended(EXPORT_SAMPLES));
         let pick = render(
-            "map label pick",
+            if map.values {
+                "map label pick values"
+            } else {
+                "map label pick"
+            },
             "vs_label_pick",
             "fs_label_pick",
             1,

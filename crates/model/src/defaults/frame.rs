@@ -308,6 +308,7 @@ pub(crate) fn data_selections_config() -> DataSelectionsConfig {
         outline_width_px: 2.0,
         point_radius_extra_px: 3.0,
         contour_width_extra_px: 2.0,
+        rows_look: RowsLook::Ring,
     }
 }
 

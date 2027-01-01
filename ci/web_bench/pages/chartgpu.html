@@ -1,0 +1,78 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>ChartGPU web bench</title>
+<div id="chart" style="width:1200px;height:700px"></div>
+<script type="module">
+// ChartGPU as its README recommends for large series: column-shaped
+// x/y typed arrays, a line series with the library's default sampling
+// and LOD, one shared device. Frames are drawn in external render mode
+// so each one is timed to the GPU's completion, as the README describes
+// (`renderFrame(); await Promise.resolve(); await onSubmittedWorkDone()`).
+import { sizeChart, params, makeData, viewAt, stats, jsHeapMiB, run } from "./common.js";
+
+const { n, dtype, frames, draw, variant } = params();
+// "full": every point drawn at the configured width, as figgy and Plotly
+// draw them; "default": the library's own sampling and LOD.
+const full = variant === "full";
+run(async () => {
+  sizeChart(document.getElementById("chart"));
+  const { ChartGPU, createPipelineCache } = await import("../lib/chartgpu/dist/index.js");
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+  const device = await adapter.requestDevice({ requiredLimits: {
+    maxBufferSize: adapter.limits.maxBufferSize,
+    maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
+  } });
+  const ctx = { adapter, device, pipelineCache: createPipelineCache(device) };
+  const data = makeData(n, dtype);
+  const el = document.getElementById("chart");
+  const base = {
+    animation: false,
+    xAxis: { min: data.xMin, max: data.xMax },
+    yAxis: { min: data.yMin, max: data.yMax },
+    dataZoom: [{ type: "inside" }],
+    ...(full ? { performance: { lod: "strict" } } : {}),
+  };
+  const empty = { type: "line", data: { x: new Float64Array([0]), y: new Float64Array([0]) } };
+  const c0 = performance.now();
+  const chart = await ChartGPU.create(el, { ...base, series: [empty] }, ctx);
+  chart.setRenderMode("external");
+  const finish = async () => {
+    chart.renderFrame();
+    await Promise.resolve();
+    await device.queue.onSubmittedWorkDone();
+  };
+  await finish();
+  const startupMs = performance.now() - c0;
+  const heapBefore = jsHeapMiB();
+
+  // Upload: the data handoff, then the first frame that draws it.
+  const t0 = performance.now();
+  chart.setOption({ ...base, series: [{
+    type: "line", lineStyle: { width: 1 }, data: { x: data.x, y: data.y },
+    ...(full ? { sampling: "none" } : {}),
+  }] });
+  const t2 = performance.now();
+  await finish();
+  const t5 = performance.now();
+  const upload = {
+    library: "chartgpu", variant, n, dtype,
+    startup_ms: startupMs,
+    upload_cpu_ms: t2 - t0,
+    handoff_to_frame_ms: t5 - t0,
+    js_heap_mib_before: heapBefore,
+  };
+  if (!draw) return { ...upload, js_heap_mib_end: jsHeapMiB() };
+
+  // Pan/zoom through the library's zoom window (percent of the x span).
+  const frameMs = [];
+  for (let k = 0; k < frames; k++) {
+    const [lo, hi] = viewAt(k, frames, data.xMin, data.xMax);
+    const span = data.xMax - data.xMin;
+    const a = performance.now();
+    chart.setZoomRange(((lo - data.xMin) / span) * 100, ((hi - data.xMin) / span) * 100);
+    await finish();
+    frameMs.push(performance.now() - a);
+  }
+  return { ...upload, frame_ms: stats(frameMs), frames: frameMs.map((t) => [+t.toFixed(2)]), js_heap_mib_end: jsHeapMiB() };
+});
+</script>

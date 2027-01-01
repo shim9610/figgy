@@ -2242,10 +2242,14 @@ impl DataPickPipelineBundle {
                 resource: "typed data pick candidate bytes",
             })?;
         let limits = self.device.limits();
-        let candidate_stride =
-            u64::from(limits.min_storage_buffer_offset_alignment).max(DATA_PICK_CANDIDATE_BYTES);
-        let query_stride = u64::from(limits.min_uniform_buffer_offset_alignment)
-            .max(std::mem::size_of::<DataPickQueryGpu>() as u64);
+        // Each series binds its slot at `index * stride`, so a stride is the
+        // slot's size rounded up to a multiple of the device's offset
+        // alignment, never the larger of the two: a query is 80 bytes, which
+        // no alignment of 32 or 64 divides (#982).
+        let candidate_stride = DATA_PICK_CANDIDATE_BYTES
+            .next_multiple_of(u64::from(limits.min_storage_buffer_offset_alignment).max(1));
+        let query_stride = (std::mem::size_of::<DataPickQueryGpu>() as u64)
+            .next_multiple_of(u64::from(limits.min_uniform_buffer_offset_alignment).max(1));
         let output_bytes = candidate_count.checked_mul(candidate_stride).ok_or(
             crate::gpu_pick::GpuPickError::AllocationFailed {
                 resource: "typed data pick aligned output bytes",
@@ -4350,6 +4354,13 @@ mod stream_tests {
 
     #[test]
     fn stream_typed_reducer_keeps_point_and_paint_order_ties_on_gpu() {
+        // The bar and field modules' WGSL is left out without their features (#620).
+        if cfg!(not(all(
+            feature = "field",
+            any(feature = "bar", feature = "radial")
+        ))) {
+            return;
+        }
         let Some((device, queue)) = data_render::shared_device() else {
             return;
         };

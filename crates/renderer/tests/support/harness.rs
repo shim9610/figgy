@@ -136,14 +136,35 @@ pub fn capture_prepared(
         view_formats: &[],
     });
     let target = texture.create_view(&Default::default());
+    // A multisampled host (a window) draws into its multisampled target
+    // and resolves it into the captured one.
+    let samples = r.target_sample_count();
+    let msaa = (samples > 1).then(|| {
+        device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("screen capture samples"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: samples,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+            .create_view(&Default::default())
+    });
     let mut encoder = device.create_command_encoder(&Default::default());
     {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("screen capture"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &target,
+                view: msaa.as_ref().unwrap_or(&target),
                 depth_slice: None,
-                resolve_target: None,
+                resolve_target: msaa.as_ref().map(|_| &target),
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                     store: wgpu::StoreOp::Store,
@@ -1032,6 +1053,96 @@ pub fn assert_highlight_draws_as_picked(
         }
     }
     r.remove_row_set("linked-rows").expect("remove row set");
+}
+
+/// A dimmed series redraws its highlighted rows as its body draws them
+/// (#1040): at opacity 0 its faded body writes nothing, so highlighting
+/// every row of `all` draws the same bytes as the chart without a
+/// selection, at 1x and 2x; highlighting `subset`, a strict part of them,
+/// draws less, and at opacity 0.4 the rest shows faded.
+pub fn assert_dim_redraws_rows(
+    r: &mut Renderer,
+    chart: &Chart,
+    series: &[SeriesConfig],
+    series_id: &str,
+    all: &[u32],
+    subset: &[u32],
+) {
+    use ::renderer::config::{DataSelectionsConfig, RowsLook};
+    let mut plain = Chart::new(chart.config().clone());
+    plain.config_mut().picked_data = None;
+    let dimmed = |opacity: f32| {
+        let mut dimmed = Chart::new(chart.config().clone());
+        dimmed.config_mut().picked_data =
+            Some(DataSelectionsConfig::new().with_rows_look(RowsLook::Dim { opacity }));
+        dimmed
+    };
+    let linked = series
+        .iter()
+        .map(|s| {
+            if s.series_id == series_id {
+                s.clone().with_highlight_rows(Some("dim-rows".into()))
+            } else {
+                s.clone()
+            }
+        })
+        .collect::<Vec<_>>();
+    for scale in [1.0f32, 2.0] {
+        let export = |r: &mut Renderer, chart: &Chart, series: &[SeriesConfig]| {
+            r.export_rgba(
+                ::renderer::ExportSource::chart(chart, series),
+                ::renderer::ExportOptions::panel(scale),
+            )
+            .block_on()
+            .expect("export")
+            .rgba
+        };
+        let want = export(r, &plain, series);
+        r.upsert_row_set(
+            "dim-rows",
+            &::renderer::RowSetSource {
+                rows: &all.to_vec(),
+            },
+        )
+        .expect("row set");
+        let got = export(r, &dimmed(0.0), &linked);
+        let count = want
+            .chunks(4)
+            .zip(got.chunks(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(
+            count == 0,
+            "{series_id} {scale}x: every row highlighted over a body at opacity 0 \
+             draws as the plain chart; {count} pixels differ"
+        );
+        r.upsert_row_set(
+            "dim-rows",
+            &::renderer::RowSetSource {
+                rows: &subset.to_vec(),
+            },
+        )
+        .expect("row set");
+        let part = export(r, &dimmed(0.0), &linked);
+        assert!(
+            part != want,
+            "{series_id} {scale}x: a part of the rows draws less"
+        );
+        let faded = export(r, &dimmed(0.4), &linked);
+        assert!(
+            faded != part && faded != want,
+            "{series_id} {scale}x: the rest shows faded"
+        );
+        let size = r
+            .export_rgba(
+                ::renderer::ExportSource::chart(&dimmed(0.4), &linked),
+                ::renderer::ExportOptions::panel(scale),
+            )
+            .block_on()
+            .expect("export");
+        save(&format!("dim_{series_id}_{scale}x"), &size);
+    }
+    r.remove_row_set("dim-rows").expect("remove row set");
 }
 
 /// The ink a highlight adds: `on`'s largest channel difference from `off`

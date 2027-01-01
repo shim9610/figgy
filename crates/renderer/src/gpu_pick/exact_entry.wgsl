@@ -66,6 +66,9 @@ fn pick_exact_candidates(
             if ((masks.x | masks.y) & bit_mask) == 0u {
                 continue;
             }
+            // No draw order here (#1040): the exact pass serves streamed
+            // screens only, and a streamed source refuses a draw order
+            // (`RuleKind::StreamedDrawOrder`).
             let point_index = first + bit;
             var x = vec2<f32>(0.0);
             var y = vec2<f32>(0.0);
