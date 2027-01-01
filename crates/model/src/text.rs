@@ -299,6 +299,15 @@ pub struct RichSegment {
     /// field and this width. `0.1..=8`. `None` draws the glyph itself.
     /// Ignored on rules and on segments without a field.
     pub swatch_width_em: Option<f32>,
+    /// The height, in em of the segment's font size, of a swatch drawn
+    /// as a rectangle (#1054): the mark is this high, centred on the
+    /// middle of the font's capital letters, with the pattern and outline
+    /// filling it. With [`Self::swatch_width_em`] unset the mark is a
+    /// square this high; the segment advances by the larger of its field
+    /// and the mark's width, and its line reserves the mark's height.
+    /// `0.1..=4`. `None` keeps the height of the glyph's ink. Ignored on
+    /// rules and on segments without a field.
+    pub swatch_height_em: Option<f32>,
 }
 
 /// The outline of a legend swatch (#825): its colour and its width in em
@@ -453,6 +462,8 @@ mod segment_serde {
         swatch_ground: Option<&'a Color>,
         #[serde(skip_serializing_if = "Option::is_none")]
         swatch_width_em: Option<f32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        swatch_height_em: Option<f32>,
     }
 
     impl<'a> From<&'a RichSegment> for RichSegmentOut<'a> {
@@ -480,6 +491,7 @@ mod segment_serde {
                 swatch_outline: seg.swatch_outline.as_ref(),
                 swatch_ground: seg.swatch_ground.as_ref(),
                 swatch_width_em: seg.swatch_width_em,
+                swatch_height_em: seg.swatch_height_em,
             }
         }
     }
@@ -538,6 +550,10 @@ mod segment_serde {
         /// (#924).
         #[serde(default)]
         swatch_width_em: Option<f32>,
+        /// Additive: absent in every document written before swatch
+        /// heights (#1054).
+        #[serde(default)]
+        swatch_height_em: Option<f32>,
     }
 
     /// The error for a segment that names two character sets.
@@ -576,6 +592,7 @@ mod segment_serde {
                 swatch_outline: wire.swatch_outline,
                 swatch_ground: wire.swatch_ground,
                 swatch_width_em: wire.swatch_width_em,
+                swatch_height_em: wire.swatch_height_em,
             })
         }
     }
@@ -660,6 +677,7 @@ impl RichSegment {
             swatch_outline: None,
             swatch_ground: None,
             swatch_width_em: None,
+            swatch_height_em: None,
         }
     }
 
@@ -734,6 +752,14 @@ impl RichSegment {
         }
     }
 
+    /// Sets [`Self::swatch_height_em`], for chained construction (#1054).
+    pub fn with_swatch_height(self, height_em: Option<f32>) -> Self {
+        Self {
+            swatch_height_em: height_em,
+            ..self
+        }
+    }
+
     /// A glyph centered inside a fixed `width_em × font_size` advance.
     pub fn fielded(text: char, width_em: f32, color: Option<Color>) -> Self {
         Self {
@@ -785,7 +811,7 @@ impl RichText {
 
     /// Whether the text's line height (`0.8..=4` font sizes) and its
     /// swatches' outlines (`0.01..=1` em, a colour of finite components in
-    /// 0..1), grounds (such a colour, #921), widths (`0.1..=8` em, #924)
+    /// 0..1), grounds (such a colour, #921), widths (`0.1..=8` em, #924), heights (`0.1..=4` em, #1054)
     /// and patterns are in range (#825): the part of
     /// [`Self::within_limits`] a legend, which holds any number of entries,
     /// is also held to.
@@ -803,6 +829,7 @@ impl RichText {
                         .is_none_or(|o| range(o.width_em, 0.01, 1.) && color_valid(&o.color))
                     && s.swatch_ground.is_none_or(|c| color_valid(&c))
                     && s.swatch_width_em.is_none_or(|w| range(w, 0.1, 8.))
+                    && s.swatch_height_em.is_none_or(|h| range(h, 0.1, 4.))
             })
     }
 

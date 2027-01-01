@@ -2095,9 +2095,29 @@ fn place_cell_pass(
                 glyph_extents_id(font, size, glyph)
             });
             let has_ink = g.ink_right > g.ink_left && g.ink_bottom > g.ink_top;
-            // A swatch wider than its square (#924) and a ring around the
-            // glyph (#921) grow the field and the ink.
-            let wide = seg.swatch_width_em.filter(|_| seg.field_em.is_some());
+            // A swatch wider than its square (#924) or of a height of its
+            // own (#1054; a square that high unless it has a width too) and
+            // a ring around the glyph (#921) grow the field and the ink.
+            let wide = seg
+                .swatch_width_em
+                .or(seg.swatch_height_em)
+                .filter(|_| seg.field_em.is_some());
+            // The mark's top and bottom from the baseline: the glyph's ink,
+            // or a swatch height centred on the middle of the capitals
+            // (the ink's middle when the face names no capital height).
+            let (mark_top, mark_bottom) = match seg.swatch_height_em.filter(|_| wide.is_some()) {
+                Some(h) => {
+                    let cap =
+                        resolved.map_or(0.0, |(font, _)| font.metrics(&[]).scale(size).cap_height);
+                    let middle = if cap > 0.0 {
+                        -cap * 0.5
+                    } else {
+                        (g.ink_top + g.ink_bottom) * 0.5
+                    };
+                    (middle - h * base * 0.5, middle + h * base * 0.5)
+                }
+                None => (g.ink_top, g.ink_bottom),
+            };
             let ring = seg
                 .swatch_outline
                 .as_ref()
@@ -2112,15 +2132,19 @@ fn place_cell_pass(
                     // Center the glyph ink (or the wide swatch) inside the
                     // fixed field.
                     let inset = (field - g.advance) * 0.5;
-                    let ink = |left: f32, width: f32| RectF {
-                        x: left,
-                        y: y + g.ink_top,
-                        width,
-                        height: g.ink_bottom - g.ink_top,
-                    };
                     let mark = match wide {
-                        Some(w) => ink(pen_x + (field - w * base) * 0.5, w * base),
-                        None => ink(pen_x + inset + g.ink_left, g.ink_right - g.ink_left),
+                        Some(w) => RectF {
+                            x: pen_x + (field - w * base) * 0.5,
+                            y: y + mark_top,
+                            width: w * base,
+                            height: mark_bottom - mark_top,
+                        },
+                        None => RectF {
+                            x: pen_x + inset + g.ink_left,
+                            y: y + g.ink_top,
+                            width: g.ink_right - g.ink_left,
+                            height: g.ink_bottom - g.ink_top,
+                        },
                     };
                     if let Some(ground) = &seg.swatch_ground
                         && wide.is_none()
@@ -2185,8 +2209,8 @@ fn place_cell_pass(
             (
                 adv,
                 pen_advance,
-                y_offset + g.ink_top - reach,
-                y_offset + g.ink_bottom + reach,
+                y_offset + mark_top - reach,
+                y_offset + mark_bottom + reach,
             )
         };
 

@@ -11,6 +11,13 @@ at the time. The first crates.io publication is recorded below.
 
 [Usage and gallery](README.md) · [Backend verification](ci/STATUS.md)
 
+## Unreleased
+
+- **Outside radial labels keep a gap after their leader line** ([#1053](https://github.com/shim9610/figgy/issues/1053)). The leader's second stroke ended exactly at the edge the label's text is aligned to, so the line ran into the first (right side) or last (left side) letter, and under a two-line label it read as an underline of the name. The stroke now ends 3 logical px short of that edge, on both sides, at every scale and in the SVG and PDF exports; the text and the layout do not move (the leader part of a selected label's outline is 3 px shorter). Present since outside labels with leaders (#357).
+  - *Why the tests missed it.* The radial label tests checked that labels keep apart, stay outside the circle, pick and drag with their leader, but none measured where the leader ends against the text. `outside_leader_lines_stop_short_of_their_text` (`radial_layout.rs`) measures that gap for every label of a five-slice pie, both sides, at 1x and 2x; it fails on the old code. The other leaders already keep a gap: energy-level labels (1 px to the label box) and the bio builders' point names (3 px).
+- **Legend swatch height** ([#1054](https://github.com/shim9610/figgy/issues/1054)). `RichSegment::swatch_height_em: Option<f32>` (0.1 to 4 em) draws a legend swatch as a rectangle that high, centred on the middle of the font's capitals (the glyph ink's middle when the face names no capital height), with its pattern and outline filling it. Without `swatch_width_em` the mark is a square that high; with it, a rectangle of both. The segment advances by the larger of its field and the mark's width, and the line reserves the mark's height. `None` draws as before, so released documents draw the same. A legend refresh keeps the host's height with the width, and `legend_symbol_mismatches` ignores it. Checked with the other swatch fields (`RuleKind::TextLineSpacing`). New public item: `RichSegment::with_swatch_height`. `figgy-types.d.ts` gains `swatch_height_em?`.
+  - *Copies.* None. *Compatibility.* `RichSegment` is `#[non_exhaustive]`; the key is optional and omitted when unset. The default mark is unchanged.
+
 ## 0.20.0-beta.2 — renderer 0.20.0-beta.2 / model 0.14.0-beta.2 / figgy 0.17.0-beta.2
 
 The second beta of 0.20 on `master` for feedback, not published to crates.io

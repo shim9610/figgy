@@ -1135,22 +1135,25 @@ pub fn update_legend_symbols_preserving_text(
             continue;
         };
         let mut symbol = series_symbol_segments(cfg, colormap);
-        keep_swatch_width(&content.segments[span.symbol.clone()], &mut symbol);
+        keep_swatch_size(&content.segments[span.symbol.clone()], &mut symbol);
         content.segments.splice(span.symbol, symbol);
         replaced += 1;
     }
     replaced
 }
 
-/// Give the swatch of `symbol` the width the host chose for the swatch of
-/// `old`, the symbol it replaces (#924): the width is the host's, not the
-/// series'.
-fn keep_swatch_width(old: &[RichSegment], symbol: &mut [RichSegment]) {
-    let Some(width) = old.iter().find_map(|segment| segment.swatch_width_em) else {
+/// Give the swatch of `symbol` the width (#924) and height (#1054) the host
+/// chose for the swatch of `old`, the symbol it replaces: they are the
+/// host's, not the series'.
+fn keep_swatch_size(old: &[RichSegment], symbol: &mut [RichSegment]) {
+    let width = old.iter().find_map(|segment| segment.swatch_width_em);
+    let height = old.iter().find_map(|segment| segment.swatch_height_em);
+    if width.is_none() && height.is_none() {
         return;
-    };
+    }
     for segment in symbol.iter_mut().filter(|segment| !segment.rule) {
-        segment.swatch_width_em = Some(width);
+        segment.swatch_width_em = width;
+        segment.swatch_height_em = height;
     }
 }
 
@@ -1271,7 +1274,7 @@ fn colors_within(a: &[RichSegment], b: &[RichSegment]) -> bool {
 /// Whether two symbol segments draw the same mark: the same glyph or rule,
 /// dash, thickness, field width, swatch fill pattern (#790), swatch
 /// outline (#825) and ground (#921). Text style, the series tag and the
-/// host's swatch width (#924) are not part of the mark.
+/// host's swatch width (#924) and height (#1054) are not part of the mark.
 fn same_mark_segment(a: &RichSegment, b: &RichSegment) -> bool {
     a.text == b.text
         && a.swatch_ground == b.swatch_ground
@@ -2886,6 +2889,56 @@ mod mismatch_tests {
         let mut grounded = text.clone();
         grounded.segments[0].swatch_ground = Some(Color::new(2.0, 0.0, 0.0, 1.0));
         assert!(!grounded.spacing_and_swatches_valid());
+    }
+
+    /// #1054: a swatch's height is the host's too: a refresh keeps it with
+    /// the width, it is not a mismatch, it round-trips, and it holds its
+    /// range of 0.1 to 4 em.
+    #[cfg(feature = "bar")]
+    #[test]
+    fn a_hosts_swatch_height_survives_a_refresh() {
+        let bars = SeriesConfig::category_bars("a", "x", "y");
+        let mut text = derived(std::slice::from_ref(&bars));
+        for segment in text.segments.iter_mut().filter(|s| s.field_em.is_some()) {
+            segment.swatch_height_em = Some(0.75);
+        }
+        assert!(legend_symbol_mismatches(&text, std::slice::from_ref(&bars), None).is_empty());
+        assert_eq!(
+            update_legend_symbols_preserving_text(&mut text, std::slice::from_ref(&bars), None),
+            1
+        );
+        let marks: Vec<_> = text
+            .segments
+            .iter()
+            .filter(|s| s.field_em.is_some())
+            .collect();
+        assert!(!marks.is_empty());
+        assert!(
+            marks
+                .iter()
+                .all(|s| s.swatch_height_em == Some(0.75) && s.swatch_width_em.is_none())
+        );
+        assert!(text.spacing_and_swatches_valid());
+        #[cfg(feature = "serde")]
+        {
+            let json = serde_json::to_string(&text).unwrap();
+            assert!(json.contains("\"swatch_height_em\":0.75"), "{json}");
+            let back: RichText = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, text);
+            let plain = derived(std::slice::from_ref(&bars));
+            assert!(
+                !serde_json::to_string(&plain)
+                    .unwrap()
+                    .contains("swatch_height_em")
+            );
+        }
+        for bad in [0.05, 4.5, f32::NAN] {
+            let mut tall = text.clone();
+            for segment in tall.segments.iter_mut().filter(|s| s.field_em.is_some()) {
+                segment.swatch_height_em = Some(bad);
+            }
+            assert!(!tall.spacing_and_swatches_valid(), "{bad}");
+        }
     }
 
     /// #825: a legend's line height out of range is refused with the chart.

@@ -6,7 +6,9 @@
 //!   point colour (#921);
 //! - a swatch widened to 2 em draws its fill, pattern and outline across
 //!   the whole width, and a swatch without the width keeps its square
-//!   (#924).
+//!   (#924);
+//! - a swatch given a height draws its outline that high, as a square when
+//!   it has no width and as a rectangle when it has one (#1054).
 //!
 //! The series' points lie outside the axis ranges, so every coloured pixel
 //! of a picture is the legend's.
@@ -308,6 +310,100 @@ fn a_wide_swatch_draws_fill_pattern_and_outline_across_its_width() {
                 count(&img, TEAL) > count(square, TEAL),
                 "{at}: the wide fill is larger"
             );
+        }
+    }
+}
+
+/// The tallest run of `c` in any column of `img`.
+fn tallest_run(img: &RasterImage, c: Color) -> u32 {
+    let mut best = 0;
+    for x in 0..img.width {
+        let mut run = 0;
+        for y in 0..img.height {
+            let i = ((y * img.width + x) * 4) as usize;
+            if near(&img.rgba[i..i + 4], c) {
+                run += 1;
+                best = best.max(run);
+            } else {
+                run = 0;
+            }
+        }
+    }
+    best
+}
+
+/// #1054: a swatch given a height draws its outline that high and its
+/// fill and pattern inside, at 1x and 2x, in the PNG, the SVG and the PDF:
+/// a square that high without a width, a rectangle with one. Without the
+/// height the mark keeps the glyph's ink height, about half an em.
+#[test]
+fn a_swatch_height_sets_the_marks_height() {
+    let mut r = renderer_with(POOL_BYTES);
+    let swatch = |width: Option<f32>, height: Option<f32>| {
+        let mut chart = Chart::sized(SIZE.0, SIZE.1).with_legend_swatch("bars", TEAL);
+        chart.config_mut().legend.content.font_size = LEGEND_FONT_PX;
+        for segment in chart
+            .config_mut()
+            .legend
+            .content
+            .segments
+            .iter_mut()
+            .filter(|s| s.field_em.is_some())
+        {
+            *segment = segment
+                .clone()
+                .with_swatch_pattern(Some(
+                    FillPattern::new(FillPatternKind::Vertical).with_color(Some(ORANGE)),
+                ))
+                .with_swatch_outline(Some(SwatchOutline {
+                    color: MAGENTA,
+                    width_em: 0.12,
+                }))
+                .with_swatch_width(width)
+                .with_swatch_height(height);
+        }
+        assert!(chart.config().legend.content.spacing_and_swatches_valid());
+        chart
+    };
+    let cases = [
+        // (width, height): the mark's width and height in em.
+        (None, Some(0.75), 0.75, 0.75),
+        (Some(2.0), Some(1.0), 2.0, 1.0),
+    ];
+    for scale in [1.0, 2.0] {
+        let em = LEGEND_FONT_PX * scale;
+        let plain = pictures(&mut r, &swatch(None, None), &[], scale);
+        for (width, height, want_w, want_h) in cases {
+            let chart = swatch(width, height);
+            for (kind, img) in pictures(&mut r, &chart, &[], scale) {
+                let at = format!("{kind} {scale}x {width:?}x{height:?}");
+                let (w, h) = (
+                    widest_run(&img, MAGENTA) as f32,
+                    tallest_run(&img, MAGENTA) as f32,
+                );
+                assert!(
+                    (w - want_w * em).abs() <= 2.0 * scale,
+                    "{at}: outline {w} px wide, want {}",
+                    want_w * em
+                );
+                assert!(
+                    (h - want_h * em).abs() <= 2.0 * scale,
+                    "{at}: outline {h} px high, want {}",
+                    want_h * em
+                );
+                assert!(count(&img, TEAL) > 0, "{at}: the fill");
+                // A square 10 px across at 1x blends its pattern's thin
+                // lines with the fill; the larger marks show them.
+                if want_w * em >= 20.0 {
+                    assert!(count(&img, ORANGE) > 0, "{at}: the pattern");
+                }
+                let old = &plain.iter().find(|(k, _)| *k == kind).unwrap().1;
+                let old_h = tallest_run(old, MAGENTA) as f32;
+                assert!(
+                    old_h > 0.0 && old_h < 0.6 * em,
+                    "{at}: without a height the mark keeps its glyph's, {old_h} px"
+                );
+            }
         }
     }
 }
