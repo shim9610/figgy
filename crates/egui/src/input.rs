@@ -53,6 +53,9 @@ pub(crate) struct Events {
     pub(crate) press_pick: bool,
     /// The pointer asks a hover pick (the plot's `hover`).
     pub(crate) hover_pick: bool,
+    /// A wheel or pinch zoom acts this frame: the view moves again after
+    /// this frame's input, so the hover pick waits until it holds still.
+    pub(crate) zooming: bool,
 }
 
 /// What the input asks of the widget after it was applied.
@@ -692,9 +695,15 @@ fn hover(
         pointer.hover_stale = false;
         return Ok(pointer.hover_ticket.is_some());
     };
+    // A zoom in progress asks no pick: a pick per wheel notch reads the
+    // whole data for a view the next notch moves again (on a driver whose
+    // submit waits for the work, it holds every notch's frame). The
+    // hovered datum stays as last picked, as during a drag, and the frame
+    // after the wheel stops picks once.
     if pointer.hover_stale
         && pointer.hover_ticket.is_none()
         && matches!(pointer.gesture, Gesture::Idle)
+        && !events.zooming
     {
         let document = target.config(renderer)?.document_area();
         let request = GpuPickRequest::new(at, document, 1.0, events.reach_px);
@@ -702,7 +711,8 @@ fn hover(
         pointer.hover_stale = false;
         slot.picks += 1;
     }
-    Ok(pointer.hover_ticket.is_some())
+    // A pick deferred by a zoom needs a frame after the zoom.
+    Ok(pointer.hover_ticket.is_some() || (pointer.hover_stale && events.zooming))
 }
 
 /// Whether the widget's annotations take the pointer: the layer is shown

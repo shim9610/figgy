@@ -577,7 +577,8 @@ pub(crate) fn show<R, K: PlotKind>(
     } else {
         primary
     };
-    let events = gather(ui, &response, rect, space, options, pan_primary);
+    let mut events = gather(ui, &response, rect, space, options, pan_primary);
+    events.zooming = nav.zoom.is_some();
     let mut consumed = Consumed::default();
     // The keys the widget acted on are taken from egui's input, so a
     // parent does not act on them too.
@@ -2554,6 +2555,7 @@ fn gather(
             select,
             press_pick: options.select,
             hover_pick: options.hover,
+            zooming: false,
         }
     })
 }

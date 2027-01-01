@@ -1479,6 +1479,8 @@ fn overlay_input(
         select: map.select && map.input.click.acts(),
         press_pick: map.select,
         hover_pick: map.hover,
+        // The map's overlay keeps its own zoom path.
+        zooming: false,
     };
     // The press, which decides who takes the gesture.
     if input.press.is_some() || input.escape {
