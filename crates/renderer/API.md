@@ -17,8 +17,8 @@ local checkout, replace `version` with a `path` to `crates/renderer` or
 `crates/model`.
 
 The versions above are the latest on crates.io (figgy-renderer 0.19.8,
-figgy-model 0.13.4). This guide describes 0.20.0-beta.1 (figgy-model
-0.14.0-beta.1), which is not published yet: build against the repository
+figgy-model 0.13.4). This guide describes 0.20.0-beta.2 (figgy-model
+0.14.0-beta.2), which is not published yet: build against the repository
 (`git = "https://github.com/shim9610/figgy"` or a `path`) to use what is new
 in 0.20, such as the biology parts and the Cargo features below.
 
