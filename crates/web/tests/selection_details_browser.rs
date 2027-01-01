@@ -303,3 +303,49 @@ async fn offset_lines_round_trip_hit_test_and_report_unshifted_values() {
         (2.into(), 2.5.into())
     );
 }
+
+/// `setPickedData` refuses an object it cannot read as a selection: a
+/// `pickData` hit passed as the whole selection was read as an empty one,
+/// with no error (blind test, 2027-01-01). The refusal leaves the
+/// selection as it was, and the same hit put into `refs` selects its point.
+#[wasm_bindgen_test(async)]
+async fn set_picked_data_refuses_a_hit_passed_as_the_selection() {
+    let mut chart = PageChart::create(canvas()).await.unwrap();
+    chart.register_column_f64("ox", &[1.0, 3.0, 5.0]).unwrap();
+    chart.register_column_f64("oy", &[2.0, 3.5, 2.5]).unwrap();
+    chart
+        .set_series_json(&serde_json::to_string(&vec![trace("low")]).unwrap())
+        .unwrap();
+    let refs = |chart: &mut PageChart| -> serde_json::Value {
+        let config: serde_json::Value =
+            serde_json::from_str(&chart.get_config_json().unwrap()).unwrap();
+        config["picked_data"]["refs"].clone()
+    };
+    let hit = serde_json::json!({"kind": "point", "source_id": "source-low",
+        "series_id": "low", "point_index": 1, "distance_px": 0.5});
+    chart
+        .set_picked_data(support::js_text(
+            &serde_json::json!({"refs": [hit.clone()]}).to_string(),
+        ))
+        .unwrap();
+    let selected = refs(&mut chart);
+    assert_eq!(
+        selected,
+        serde_json::json!([{"kind": "point", "source_id": "source-low",
+            "series_id": "low", "point_index": 1}])
+    );
+    let error = chart
+        .set_picked_data(support::js_text(&hit.to_string()))
+        .unwrap_err();
+    assert_eq!(support::code(&error).as_deref(), Some("json"));
+    assert_eq!(refs(&mut chart), selected);
+    let misspelt = serde_json::json!({"ref": [hit]});
+    assert!(
+        chart
+            .set_picked_data(support::js_text(&misspelt.to_string()))
+            .is_err()
+    );
+    assert_eq!(refs(&mut chart), selected);
+    chart.set_picked_data(wasm_bindgen::JsValue::NULL).unwrap();
+    assert_eq!(refs(&mut chart), serde_json::Value::Null);
+}
