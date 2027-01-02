@@ -738,6 +738,77 @@ fn picked_label_json_string(
     }))
 }
 
+/// The field names serde's derive gives a struct `T` (`FIELDS`, aliases
+/// included), read without building a `T`: the probe deserializer answers
+/// only `deserialize_struct`, records the names and stops, so no reader
+/// is built for it beyond that one call. `None` for a type that is not a
+/// plain struct (an enum, a map, a struct with a flattened field).
+#[cfg(any(target_arch = "wasm32", test))]
+fn struct_fields<T: serde::de::DeserializeOwned>() -> Option<&'static [&'static str]> {
+    use serde::de::{Error, Visitor, value};
+    struct Probe(Option<&'static [&'static str]>);
+    impl<'de> serde::Deserializer<'de> for &mut Probe {
+        type Error = value::Error;
+        fn deserialize_any<V: Visitor<'de>>(self, _: V) -> Result<V::Value, value::Error> {
+            Err(value::Error::custom("not a struct"))
+        }
+        fn deserialize_struct<V: Visitor<'de>>(
+            self,
+            _: &'static str,
+            fields: &'static [&'static str],
+            _: V,
+        ) -> Result<V::Value, value::Error> {
+            self.0 = Some(fields);
+            Err(value::Error::custom("field names read"))
+        }
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+            bytes byte_buf option unit unit_struct newtype_struct seq tuple
+            tuple_struct map enum identifier ignored_any
+        }
+    }
+    let mut probe = Probe(None);
+    // The probe refuses every read, so the names are all it yields.
+    match T::deserialize(&mut probe) {
+        Ok(_) => None,
+        Err(_) => probe.0,
+    }
+}
+
+/// `json` read as `T`, refusing a top-level field the struct `T` does not
+/// have ([`from_js_strict`](crate::web::convert::from_js_strict)): the
+/// error names every such field, or is serde's message when `json` is not
+/// a `T`. Only the top level is checked: a check at every depth needs a
+/// second reader per type, about 600 KB of wasm code (1.4 MB with `map`
+/// and `bio`). Fields nested deeper are ignored, as before.
+#[cfg(any(target_arch = "wasm32", test))]
+fn read_strict<T: serde::de::DeserializeOwned>(json: &str, what: &str) -> Result<T, String> {
+    let read: T = serde_json::from_str(json).map_err(|error| format!("{what}: {error}"))?;
+    let Some(known) = struct_fields::<T>() else {
+        return Ok(read);
+    };
+    let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(json) else {
+        return Ok(read);
+    };
+    let mut unknown = String::new();
+    for key in fields.keys().filter(|key| !known.contains(&key.as_str())) {
+        if !unknown.is_empty() {
+            unknown.push_str(", ");
+        }
+        unknown.push('`');
+        unknown.push_str(key);
+        unknown.push('`');
+    }
+    if unknown.is_empty() {
+        Ok(read)
+    } else {
+        Err(format!(
+            "{what}: unknown field {unknown}; the fields are {}",
+            known.join(", ")
+        ))
+    }
+}
+
 /// The fields of a `DataSelectionsConfig` object, as `setPickedData`
 /// reads it. Pinned against the model by a test.
 #[cfg(any(target_arch = "wasm32", test))]
@@ -3164,6 +3235,54 @@ mod tests {
         );
     }
 
+    /// A setter argument names every top-level field its type does not
+    /// have instead of dropping it: a misspelt optional field read as its
+    /// default before (blind test, 2027-01-01).
+    #[test]
+    fn strict_arguments_name_every_unknown_field() {
+        use super::read_strict;
+        let text = serde_json::to_value(renderer::text::RichText::plain(
+            "note",
+            renderer::Color::BLACK,
+            12.0,
+            "",
+        ))
+        .unwrap();
+        let ratio = |x: f64, y: f64| serde_json::json!({"Ratio": {"x": x, "y": y}});
+        let arrow = serde_json::json!({"id": "a", "kind": {"Arrow": {
+            "from": ratio(0.1, 0.1), "to": ratio(0.5, 0.5), "style": {}, "text": text}}});
+        assert!(read_strict::<renderer::Annotation>(&arrow.to_string(), "annotation").is_ok());
+        let mut misspelt = arrow.clone();
+        misspelt["kind"]["Arrow"]["style"]["widht"] = 3.into();
+        misspelt["labal"] = "x".into();
+        let error =
+            read_strict::<renderer::Annotation>(&misspelt.to_string(), "annotation").unwrap_err();
+        assert!(error.starts_with("annotation: unknown field"), "{error}");
+        assert!(error.contains("`labal`"), "{error}");
+        // Only the top level is checked (a check at every depth costs about
+        // 600 KB of wasm): the nested misspelling alone still reads.
+        assert!(!error.contains("widht"), "{error}");
+        // Before, the same object read with the field dropped.
+        assert!(serde_json::from_value::<renderer::Annotation>(misspelt).is_ok());
+
+        let volcano = serde_json::to_value(renderer::bio::Volcano::new("fold", "logp")).unwrap();
+        assert!(read_strict::<renderer::bio::Volcano>(&volcano.to_string(), "options").is_ok());
+        let error = read_strict::<renderer::bio::Volcano>(r#"{"x":"fold","y":"logp"}"#, "options")
+            .unwrap_err();
+        assert!(error.contains("`x`, `y`"), "{error}");
+        let error = read_strict::<renderer::bio::Volcano>("[1]", "options").unwrap_err();
+        assert!(error.starts_with("options: "), "{error}");
+        let error =
+            read_strict::<renderer::Color>(r#"{"r":1,"g":0,"b":0,"a":1,"alpha":1}"#, "color")
+                .unwrap_err();
+        assert!(error.contains("`alpha`"), "{error}");
+        // Every argument type is a plain struct the probe reads; an enum is not.
+        assert!(super::struct_fields::<renderer::layout::Rect>().is_some());
+        assert!(super::struct_fields::<renderer::TrackDock>().is_some());
+        assert!(super::struct_fields::<renderer::config::AxisOptions>().is_some());
+        assert!(super::struct_fields::<renderer::LayerRef>().is_none());
+    }
+
     /// `setPickedData` refuses an object it cannot read as a selection
     /// instead of reading it as an empty one: the blind test passed a
     /// `pickData` hit as the whole selection and got none, with no error.
@@ -4258,9 +4377,9 @@ mod web {
     pub(crate) mod convert;
     pub use convert::{ColorCycle, color_cycle_css};
     use convert::{
-        check_subplot, coded_error, column_registration_error, document_error, from_js, js_err,
-        js_names, js_safe_u64, json_text, parse_text, theme_error, theme_from_js, theme_to_js,
-        to_js, value_text, web_error, with_stage_fields,
+        check_subplot, coded_error, column_registration_error, document_error, from_js,
+        from_js_strict, js_err, js_names, js_safe_u64, json_text, parse_text, theme_error,
+        theme_from_js, theme_to_js, to_js, value_text, web_error, with_stage_fields,
     };
     mod decorations;
     #[cfg_attr(not(any(feature = "radial", feature = "map")), allow(unused_imports))]

@@ -1110,3 +1110,66 @@ fn typescript_samples() {
          type-check it (`node --test crates/web/tests/typescript.test.mjs`)"
     );
 }
+
+/// Every argument sample a setter reads strictly (`from_js_strict`)
+/// reads with no unknown field: what a host gets from the wrapper and the
+/// builders goes back in as it is, and each type is a plain struct whose
+/// field names the strict check reads.
+#[test]
+fn argument_samples_read_strictly() {
+    fn read<T: serde::de::DeserializeOwned>(name: &str, text: &str) {
+        if let Err(error) = crate::read_strict::<T>(text, name) {
+            panic!("{error}");
+        }
+        assert!(
+            crate::struct_fields::<T>().is_some(),
+            "{name}: not a plain struct"
+        );
+    }
+    let mut checked = 0;
+    for (name, ty, value) in samples() {
+        let text = value.to_string();
+        match ty {
+            "FiggyTheme" => read::<renderer::theme::Theme>(&name, &text),
+            "FiggyRichText" => read::<renderer::text::RichText>(&name, &text),
+            "FiggyAnnotation" => read::<renderer::Annotation>(&name, &text),
+            "FiggyBioBiplot" => read::<renderer::bio::Biplot>(&name, &text),
+            "FiggyBioCircos" => read::<renderer::bio::Circos>(&name, &text),
+            "FiggyBioClusteredHeatmap" => read::<renderer::bio::ClusteredHeatmap>(&name, &text),
+            "FiggyBioDotPlot" => read::<renderer::bio::DotPlot>(&name, &text),
+            "FiggyBioEmbedding" => read::<renderer::bio::Embedding>(&name, &text),
+            "FiggyBioFluorescenceImage" => read::<renderer::bio::FluorescenceImage>(&name, &text),
+            "FiggyBioForestPlot" => read::<renderer::bio::ForestPlot>(&name, &text),
+            "FiggyBioGenomeDotPlot" => read::<renderer::bio::GenomeDotPlot>(&name, &text),
+            "FiggyBioGenomeTracks" => read::<renderer::bio::GenomeTracks>(&name, &text),
+            "FiggyBioHicMap" => read::<renderer::bio::HicMap>(&name, &text),
+            "FiggyBioKaplanMeier" => read::<renderer::bio::KaplanMeier>(&name, &text),
+            "FiggyBioKaryotype" => read::<renderer::bio::Karyotype>(&name, &text),
+            "FiggyBioLinearSynteny" => read::<renderer::bio::LinearSynteny>(&name, &text),
+            "FiggyBioMaPlot" => read::<renderer::bio::MaPlot>(&name, &text),
+            "FiggyBioManhattan" => read::<renderer::bio::Manhattan>(&name, &text),
+            "FiggyBioMirrorSpectrum" => read::<renderer::bio::MirrorSpectrum>(&name, &text),
+            "FiggyBioMsa" => read::<renderer::bio::Msa>(&name, &text),
+            "FiggyBioMutationLollipop" => read::<renderer::bio::MutationLollipop>(&name, &text),
+            "FiggyBioOncoprint" => read::<renderer::bio::Oncoprint>(&name, &text),
+            "FiggyBioPaeMatrix" => read::<renderer::bio::PaeMatrix>(&name, &text),
+            "FiggyBioPathwayNetwork" => read::<renderer::bio::PathwayNetwork>(&name, &text),
+            "FiggyBioPhylogeny" => read::<renderer::bio::Phylogeny>(&name, &text),
+            "FiggyBioPlddtStructure" => read::<renderer::bio::PlddtStructure>(&name, &text),
+            "FiggyBioPseudotimeTrends" => read::<renderer::bio::PseudotimeTrends>(&name, &text),
+            "FiggyBioQqPlot" => read::<renderer::bio::QqPlot>(&name, &text),
+            "FiggyBioRidgelinePlot" => read::<renderer::bio::RidgelinePlot>(&name, &text),
+            "FiggyBioSbs96" => read::<renderer::bio::Sbs96>(&name, &text),
+            "FiggyBioSequenceLogo" => read::<renderer::bio::SequenceLogo>(&name, &text),
+            "FiggyBioSpatialOmics" => read::<renderer::bio::SpatialOmics>(&name, &text),
+            "FiggyBioSpiderPlot" => read::<renderer::bio::SpiderPlot>(&name, &text),
+            "FiggyBioSwimmerPlot" => read::<renderer::bio::SwimmerPlot>(&name, &text),
+            "FiggyBioTrajectory" => read::<renderer::bio::Trajectory>(&name, &text),
+            "FiggyBioUpSet" => read::<renderer::bio::UpSet>(&name, &text),
+            "FiggyBioVolcano" => read::<renderer::bio::Volcano>(&name, &text),
+            _ => continue,
+        }
+        checked += 1;
+    }
+    assert!(checked >= 34 + 3, "only {checked} argument samples");
+}

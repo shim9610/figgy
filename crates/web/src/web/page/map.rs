@@ -14,7 +14,7 @@
 //! its payload; one evicted and needed again is fetched again.
 
 use super::*;
-use crate::web::convert::{from_js, js_err, json_text, to_js, web_error};
+use crate::web::convert::{from_js, from_js_strict, js_err, json_text, to_js, web_error};
 use figgy_geo::{AttributeValue, ByteRange, Fetch, PmTilesRanges};
 use renderer::{
     AnnotationLayer, BoundedAnnotationFrame, DecorationId, LayerHit, LayerRef, MapArchiveId,
@@ -1071,7 +1071,7 @@ impl MapCtx<'_> {
     }
 
     fn add_annotation(&mut self, item: JsValue) -> Result<String, JsValue> {
-        let mut item: renderer::Annotation = from_js(&item, "annotation")?;
+        let mut item: renderer::Annotation = from_js_strict(&item, "annotation")?;
         let mut next = self.config()?.clone();
         let id = crate::claim_annotation_id(&next.annotations.items, &mut item, None)?;
         next.annotations.items.try_reserve(1).map_err(js_err)?;
@@ -1081,7 +1081,7 @@ impl MapCtx<'_> {
     }
 
     fn add_corner_note(&mut self, text: JsValue, corner: &str) -> Result<String, JsValue> {
-        let text: renderer::text::RichText = from_js(&text, "text")?;
+        let text: renderer::text::RichText = from_js_strict(&text, "text")?;
         let corner: renderer::NoteAlign =
             serde_json::from_value(serde_json::Value::String(corner.into()))
                 .map_err(|_| web_error("invalid_argument", "unknown note corner"))?;
@@ -1096,7 +1096,7 @@ impl MapCtx<'_> {
     }
 
     fn set_annotation(&mut self, id: &str, item: JsValue) -> Result<(), JsValue> {
-        let mut item: renderer::Annotation = from_js(&item, "annotation")?;
+        let mut item: renderer::Annotation = from_js_strict(&item, "annotation")?;
         let mut next = self.config()?.clone();
         let index = crate::annotation_at(&next.annotations.items, id)?;
         crate::claim_annotation_id(&next.annotations.items, &mut item, Some(index))?;
