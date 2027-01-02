@@ -722,6 +722,16 @@ Every `subplots` field edit moves the `raster` revision; a subplot's area,
 data area, linked or own ranges and series list also move the `view`
 revision.
 
+**A parent that only holds subplots** (#1062) is drawn as a bare frame (see
+`Subplot` in CONFIG.md) and hit as drawn: on the base layer its axes, tick
+labels, axis titles and data area take no pointer, so a press in a gap
+between panels selects nothing and the invisible plot is never moved or
+resized, while its chart title, legend, colourbar, the annotation items and
+the subplot frames are hit as usual. `ChartView::hit_test_active_layer`
+decides it from the series it is given, as does
+`HitMap::hit_test_drawn` for a host that hit-tests the map itself; a plain
+`HitMap::hit_test` sees the document as written.
+
 **Interaction target.** `LayerRef::Subplot(i)` addresses subplot `i` and
 `LayerRef::SubplotOverlay(i, j)` overlay `j` inside it. While one is active,
 `HitMap::for_active_layer` registers exactly the set that subplot's own chart

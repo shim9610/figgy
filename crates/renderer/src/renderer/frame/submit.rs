@@ -190,7 +190,8 @@ impl Renderer {
 
     /// Redraw `view`'s raster from `chart` when it was drawn from other
     /// content: another raster stamp, panel rect or scale, or font
-    /// generation, or a size legend whose series changed (#798).
+    /// generation, a size legend whose series changed (#798), or series
+    /// that change whether the parent is drawn as a bare frame (#1062).
     fn refresh_stale_view(
         &mut self,
         view: &mut ChartView,
@@ -202,8 +203,11 @@ impl Renderer {
         let stamp = chart.raster_stamp().ok_or(FiggyError::CounterExhausted {
             counter: "chart raster stamp",
         })?;
+        let bare = chart
+            .config()
+            .draws_bare_frame(series.iter().map(|series| series.config.series_id.as_str()));
         let source = Some(RasterSource {
-            chart: RasterChart::Held { stamp },
+            chart: RasterChart::Held { stamp, bare },
             font_generation: crate::text_render::font_generation(),
             panel_rect,
             scale,
@@ -230,6 +234,7 @@ impl Renderer {
             view,
             chart,
             sized,
+            bare,
             panel_rect,
             chart.selected(),
             scale,
@@ -282,6 +287,11 @@ impl Renderer {
         // checked against them (#483), from the document config: the
         // display scale changes no colour or mark.
         let legend_warnings = legend_render_warnings(&state.config, &state.series);
+        // Whether the parent only holds subplots (#1062), from the stored
+        // series: the display placement changes no series' layer.
+        let bare = state
+            .config
+            .draws_bare_frame(state.series.iter().map(|series| series.series_id.as_str()));
         let mut chart = Chart::stored(config.into_owned());
         chart.set_snap_guides(guides);
         // The size legend borrows the stored series (#798): moved out of the
@@ -297,6 +307,7 @@ impl Renderer {
             view,
             &chart,
             &series,
+            bare,
             panel_rect,
             selected.as_deref(),
             scale,

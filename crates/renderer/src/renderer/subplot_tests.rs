@@ -2074,3 +2074,324 @@ fn a_tiny_inset_holding_an_inset_is_refused_by_name() {
     assert_eq!(panels.len(), roomy.panel_layers().len());
     drop(fonts);
 }
+
+/// A two-panel figure (#1062): the parent covers the 320 x 240 document and
+/// draws no series; two subplots with gaps between them and around them
+/// draw `s1` and `s2`. The parent's Y range keeps `s0` (`x`, `a`) off its
+/// plot, so declaring `s0` draws no data, only the parent as written.
+fn figure() -> Config {
+    let mut c = chart(
+        Rect {
+            x: 0,
+            y: 0,
+            width: 320,
+            height: 240,
+        },
+        (100.0, 200.0),
+    );
+    c.grid.show_major_x = true;
+    c.grid.show_major_y = true;
+    c.plot_background = Some(Color::from_rgb8(240, 240, 255));
+    let panel = |x| {
+        chart(
+            Rect {
+                x,
+                y: 30,
+                width: 140,
+                height: 180,
+            },
+            (0.0, 60.0),
+        )
+    };
+    let mut right = panel(170);
+    right.left_y.min = -1.0;
+    right.left_y.max = 1.0;
+    c.subplots = vec![
+        Subplot::new(panel(10), &["s1"]),
+        Subplot::new(right, &["s2"]),
+    ];
+    // A note in the parent's layer, anchored to its plot: it stays put.
+    c.annotations.items = vec![crate::annotation::Annotation::new(
+        crate::annotation::AnnotationKind::Text {
+            anchor: crate::annotation::Anchor::Ratio { x: 0.5, y: 0.02 },
+            text: RichText::plain("figure", Color::BLACK, 10.0, ""),
+            box_style: Some(Default::default()),
+            align: Default::default(),
+            angle_degrees: None,
+        },
+    )];
+    c
+}
+
+fn figure_series() -> Vec<SeriesConfig> {
+    vec![declaration("s1", "x", "b"), declaration("s2", "x", "c")]
+}
+
+/// The figure's series and `s0`, which draws in the parent.
+fn figure_series_with_parent() -> Vec<SeriesConfig> {
+    let mut series = figure_series();
+    series.push(declaration("s0", "x", "a"));
+    series
+}
+
+/// `figure` with the parent's chrome hidden by hand, as hosts did before
+/// #1062: every axis line, tick, label and title, the grid and the plot
+/// background. The margins stay: they are bands, not visibility.
+fn hand_hidden(config: &Config) -> Config {
+    let mut c = config.clone();
+    for axis in [&mut c.top_x, &mut c.bottom_x, &mut c.left_y, &mut c.right_y] {
+        axis.line_visible = false;
+        axis.tick = crate::config::TickVisibility::None;
+        axis.label_style.visible = false;
+        axis.title_option.visible = false;
+    }
+    c.grid.show_major_x = false;
+    c.grid.show_major_y = false;
+    c.grid.show_minor_x = false;
+    c.grid.show_minor_y = false;
+    c.plot_background = None;
+    c
+}
+
+/// A frame of `config` and `declarations` drawn through `prepare` with a
+/// held chart, on `view` when given (a fresh view otherwise).
+fn held_frame(
+    r: &mut Renderer,
+    config: &Config,
+    declarations: &[SeriesConfig],
+    view: Option<&mut ChartView>,
+) -> Vec<u8> {
+    let styles: Vec<_> = declarations
+        .iter()
+        .map(|declaration| {
+            r.create_style_for_series(declaration, crate::StyleOptions::new())
+                .unwrap()
+        })
+        .collect();
+    let drawn: Vec<_> = declarations
+        .iter()
+        .zip(&styles)
+        .map(|(config, style)| Series { config, style })
+        .collect();
+    let chart = Chart::new(config.clone());
+    let mut fresh;
+    let view = match view {
+        Some(view) => view,
+        None => {
+            fresh = r
+                .create_chart_view(&chart, config.chart_area.0, crate::ViewOptions::new())
+                .unwrap();
+            &mut fresh
+        }
+    };
+    let prepared = r
+        .prepare(&mut [ChartDrawItem {
+            view,
+            chart: &chart,
+            series: &drawn,
+        }])
+        .unwrap();
+    paint_frame_pixels(r, &prepared, 1)
+}
+
+// #1062: a parent that only holds subplots draws none of its own axes,
+// grid or plot background: on a registered chart's display, through a held
+// chart's `prepare`, and in the PNG (1x, 2x), SVG and PDF exports, exactly
+// as the same document with them hidden by hand. Declaring a series that
+// draws in the parent brings them back. The document itself is unchanged.
+#[test]
+fn a_parent_that_only_holds_subplots_draws_as_a_bare_frame() {
+    let fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let figure = figure();
+    let hidden = hand_hidden(&figure);
+    assert!(figure.draws_bare_frame(figure_series().iter().map(|s| s.series_id.as_str())));
+    assert!(
+        !figure.draws_bare_frame(
+            figure_series_with_parent()
+                .iter()
+                .map(|s| s.series_id.as_str())
+        )
+    );
+
+    let bare = fresh_frame_with(&figure, figure_series());
+    let by_hand = fresh_frame_with(&hidden, figure_series());
+    let written = fresh_frame_with(&figure, figure_series_with_parent());
+    assert!(
+        bare == by_hand,
+        "bare frame differs from the hand-hidden one"
+    );
+    // The parent's bottom tick labels lie in the gap below the panels.
+    let below = Rect {
+        x: 0,
+        y: 212,
+        width: 320,
+        height: 28,
+    };
+    assert!(
+        differs_in(&written, &bare, below, 1),
+        "parent chrome not drawn"
+    );
+    // The panels themselves are the same: only the parent's chrome, in the
+    // gaps and under the panels' transparent margins, changes.
+    let plot = Rect {
+        x: 40,
+        y: 60,
+        width: 100,
+        height: 100,
+    };
+    let mut r = renderer();
+    let held_bare = held_frame(&mut r, &figure, &figure_series(), None);
+    let held_written = held_frame(&mut r, &figure, &figure_series_with_parent(), None);
+    assert!(held_bare == bare, "held prepare draws the parent");
+    assert!(held_written == written);
+    assert!(!differs_in(&written, &bare, plot, 1) || differs_in(&written, &bare, below, 1));
+
+    for scale in [1.0, 2.0] {
+        let export = |r: &mut Renderer, config: &Config, series: &[SeriesConfig]| {
+            r.export_rgba(
+                crate::ExportSource::chart(&Chart::new(config.clone()), series),
+                crate::ExportOptions::document(scale),
+            )
+            .block_on()
+            .unwrap()
+            .rgba
+        };
+        let bare = export(&mut r, &figure, &figure_series());
+        assert!(
+            bare == export(&mut r, &hidden, &figure_series()),
+            "PNG @{scale}x"
+        );
+        let written = export(&mut r, &figure, &figure_series_with_parent());
+        assert!(
+            differs_in(&written, &bare, below, scale as u32),
+            "PNG @{scale}x"
+        );
+    }
+    let svg = |r: &mut Renderer, config: &Config, series: &[SeriesConfig]| {
+        r.export_svg_blocking(
+            crate::ExportSource::chart(&Chart::new(config.clone()), series),
+            crate::ExportOptions::document(1.0),
+        )
+        .unwrap()
+    };
+    let bare_svg = svg(&mut r, &figure, &figure_series());
+    assert_eq!(bare_svg, svg(&mut r, &hidden, &figure_series()));
+    assert_ne!(bare_svg, svg(&mut r, &figure, &figure_series_with_parent()));
+    let pdf = |r: &mut Renderer, config: &Config, series: &[SeriesConfig]| {
+        r.export_pdf_blocking(
+            crate::ExportSource::chart(&Chart::new(config.clone()), series),
+            crate::ExportOptions::document(1.0),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        pdf(&mut r, &figure, &figure_series()),
+        pdf(&mut r, &hidden, &figure_series())
+    );
+    drop(fonts);
+}
+
+// #1062: whether the parent is bare follows the series. A registered chart
+// whose series start or stop drawing in the parent redraws its chrome, and
+// so does a held view given other series, each frame byte-identical to a
+// fresh render. The stored document never changes.
+#[test]
+fn a_bare_parent_follows_its_series() {
+    let fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let figure = figure();
+    let bare = fresh_frame_with(&figure, figure_series());
+    let written = fresh_frame_with(&figure, figure_series_with_parent());
+    assert!(bare != written);
+
+    let mut r = renderer();
+    let id = r.register_chart(figure.clone(), figure_series()).unwrap();
+    let mut view = r
+        .create_chart_view(
+            &Chart::new(figure.clone()),
+            figure.chart_area.0,
+            crate::ViewOptions::new(),
+        )
+        .unwrap();
+    assert!(frame_with_view(&mut r, id, &mut view) == bare);
+    r.set_chart_series(id, figure_series_with_parent()).unwrap();
+    assert!(frame_with_view(&mut r, id, &mut view) == written);
+    r.set_chart_series(id, figure_series()).unwrap();
+    assert!(frame_with_view(&mut r, id, &mut view) == bare);
+    assert_eq!(r.chart_config(id).unwrap(), &figure);
+
+    let chart = Chart::new(figure.clone());
+    let mut held = r
+        .create_chart_view(&chart, figure.chart_area.0, crate::ViewOptions::new())
+        .unwrap();
+    assert!(held_frame(&mut r, &figure, &figure_series(), Some(&mut held)) == bare);
+    assert!(
+        held_frame(
+            &mut r,
+            &figure,
+            &figure_series_with_parent(),
+            Some(&mut held)
+        ) == written
+    );
+    assert!(held_frame(&mut r, &figure, &figure_series(), Some(&mut held)) == bare);
+    drop(fonts);
+}
+
+// #1062: a bare parent is hit as it is drawn. No point of the document hits
+// its axes, tick labels, axis titles or data area (so its plot is neither
+// selected nor dragged), while its title and the subplots' frames and
+// elements still are. With a series drawing in the parent they are hit
+// again. The parent's data area and margins do not move.
+#[test]
+fn a_bare_parent_is_hit_as_it_is_drawn() {
+    let fonts = crate::text_render::FONT_REGISTRATION_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let figure = figure();
+    let r = renderer();
+    let view = r
+        .create_chart_view(
+            &Chart::new(figure.clone()),
+            figure.chart_area.0,
+            crate::ViewOptions::new(),
+        )
+        .unwrap();
+    let map = HitMap::for_active_layer(&figure);
+    let hits = |series: &[SeriesConfig]| {
+        let mut names = std::collections::BTreeSet::new();
+        for y in (0..240).step_by(3) {
+            for x in (0..320).step_by(3) {
+                if let Some(crate::annotation::LayerHit::Element(id)) =
+                    view.hit_test_active_layer(&figure, series, &map, [x as f32, y as f32])
+                {
+                    names.insert(map.get(id).unwrap().element_id());
+                }
+            }
+        }
+        names
+    };
+    let bare = hits(&figure_series());
+    let written = hits(&figure_series_with_parent());
+    drop(fonts);
+    let parent_plot = |name: &String| {
+        name == "data_area" || name.starts_with("axis_") || name.starts_with("axis_label")
+    };
+    assert!(
+        written.iter().any(parent_plot),
+        "the parent as written has no hit chrome: {written:?}"
+    );
+    assert!(
+        !bare.iter().any(parent_plot),
+        "a bare parent's chrome is hit: {bare:?}"
+    );
+    assert!(bare.contains("chart_title"), "{bare:?}");
+    for subplot in ["subplot_0:frame", "subplot_1:frame"] {
+        assert!(bare.contains(subplot), "{subplot} not hit: {bare:?}");
+    }
+    let drawn = figure.clone().into_bare_frame();
+    assert_eq!(drawn.data_area().unwrap(), figure.data_area().unwrap());
+    assert_eq!(drawn.margins(), figure.margins());
+}

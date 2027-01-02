@@ -981,8 +981,10 @@ impl ChartCtx<'_> {
             self.c.drag_snap = renderer::layout::DragSnap::off();
             return Ok(true);
         }
-        let new_sel = self.c.hitmap.hit_test(
+        // A parent that only holds subplots is hit as a bare frame (#1062).
+        let new_sel = self.c.hitmap.hit_test_drawn(
             &display_config,
+            series.iter().map(|series| series.series_id.as_str()),
             &CpuTextMeasure::for_style(&display_config.draw_style),
             x,
             y,

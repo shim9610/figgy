@@ -624,6 +624,31 @@ style and overlay layers; nothing is shared with the parent or another
 subplot unless a link says so. The document's own `Config` stays the first
 chart, so a 2×2 grid is the parent plus three subplots.
 
+**A parent that only holds subplots** ([#1062](https://github.com/shim9610/figgy/issues/1062)).
+A figure can also be a document whose own chart covers the whole figure and
+draws no series, with every panel a subplot (`Chart::sized(w, h)` and
+`config.subplots = ...`). Such a parent draws as a bare frame: none of its
+own axis lines, ticks, tick labels or axis titles, no grid and no plot
+background, so nothing of it lands on the panels, and its axes, tick labels,
+axis titles and data area are not hit, selected or dragged. Its chart
+title (a figure title when it has text), background, legend, colourbar,
+annotation layer and the subplots draw and behave as usual, and its margins
+and data area do not move, so annotations anchored to its plot
+(`Anchor::Ratio`, `Anchor::Data`) stay where they are. The parent is bare
+while all of these hold: it has at least one subplot, no overlay layers and
+no line offset members, every declared series belongs to a subplot, and no
+subplot refers to it (`link_x` / `link_y` on `CellRef::Parent`, a dock on
+it or an anchor in it), since then its axes carry something. Which series
+draw in the parent is not part of the document, so the renderer decides
+this from the series it draws with (`Config::draws_bare_frame`), on the
+display of a registered chart, in `prepare` and in the PNG, SVG and PDF
+exports, and the host's hit tests decide it from the same series
+(`ChartView::hit_test_active_layer`). The document is never changed:
+`chart_config` and a save return it as written. `create_chart_view` and
+`refresh_axis`, which name no series, draw the parent as written; the next
+`prepare` redraws it bare. A chart whose parent series are declared later
+shows its parent's axes once they are.
+
 A subplot's `chart_area` may lie anywhere in the document ([#205](https://github.com/shim9610/figgy/issues/205)):
 beside the parent, over another panel, or inside a panel's data area, where
 it is an inset, painted after that panel and before the panel's next
@@ -727,8 +752,9 @@ widths, tick lengths, annotation text or text a series carries (contour
 labels, energy-level labels). The parent chart's own text is never scaled,
 so a grid made of the parent and subplots of its size draws as stored. For a
 grid whose cells all follow their size, make the document's own chart the
-whole figure with its axes, title and grid hidden and every cell a subplot,
-as `small_multiples` in [examples/subplots.rs](examples/subplots.rs) does.
+whole figure, drawing no series, and every cell a subplot: the parent then
+draws as a bare frame (see above), as `small_multiples` in
+[examples/subplots.rs](examples/subplots.rs) shows.
 
 The factor is a display parameter chosen from the layout, like the tick
 plan, and is never stored: `Config::subplot_config(i)` resolves the subplot
