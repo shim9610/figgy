@@ -13,7 +13,7 @@
 //! begun on the page, awaited without it, then applied by the page.
 
 use super::*;
-use crate::web::convert::{from_js, js_err, json_text, to_js, web_error};
+use crate::web::convert::{from_js_strict, js_err, json_text, to_js, web_error};
 use renderer::{
     AnnotationLayer, BoundedAnnotationFrame, DecorationId, LayerHit, LayerRef, RadialChart,
     RadialChartId, RadialExportBackground, RadialFrame, RadialPickTicket, RadialTarget, Renderer,
@@ -87,7 +87,7 @@ fn export_background(value: &JsValue) -> Result<RadialExportBackground, JsValue>
     };
     let text = json_text(value, "background").map_err(|_| refused("not a colour object"))?;
     let color: renderer::Color =
-        serde_json::from_str(&text).map_err(|error| refused(&error.to_string()))?;
+        crate::read_strict(&text, "background").map_err(|error| refused(&error))?;
     if ![color.r, color.g, color.b, color.a]
         .iter()
         .all(|c| (0.0..=1.0).contains(c))
@@ -1060,7 +1060,7 @@ impl RadialCtx<'_> {
     /// without one takes the first free `"annotation-<n>"`; an id another
     /// annotation has throws `code` `"duplicate_id"`.
     pub(crate) fn add_annotation(&mut self, item: JsValue) -> Result<String, JsValue> {
-        let mut item: renderer::Annotation = from_js(&item, "annotation")?;
+        let mut item: renderer::Annotation = from_js_strict(&item, "annotation")?;
         let mut next = self.chart()?.clone();
         let id = crate::claim_annotation_id(&next.annotations.items, &mut item, None)?;
         next.annotations.items.try_reserve(1).map_err(js_err)?;
@@ -1078,7 +1078,7 @@ impl RadialCtx<'_> {
         text: JsValue,
         corner: &str,
     ) -> Result<String, JsValue> {
-        let text: renderer::text::RichText = from_js(&text, "text")?;
+        let text: renderer::text::RichText = from_js_strict(&text, "text")?;
         let corner: renderer::NoteAlign =
             serde_json::from_value(serde_json::Value::String(corner.into()))
                 .map_err(|_| web_error("invalid_argument", "unknown note corner"))?;
@@ -1096,7 +1096,7 @@ impl RadialCtx<'_> {
     /// `id` when it has none. Refused, changing nothing, as
     /// `FiggyChart.setAnnotation` refuses.
     pub(crate) fn set_annotation(&mut self, id: &str, item: JsValue) -> Result<(), JsValue> {
-        let mut item: renderer::Annotation = from_js(&item, "annotation")?;
+        let mut item: renderer::Annotation = from_js_strict(&item, "annotation")?;
         let mut next = self.chart()?.clone();
         let index = crate::annotation_at(&next.annotations.items, id)?;
         crate::claim_annotation_id(&next.annotations.items, &mut item, Some(index))?;
