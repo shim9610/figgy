@@ -285,7 +285,17 @@ fn press(
         };
         return Ok(());
     }
-    let hit = pointer.hitmap.hit_test(config, &measure, at[0], at[1]);
+    // A parent that only holds subplots is hit as a bare frame (#1062).
+    let hit = pointer.hitmap.hit_test_drawn(
+        config,
+        target
+            .series(renderer)?
+            .iter()
+            .map(|series| series.series_id.as_str()),
+        &measure,
+        at[0],
+        at[1],
+    );
     let on_plot = hit.is_none_or(|id| {
         pointer
             .hitmap

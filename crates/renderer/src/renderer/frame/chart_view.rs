@@ -113,8 +113,10 @@ pub(in crate::renderer) struct RasterSource {
 /// Which chart content a raster was drawn from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::renderer) enum RasterChart {
-    /// A host-held [`Chart`] at its raster stamp.
-    Held { stamp: u64 },
+    /// A host-held [`Chart`] at its raster stamp, drawn as a bare frame
+    /// for its subplots or as written: the series it is drawn with decide
+    /// that, not the stamp (#1062).
+    Held { stamp: u64, bare: bool },
     /// A registered chart at its raster and annotation revisions.
     Registered {
         chart: ChartId,
@@ -246,7 +248,9 @@ impl ChartView {
     /// chart's and the subplots' on the base layer, a subplot's on its own
     /// layer ([`crate::chrome::size_legend_hit`]). `series` are the chart's
     /// series, borrowed for them, and they are measured at the view's
-    /// display scale, as they were drawn.
+    /// display scale, as they were drawn. They also decide whether a parent
+    /// that only holds subplots is drawn, and so hit, as a bare frame
+    /// ([`crate::HitMap::hit_test_drawn`], #1062).
     pub fn hit_test_active_layer(
         &self,
         config: &Config,
@@ -273,8 +277,16 @@ impl ChartView {
         ) {
             return Some(crate::annotation::LayerHit::SizeLegend(part));
         }
+        // A parent that only holds subplots is hit as it is drawn: a bare
+        // frame (#1062).
         hit_map
-            .hit_test(config, &measure, position[0], position[1])
+            .hit_test_drawn(
+                config,
+                series.iter().map(|series| series.series_id.as_str()),
+                &measure,
+                position[0],
+                position[1],
+            )
             .map(crate::annotation::LayerHit::Element)
     }
 

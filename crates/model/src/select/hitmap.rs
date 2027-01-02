@@ -233,6 +233,29 @@ impl HitMap<Config> {
         map
     }
 
+    /// [`Self::hit_test`] on `cfg` as it is drawn with the series whose ids
+    /// are `declared` (every declared series): a parent that only holds
+    /// subplots is drawn as a bare frame ([`Config::draws_bare_frame`],
+    /// #1062), so its hidden axes, labels and titles are not hit, and
+    /// neither is its data area, whose plot it does not draw.
+    #[doc(hidden)]
+    pub fn hit_test_drawn<'a>(
+        &self,
+        cfg: &Config,
+        declared: impl IntoIterator<Item = &'a str>,
+        measure: &dyn MeasureText,
+        x: f32,
+        y: f32,
+    ) -> Option<HitId> {
+        if !cfg.draws_bare_frame(declared) {
+            return self.hit_test(cfg, measure, x, y);
+        }
+        let bare = cfg.clone().into_bare_frame();
+        let plot = DataAreaElement.element_id();
+        self.hit_test(&bare, measure, x, y)
+            .filter(|&id| self.get(id).is_none_or(|el| el.element_id() != plot))
+    }
+
     /// The registration set for the layer `cfg.active_layer()` addresses.
     ///
     /// `Base` is exactly [`Self::standard_chart`]. For any other layer the

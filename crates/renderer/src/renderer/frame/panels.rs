@@ -174,6 +174,18 @@ pub(in crate::renderer) fn panel_index(
         .unwrap_or(0)
 }
 
+/// `config`, or with `bare` its bare frame document (#1062).
+pub(in crate::renderer) fn bare_or_written(
+    config: &Config,
+    bare: bool,
+) -> std::borrow::Cow<'_, Config> {
+    if bare {
+        std::borrow::Cow::Owned(config.clone().into_bare_frame())
+    } else {
+        std::borrow::Cow::Borrowed(config)
+    }
+}
+
 /// The internal panels a document draws as, base first. A document without
 /// overlays and subplots is drawn exactly as it is written (no expansion, no
 /// data-area requirement), so every existing single-layer chart is

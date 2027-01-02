@@ -2674,6 +2674,16 @@ pub fn written_document_parts(
         height: size.1,
     };
     let document = crate::renderer::place_document(chart.config(), scale, target);
+    // The export draws a parent that only holds subplots as a bare frame
+    // (#1062); so do these parts.
+    let document = if chart
+        .config()
+        .draws_bare_frame(series.iter().map(|cfg| cfg.series_id.as_str()))
+    {
+        document.into_bare_frame()
+    } else {
+        document
+    };
     let panels = crate::renderer::expand_for_render(&document)?;
     let dataless = DataLess::new(&document, &panels, series);
     let mut passes = Passes::new();

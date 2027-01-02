@@ -1895,7 +1895,18 @@ impl Renderer {
         // 1) Scaled config placed at the origin of a (0,0,w,h) target → temp
         // chart. Without subplots the chart area is the whole target. A panel
         // export places the parent's area at the origin.
+        // A parent that only holds subplots is drawn as its bare frame
+        // document (#1062): the raster, the vector chrome and the panels
+        // all read this one scaled document.
         let scaled_config = export_placed_config(chart.config(), scale, scope);
+        let scaled_config = if chart
+            .config()
+            .draws_bare_frame(series.iter().map(|cfg| cfg.series_id.as_str()))
+        {
+            scaled_config.into_bare_frame()
+        } else {
+            scaled_config
+        };
         let panel_rect = scaled_config.chart_area.0;
         let scaled_chart = Chart::stored(scaled_config);
 

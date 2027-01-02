@@ -1,9 +1,10 @@
 //! Subplots: a document of several charts, each with its own axes, laid out
 //! by their chart areas.
 //! - `small_multiples` writes `gallery-subplots.png`: four sensors in a 2 x 2
-//!   grid. The document's own chart is the whole figure and draws only its
-//!   background; the four cells are subplots, half its width and height, so
-//!   each draws the theme's text sizes at its text scale (0.79). Subplots 1
+//!   grid. The document's own chart is the whole figure and draws no series,
+//!   so it draws only its background (#1062); the four cells are subplots,
+//!   half its width and height, so each draws the theme's text sizes at its
+//!   text scale (0.79). Subplots 1
 //!   to 3 link their X axis to subplot 0 (`CellRef::Subplot(0)`) and keep
 //!   their own Y ranges, exported as one document.
 //! - `mixed_axes` writes `mixed-axes.png`: a 2 x 2 grid of the parent and
@@ -24,7 +25,7 @@ use renderer::theme::ChartKind;
 use renderer::theme::ThemeFamily;
 use renderer::{
     CellRef, Chart, Color, Config, ExportOptions, ExportSource, HitMap, LayerRef, Renderer,
-    SeriesConfig, Subplot, config::TickVisibility, text::RichText,
+    SeriesConfig, Subplot, text::RichText,
 };
 use std::path::Path;
 use styled::{background, save, themed};
@@ -100,26 +101,12 @@ fn small_multiples(r: &mut Renderer, out: &Path) -> Result {
         }
     });
     themed(&mut chart, &theme, &mut specs)?;
-    // Nothing of the figure itself is drawn over its background.
+    // The figure draws no series, so it draws none of its own axes, grid or
+    // plot background over the cells (#1062); the theme's title and legend
+    // are turned off here, since this figure has none.
     chart.with_axis_range_change(|config| {
-        for axis in [
-            &mut config.top_x,
-            &mut config.bottom_x,
-            &mut config.left_y,
-            &mut config.right_y,
-        ] {
-            axis.line_visible = false;
-            axis.tick = TickVisibility::None;
-            axis.label_style.visible = false;
-            axis.title_option.visible = false;
-        }
         config.chart_title.visible = false;
         config.legend.visible = false;
-        config.plot_background = None;
-        config.grid.show_major_x = false;
-        config.grid.show_major_y = false;
-        config.grid.show_minor_x = false;
-        config.grid.show_minor_y = false;
     });
     // Subplot 1 follows subplot 0's X range; every Y range is its own. Its
     // text is the stored size times the cell's factor.

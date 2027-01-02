@@ -820,6 +820,56 @@ impl Config {
             }
     }
 
+    /// Whether this document draws as a bare frame for its subplots (#1062):
+    /// it has at least one subplot, no overlay layers and no line offset
+    /// members, no series of `declared` (the ids of every declared series)
+    /// draws in it, and no subplot refers to it (a `link_x` / `link_y` on
+    /// [`CellRef::Parent`], a dock on it or an anchor in it). Such a parent
+    /// only holds panels, so its own axes, grid and plot background would
+    /// be drawn over them; it is drawn as [`Self::into_bare_frame`] makes it.
+    ///
+    /// Which series draw in the parent is not part of the document, so the
+    /// renderer decides this where it holds the series declarations.
+    #[doc(hidden)]
+    pub fn draws_bare_frame<'a>(&self, declared: impl IntoIterator<Item = &'a str>) -> bool {
+        if self.subplots.is_empty() || !self.overlays.is_empty() || self.has_offset_members() {
+            return false;
+        }
+        let refers = self.subplots.iter().any(|subplot| {
+            subplot.link_x == Some(CellRef::Parent)
+                || subplot.link_y == Some(CellRef::Parent)
+                || subplot
+                    .dock
+                    .as_ref()
+                    .is_some_and(|dock| dock.parent == CellRef::Parent)
+                || subplot
+                    .anchor
+                    .is_some_and(|anchor| anchor.parent == CellRef::Parent)
+        });
+        !refers
+            && declared
+                .into_iter()
+                .all(|id| self.layer_of_series(id) != LayerRef::Base)
+    }
+
+    /// This document with the parent's plot chrome hidden (#1062): each of
+    /// its four axes a hidden axis carrying only its transform and margin
+    /// fields (as an overlay panel's linked axes are), no grid and no plot
+    /// background. The title, the chart background, the legend, the
+    /// colourbar, the annotation layer and the subplots stay as written,
+    /// and the margins and data area do not move. For a derived copy of the
+    /// configuration, drawn and hit-tested; never stored.
+    #[doc(hidden)]
+    pub fn into_bare_frame(mut self) -> Config {
+        self.top_x = hidden_axis(&self.top_x, crate::defaults::axis_options_x());
+        self.bottom_x = hidden_axis(&self.bottom_x, crate::defaults::axis_options_x());
+        self.left_y = hidden_axis(&self.left_y, crate::defaults::axis_options_y());
+        self.right_y = hidden_axis(&self.right_y, crate::defaults::axis_options_y());
+        self.grid = hidden_grid();
+        self.plot_background = None;
+        self
+    }
+
     /// The internal panel of one overlay layer, or `None` when `index` is out
     /// of range or the layout has no data area. The hit map's overlay
     /// elements measure and drag against this panel.
@@ -3712,5 +3762,87 @@ mod tests {
                 check(&back);
             }
         }
+    }
+
+    /// #1062: a parent draws as a bare frame only while it holds subplots,
+    /// has no layers of its own, draws none of the declared series and no
+    /// subplot refers to it. The bare frame document hides the parent's
+    /// plot chrome and keeps its margins, data area, transforms, title and
+    /// subplots.
+    #[test]
+    fn a_parent_that_only_holds_subplots_is_a_bare_frame() {
+        use crate::layer::{DockSide, InsetAnchor, Subplot, TrackDock};
+        let mut cfg = crate::defaults::config();
+        cfg.grid.show_major_x = true;
+        cfg.plot_background = Some(crate::Color::WHITE);
+        cfg.left_y.min = 3.0;
+        cfg.left_y.max = 9.0;
+        let mut panel = crate::defaults::config();
+        panel.chart_area.0.width = 200;
+        cfg.subplots = vec![Subplot::new(panel.clone(), &["a", "b"])];
+        let ids = |list: &'static [&'static str]| list.iter().copied();
+
+        assert!(cfg.draws_bare_frame(ids(&["a", "b"])));
+        assert!(cfg.draws_bare_frame(ids(&[])));
+        // A series the subplots do not claim draws in the parent.
+        assert!(!cfg.draws_bare_frame(ids(&["a", "own"])));
+        // No subplots: an empty chart keeps its axes.
+        let mut plain = cfg.clone();
+        plain.subplots.clear();
+        assert!(!plain.draws_bare_frame(ids(&[])));
+        // A layer of its own.
+        let mut layered = cfg.clone();
+        layered.overlays.push(crate::defaults::overlay_layer());
+        assert!(!layered.draws_bare_frame(ids(&["a"])));
+        // A subplot that refers to the parent: links, a dock, an anchor.
+        let refer = |edit: &dyn Fn(Subplot) -> Subplot| {
+            let mut referred = cfg.clone();
+            referred.subplots[0] = edit(referred.subplots[0].clone());
+            referred.draws_bare_frame(ids(&["a"]))
+        };
+        assert!(!refer(&|s| s.with_link_x(CellRef::Parent)));
+        assert!(!refer(&|s| s.with_link_y(CellRef::Parent)));
+        assert!(!refer(&|s| s.with_dock(Some(TrackDock::new(
+            CellRef::Parent,
+            DockSide::Top,
+            20.0
+        )))));
+        assert!(!refer(&|s| s.with_anchor(Some(InsetAnchor::new(
+            CellRef::Parent,
+            [[0.1, 0.5], [0.1, 0.5]]
+        )))));
+        // A link between subplots is not a reference to the parent.
+        let mut siblings = cfg.clone();
+        siblings
+            .subplots
+            .push(Subplot::new(panel, &["c"]).with_link_x(CellRef::Subplot(0)));
+        assert!(siblings.draws_bare_frame(ids(&["a", "c"])));
+
+        let bare = cfg.clone().into_bare_frame();
+        assert_eq!(bare.margins(), cfg.margins());
+        assert_eq!(bare.data_area().unwrap(), cfg.data_area().unwrap());
+        for (hidden, written) in [
+            (&bare.top_x, &cfg.top_x),
+            (&bare.bottom_x, &cfg.bottom_x),
+            (&bare.left_y, &cfg.left_y),
+            (&bare.right_y, &cfg.right_y),
+        ] {
+            assert!(!hidden.line_visible);
+            assert_eq!(hidden.tick, TickVisibility::None);
+            assert!(!hidden.label_style.visible && !hidden.title_option.visible);
+            assert_eq!(hidden.data_range(), written.data_range());
+            assert_eq!(hidden.scale, written.scale);
+            assert_eq!(hidden.inverted, written.inverted);
+        }
+        let grid = &bare.grid;
+        assert!(
+            !(grid.show_major_x || grid.show_major_y || grid.show_minor_x || grid.show_minor_y)
+        );
+        assert_eq!(bare.plot_background, None);
+        assert_eq!(bare.chart_title, cfg.chart_title);
+        assert_eq!(bare.legend, cfg.legend);
+        assert_eq!(bare.subplots, cfg.subplots);
+        assert_eq!(bare.annotations, cfg.annotations);
+        assert_eq!(bare.background, cfg.background);
     }
 }

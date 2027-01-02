@@ -102,7 +102,10 @@ impl Renderer {
     ///
     /// A `Chart` names no series, so the size legend (#798), which reads its
     /// series' size map, is drawn by the first [`Self::prepare`] that is
-    /// given them, and by registered charts' frames and exports.
+    /// given them, and by registered charts' frames and exports. For the
+    /// same reason a parent that only holds subplots is drawn here with its
+    /// own axes, grid and plot background, and drawn bare by that first
+    /// `prepare` once its series show that none draws in it (#1062).
     pub fn create_chart_view(
         &self,
         chart: &Chart,
@@ -113,7 +116,9 @@ impl Renderer {
     }
 
     /// [`Self::create_chart_view`] with the chart's series, borrowed for the
-    /// size legend (#798).
+    /// size legend (#798). `chart` is drawn as written: an export hands it
+    /// the bare frame document itself when its parent only holds subplots
+    /// (#1062).
     pub(in crate::renderer) fn create_chart_view_scaled(
         &self,
         chart: &Chart,
@@ -175,10 +180,11 @@ impl Renderer {
         view.tick_warnings = merged_render_warnings(chart.config(), own);
         view.rebuild_render_warnings();
         // Drawn from the chart as it stands, without a selection: what
-        // `prepare` would draw for it, so the first prepare keeps it.
+        // `prepare` would draw for it, so the first prepare keeps it. As
+        // written: `prepare` redraws a parent its series leave bare (#1062).
         if chart.selected().is_none() && panel_rect == chart.config().chart_area.0 {
             view.raster_source = chart.raster_stamp().map(|stamp| RasterSource {
-                chart: RasterChart::Held { stamp },
+                chart: RasterChart::Held { stamp, bare: false },
                 font_generation,
                 panel_rect,
                 scale,
@@ -486,7 +492,8 @@ impl Renderer {
     /// parts on the document's active layer, the same box
     /// [`Self::selection_box`] returns for host UI. An id no element of the
     /// active layer has draws nothing. The view's display scale is kept.
-    /// The size legend is drawn as [`Self::create_chart_view`] says.
+    /// The size legend, and a parent that only holds subplots (#1062), are
+    /// drawn as [`Self::create_chart_view`] says.
     pub fn refresh_axis(
         &mut self,
         view: &mut ChartView,
@@ -499,6 +506,7 @@ impl Renderer {
             view,
             chart,
             &[],
+            false,
             panel_rect,
             options.selected,
             scale,
@@ -507,12 +515,15 @@ impl Renderer {
     }
 
     /// [`Self::refresh_axis`] with the chart's series, borrowed for the
-    /// size legend (#798), and the selected element by id.
+    /// size legend (#798), the selected element by id, and with `bare` the
+    /// parent drawn as a bare frame for its subplots (#1062).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn refresh_axis_with_selection_unreported(
         &mut self,
         view: &mut ChartView,
         chart: &Chart,
         series: &[crate::data_config::SeriesConfig],
+        bare: bool,
         panel_rect: Rect,
         selected: Option<&str>,
         scale: f32,
@@ -541,8 +552,9 @@ impl Renderer {
             .into_iter()
             .collect();
         let selection = &selection[..];
-        let panels = expand_for_render(chart.config())?;
-        let places = panel_places(chart.config(), &panels, panel_rect);
+        let document = bare_or_written(chart.config(), bare);
+        let panels = expand_for_render(&document)?;
+        let places = panel_places(&document, &panels, panel_rect);
         let font_generation = crate::text_render::font_generation();
         // The view follows the document's layer count: a layer added since
         // the last refresh gets its textures here, a removed one drops them.
@@ -596,7 +608,7 @@ impl Renderer {
         // and area): the next prepare keeps it.
         if selected == chart.selected() && panel_rect == chart.config().chart_area.0 {
             view.raster_source = chart.raster_stamp().map(|stamp| RasterSource {
-                chart: RasterChart::Held { stamp },
+                chart: RasterChart::Held { stamp, bare },
                 font_generation,
                 panel_rect,
                 scale,
