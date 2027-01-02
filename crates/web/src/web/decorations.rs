@@ -638,7 +638,7 @@ impl ChartCtx<'_> {
     }
 
     pub(crate) fn set_colorbar_axis(&mut self, json: JsValue) -> Result<(), JsValue> {
-        let axis: renderer::config::AxisOptions = from_js(&json, "json")?;
+        let axis: renderer::config::AxisOptions = from_js_strict(&json, "json")?;
         let mut config = self.chart_config()?.clone();
         let bar = config
             .colorbar
@@ -892,7 +892,7 @@ impl ChartCtx<'_> {
     }
 
     pub(crate) fn add_annotation(&mut self, item: JsValue) -> Result<String, JsValue> {
-        let mut item: renderer::Annotation = from_js(&item, "annotation")?;
+        let mut item: renderer::Annotation = from_js_strict(&item, "annotation")?;
         let mut config = self.chart_config()?.clone();
         let id = claim_annotation_id(&config.annotations.items, &mut item, None)?;
         config.annotations.items.try_reserve(1).map_err(js_err)?;
@@ -906,7 +906,7 @@ impl ChartCtx<'_> {
         text: JsValue,
         corner: &str,
     ) -> Result<String, JsValue> {
-        let text: renderer::text::RichText = from_js(&text, "text")?;
+        let text: renderer::text::RichText = from_js_strict(&text, "text")?;
         let corner: renderer::NoteAlign =
             serde_json::from_value(serde_json::Value::String(corner.into()))
                 .map_err(|_| web_error("invalid_argument", "unknown note corner"))?;
@@ -921,7 +921,7 @@ impl ChartCtx<'_> {
     }
 
     pub(crate) fn set_annotation(&mut self, id: &str, item: JsValue) -> Result<(), JsValue> {
-        let mut item: renderer::Annotation = from_js(&item, "annotation")?;
+        let mut item: renderer::Annotation = from_js_strict(&item, "annotation")?;
         let mut config = self.chart_config()?.clone();
         let index = annotation_at(&config.annotations.items, id)?;
         claim_annotation_id(&config.annotations.items, &mut item, Some(index))?;
@@ -1051,7 +1051,7 @@ impl ChartCtx<'_> {
             y,
             width,
             height,
-        } = from_js(&area, "area").map_err(|_| {
+        } = from_js_strict(&area, "area").map_err(|_| {
             web_error(
                 "invalid_argument",
                 "the area must be { x, y, width, height } in whole document pixels",
@@ -1095,7 +1095,7 @@ impl ChartCtx<'_> {
         let dock: Option<renderer::TrackDock> = if dock.is_null() || dock.is_undefined() {
             None
         } else {
-            Some(from_js(&dock, "dock").map_err(|_| {
+            Some(from_js_strict(&dock, "dock").map_err(|_| {
                 web_error(
                     "invalid_argument",
                     "the dock must be { parent, side, gap?, thickness } or null",
@@ -1469,7 +1469,7 @@ impl ChartCtx<'_> {
 pub(crate) fn color_arg(value: &JsValue, code: &'static str) -> Result<Option<Color>, JsValue> {
     let text = json_text(value, "color")
         .map_err(|_| web_error(code, "the colour must be an { r, g, b, a } object or null"))?;
-    serde_json::from_str(&text).map_err(|error| {
+    crate::read_strict(&text, "color").map_err(|error| {
         coded_error(
             &format!("{text} is not a colour {{ r, g, b, a }} or null: {error}"),
             code,
@@ -1522,13 +1522,14 @@ impl DecorationsPage for WindowedRenderer<'static> {
     }
 
     fn web_parse_annotation(json: &str) -> Result<renderer::Annotation, JsValue> {
-        let item: renderer::Annotation = serde_json::from_str(json).map_err(|error| {
-            coded_error(
-                &format!("annotation is not an Annotation JSON value: {error}"),
-                "annotation_json",
-                [],
-            )
-        })?;
+        let item: renderer::Annotation =
+            crate::read_strict(json, "annotation").map_err(|error| {
+                coded_error(
+                    &format!("annotation is not an Annotation JSON value: {error}"),
+                    "annotation_json",
+                    [],
+                )
+            })?;
         item.validate().map_err(|error| {
             let kind = error.into_kind();
             coded_error(

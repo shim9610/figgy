@@ -348,7 +348,7 @@ pub(crate) fn theme_from_js(value: &JsValue) -> Result<renderer::theme::Theme, J
     let json = json
         .as_string()
         .ok_or_else(|| invalid("it does not serialize to a JSON string".into()))?;
-    serde_json::from_str(&json).map_err(|error| invalid(error.to_string()))
+    crate::read_strict(&json, "theme").map_err(invalid)
 }
 
 /// The JSON text of `value`, an object (or array, number, boolean or
@@ -382,6 +382,20 @@ pub(crate) fn value_text(value: &JsValue, what: &str) -> Result<String, JsValue>
             .ok_or_else(|| web_error("json", format!("`{what}` does not serialize to JSON")));
     }
     json_text(value, what)
+}
+
+/// `value`, an argument object a host passed ([`json_text`]), read as `T`
+/// like [`from_js`], except that a top-level field `T` does not have throws too
+/// (`code` `"json"`, naming every such field) instead of being
+/// dropped: a misspelt optional field, or an object of another shape whose
+/// fields all have defaults, would otherwise read silently as defaults.
+/// For setter arguments only; documents keep [`from_js`], which ignores
+/// unknown fields, so saved documents read as before.
+pub(crate) fn from_js_strict<T: serde::de::DeserializeOwned>(
+    value: &JsValue,
+    what: &str,
+) -> Result<T, JsValue> {
+    crate::read_strict(&json_text(value, what)?, what).map_err(|error| web_error("json", error))
 }
 
 /// `value`, a document value a host passed ([`json_text`]), read as `T`.

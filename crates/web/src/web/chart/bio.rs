@@ -26,7 +26,7 @@ impl ChartCtx<'_> {
                 "this chart shows a monotonic document; clear it before building a bio chart",
             ));
         }
-        let builder: B = from_js(options, "options")?;
+        let builder: B = from_js_strict(options, "options")?;
         let area = self.chart_config()?.chart_area.0;
         let (chart, series) =
             build(&builder, &self.renderer, area.width, area.height).map_err(js_err)?;
